@@ -11,6 +11,7 @@ import { buildStory, fixPrompt, HeatSum, metric, LCP_MS, PROBLEM_CHUNKS, Problem
 import { anchorOf, FOUND, problemTitle, storyOf, storyText } from "../src/watch-story.js";
 import { WATCH_JS } from "../src/watch-ui.js";
 import { CLI_WATCH_FROM } from "../src/cli.js";
+import { FREE } from "../src/plans.js";
 import { advance, bucket, call, cliToken, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
@@ -257,7 +258,7 @@ describe("the numbers (LIVE-WATCH.md section 12)", () => {
       ["dead", "needs-improvement", "/pricing: clicks on “$129” change nothing"],
     ]);
     expect(f[0]!.detail[0]).toBe("75% of 6 page loads showed their largest element within 5,200 ms (good is 2,500 ms or less). 67% of loads took over 4,000 ms.");
-    expect(f[0]!.detail[1]).toBe("The largest element is usually img.hero (83% of loads), the image https://cdn.example/hero.jpg.");
+    expect(f[0]!.detail[1]).toBe('The largest element is usually "img.hero" (83% of loads), the image "https://cdn.example/hero.jpg".');
     expect(f[0]!.fix![0]).toMatch(/^The largest part is the image's download\. /);
     const prompt = fixPrompt(f, { days: 7, visits: 3, name: "Shop" });
     expect(prompt).toContain("real visits to Shop, from GenClass's recordings of the last 7 days (3 visits)");
@@ -278,7 +279,7 @@ describe("the numbers (LIVE-WATCH.md section 12)", () => {
     sum.paint([4100, 4200, 4300, 4400, 4500].map((lcp) => ({ load: 1, view: 0, route: "/blog", device: "desktop", fcp: 900, lcp, ttfb: 300, lcp_tag: "h1", lcp_key: "h1.title", lcp_url: null, lcp_size: 1, lcp_delay: 0, lcp_load: 0, lcp_render: lcp - 300, nav: null })));
     const f = sum.findings();
     expect(f.map((x) => [x.kind, x.severity])).toEqual([["lcp", "poor"]]);
-    expect(f[0]!.detail[1]).toBe("The largest element is usually h1.title (100% of loads).");
+    expect(f[0]!.detail[1]).toBe('The largest element is usually "h1.title" (100% of loads).');
     expect(f[0]!.detail[2]).toBe("Where the time goes on a middle load: first byte from the server 300 ms, wait until it was drawn 4,000 ms.");
     expect(f[0]!.detail.join(" ")).not.toMatch(/image/);
     expect(f[0]!.fix![0]).toMatch(/^The largest part is the wait until the element was drawn\. /);
@@ -337,7 +338,9 @@ describe("the heatmap's reads (LIVE-WATCH.md section 12)", () => {
     expect((await call(e, "GET", `/api/account/projects/${app.id}/watch/heat`)).status).toBe(401);
   });
 
-  it("Free: every number and finding, never how to fix it", async () => {
+  // plans.json version 10 (2026-12-04): Free has the fix prompts; a plan without them runs on version 9's plans in
+  // test/watch-heat-v9.test.ts
+  it("Free: every number and finding, with what to do and the prompt (plans.json version 10)", async () => {
     const { env: e } = env();
     const { cookie } = await signedIn(e);
     const app = await createApp(e, cookie);
@@ -346,10 +349,9 @@ describe("the heatmap's reads (LIVE-WATCH.md section 12)", () => {
     expect(heat.plan.id).toBe("free");
     expect(heat.pages[0].lcp).toMatchObject({ n: 5, p75: 5000, rating: "poor" });
     expect(heat.findings.map((f: any) => f.kind)).toEqual(["lcp", "dead"]);
-    expect(heat.findings.every((f: any) => f.fix === undefined)).toBe(true);
-    expect(heat.prompt).toBeNull();
-    expect(heat.locked.prompts).toMatchObject({ plan: "Solo Dev" });
-    expect(JSON.stringify(heat)).not.toMatch(/What to do|fetchpriority/);
+    expect(heat.findings[0].fix).toHaveLength(1);
+    expect(heat.prompt).toContain("/pricing: the largest element paints slowly");
+    expect(heat.locked).toBeUndefined();
   });
 
   it("a private link reads its app's heatmap and stories", async () => {
@@ -466,6 +468,26 @@ describe("the heatmap's reads (LIVE-WATCH.md section 12)", () => {
   });
 });
 
+describe("a story made while its recording is deleted", () => {
+  it("is not kept: the sweep had read the row, and the deletion came before the story was stored", async () => {
+    const { env: e, sql } = env();
+    const { cookie, app } = await proApp(e, sql);
+    await visit(e, app.token, 1, 1000);
+    setNow(new Date(now().getTime() + 3_600_000));
+    const get = e.BUCKET.get.bind(e.BUCKET);
+    let deleted = 0;
+    e.BUCKET.get = async (key: string) => {
+      const chunk = await get(key);
+      if (!deleted++) expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie })).status).toBe(204);
+      return chunk;
+    };
+    await storySweep(e.DB!, e.BUCKET, now());
+    expect(deleted).toBeGreaterThan(0);
+    expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([]);
+    expect(sql.rows("SELECT rec FROM watch_stories")).toEqual([]);
+  });
+});
+
 describe("the genclass command reads recordings (src/cli.ts watch; AGENTS.md rule 12)", () => {
   it("a terminal approved after the page listed it: the list, a visit as a story, the heatmap; never a recording's chunks", async () => {
     setNow(new Date(Date.parse(CLI_WATCH_FROM) + 3_600_000));
@@ -478,7 +500,7 @@ describe("the genclass command reads recordings (src/cli.ts watch; AGENTS.md rul
     const list = (await (await get(`/api/cli/watch?id=${app.id}`)).json()) as any;
     expect(list.recordings).toHaveLength(1);
     expect(list.recordings[0]).toMatchObject({ rec: REC(1), entry: "/pricing", ended: 1 });
-    expect(list.plan).toMatchObject({ id: "free", limit: 5, used: 1 });
+    expect(list.plan).toMatchObject({ id: "free", limit: FREE.limits.recordings_per_month, used: 1 });
     expect(list.dashboard_url).toContain("/account/apps/");
     const story = (await (await get(`/api/cli/watch/story?id=${app.id}&rec=${REC(1)}`)).json()) as any;
     expect(story.text).toContain("Clicked “Add to cart” (button)");
@@ -527,18 +549,18 @@ const troubled = (o: { named?: boolean } = {}): unknown[] => [
 describe("what a recording's problems were (LIVE-WATCH.md section 14)", () => {
   it("a story names each problem: the error with its place, the finding in words, the element that was rage-clicked", () => {
     const s = storyOf([{ s: 0, ev: [...troubled().slice(0, -1), ["F", 3500, "finding", { d: "duplicate", p: "1" }], ["F", 4000, "finding", { d: "brand-new" }], ["X", 9000]] as unknown[][] }]);
-    expect(s.v).toBe(2);
+    expect(s.v).toBe(3);
     expect(s.problems).toEqual([
       { t: 1200, p: 0, r: "/checkout", k: "rage", s: "Add to cart", n: 1 },
       { t: 2000, p: 0, r: "/checkout", k: "error", s: "TypeError: x is not a function (app.js:120)", n: 2 },
       { t: 3000, p: 0, r: "/checkout", k: "finding", s: "Stale response: GET /api/search was answered.", n: 1, d: "stale" },
       { t: 3500, p: 0, r: "/checkout", k: "finding", s: "Possible double submit", n: 1, d: "duplicate" },
-      { t: 4000, p: 0, r: "/checkout", k: "finding", s: "Brand new", n: 1, d: "brand-new" },
+      { t: 4000, p: 0, r: "/checkout", k: "finding", s: 'Other problem "brand-new"', n: 1, d: "brand-new" },
     ]);
     expect(s.problems.map(problemTitle).slice(0, 3)).toEqual(["Rage click on “Add to cart”", "TypeError: x is not a function (app.js:120)", "Stale response: GET /api/search was answered."]);
     const text = storyText(s);
-    expect(text).toContain("JavaScript error: TypeError: x is not a function (app.js:120)");
-    expect(text).toContain("GenClass finding: Stale response: GET /api/search was answered.");
+    expect(text).toContain('JavaScript error: "TypeError: x is not a function (app.js:120)"');
+    expect(text).toContain('GenClass finding: Stale response: "GET /api/search was answered."');
     expect(s.pages[0]).toMatchObject({ rage: 1, errors: 2, findings: 3 });
   });
 
@@ -631,12 +653,12 @@ describe("what a recording's problems were (LIVE-WATCH.md section 14)", () => {
     const heat = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch/heat`, { cookie })).json()) as any;
     expect(heat.problems).toEqual(part.problems);
     const kinds = heat.findings.map((f: any) => [f.kind, f.severity, f.title]);
-    expect(kinds).toContainEqual(["error", "poor", "/checkout: TypeError: x is not a function (app.js:120)"]);
-    expect(kinds).toContainEqual(["finding", "poor", "/checkout: Stale response: GET /api/search was answered."]);
+    expect(kinds).toContainEqual(["error", "poor", '/checkout: JavaScript error "TypeError: x is not a function (app.js:120)"']);
+    expect(kinds).toContainEqual(["finding", "poor", '/checkout: Stale response: "GET /api/search was answered."']);
     const err = heat.findings.find((f: any) => f.kind === "error");
     expect(err.detail[0]).toBe(`4 times in 2 visits. The newest: visit ${REC(2)}, 0:02 in.`);
     expect(err.fix[0]).toContain("Never hide it with an empty catch");
-    expect(heat.prompt).toContain("/checkout: TypeError: x is not a function (app.js:120)");
+    expect(heat.prompt).toContain('/checkout: JavaScript error "TypeError: x is not a function (app.js:120)"');
   });
 
   it("a story made before problems were kept is made again; more flagged visits than one answer reads are left pending", async () => {
@@ -648,11 +670,11 @@ describe("what a recording's problems were (LIVE-WATCH.md section 14)", () => {
     sql.db.prepare("INSERT INTO watch_stories (token, rec, last_at, made, story) VALUES (?, ?, ?, ?, ?)").run(app.token, REC(1), row.last_at, row.last_at, JSON.stringify({ v: 1, chunks: 1, ms: 9000, pages: [], steps: [], clicks: [] }));
     const list = (await (await call(e, "GET", `/api/account/projects/${app.id}/watch`, { cookie })).json()) as any;
     expect(list.recordings[0].problems).toHaveLength(3);
-    expect(JSON.parse((sql.rows("SELECT story FROM watch_stories")[0] as any).story).v).toBe(2);
+    expect(JSON.parse((sql.rows("SELECT story FROM watch_stories")[0] as any).story).v).toBe(3);
     expect(PROBLEM_CHUNKS).toBeGreaterThan(0);
   });
 
-  it("Free and a private link read what the problems were too (the facts are free; how to fix them is the plan's)", async () => {
+  it("Free and a private link read what the problems were and how to fix them (plans.json version 10)", async () => {
     const { env: e } = env();
     const p = await createProject(e.DB!, "Shop", now());
     await chunk(e, p.token, { rec: REC(1), events: troubled(), q: { u: "/checkout", g: "4" } });
@@ -660,6 +682,7 @@ describe("what a recording's problems were (LIVE-WATCH.md section 14)", () => {
     expect(list.recordings[0].problems.map((x: any) => x.kind)).toEqual(["error", "finding", "rage"]);
     const heat = (await (await call(e, "GET", `/api/projects/${p.secret}/watch/heat`)).json()) as any;
     expect(heat.problems).toHaveLength(3);
-    expect(heat.findings.find((f: any) => f.kind === "error").fix).toBeUndefined();
+    expect(heat.findings.find((f: any) => f.kind === "error").fix[0]).toContain("Never hide it with an empty catch");
+    expect(heat.prompt).toContain('/checkout: JavaScript error "TypeError: x is not a function (app.js:120)"');
   });
 });

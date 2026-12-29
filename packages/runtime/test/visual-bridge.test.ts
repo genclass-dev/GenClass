@@ -101,7 +101,7 @@ describe("visual bridge (VISUAL.md 9.3, 9.4)", () => {
     host.report(f, true);
     expect(group).toHaveBeenCalledWith(f.message);
     expect(String(log.mock.calls[0][0])).toContain("not a model finding");
-    expect(String(log.mock.calls[0][0])).not.toContain("Situation sent to the model");
+    expect(String(log.mock.calls[0][0])).not.toContain("The situation in words");
     host.report(finding("c2"), false); // past the line limit: listeners and rt.checks() only
     expect(group).toHaveBeenCalledTimes(1);
     host.note("[GenClass] Applied a CSS fix for check c1: p.a { color: #737373 }.", f, true);

@@ -1,11 +1,11 @@
 # GenClass Runtime: privacy policy
 
-_Last updated: 2026-12-02._
+_Last updated: 2026-12-23._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
-GitHub App, genclass-dev[bot], for the people and organizations who install it ("The GitHub App" below; the app is not
-available yet).
+GitHub App, genclass-dev[bot], for the people and organizations who install it ("The GitHub App" below), and GenClass
+for Shopify, for the stores that install it ("GenClass for Shopify" below).
 
 ## Who we are
 
@@ -46,8 +46,9 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
 - **Names of protected functions, only if the site set a token** (from runtime 0.3.0): the name the developer gave a
   function wrapped with `protect()`, on the decisions about what that function caused. A name that looks like data
   (an e-mail address, a URL, 4 or more digits in a row, a long hex id) is sent as `[redacted]`.
-- **What a visitor's screen shows, only if the website's developer turned on Live Watch** (`watch: true` with a
-  token; beta, from runtime 0.3.0-beta.8, off by default): the page's layout and text, the styles it can read, image addresses
+- **What a visitor's screen shows, only if the website has Live Watch on** (`watch: true` with a token; beta, from
+  runtime 0.3.0-beta.8, off by default in the runtime; from runtime 0.3.2 and genclass 0.3.28 the setup turns it on for
+  an app it sets up unless the developer passes `--no-watch`, and says so before it writes anything): the page's layout and text, the styles it can read, image addresses
   and the page's address without its query, then what changes on it, the pointer, clicks, scrolling, the window size and the device
   type, so that website's owner can replay the visit or watch it live on their dashboard. From runtime
   0.3.0-beta.11 it also holds how fast each page showed in your browser (the first and the largest paint, in
@@ -55,12 +56,19 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
   owner sees added up over all visits (where people click most, which pages are slow), and, when the page hits a
   JavaScript error or GenClass reports a problem during the visit, which one: the error's name, the start of its
   message and the file and line it came from (e-mail addresses and long numbers in it are sent as dots). With it we keep your
-  approximate city and country, from our server provider (never your IP address). What the visitor types is
-  sent as dots of the same length; password, card and one-time-code fields are never read; e-mail addresses and long
-  numbers in the page's text are sent as dots; the developer can hide more. Crawlers and automated browsers are not
+  approximate city and country, from our server provider (never your IP address). What the visitor types, in a field
+  or in a text editor, is sent as dots of the same length, and so is the same text where the page shows it again right
+  away and we recognise it (a single word or a short piece inside other text is sent as the page has it); password, card and one-time-code fields are never read; e-mail addresses and long
+  numbers in the page's text are sent as dots; links are sent without what follows a "?" or "#", and secret-looking
+  parts of addresses are left out where we recognise them; the developer can hide more. What the page itself shows is
+  page text, sent as it is shown but for e-mail addresses and long numbers: a comment read back from the website, an
+  address or a key printed on the page, or a password that the website shows outside its field. Websites on runtime
+  0.3.2 or older send text typed in an editor, and whole addresses, as the page has them until their developer updates. Crawlers and automated browsers are not
   recorded, and neither is any visit from the EU, the EEA, the UK, Switzerland or Quebec (we refuse those, from where
   the request comes from). Kept 30 days, shown only to that website's owner and their team, who can delete any recording at once
-  (deleting the app deletes all of them), never used to train or evaluate a model. Every opt-out below turns it off.
+  (deleting the app deletes all of them), never used to train or evaluate a model. To suggest fixes to that owner, Cluks
+  passes a text summary of the recordings to a language model (see [Cluks](#cluks-the-dashboards-helper)). Every
+  opt-out below turns it off.
 - **How visitors use the site, only if the website's developer turned on interaction analytics** (`analytics: true`
   with a token; from runtime 0.3.0-beta.1, off by default in the runtime; the `genclass` command's setup, from
   genclass 0.3.14, turns them on for an app it sets up unless the developer passes `--no-analytics`, and says so
@@ -76,10 +84,18 @@ object; version 0.2.1 sent from those hosts by default, by mistake, fixed in 0.2
   anything that looks like an ID removed); the type of device (desktop, mobile or tablet), the browser family and the
   operating system family (never the full user-agent string); and the pages of the visit in order. We do not collect
   what visitors type, where the mouse was, the order of clicks, or anything that links one visit to another, and we
-  do not count unique visitors. We store only a one-way hash of the visit ID, and delete visit records 90 days after
-  the visit started. We use this data only to show it on that website's dashboard (including funnels the website's
-  owner sets up there: a few pages in order and how many visits reached each) and in its export, never to train or
-  evaluate the model. Also, within one page load: how each page view was reached (a page load, a reload, the
+  do not count unique visitors. Our record of a visit holds a one-way hash of the visit ID, the visit's pages and
+  times, where it came from (the link's `utm_source`, unless it could be an e-mail address, or else the website's
+  domain), the visitor's country and whether the browser visited the site before; never the visitor's e-mail address, IP address or city, and no name
+  unless the site puts one in a page's path or a link. We delete it 90 days after the visit started. We use this data
+  only to show it to that website's owner: on the dashboard (including funnels the owner sets up there: a few pages in
+  order and how many visits reached each), in the reports we email them, in the `genclass` command and in the export;
+  never to train or evaluate the model. The owner can mark pages that mean a purchase, a sign-up, a sent form or a
+  booking, or a key page of the site. We count the visits that reached them and describe the latest, for example "a new
+  visitor from ChatGPT, in Canada". If the website also has Live Watch on and exactly one recording fits such a visit
+  (the same page reached, the same country where both are known, started within 3 minutes, and no other such visit from
+  that country at the time), the dashboard links to it.
+  Also, within one page load: how each page view was reached (a page load, a reload, the
   browser's back or forward button, a link inside the site), the previous page's path and the time spent before
   moving on, the element the visitor first clicked or (with the keyboard) first moved to on each page and how long
   that took, and, when the page load ends, its pages in order (at most 10) and that it ended there.
@@ -99,17 +115,25 @@ works on their own site. We do not sell the data, use it for advertising, or try
 A website owner can get a private dashboard link for their site's token. Whoever holds that link can see aggregated diagnostics for that site (counts of decisions, detections, possible detections and actions, the site's hostnames,
 routes, the names the developer gave to protected functions, model speed, versions, the measured visual checks' counts per check and page and their fixes; with interaction analytics on,
 page views, the paths between pages, time on page, scroll depth and clicks per page and element, visits per day, pages per visit, where visits
-came from, devices, countries, new or returning, entry and exit pages and funnels) and a list of recent detections
-(time, route or function name, diagnosis, action). Dashboards do not show the situation text. Data from browsers that opted out or
+came from, devices, countries, new or returning, entry and exit pages, funnels and how many visits reached the pages the
+owner marked), a list of recent detections (time, route or function name, diagnosis, action) and, with interaction
+analytics on, the latest visits that reached a marked page (when, where from, the country, new or returning, and the
+recording that fits). Dashboards do not show the situation text. Data from browsers that opted out or
 send Global Privacy Control never reaches a dashboard.
 
-When a developer creates a token with `npx @genclass/runtime@beta init` (runtime 0.3.0-beta.0 and later;
-`npx @genclass/runtime init` once 0.3.0 is `latest`), after approving its changes, the tool sends us the name in
+When a developer creates a token with `npx @genclass/runtime init` (runtime 0.3.0-beta.0 and
+later), after approving its changes, the tool sends us the name in
 their project's `package.json`. When they create one at https://genclass.dev/start, we receive the app name they
 type, if any. We keep one record per token: the token, that name, when it was created,
-when data first and last arrived, a one-way hash of the dashboard link's secret, and the account it belongs to, if
-any. These records are kept until the owner
+when data first and last arrived, a one-way hash of the dashboard link's secret, the account it belongs to, if
+any, and the funnels and pages its owner set up. These records are kept until the owner
 asks us to delete them (contact below, with the token); the dashboard data itself is deleted after 90 days.
+
+Once `npx @genclass/runtime init` has written its changes into an app that has a token (runtime 0.3.1 and later), it
+tells us so, so that the app's Get started page and dashboard can say it is installed: it sends the token, the name of
+the framework it found (for example "Vite + React"), its own version and the mode, and nothing of the app's code,
+files or pages. We keep one record per app: those, and when the first and the newest of these reports arrived and how
+many there were. It is deleted with the app. `init --no-network` (and `--dry-run`) sends no such report.
 
 ## Errors from apps with no web page
 
@@ -145,14 +169,19 @@ app's users, as with any error reporting.
 ## Accounts on genclass.dev
 
 An account is optional: GenClass, its diagnostics and the private dashboard links work without one. A developer who
-creates one (at genclass.dev/signup, or with `npx @genclass/runtime@beta login`, runtime 0.3.0-beta.0 and later;
-`npx @genclass/runtime login` once 0.3.0 is `latest`) can keep their apps in one place. An account stores:
+creates one (at genclass.dev/signup, or with `npx @genclass/runtime login`, runtime 0.3.0-beta.0 and
+later) can keep their apps in one place. An account stores:
 
 - **An email address:** as Google returned it when you sign in with Google, or as you typed it (trimmed and
   lowercased) when you sign up with an email and a password or add a password to your account, together with whether
-  it is verified (only Google can mark it verified; we do not verify a typed address). A typed address is also your
-  username. We use it for notices about your account and for the reports about your apps described below (which
-  you can change or stop). A GitHub sign-in stores no email.
+  it is verified (only Google can mark it verified). A typed address is also your username. Until somebody with that
+  mailbox confirms it, the only email we send to it by ourselves asks for that confirmation (see "Reports and alerts
+  by email"). Confirming is about email only: it is not a way to sign in, and it does not join the address to another
+  account. We use the address for notices about your account, for the reports about your apps described below
+  (which you can change or stop) and, for a new account, for a few emails from one of our founders ("Emails from Karan"
+  below). A GitHub sign-in stores no email.
+- **Your first name,** if you sign in with Google and Google gives us one, only to begin those emails with it. Saved when
+  an account that gets them is made or linked to Google, and deleted with the account.
 - **Your password, if you set one,** only as a salted one-way hash (PBKDF2-HMAC-SHA256, 600,000 iterations; the
   password itself is never stored or logged), with when it was set and last used, and how many wrong passwords were
   entered for the account in a row and when (to slow down guessing).
@@ -161,24 +190,48 @@ creates one (at genclass.dev/signup, or with `npx @genclass/runtime@beta login`,
   passwords. Forgotten when you change your password, when you delete your account, or after 400 days unused.
 - **Your passkeys' public keys** and, for each, when it was added and last used and how the browser said it connects
   (for example "this device"). The private key never leaves your device.
-- **Your Google account id** (the OpenID `sub`) if you sign in with Google, and **your GitHub user id and login** if
-  you sign in with GitHub. Google and GitHub sign-in tokens are used once and not kept.
+- **Your Google account id** (the OpenID `sub`) and **the address of your Google profile picture** if you sign in
+  with Google (updated at each Google sign-in; genclass.dev shows that picture in its header while you are signed in,
+  fetching it itself so your browser does not contact Google), and **your GitHub user id and login** if you sign in
+  with GitHub. Google and GitHub sign-in tokens are used once and not kept.
 - **Your sign-in sessions:** for the browser and for each terminal you signed in with the CLI, a one-way hash of the
   session secret, when it was created, last used and expires, when it last used a passkey, and the name the CLI gave
   itself (such as "genclass-runtime 0.3.0").
 - **The apps you own:** which of the records above (token, name, times) belong to your account, and whether an
   app's private dashboard link still opens it.
+- **Where you came from when you signed up:** a short tag from the link that brought you to genclass.dev (the `src` or
+  `utm_source` in its address) and the host name of the site that linked to us (no page address, and never a site
+  reached by an IP address), or `cli` for an account made from the `genclass` command. The site's name is what your
+  browser reports as the page you came from: our page reads it or, when another site links straight to a sign-in or
+  sign-up page, we read it from the Referer header of that request. Until you sign up, the two values wait in your
+  browser tab (its session storage) and in the addresses of our own links to the sign-up pages. It is kept once, when
+  the account is made, so we can count which links bring sign-ups. Only GenClass reads it, it goes to no third party and
+  sets no cookie, and nothing is kept when your browser sends Global Privacy Control.
 
 Nothing else: no readable password, no IP address, no browser fingerprint, no tracking cookies. The only cookies are
 the session cookie, set when you sign in, the device cookie (`__Host-gc_device`, 400 days), set when your password is
 right, and short-lived cookies (10 minutes at most) that keep a Google or GitHub sign-in, and the passkey step after
 a password, Google or GitHub, tied to your browser. Sessions end after 30 days in the browser and 90 days for the CLI, or when you sign out
 or revoke them on your account page. To delete your account, choose Delete account on your account page while
-signed in: the account, its password, its passkeys and its sessions are deleted at once, apps created in the account are deleted
-with their stats, and apps that still have a private dashboard link leave the account and keep working through that
-link. If you cannot sign in any more, write to the contact below from an address Google has verified for that
-account, or, if you forgot your password, from the address you sign in with (GenClass cannot email a reset link
-yet); an account id alone is not enough, because it can be known to others.
+signed in: the account, its password, its passkeys and its sessions are deleted at once, apps created in the account
+are deleted with their stats, and apps that still have a private dashboard link leave the account and keep working
+through that link. Besides what other sections of this page say we keep (the diagnostics your apps sent, for example),
+this stays after that:
+
+- For up to 5 days, how many model runs you used on a day (Cluks, `genclass ask`, `genclass suggest` and suggestions
+  from recordings), under a one-way hash of the date and your Google id, GitHub id or verified email, so that deleting an
+  account and making it again does not start the day's limit again. The hash shows no name, address or id, but somebody
+  with access to our database who has your id or address, or guesses it, could work out the hash and find the count.
+- For up to 5 days, how many reports and alerts the account was emailed on a day, under the account's id.
+- If we sent your address the email that asks to confirm it, how many of those went to its mailbox and to its domain on
+  a day, as hashes, for up to 33 days; and if somebody pressed "This wasn't me" in one, a hash of the mailbox and the date,
+  with no end (see [Reports and alerts by email](#reports-and-alerts-by-email)).
+- With no end, under the account's id: the reason you picked, and anything you wrote, when you chose Free for an app,
+  and an AppSumo code you used, so that it works once.
+
+If you cannot sign in any more, write to the contact below from an address Google has verified for that account, or, if
+you forgot your password, from the address you sign in with (GenClass cannot email a reset link yet); an account id
+alone is not enough, because it can be known to others.
 
 ## GenClass on genclass.dev's own pages
 
@@ -189,6 +242,12 @@ app, which only people at GenClass can open. So on these pages you send what the
 visitor sends: the diagnostics, and a Live Watch recording of the page (its layout and text, the pointer, clicks and
 scrolling). The text is what your dashboard shows you: your apps' names, their page paths, counts and lists of
 problems.
+
+On the pages you use signed in, the page also tells us which recording is yours: the recording's id, sent to
+genclass.dev with your sign-in and kept with your account's id. People at GenClass use it to see how much each
+account uses the dashboard and to open that account's recordings. It is deleted with the recording, and when you
+delete your account the recordings of your own visits are deleted with it. A recording of the sample dashboard or of
+a public page belongs to no account.
 
 In a recording, e-mail addresses and long numbers are dots, what you type is dots, and a conversation with Cluks is
 dots. Your app keys are dots or an empty box. An agent link, an export key, the setup prompts and commands, and the
@@ -211,22 +270,23 @@ and invite links.
 
 The owner of a project can give it to another GenClass account by typing that account's ID (shown on its Account
 settings). We then send one email to that account's address, from report@genclass.dev, saying who asks (their email
-or GitHub login) and which project, with a link that works once for 7 days; we store only a hash of the link. The
+or GitHub login) and which project, with a link that works once for 7 days; we store only a hash of the link. An
+account whose address nobody confirmed cannot be asked and gets no such email. The
 person asking sees the other address only masked (its first letter and its domain). Nothing moves until the other
 account, signed in, accepts. When it does, the project with its key, data and settings belongs to that account, its
 private dashboard link stops working, its alert integrations and linked GitHub repository are removed, and we email
-the old owner that it moved. A request is deleted when it is accepted, declined, cancelled or replaced, after 7 days,
+the old owner, at an address that is confirmed, that it moved. A request is deleted when it is accepted, declined, cancelled or replaced, after 7 days,
 and when either account or the project is deleted.
 
 ## Paid plans, payments and Stripe
 
-Free costs nothing, Pro (named Team until 12 November 2026) and Business are sold on genclass.dev for an account (Pro at a
-flat monthly price since 24 November 2026; Business per seat, monthly or yearly, since 29 November 2026; per developer
-from 13 November, per project on 12 November 2026 only), and
-Enterprise is agreed in writing. A plan decides what your dashboard shows, never what is collected: an app that turned visitor analytics on has
-them counted on Free too, and they show once its plan includes them. A paid plan (Pro; the Individual plan was one
-until 22 October 2026) is paid through Stripe, which processes payments
-for us. We keep the number of developers a subscription pays for (for one bought per project on 12 November 2026,
+Free costs nothing. Solo Dev (named Team until 12 November 2026, then Pro until 29 November 2026) and Startup (named
+Business until 29 November 2026) are sold on genclass.dev for an account (Solo Dev at a flat monthly price since 24
+November 2026; Startup per seat, monthly or yearly, since 29 November 2026; per developer from 13 November, per
+project on 12 November 2026 only), and Enterprise is agreed in writing. A plan decides what your dashboard shows,
+never what is collected: an app past the apps its plan covers is still counted, and shows once a plan covers it. A
+paid plan (Solo Dev or Startup; the Individual plan was one until 22 October 2026) is paid through Stripe, which
+processes payments for us. We keep the number of developers a subscription pays for (for one bought per project on 12 November 2026,
 which app it pays for), next to its status. When you choose Free for an app, we keep when, the reason you picked and anything you wrote (at most 500 characters), and we read them to improve our plans. When you upgrade, we send Stripe
 your account's email (if it has one) and your GenClass account id, and you type your card or other payment details
 into Stripe's own checkout page: they go to Stripe and never reach GenClass. Stripe handles them under its own privacy
@@ -234,9 +294,10 @@ policy (stripe.com/privacy) and keeps your invoices and receipts, which you can 
 billing page.
 
 GenClass stores only your Stripe customer id, your subscription id, the subscription's status and renewal or end date,
-and your plan. Never card numbers, bank details or billing addresses. For a purchase of the Individual plan we also keep a
-record of the purchase (account id, email, subscription id, time) so that a person from GenClass can write to the buyer
-to start the work.
+and your plan. Never card numbers, bank details or billing addresses. For a purchase of a plan with a custom
+model trained by GenClass (Startup since 4 December 2026; the Individual plan until 22 October 2026) we also keep a record of the
+purchase (account id, email, subscription id, time) so that a person from GenClass can write to the buyer to start the
+work.
 
 **Forwarding** is off unless an account turns it on for one of its apps. Then, for each new likely detection
 from that app (never a possible one), GenClass sends a short record to the services that account chose (Sentry,
@@ -248,9 +309,10 @@ are stored encrypted.
 **Export** lets an account download, or read with an export key, the events GenClass received for its own apps, as
 stored. Export keys are stored as one-way hashes.
 
-For apps on a plan with a year of history (Enterprise, and the Individual plan while it was paid for), the dashboard
-data and the stored events are kept for 1 year instead of 90 days: for Individual, also for 30 days after the paid
-period ends; for Enterprise, until the agreement ends. Then they are deleted as for every other app. Deleting your
+For apps on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise; the Individual plan while it
+was paid for), the dashboard data and the stored events are kept longer than 90 days, at most 1 year: for a paid plan,
+also for 30 days after the paid period ends; for one agreed in writing, until the agreement ends. Then they are
+deleted as for every other app. Deleting your
 account cancels a paid plan at once and deletes the forwarding settings, export keys and stored copies made for your apps; Stripe keeps its
 own records of past payments as the law requires.
 
@@ -303,6 +365,55 @@ nothing about you.
 not use what it reads to train a model, and does not contact you. The only messages it writes are its check and its
 comments on your own pull requests.
 
+## GenClass for Shopify
+
+GenClass for Shopify is an app a Shopify store installs from its Shopify admin. It puts the GenClass runtime on the
+store's pages through a theme app embed the store turns on, and shows the store's GenClass dashboard inside the admin.
+It needs no GenClass account and asks Shopify for no access scope.
+
+**What we get from Shopify:** the store's myshopify.com address, its name and its primary domain, and an access token
+for the store's Admin API. With that token we only read the store's name and domain and write one setting of our own
+(an app metafield: the store's GenClass key and what the runtime should do). We cannot read the store's products,
+orders or customers. The token is encrypted at rest, expires within an hour (we renew it while the app is installed)
+and is deleted the moment the store uninstalls the app.
+
+**What the runtime sends from the store's pages** is what it sends from any site (sections above), to the store's own
+dashboard. Recordings and visitor analytics start only after a shopper allows analytics where the store's cookie
+banner asks (Shopify's Customer Privacy API), and stop if they withdraw it. In recordings what is typed in a field, e-mail
+addresses and long numbers are dots, card and password fields are never read, and we record no visits from the EU, the
+EEA, the UK, Switzerland or Quebec. While the runtime GenClass loads on the store is 0.3.2 or older, text typed in a
+rich-text editor, and whole addresses, are sent as the page has them. Nothing runs on Shopify's checkout. We keep
+nothing tied to a Shopify customer: a recording has no customer id, and a name only where the store's own page showed
+it as text.
+
+**What we store:** for each store, its myshopify.com address, name and primary domain, the settings chosen in the app,
+the encrypted access token, and the store's GenClass app with its private dashboard link (encrypted). The store's
+dashboard data is kept like any app's (sections above).
+
+**Adding the store to a GenClass account** is optional: "Add to my GenClass account" opens genclass.dev with a link
+that works once, for 15 minutes. The store's app then belongs to that account, as when you claim any private dashboard.
+
+**Cluks in the app** is the same helper as on genclass.dev (section [Cluks](#cluks-the-dashboards-helper)), for the
+store. When the store's staff ask it something, their question, the earlier messages of that conversation (at most 10),
+the app page they are on, whether the GenClass embed is on in the live theme, and a summary of the store go to
+genclass.dev, which adds the matching parts of GenClass's documentation and passes all of it to a language model
+(OpenAI's API). The summary is what the app already shows them: the store's name and addresses, the settings chosen in
+the app, the store's dashboard numbers for the last 7 and 30 days (page paths, kinds of problem, counts, and visits,
+sources, devices and clicked elements' names), and Cluks's suggestions from recordings. On the Live view, when a
+recording is playing, it also holds that visit written out step by step as for the suggestions (never what anyone
+typed). Never a Shopify token, the store's GenClass key or private link, or anything about a shopper's identity. Its
+suggestions from the store's recordings are made as for any app (same section). We do not store or log the questions,
+the summary or the answers; we keep two numbers under the store's address, how many questions it asked on a day and
+how many times it had new suggestions made from recordings, for up to 5 days, to hold the daily limits, and for the store's
+app when its last run of suggestions began and how many were tried that day, also for up to 5 days. What the staff mark as
+fixed in the Live view stays in their browser.
+
+**How long:** uninstalling deletes the access token at once and keeps the store's app, so reinstalling finds the same
+dashboard. Forty-eight hours later Shopify asks us to erase the store's data: we delete the store's record and, unless a
+GenClass account holds the store's app, the app and everything kept for it (its counts, recordings and exports). The
+two numbers kept for Cluks go with the store's record.
+Requests to send or delete a shopper's data have nothing to act on, because we keep nothing tied to a shopper.
+
 ## The genclass command and suggestions
 
 `genclass` is a command a developer runs in their own project (`npx genclass`). It signs them in to their GenClass
@@ -310,7 +421,7 @@ account in the browser, adds GenClass to their app and shows where the setup sta
 their machine to do that. The files stay there.
 
 **`genclass dashboard`** shows a developer their own app's dashboard in the terminal. It reads, with their
-command-line sign-in, the same counts the dashboard page on genclass.dev shows for that app, and nothing else. The
+command-line sign-in, what the dashboard page on genclass.dev shows for that app, and nothing else. The
 page where a sign-in is approved says the terminal can do this; a sign-in approved before that page said so (before
 2026-11-12) cannot, and is asked to sign in again. Nothing new is collected or stored for it.
 
@@ -330,15 +441,15 @@ delete one. A developer's coding agent reads the same through `@genclass/mcp` wh
 dashboard link (`genclass_sessions`, `genclass_heatmap`): that text then goes to the agent they chose, on their
 machine, under their own agreement with its maker. Nothing new is collected for any of it.
 
-**`genclass ask`** (the Pro plan) answers a question about an app in words. The question, and at most three earlier questions and
+**`genclass ask`** (every plan) answers a question about an app in words. The question, and at most three earlier questions and
 answers of the same sitting, leave the developer's machine. On genclass.dev we add the numbers that account's
 dashboard already shows for the app and period (page paths, kinds of problem, counts, what the runtime did, what the
 coding agent reported and, where the plan has visitor analytics, visits, sources, devices, countries and the names
 of clicked elements) and pass both to a language model (OpenAI's API), then return its answer. No source code is
 involved: we have none. We do not store or log the question, the numbers sent or the answer; we keep the same one
-number as for suggestions, how many model runs an account used on a day, for 3 days. The command says this before
-the first question and waits for the developer's Enter. OpenAI processes it under its API terms, and nothing from it
-is used to train GenClass's own model.
+number as for suggestions, how many model runs an account used on a day, for up to 5 days (after the account is deleted too,
+under a hash: [Accounts](#accounts-on-genclassdev)). The command says this before the first question and waits for the
+developer's Enter. OpenAI processes it under its API terms, and nothing from it is used to train GenClass's own model.
 
 **`genclass fix`** hands a problem to the developer's own coding agent. It builds a prompt on their machine from the
 dashboard's numbers (the kind of problem, the pages, the counts) and starts the agent they have installed with it,
@@ -367,21 +478,22 @@ its own ideas for the app and website designs inspired by real sites (we check t
 return its answer. We do not store or log the digest. Since 12 November 2026 we keep the last answer for each app of
 an account (the ordered checks with their reasons, the ideas and the designs, not the digest), so it can be shown
 again once the day's model runs are used up, and in your GenClass report (below); it is replaced by the next answer
-and deleted with the account. We also keep how many plans an account asked for on a day, for 3 days, to hold each plan's daily limit.
+and deleted with the account. We also keep how many plans an account asked for on a day, for up to 5 days, to hold each plan's
+daily limit (after the account is deleted too, under a hash: [Accounts](#accounts-on-genclassdev)).
 OpenAI processes the digest under its API terms. Nothing from a digest is used to train GenClass's own model.
 
 ## Cluks, the dashboard's helper
 
-Cluks is the helper in your signed-in dashboard on genclass.dev ("Ask Cluks", at the bottom right). Nothing is sent
-for it until you ask it something. **When you ask**, your question, the earlier messages of the same conversation (at
+Cluks is the helper in your signed-in dashboard on genclass.dev ("Ask Cluks", at the bottom right, opens it as a
+panel on the right). Nothing is sent for it until you ask it something, except the suggestions from recordings below. **When you ask**, your question, the earlier messages of the same conversation (at
 most 10), the page you are on, and a summary of your own account go to genclass.dev, which adds the parts of
 GenClass's documentation that match your question and passes all of it to a language model (OpenAI's API), then shows
 you its answer.
 
 **The summary of your account** is what your dashboard already shows you: your plan and its status (a trial, a
 renewal date, a cancellation; never a card or any Stripe id, which GenClass does not have), your apps and the apps of
-a team you are in (names, app ids, when they were created and last sent a page, and their counts for the last 7
-days under each app's plan), the open app's dashboard numbers when you ask from it (page paths, kinds of problem,
+a team you are in (names, app ids, when they were created and last sent a page, their counts for the last 7
+days under each app's plan, and for an app that is a Shopify store its myshopify.com address and domain), the open app's dashboard numbers when you ask from it (page paths, kinds of problem,
 counts and, where its plan has visitor analytics, visits, sources, devices, countries and the names of clicked
 elements), your team (how many seats and people, the members' addresses masked like m***@example.com), how often
 your reports come, and open requests to move a project (the other side's address masked). It never holds an app's
@@ -393,31 +505,88 @@ account to take an app, change how often reports come, open a page). Each one is
 happens until you click Approve; then your browser does it through the same route as the dashboard's own button, with
 your session.
 
-**What we keep:** we do not store or log your questions, the summary or the answers. We keep one number, how many
-questions your account asked on a day, for 3 days, to hold a daily limit. The conversation stays in your browser tab
-(its session storage) until you close the tab or start a new chat; an agent link is never kept there. OpenAI
-processes what is sent under its API terms, and nothing from it is used to train GenClass's own model.
+**Suggestions from recordings.** For an app with at least 10 recordings from the last 30 days (Live Watch), Cluks
+says what gets in its visitors' way. Once a day, and when someone who may read the app asks it to run again,
+genclass.dev adds up the app's last 400 recordings from those 30 days and writes a dozen of them out step by step,
+then passes that text to a language model (OpenAI's API). It holds page addresses with their ids replaced, the
+visible text of what was clicked (at most 60 characters, with e-mail addresses and long numbers as dots), when text
+was typed but never what (an editor's text is never used as the name of what was clicked), devices, screen sizes, countries, how long each page was
+open, how fast it showed, and the errors and problems GenClass saw. For at most 8 of those problems it also holds the
+measured numbers (how many visits met it, how many left or tried again) and what happened just before and after it in
+at most 2 recordings each, so Cluks can say which ones stop visitors. Never a visitor's IP address or city, your
+email, your account id or an app's key. We keep the model's suggestions, and what it said of each problem, with the
+app, for its owner and team, until they are made again or the app is deleted; we do not store or log what was sent.
+
+**What we keep:** we do not store or log your questions, the summary or the answers. We keep two numbers, how many
+questions your account asked on a day and how many times it had new suggestions made from recordings, for up to 5 days, to
+hold the daily limits (after the account is deleted too, under a hash: [Accounts](#accounts-on-genclassdev)), and for
+each app when its last run began, or failed, and how many were tried that day, also for up to 5 days. The conversation stays
+in your browser tab (its session storage) until you close the tab or start a new chat; an agent link is never kept
+there. OpenAI processes what is sent under its API terms, and nothing from it is used to train GenClass's own model.
 
 ## Reports and alerts by email
 
-An account with an email address gets a GenClass report about its own apps, by default once a day at 13:00 UTC, and
+An account whose email address is confirmed gets a GenClass report about its own apps, by default once a day at 13:00 UTC, and
 an alert when GenClass sees something critical on one of them (an endpoint that keeps failing, a page that stopped
-working for visitors, an app that stopped reporting, problems that jumped within the hour). On the account's Email
+working for visitors, an app that stopped reporting, problems that jumped within the hour). With reports and alerts on,
+it also gets at most one email a day when an app with interaction analytics reaches a first or a round number (its
+first purchase, its first visit from ChatGPT, 100 visits). On the account's Email
 reports page (genclass.dev/account/report), or from the links at the foot of every report, you can get it every hour
 (only when something happened), every day, week or month, turn the alerts off, or stop both. Stopping takes one click
-and needs no sign-in; most mail apps also show it as Unsubscribe.
+and needs no sign-in; most mail apps also show it as Unsubscribe. Stopped from an email, the reports and alerts start
+again only when somebody with that mailbox confirms the address again; nobody signed in to the account can start them.
+
+**Anyone can type anyone's address, so a typed one is asked first.** An address Google vouched for is confirmed.
+Any other gets one email that asks to confirm it, when it is typed, and no report, alert, reminder or test until somebody
+opens its link and presses Confirm. An account made before we began to ask, in December 2026, counts as confirmed and
+gets no such email. That email holds nothing the account's maker wrote. It can be sent again from the account: at most
+3 times a day per account and per address, and 6 times in 30 days per address, whoever asks. To addresses at one domain
+that is not a large mail provider's we send at most 10 a day and 60 in 30 days that nobody confirms. To an address
+somebody typed at genclass.dev/unsubscribe we never send this email by ourselves; it goes there only when somebody
+signed in to an account with that address, or using a link from its emails, asks for it: at most one in 30 days.
+
+**Your address was used without you?** The link's page also has "This wasn't me". That button has no end date and works
+after the account was deleted too. Press it, and no GenClass account can make us email that address a report, an alert or
+this question again. That covers the ways to write the address that we know lead to one mailbox: capitals, anything after a "+",
+Gmail's dots and googlemail.com, Proton's dots, hyphens, underscores and other domains, and Fastmail's
+anything@name.fastmail.com. We cannot know which other addresses are yours, such as other names at your own domain:
+press the button for each, or write to mehar@genclass.dev. If you have a GenClass account of your own at that mailbox,
+the page names it first, because its emails stop too. To have the account that used your address deleted, write to
+mehar@genclass.dev.
 
 A report holds what your apps' dashboards already show you under each app's plan (the counts, the problems by kind and
-page, the measured checks, visitor numbers when the plan has them), the GitHub App's reviews of your linked
+page, the measured checks, the errors your visitors' recordings show and what Cluks said of them, visitor numbers when
+the plan has them), the GitHub App's reviews of your linked
 repositories, new sign-ins, terminals and passkeys on your account, and your last `genclass suggest` answer. Nothing
 new is collected for it, and visitors' IP addresses never are: the section on unusual activity reads patterns in the
-counts, not addresses. For an app on a paid plan, the numbers its dashboard shows and the report's own list of
-problems (titles, counts and page names, never your email, your account id, an app's key or anything a visitor typed)
-are sent to OpenAI's API, with the same key as `genclass ask`, so a model can write the short summary at the top; it
+counts, not addresses. For your apps, the numbers their dashboards show and the report's own list of
+problems (titles, counts, page names, what recordings show of each and what Cluks said of it, never an error's own
+message, your email, your account id, an app's key or anything a visitor typed) are sent to OpenAI's API, with the same key as `genclass ask`, so a model can write the short summary at the top; it
 is not stored or logged. The report is sent only to your account's email, through Cloudflare Email Sending, from
 report@genclass.dev. We keep, per account, how often you chose and when the last report went out, how many emails it
-was sent on a day (for 3 days, to cap them), and when each alert last went out per app (7 days), so an alert is sent
-once a day at most.
+was sent on a day (for up to 5 days, to cap them), and when each alert last went out per app (up to 8 days), so an alert is sent
+once a day at most. Per app we also keep which firsts and round numbers it reached and when, until the app is deleted,
+so each is told once. We also keep, per account, which address was confirmed, when we last asked and when the emails were
+stopped, and a SHA-256 hash of its address in its simplest form, to find accounts at one mailbox (we keep the same
+hash with an address typed at genclass.dev/unsubscribe); how many of those questions went out on a day, per account, per
+mailbox and per domain (up to 33 days; the mailbox and the domain as hashes); and, for a mailbox that said "This wasn't me",
+that hash and the date, with no end, because without it we would write to it again. The link in the email holds the hash
+too, so the button works without the account. The hash is not the address, but somebody who already has an address could
+check whether it is on the list.
+
+### Emails from Karan
+
+A new account with a confirmed address gets up to four emails in its first weeks from Karan, a co-founder of GenClass, at
+karan@genclass.dev: a welcome, help when no app reports yet, what GenClass saw in the first days on an app that does, and
+how GenClass was made. They are sent automatically, and a reply goes to Karan's own inbox. To write them we use your first
+name (above), your app's name, whether it reports yet, and numbers its dashboard already shows you: page loads, one kind
+of problem and how often it was seen, and how many recordings there are. Nothing is collected for them, they hold no
+tracking pixel, and no page name or anything a visitor typed is in them. Accounts made before these emails began get none.
+
+The link at the end of each one, or your mail app's Unsubscribe, stops them with no sign-in; so does a reply, turning
+email reports off, or genclass.dev/unsubscribe. Reports about your apps have their own switch. We keep, per account,
+which of these emails were sent and when, and when you replied or stopped them, until the account is deleted. We do not
+store what a reply says with your account: it is in Karan's mailbox, like any email. Cloudflare carries the mail both ways.
 
 ## Where it goes and how long we keep it
 

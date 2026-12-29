@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { run } from "../src/cli.mjs";
-import { runSiteCheck, site, siteFindings, sitePrompt, siteVerified, stepWords } from "../src/site.mjs";
+import { runSiteCheck, scopeLines, site, siteFindings, sitePrompt, siteVerified, siteWordsError, stepWords } from "../src/site.mjs";
 import { ACCOUNT, HOST, isolate, printed, SESSION, tempDir } from "./helpers.js";
 
 isolate();
@@ -86,9 +86,9 @@ describe("asked of genclass.dev with this sign-in", () => {
     expect(v).toMatchObject({ ok: true, verified: true, host: "shop.example.com", meta: META });
     expect(s.seen).toEqual([{ method: "GET", path: "/api/scan/verify?url=shop.example.com%2Fapp", auth: `Bearer ${SESSION}`, body: undefined }]);
   });
-  it("verify: a sign-in genclass.dev does not accept, and no Pro, say what to do", async () => {
+  it("verify: a sign-in genclass.dev does not accept, and a plan without the site check, say what to do", async () => {
     expect(await siteVerified("shop.example.com", CREDS, { fetchFn: server({ verify: () => [401, { ok: false, code: "signin" }] }).fetchFn })).toEqual({ ok: false, error: "genclass.dev did not accept this sign-in. Sign in again: npx genclass login" });
-    expect(await siteVerified("shop.example.com", CREDS, { fetchFn: server({ verify: () => [402, { ok: false, code: "pro" }] }).fetchFn })).toEqual({ ok: false, error: "The site check comes with Solo Dev: npx genclass upgrade" });
+    expect(await siteVerified("shop.example.com", CREDS, { fetchFn: server({ verify: () => [402, { ok: false, code: "pro" }] }).fetchFn })).toEqual({ ok: false, error: "The site check is not in this account's plan: npx genclass plan" });
   });
   it("the check: always the verified one, the test account in the body, its progress, then the report", async () => {
     const s = server({ crawl: DONE });
@@ -200,5 +200,80 @@ describe("genclass site: its words before anything is asked of genclass.dev", ()
     spy.mockRestore();
     expect(errText).toContain("npx genclass site shop.example.com");
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("genclass site: a government site, writes and the testing scope (SCANNING.md sections 3 to 5)", () => {
+  it("a government address is refused with the plain sentence, exit 2, and genclass.dev is never asked", async () => {
+    for (const address of ["canada.ca", "https://www.ontario.ca/services", "foo.gov", "x.gouv.qc.ca"]) {
+      const s = server({ crawl: DONE });
+      let errText = "";
+      const spy = vi.spyOn(process.stderr, "write").mockImplementation(((c: unknown) => ((errText += String(c)), true)) as never);
+      let code: unknown;
+      try {
+        await printed(async () => (code = await site({ what: address }, { creds: CREDS, fetchFn: s.fetchFn })));
+      } finally {
+        spy.mockRestore();
+      }
+      expect(code, address).toBe(2);
+      expect(errText).toContain("GenClass does not check government websites.");
+      expect(s.seen, address).toEqual([]);
+    }
+    const s = server({ crawl: DONE });
+    const j = JSON.parse(await printed(async () => site({ what: "canada.ca", json: true }, { creds: CREDS, fetchFn: s.fetchFn })));
+    expect(j).toEqual({ ok: false, error: "GenClass does not check government websites.", government: true });
+    expect(s.seen).toEqual([]);
+  });
+
+  it("from the command line too, before the plan is asked", async () => {
+    let errText = "";
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(((c: unknown) => ((errText += String(c)), true)) as never);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      expect(await run(["site", "canada.ca"])).toBe(2);
+      expect(await run(["site", "shop.example.com", "--allow-writes=yes"])).toBe(2);
+      expect(await run(["problems", "--allow-writes=test-environment"])).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errText).toContain("GenClass does not check government websites.");
+    expect(errText).toContain("--allow-writes takes one value: --allow-writes=test-environment");
+    expect(errText).toContain("unknown option");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("--allow-writes takes test-environment only; the POST body carries writes only with it", async () => {
+    expect(siteWordsError("shop.example.com", undefined)).toBeNull();
+    expect(siteWordsError("shop.example.com", "test-environment")).toBeNull();
+    for (const bad of ["yes", "", "production", "TEST-ENVIRONMENT"]) expect(siteWordsError("shop.example.com", bad), bad).toMatch(/--allow-writes takes one value/);
+    const without = server({ crawl: DONE });
+    await printed(async () => site({ what: "shop.example.com", json: true }, { creds: CREDS, fetchFn: without.fetchFn }));
+    expect(JSON.parse(without.seen.find((x) => x.path === "/api/scan/crawl")!.body!)).toEqual({ url: "shop.example.com", mode: "verified" });
+    const withIt = server({ crawl: DONE });
+    await printed(async () => site({ what: "shop.example.com", json: true, allowWrites: "test-environment" }, { creds: CREDS, fetchFn: withIt.fetchFn }));
+    expect(JSON.parse(withIt.seen.find((x) => x.path === "/api/scan/crawl")!.body!)).toEqual({ url: "shop.example.com", mode: "verified", writes: "test-environment" });
+    const wrong = server({ crawl: DONE });
+    expect(await printed(async () => site({ what: "shop.example.com", json: true, allowWrites: "everything" }, { creds: CREDS, fetchFn: wrong.fetchFn }))).toContain("--allow-writes takes one value");
+    expect(wrong.seen).toEqual([]);
+    // runSiteCheck itself never sends another value
+    const odd = server({ crawl: DONE });
+    await runSiteCheck("shop.example.com", CREDS, null, { fetchFn: odd.fetchFn, writes: "everything" });
+    expect(JSON.parse(odd.seen[0]!.body!)).toEqual({ url: "shop.example.com", mode: "verified" });
+  });
+
+  it("the verification instructions say how to write the scope: hosts, until and writes, in the file or the meta tag", async () => {
+    const plainLines = scopeLines().map((l: string) => l.replace(/\u001b\[[0-9;]*m/g, "")).join("\n");
+    for (const part of ["hosts: a.example.com, b.example.com", "until: YYYY-MM-DD", "writes: test-environment", '<meta name="genclass-scan-scope" content="hosts=a.example.com, b.example.com; until=YYYY-MM-DD; writes=test-environment">', "/.well-known/genclass-verification.txt"]) expect(plainLines).toContain(part);
+    const s = server({ verify: () => [200, VERIFY(false)], crawl: DONE });
+    let errText = "";
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(((c: unknown) => ((errText += String(c)), true)) as never);
+    try {
+      await printed(async () => site({ what: "shop.example.com" }, { creds: CREDS, fetchFn: s.fetchFn }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errText).toContain("until: YYYY-MM-DD");
+    expect(errText).toContain('<meta name="genclass-scan-scope"');
   });
 });

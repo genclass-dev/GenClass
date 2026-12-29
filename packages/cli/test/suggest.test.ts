@@ -1,9 +1,11 @@
 // `genclass suggest` as a whole (src/suggest/index.mjs, digest.mjs): a project folder, a stand-in site and the real
 // collector in process. What is printed, what is sent, what a plan shows, and what is never sent.
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handle } from "../../../telemetry-worker/src/collector.js";
 import { cliToken, now, resetClock, setPlan, setup, signedIn } from "../../../telemetry-worker/test/account-helpers.js";
 import { saveCredentials } from "../../runtime/bin/lib/account.mjs";
+import { forgetPro, requirePro } from "../src/paywall.mjs";
+import { run } from "../src/cli.mjs";
 import { readState } from "../src/state.mjs";
 import { readNotes } from "../src/store.mjs";
 import { CHECKS, runChecks } from "../src/suggest/checks.mjs";
@@ -15,6 +17,8 @@ import { tooWide } from "./stats.js";
 isolate();
 beforeEach(() => {
   resetClock();
+  // what an overview read in an earlier test said (paywall.mjs serverShown) is not this test's
+  forgetPro();
 });
 
 type Env = Parameters<typeof handle>[1];
@@ -119,7 +123,8 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     expect(w.toSite().every((c) => c.method === "GET")).toBe(true);
     expect(out).toMatch(/\d+ of \d+ checks pass\. \d+ to do/);
     expect(out).toContain("--no-model: nothing was sent");
-    // the first one in full, with what was measured; the rest counted, with the way to Pro (the owner's call, 2026-11-12)
+    // no overview was read in this process (suggest called on its own, not through the gate): the fallback, FREE_SHOWN
+    // in full with what was measured, and the rest counted (the next test has the gate's answer)
     expect(out).toMatch(/1 {2}\S/);
     expect(out).toContain("Ask your agent");
     expect(out.match(/^ {6}Ask your agent$/gm)).toHaveLength(1);
@@ -134,7 +139,28 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     expect(st.steps.find((s) => s.id === "suggestions")).toMatchObject({ state: "waiting" });
   });
 
-  it("signed in with --yes: the digest goes to genclass.dev, Free gets the plan for one and the count of the rest, and no code or secret is in what was sent", async () => {
+  it("--no-model after the gate: the overview's suggestions.shown (null on Free since plans.json version 10) shows every item, and suggest itself sends nothing", async () => {
+    const { env } = setup();
+    await account(env);
+    const dir = project();
+    // the gate every command passes reads the overview (paywall.mjs requirePro), on its own fetch here
+    const gate = world(env);
+    expect(await requirePro({ yes: true }, { fetchFn: gate.fetchFn })).toBe(0);
+    expect(gate.toGenclass().map((c) => new URL(c.url).pathname)).toEqual(["/api/cli/overview"]);
+    const w = world(env);
+    const out = (await printed(async () => suggest({ cwd: dir, url: "shop.example", noModel: true, all: true }, deps(w)))).replace(/\s+/g, " ");
+    expect(w.toGenclass()).toEqual([]);
+    expect(out).toContain("--no-model: nothing was sent");
+    expect(out).not.toMatch(/more suggestions for this app|SOLO DEV|npx genclass upgrade/);
+    const failed = Number(/(\d+) to do/.exec(out)![1]);
+    expect(out.match(/ Ask your agent /g)).toHaveLength(failed);
+    // the setup's walk passes the overview's number itself (setup.mjs): a plan that shows 2 shows 2
+    forgetPro();
+    const two = await printed(async () => suggest({ cwd: dir, url: "shop.example", noModel: true, all: true, shown: 2 }, deps(world(env))));
+    expect(two.match(/^ {6}Ask your agent$/gm)).toHaveLength(2);
+  });
+
+  it("signed in with --yes: the digest goes to genclass.dev, Free gets every item (plans.json version 10), and no code or secret is in what was sent", async () => {
     const { env } = setup();
     await account(env);
     const dir = project();
@@ -143,11 +169,12 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     const text = await printed(async () => (code = await suggest({ cwd: dir, url: "https://shop.example", yes: true, json: true }, deps(w))));
     expect(code).toBe(0);
     const j = JSON.parse(text);
-    expect(j).toMatchObject({ site: "https://shop.example", source: "checks", plan: { id: "free", name: "Free" }, upgrade_url: `${HOST}/account/billing?plan=solo-dev&from=cli`, ideas: [], designs: [] });
-    // Free: the first one in full, the rest counted and not listed
-    expect(j.failed).toHaveLength(1);
+    expect(j).toMatchObject({ site: "https://shop.example", source: "checks", plan: { id: "free", name: "Free" }, upgrade_url: null, ideas: [], designs: [] });
+    // Free: every one in full, nothing counted and held back
+    expect(j.failed.length).toBeGreaterThan(4);
+    expect(j.failed.every((f: any) => f.why && f.do && f.prompt)).toBe(true);
     expect(j.failed[0]).toMatchObject({ n: 1, why: expect.any(String), do: expect.any(String), prompt: expect.any(String) });
-    expect(j.more.checks).toBeGreaterThan(4);
+    expect(j.more).toEqual({ checks: 0, ideas: 0, designs: 0 });
     // heaviest first
     expect(j.failed[0].weight).toBe(5);
     const ids = new Set(CHECKS.map((c: { id: string }) => c.id));
@@ -159,7 +186,7 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     expect(Object.keys(body).sort()).toEqual(["app", "checks", "passed", "unknown"]);
     expect(Object.keys(body.app).sort()).toEqual(["about", "framework", "hosting", "name", "payments", "site"]);
     expect(body.app).toMatchObject({ name: "shop", framework: "Vite + React", site: "https://shop.example", payments: "stripe", hosting: null });
-    expect(body.checks).toHaveLength(j.failed.length + j.more.checks);
+    expect(body.checks).toHaveLength(j.failed.length);
     // the secret in .env was found, and its value went nowhere: not to the server, not into the output
     expect(body.checks.some((f: any) => f.id === "env-committed" || f.id === "secrets-in-repo" || f.id === "env-example")).toBe(true);
     for (const blob of [JSON.stringify(sent), text]) expect(blob.includes("kq7Zr2mVx9Lp4Ws8Tn3Yb6Hd")).toBe(false);
@@ -167,7 +194,7 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     expect(JSON.stringify(sent)).not.toMatch(/createRoot|react-dom\/client|<div id=/);
   });
 
-  it("the model's ideas and website designs: Free sees how many and the same plan again; Pro sees them, each design with its site and a whole prompt", async () => {
+  it("the model's ideas and website designs: Free sees them (plans.json version 10) and a new plan each run; so does Solo Dev, each design with its site and a whole prompt", async () => {
     const { env, sql } = setup({ OPENAI_API_KEY: "sk-test-0123456789abcdef0123" });
     const me = await account(env);
     const dir = project();
@@ -183,16 +210,16 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
       return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ items, ideas, designs: [design] }) } }] }), { status: 200, headers: { "content-type": "application/json" } });
     };
     const w = world(env, model);
-    // Free: the first suggestion, and the rest counted, ideas and designs included, with Pro's trial
+    // Free: every suggestion, the ideas and the design, and no box selling the rest
     const free = (await printed(async () => suggest({ cwd: dir, url: "https://shop.example", yes: true }, deps(w)))).replace(/\s+/g, " ");
-    expect(free).toMatch(/ SOLO DEV \d+ more suggestions for this app: \d+ from your checks, 2 ideas from the model, 1 website design inspired by sites like yours, each with a prompt for your coding agent\. 7 days free, then \$25 \/ month\. Cancel any time\. Start: npx genclass upgrade/);
-    expect(free).not.toContain("A size guide for sleds");
-    expect(free).not.toContain("patagonia");
+    expect(free).toContain("A size guide for sleds");
+    expect(free).toContain("Bold outdoor retail Inspired by https://www.patagonia.com");
+    expect(free).not.toMatch(/more suggestions for this app|SOLO DEV|npx genclass upgrade/);
     expect(runs).toBe(1);
-    // Free again: the plan from the first run, said so, and no new model run
+    // Free again: a new plan, never the first one shown again
     const again = (await printed(async () => suggest({ cwd: dir, url: "https://shop.example", yes: true }, deps(w)))).replace(/\s+/g, " ");
-    expect(again).toMatch(/This is your plan from \w+ \d+: on Free it stays this one\. Solo Dev writes it again every time you run this\./);
-    expect(runs).toBe(1);
+    expect(again).not.toContain("This is your plan from");
+    expect(runs).toBe(2);
     // Pro (here GenClass's grant): every item, the ideas marked as not measured, the design with its site and its whole prompt
     setPlan(sql, me.account.id, "free", { comp_until: new Date(now().getTime() + 86_400_000).toISOString(), comp_plan: "team" });
     const cols = process.stdout.columns;
@@ -211,7 +238,7 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     expect(flat).toContain("Bold outdoor retail Inspired by https://www.patagonia.com");
     expect(flat).toContain(`Prompt for Claude (copy it all) ${design.prompt.trim()}`);
     expect(flat).not.toContain("more suggestions for this app");
-    expect(runs).toBe(2);
+    expect(runs).toBe(3);
     const j = JSON.parse(await printed(async () => suggest({ cwd: dir, url: "https://shop.example", yes: true, json: true }, deps(w))));
     expect(j.designs).toEqual([{ title: design.title, inspired_by: "https://www.patagonia.com", why: design.why, prompt: design.prompt.trim() }]);
     expect(j.ideas.map((i: any) => i.title)).toEqual(["A size guide for sleds", "Shipping times on the product page"]);
@@ -266,6 +293,44 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     expect(out3).toMatch(/\d+ of \d+ checks pass/);
     // not an address at all
     expect(await suggest({ cwd: dir, url: "not an address", noModel: true }, deps(w3))).toBe(2);
+  });
+
+  it("--json says when the site read stopped early, and why a site could not be read (site_stopped, site_error)", async () => {
+    const { env } = setup();
+    const w = world(env);
+    // robots.txt answers 503: the read stops there, what was read is kept, and the JSON says so
+    const busy = (async (input: string | URL, init?: RequestInit) => (String(input).endsWith("/robots.txt") ? new Response("busy", { status: 503 }) : w.fetchFn(input as string, init))) as unknown as typeof fetch;
+    const j = JSON.parse(await printed(async () => suggest({ cwd: project(), url: "https://shop.example", noModel: true, json: true }, { fetchFn: busy, dns: noDns, runGit: () => null, wait: async () => undefined })));
+    expect(j).toMatchObject({ site: "https://shop.example", site_stopped: "Stopped early: the site started to slow down or asked us to wait.", site_error: null });
+    // a limit given on the command line reaches the read
+    const few = JSON.parse(await printed(async () => suggest({ cwd: project(), url: "https://shop.example", noModel: true, json: true, limits: { maxRequests: 3 } }, { ...deps(w), wait: async () => undefined })));
+    expect(few.site_stopped).toBe("Stopped at the limit of 3 requests to the site.");
+    // a dead site: not read, and why
+    const dead = JSON.parse(await printed(async () => suggest({ cwd: project(), url: "https://gone.example", noModel: true, json: true }, deps(w))));
+    expect(dead).toMatchObject({ site: null, site_stopped: null, site_error: "ENOTFOUND" });
+    // a government site: refused before any request
+    const before = w.calls.length;
+    const gov = JSON.parse(await printed(async () => suggest({ cwd: project(), url: "https://www.canada.ca", noModel: true, json: true }, deps(w))));
+    expect(gov).toMatchObject({ site: null, site_error: "GenClass does not check government websites." });
+    expect(w.calls.length).toBe(before);
+  });
+
+  it("the limit flags: whole numbers within their bounds, for suggest only, checked before anything is asked", async () => {
+    let said = "";
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(((c: unknown) => ((said += String(c)), true)) as never);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      for (const bad of [["--max-requests", "0"], ["--max-requests", "2.5"], ["--concurrency", "17"], ["--gap-ms", "-1"], ["--gap-ms", "x"]]) expect(await run(["suggest", "https://shop.example", ...bad]), bad.join(" ")).toBe(2);
+      expect(await run(["problems", "--max-requests", "3"])).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(said).toContain("--max-requests must be a whole number from 1 to 200");
+    expect(said).toContain("--concurrency must be a whole number from 1 to 16");
+    expect(said).toContain("--gap-ms must be a whole number from 0 to 60000");
+    expect(said).toContain("it is for npx genclass suggest");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 
   it("every check in the catalog has plain words and the same ids the server accepts", () => {

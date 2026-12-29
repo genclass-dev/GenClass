@@ -1,0 +1,347 @@
+{
+  "_about": "Test fixture: billing/plans.json as of version 9 (origin/main 2bb85e86, 2026-12-04), before version 10 moved every plan up one tier: Free with 1 app, 7 days, 50 live fixes, 5,000 problems a month, no fix prompts, no command. Tests of the gates that keep a plan without an entitlement (or a locked app) to less run on it.",
+  "version": 9,
+  "yearly_saving_percent": 17,
+  "currency": "usd",
+  "contact": "mehar@genclass.dev",
+  "grant_plan": "enterprise",
+  "retired_plans": [
+    "pro",
+    "custom",
+    "individual"
+  ],
+  "offers": {
+    "6363e1f8f33a501b160cdabd80f1defa50ae03ecbe2d99fc84af8860fe8440de": {
+      "plan": "team",
+      "trial_days": 14,
+      "until": null,
+      "note": "Solo Dev, 14 days free instead of 7 (the owner, 2026-12-01)"
+    }
+  },
+  "footer": "Questions about a plan, Enterprise, your own classifier, self-hosting or invoices? Contact sales.",
+  "plans": [
+    {
+      "id": "free",
+      "name": "Free",
+      "summary": "One app, up to 5,000 problems a month, and the open-source basics.",
+      "price_usd_cents": {
+        "monthly": 0,
+        "yearly": null
+      },
+      "stripe_lookup_keys": {
+        "monthly": null,
+        "yearly": null
+      },
+      "stripe_tax_code": null,
+      "managed_payments": false,
+      "per_seat": false,
+      "limits": {
+        "apps": 1,
+        "history_days": 7,
+        "seats": 1,
+        "live_fixes_per_month": 50,
+        "problems_per_month": 5000,
+        "recordings_per_month": 5
+      },
+      "suggestions": {
+        "per_day": 3,
+        "shown": 1
+      },
+      "entitlements": {
+        "dashboard": true,
+        "forwarding": false,
+        "export": false,
+        "analytics": false,
+        "custom_model": false,
+        "github_private": false,
+        "problems": true,
+        "ask": false,
+        "prompts": false,
+        "live_watch": false
+      },
+      "features": [
+        {
+          "text": "One app",
+          "available": true
+        },
+        {
+          "text": "Up to 5,000 problems a month, last 7 days",
+          "available": true
+        },
+        {
+          "text": "Open-source runtime, every mode",
+          "available": true
+        },
+        {
+          "text": "On-device model",
+          "available": true
+        },
+        {
+          "text": "Coding-agent loop on your machine (@genclass/mcp)",
+          "available": true
+        },
+        {
+          "text": "50 live fixes a month, then observe only",
+          "available": true
+        },
+        {
+          "text": "GitHub App on public repositories",
+          "available": true
+        },
+        {
+          "text": "Page check",
+          "available": true
+        },
+        {
+          "text": "5 session recordings a month (beta)",
+          "available": true
+        },
+        {
+          "text": "Self-host the collector",
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "team",
+      "name": "Solo Dev",
+      "summary": "Everything for one developer and up to 3 apps.",
+      "price_usd_cents": {
+        "monthly": 2500,
+        "yearly": null
+      },
+      "stripe_lookup_keys": {
+        "monthly": "genclass_team_monthly",
+        "yearly": null
+      },
+      "stripe_tax_code": "txcd_10103001",
+      "managed_payments": false,
+      "per_seat": false,
+      "trial_days": 7,
+      "limits": {
+        "apps": 3,
+        "history_days": 90,
+        "seats": 1,
+        "live_fixes_per_month": null,
+        "recordings_per_month": 5000
+      },
+      "suggestions": {
+        "per_day": 30,
+        "shown": null
+      },
+      "entitlements": {
+        "dashboard": true,
+        "forwarding": true,
+        "export": true,
+        "analytics": true,
+        "custom_model": false,
+        "github_private": true,
+        "problems": true,
+        "ask": true,
+        "prompts": true,
+        "live_watch": true
+      },
+      "features": [
+        {
+          "text": "Everything in Free",
+          "available": true
+        },
+        {
+          "text": "7 days free to start",
+          "available": true
+        },
+        {
+          "text": "Up to 3 apps",
+          "available": true
+        },
+        {
+          "text": "The genclass command in your terminal",
+          "available": true
+        },
+        {
+          "text": "How to fix each problem, with a prompt for your coding agent",
+          "available": true
+        },
+        {
+          "text": "Ask about your app in plain words",
+          "available": true
+        },
+        {
+          "text": "Visitor analytics",
+          "available": true
+        },
+        {
+          "text": "Live Watch and 5,000 recordings a month (beta)",
+          "available": true
+        },
+        {
+          "text": "Alerts to Slack, Sentry or a webhook",
+          "available": true
+        },
+        {
+          "text": "GitHub App on private repositories",
+          "available": true
+        },
+        {
+          "text": "Every problem, no monthly limit",
+          "available": true
+        },
+        {
+          "text": "Unlimited live fixes",
+          "available": true
+        },
+        {
+          "text": "Data export and API",
+          "available": true
+        },
+        {
+          "text": "90 days of history",
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "business",
+      "name": "Startup",
+      "summary": "For a team with apps in production.",
+      "price_usd_cents": {
+        "monthly": 7900,
+        "yearly": 79000
+      },
+      "stripe_lookup_keys": {
+        "monthly": "genclass_business_monthly",
+        "yearly": "genclass_business_yearly"
+      },
+      "stripe_tax_code": "txcd_10103001",
+      "managed_payments": false,
+      "per_seat": true,
+      "limits": {
+        "apps": 10,
+        "history_days": 180,
+        "seats": null,
+        "min_seats": 5,
+        "live_fixes_per_month": null,
+        "recordings_per_month": 20000
+      },
+      "suggestions": {
+        "per_day": 60,
+        "shown": null
+      },
+      "entitlements": {
+        "dashboard": true,
+        "forwarding": true,
+        "export": true,
+        "analytics": true,
+        "custom_model": false,
+        "github_private": true,
+        "problems": true,
+        "ask": true,
+        "prompts": true,
+        "live_watch": true
+      },
+      "features": [
+        {
+          "text": "Everything in Solo Dev",
+          "available": true
+        },
+        {
+          "text": "Up to 10 apps",
+          "available": true
+        },
+        {
+          "text": "5 to 200 seats",
+          "available": true
+        },
+        {
+          "text": "Twice the suggestions a day",
+          "available": true
+        },
+        {
+          "text": "180 days of history",
+          "available": true
+        },
+        {
+          "text": "20,000 recordings a month",
+          "available": true
+        },
+        {
+          "text": "Priority email support",
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "enterprise",
+      "name": "Enterprise",
+      "summary": "Your own classifier and our models in our cloud, on agreed terms.",
+      "price_usd_cents": {
+        "monthly": null,
+        "yearly": null
+      },
+      "stripe_lookup_keys": {
+        "monthly": null,
+        "yearly": null
+      },
+      "stripe_tax_code": null,
+      "managed_payments": false,
+      "per_seat": false,
+      "limits": {
+        "apps": null,
+        "history_days": 365,
+        "seats": null,
+        "live_fixes_per_month": null,
+        "recordings_per_month": null
+      },
+      "suggestions": {
+        "per_day": 100,
+        "shown": null
+      },
+      "entitlements": {
+        "dashboard": true,
+        "forwarding": true,
+        "export": true,
+        "analytics": true,
+        "custom_model": true,
+        "github_private": true,
+        "problems": true,
+        "ask": true,
+        "prompts": true,
+        "live_watch": true
+      },
+      "features": [
+        {
+          "text": "Everything in Startup",
+          "available": true
+        },
+        {
+          "text": "Any number of apps",
+          "available": true
+        },
+        {
+          "text": "Your own classifier, trained by us",
+          "available": true
+        },
+        {
+          "text": "Our models in our cloud",
+          "available": true
+        },
+        {
+          "text": "1 year of history",
+          "available": true
+        },
+        {
+          "text": "Recordings without a monthly limit",
+          "available": true
+        },
+        {
+          "text": "Self-hosting, invoices and a contract",
+          "available": true
+        },
+        {
+          "text": "Priority support",
+          "available": true
+        }
+      ]
+    }
+  ]
+}

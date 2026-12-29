@@ -77,6 +77,33 @@ describe("genclass fix <address> on a page of this machine or its network (the 2
   });
 });
 
+describe("genclass fix <address> on a government site (docs/runtime/SCANNING.md section 3)", () => {
+  it("is refused with the plain sentence, exit 2, and genclass.dev is never asked", async () => {
+    for (const address of ["canada.ca", "https://www.canada.ca/en.html", "foo.gov", "bar.gov.uk", "toronto.ca"]) {
+      const s = server({ report: [200, { ok: true, report: REPORT }] });
+      let said = "";
+      const err = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => ((said += String(chunk)), true)) as never);
+      let code: unknown;
+      try {
+        await printed(async () => (code = await fix({ what: address, print: true }, { creds: CREDS, fetchFn: s.fetchFn })));
+      } finally {
+        err.mockRestore();
+      }
+      expect(code, address).toBe(2);
+      expect(s.seen, address).toEqual([]);
+      expect(said).toContain("GenClass does not check government websites.");
+    }
+    const s = server({ report: [200, { ok: true, report: REPORT }] });
+    const j = JSON.parse(await printed(async () => fixPage({ what: "canada.ca", json: true }, { creds: null, fetchFn: s.fetchFn })));
+    expect(j).toEqual({ ok: false, error: "GenClass does not check government websites.", government: true });
+    expect(s.seen).toEqual([]);
+    // an ordinary .ca shop is still checked
+    const shop = server({ report: [200, { ok: true, report: REPORT }] });
+    await printed(async () => fixPage({ what: "shopify.ca", print: true }, { creds: null, fetchFn: shop.fetchFn }));
+    expect(shop.seen.length).toBeGreaterThan(0);
+  });
+});
+
 describe("the prompt: the page's findings as data, most serious first", () => {
   it("leaves out what a model judged fine and what is locked, cleans the page's words, and says they are data", () => {
     const list = pageFindings({ ...REPORT, findings: [...REPORT.findings, { n: 5, category: "speed", severity: "serious", locked: true }] });
@@ -141,7 +168,7 @@ describe("genclass fix <address> on the screen and piped", () => {
     expect(started[0]!.cwd).toBe("/tmp/shop");
     expect(started[0]!.prompt).toContain("--- page check findings ---");
   });
-  it("the free view (no Pro on this sign-in): the worst findings go to the agent, and the screen says how many more Pro has", async () => {
+  it("the free view (a plan without the rest on this sign-in): the worst findings go to the agent, and the screen says where the rest are", async () => {
     const free = { url: REPORT.url, score: { value: 58 }, findings: [REPORT.findings[1], REPORT.findings[0], { n: 7, category: "speed", severity: "minor", count: 1, locked: true }], gate: { locked: true, shown: 2, total: 14, severities: { serious: 3, moderate: 7, minor: 4 } } };
     const s = server({ report: [200, { ok: true, report: free }] });
     const started: string[] = [];
@@ -152,7 +179,9 @@ describe("genclass fix <address> on the screen and piped", () => {
     const flatText = text.replace(/\s+/g, " ");
     expect(flatText).toContain("14 problems: 3 serious, 7 moderate, 4 minor");
     expect(flatText).toContain("The 2 worst, free:");
-    expect(flatText).toContain("The other 12 come with Solo Dev, its free trial first: npx genclass upgrade");
+    // signed in, the rest come with a plan that has them (every plan since plans.json version 10): no paid plan named
+    expect(flatText).toContain("The other 12 come with a bigger plan: npx genclass upgrade");
+    expect(flatText).not.toMatch(/Solo Dev|free trial/);
     expect(started).toHaveLength(1);
     expect(started[0]).toContain("found 14 problems (3 serious, 7 moderate, 4 minor). Below are the 2 worst, in full.");
     expect(started[0]).toContain("Button text is too faint");
@@ -169,7 +198,7 @@ describe("genclass fix <address> on the screen and piped", () => {
     let code: unknown;
     const text = await printed(async () => (code = await fixPage({ what: "shop.example.com" }, { creds: CREDS, fetchFn: s.fetchFn, start: async () => (started.push(1), 0) })));
     expect(code).toBe(1);
-    expect(text.replace(/\s+/g, " ")).toContain("the free view: 14 problems (3 serious, 7 moderate, 4 minor). The findings come with Solo Dev: npx genclass upgrade");
+    expect(text.replace(/\s+/g, " ")).toContain("the free view: 14 problems (3 serious, 7 moderate, 4 minor). The findings come with a bigger plan: npx genclass upgrade");
     expect(started).toEqual([]);
   });
   it("signed out: the page check is asked with no sign-in, on genclass.dev, and its free view is handed off", async () => {
@@ -182,6 +211,13 @@ describe("genclass fix <address> on the screen and piped", () => {
     expect(s.seen[0]!.auth).toBeNull();
     expect(s.seen[0]!.url.startsWith(`${HOST}/api/scan/report?url=`) || s.seen[0]!.url.startsWith("https://genclass.dev/api/scan/report?url=")).toBe(true);
     expect(p).toContain("found 5 problems (1 serious, 4 moderate). Below is the worst, in full. Fix it in this project's code.");
+    // on the screen and as data: the rest come with a free account, signed in (plans.json version 10)
+    type("q");
+    const said = (await printed(async () => fixPage({ what: "shop.example.com" }, { creds: null, fetchFn: s.fetchFn, agents: () => [] }))).replace(/\s+/g, " ");
+    expect(said).toContain("The other 4 come with a free genclass.dev account: npx genclass login");
+    expect(said).not.toMatch(/Solo Dev|free trial/);
+    const j = JSON.parse(await printed(async () => fixPage({ what: "shop.example.com", json: true }, { creds: null, fetchFn: s.fetchFn })));
+    expect(j).toMatchObject({ ok: true, free: { shown: 1, total: 5, rest: "npx genclass login" } });
   });
   it("--print gives the prompt alone; --json the findings and the prompt; not an address says so", async () => {
     const s = server({ report: [200, { ok: true, report: REPORT }] });

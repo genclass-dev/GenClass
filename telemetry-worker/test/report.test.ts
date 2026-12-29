@@ -16,6 +16,8 @@ import {
   KINDS,
   nextSlot,
   promptSignature,
+  setupOnly,
+  setupReminderDue,
   showcaseFor,
   summaryFromAnswer,
   type AccountRow,
@@ -24,13 +26,15 @@ import {
 } from "../src/report.js";
 import { reportSweep } from "../src/report-sweep.js";
 import { MODEL_URL } from "../src/suggest.js";
-import { call, cliToken, createApp, detection, now, resetClock, sendBatch, setNow, setup, signedIn } from "./account-helpers.js";
+import { fakeApp, fakeStats, NOW } from "./report-helpers.js";
+import { call, cliToken, confirmMailbox, createApp, detection, now, resetClock, sendBatch, setNow, setup, signedIn } from "./account-helpers.js";
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).map((_, i) => i + 1)));
 
+/** What was sent: the reports, and apart from them the "confirm your address" a sign-up sends (test/report-confirm.test.ts). */
 function mailbox() {
-  const sent: EmailMessage[] = [];
-  return { sent, binding: { async send(m: EmailMessage) { sent.push(m); return { messageId: `m${sent.length}` }; } } };
+  const sent: EmailMessage[] = [], asked: EmailMessage[] = [];
+  return { sent, asked, binding: { async send(m: EmailMessage) { (m.headers?.["X-GenClass-Report"] === "confirm" ? asked : sent).push(m); return { messageId: `m${sent.length}` }; } } };
 }
 
 /** An env with the EMAIL stand-in and a link key, over node:sqlite. */
@@ -49,72 +53,6 @@ const accountRow = (sql: ReturnType<typeof setup>["sql"], id: string): AccountRo
 const page = (route: string): Record<string, unknown> => ({ t: "session", seq: 0, at: 0, host: "shop.example", route, effectiveMode: "observe" });
 const noModel = (async () => new Response("{}", { status: 500 })) as typeof fetch;
 
-/** Stats as src/dashboard.ts stats() returns them, with only what a test sets. */
-function fakeStats(o: Partial<Stats> & { kinds?: [string, string, number][]; checks?: [string, string, number][]; hours?: { sessions?: number; detections?: number; checks?: number }[] } = {}): Stats {
-  const breakdowns: Stats["breakdowns"] = { ...(o.breakdowns ?? {}) };
-  if (o.kinds) {
-    const by = new Map<string, number>();
-    for (const [k, , c] of o.kinds) by.set(k, (by.get(k) ?? 0) + c);
-    breakdowns.detect_diagnosis = [...by].map(([key, count]) => ({ key, count }));
-    breakdowns.detect_issue = o.kinds.map(([k, p, c]) => ({ key: `${k}\t${p}`, count: c }));
-  }
-  if (o.checks) {
-    const by = new Map<string, number>();
-    for (const [k, , c] of o.checks) by.set(k, (by.get(k) ?? 0) + c);
-    breakdowns.check_kind = [...by].map(([key, count]) => ({ key, count }));
-    breakdowns.check_issue = o.checks.map(([k, p, c]) => ({ key: `${k}\t${p}`, count: c }));
-  }
-  const hours = o.hours ?? Array.from({ length: 24 }, () => ({}));
-  return {
-    name: "Shop",
-    token: "gc_AAAAAAAAAAAAAAAAAAAAAA",
-    created: "2026-10-01T00:00:00.000Z",
-    lastEvent: "2026-10-13T11:00:00.000Z",
-    range: "24h",
-    from: "2026-10-12T13:00:00.000Z",
-    generated: "2026-10-13T12:00:00.000Z",
-    totals: {},
-    distinct: {},
-    series: hours.map((h, i) => ({ bucket: String(i), sessions: h.sessions ?? 0, decisions: 0, detections: h.detections ?? 0, acted: 0, possible: 0, checks: h.checks ?? 0, ix_views: 0, ix_sessions: 0 })),
-    typeSeries: [],
-    checkSeries: [],
-    previous: { sessions: 0, detections: 0, acted: 0, checks: 0, ix_views: 0, ix_sessions: 0 },
-    recent: [],
-    visits: { sessions: 0, pages: 0, bounces: 0, entry: [], exit: [] },
-    funnels: [],
-    agent: { findings: [], log: [], stages: {} } as unknown as Stats["agent"],
-    ...o,
-    breakdowns,
-  } as Stats;
-}
-
-function fakeApp(s: Stats, over: Partial<AppReport> = {}): AppReport {
-  const b = s.breakdowns;
-  return {
-    id: "0123456789abcdef",
-    name: "Shop",
-    token: "gc_AAAAAAAAAAAAAAAAAAAAAA",
-    pro: true,
-    analytics: true,
-    locked: false,
-    demo: !!s.demo,
-    created: "2026-10-10T00:00:00.000Z",
-    range: s.range,
-    period: "the last 24 hours",
-    dashboard: "https://genclass.dev/account/apps/0123456789abcdef",
-    lastEvent: s.lastEvent,
-    totals: { loads: Number(s.totals.sessions ?? 0), problems: 0, possible: 0, checks: 0, fixed: 0, prevLoads: s.previous.sessions, prevProblems: 0, prevChecks: 0 },
-    lastHour: null,
-    kinds: (b.detect_diagnosis ?? []).map((x) => ({ kind: x.key, name: KINDS[x.key]?.name ?? x.key, count: x.count })),
-    checks: (b.check_kind ?? []).map((x) => ({ kind: x.key, name: CHECK_KINDS[x.key]?.name ?? x.key, count: x.count })),
-    pages: [],
-    visitors: null,
-    prs: [],
-    ...over,
-  };
-}
-
-const NOW = new Date("2026-10-13T12:00:00Z");
 const rules = (s: Stats, over: Partial<AppReport> = {}) => appItems(fakeApp(s, over), s, null, "https://genclass.dev", NOW).map((i) => `${i.p} ${i.rule}`);
 
 beforeEach(() => resetClock());
@@ -286,6 +224,25 @@ describe("reports: one account's report", () => {
     expect(later.html).not.toContain("Ideas before the data");
   });
 
+  it("a reviewed pull request without an open finding is no good news: what is stored does not say whether its tests could be checked", async () => {
+    const { env, sql } = world();
+    const { cookie, account } = await signedIn(env);
+    const app = await createApp(env, cookie, "Shop");
+    grantPro(sql, app.id);
+    await sendBatch(env, app.token, [page("/cart")]);
+    const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
+    const pr = (number: number, flagged: number, fresh: number, unchecked = 0) => ({ repo: "acme/shop", number, url: `https://github.com/acme/shop/pull/${number}`, flagged, fresh, unchecked, closed: false, updated: now().toISOString() });
+    r.apps[0]!.prs = [pr(12, 0, 0), pr(13, 1, 1), pr(14, 2, 0, 1), pr(15, 0, 0, 1), pr(16, 0, 0, 2)];
+    const { html, text } = renderReport(r);
+    expect(html).toMatch(/acme\/shop#12<\/a>.{1,40}<span class="gc-i3" style="[^"]*">no open finding<\/span>/);
+    expect(html).toContain("1 race flagged, 1 new</span>");
+    expect(text).toContain("- acme/shop#12: no open finding https://github.com/acme/shop/pull/12\n- acme/shop#13: 1 race flagged https://github.com/acme/shop/pull/13\n- acme/shop#14: 2 races flagged https://github.com/acme/shop/pull/14\n");
+    // an earlier finding the last run could not look at again is no closed one
+    expect(html).toMatch(/acme\/shop#15<\/a>.{1,40}<span class="gc-i3" style="[^"]*">1 earlier finding not checked at the last commit<\/span>/);
+    expect(text).toContain("- acme/shop#15: 1 earlier finding not checked at the last commit https://github.com/acme/shop/pull/15\n- acme/shop#16: 2 earlier findings not checked at the last commit https://github.com/acme/shop/pull/16\n");
+    expect(html + text).not.toContain("nothing flagged");
+  });
+
   it("without signed links a short prompt is printed and a long one is left to the text part", async () => {
     const { env, sql } = world({ INTEGRATIONS_KEY: undefined });
     const { cookie, account } = await signedIn(env);
@@ -304,41 +261,36 @@ describe("reports: one account's report", () => {
     expect(text).toContain(long.trim().slice(0, 200));
   });
 
-  it("a Free account sees every problem (plans.json version 9, the owner, 2026-11-29): none counted away", async () => {
+  // Version 10 (2026-12-04, the owner: "keep pro limits on everything for the Free as well"): Free has what Solo Dev had,
+  // so its report leaves nothing out. What a report leaves out for a plan without an entitlement runs on version 9's
+  // plans in test/report-v9.test.ts.
+  it("a Free account sees every problem with how to fix it (plans.json version 10): nothing counted away, no upgrade box", async () => {
     const { env, sql } = world();
     const { cookie, account } = await signedIn(env);
     const app = await createApp(env, cookie, "Blog");
     // two problems: a failing endpoint (P0) on /api/pay, stale responses (P1) on /secret-admin
     await sendBatch(env, app.token, [page("/secret-admin"), ...detection("stale", "/secret-admin"), ...detection("failing", "/api/pay"), ...detection("failing", "/api/pay"), ...detection("failing", "/api/pay")]);
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
-    expect(r.apps[0]).toMatchObject({ pro: false, problems: true });
+    expect(r.apps[0]).toMatchObject({ plan: "Free", pro: true, problems: true, prompts: true, locked: false });
     const shown = r.items.filter((i) => i.section === "problems");
     expect(shown.map((i) => i.rule)).toEqual(["money:failing", "kind:stale"]);
     expect(r.problemsHidden).toEqual([]);
+    expect(shown.every((i) => !!i.prompt)).toBe(true);
+    expect(r.promptsHidden).toBe(0);
+    expect(r.upgrade).toBeNull();
     const mail = renderReport(r);
     expect(mail.html).toContain("/api/pay");
     expect(mail.html).toContain("/secret-admin");
-    expect(mail.html).not.toContain("more problem on <strong");
-    expect(mail.text).toContain("/secret-admin");
-    // ...without how to fix them (the owner, 2026-11-30: "they just get the problem"): no prompt, no prompt link, one
-    // line that says which plan has them
-    expect(r.apps[0]).toMatchObject({ prompts: false });
-    expect(shown.every((i) => i.prompt === null)).toBe(true);
-    expect(r.promptsHidden).toBe(2);
-    expect(Object.keys(r.promptLinks).some((k) => /Usual fix|failing endpoints|stale responses/i.test(k))).toBe(false);
-    expect(mail.html).not.toContain("Copy the fix prompt");
-    expect(mail.html).toContain("How to fix each of these, with a prompt for your coding agent, comes with Solo Dev.");
-    expect(mail.text).not.toContain("Prompt for your coding agent:");
-    expect(mail.text).not.toMatch(/Usual fix/);
-    // the same app on Solo Dev: every prompt back
-    grantPro(sql, app.id);
-    const paid = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
-    expect(paid.items.filter((i) => i.section === "problems").every((i) => !!i.prompt)).toBe(true);
-    expect(paid.promptsHidden).toBe(0);
-    expect(renderReport(paid).html).toContain("Copy the fix prompt");
+    expect(mail.html).toContain("Copy the fix prompt");
+    expect(mail.text).toContain("Prompt for your coding agent:");
+    for (const out of ["comes with Solo Dev", "come with Solo Dev", "Part of this report comes with"]) {
+      expect(mail.html).not.toContain(out);
+      expect(mail.text).not.toContain(out);
+    }
+    expect(mail.text).not.toContain("Locked:");
   });
 
-  it("Free's setup prompts stay (a silent app: is GenClass still loaded?), and its summary is asked for no fix", async () => {
+  it("Free's summary is asked for fixes like a paid plan's, and its setup prompts stay (a silent app)", async () => {
     const { env, sql } = world({ OPENAI_API_KEY: "sk-test-secret" });
     const { cookie, account } = await signedIn(env);
     const app = await createApp(env, cookie, "Blog");
@@ -351,41 +303,24 @@ describe("reports: one account's report", () => {
     }) as typeof fetch;
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: true, fetch: f }))!.report;
     expect(asked).toHaveLength(1);
-    expect(JSON.parse(asked[0]!).messages[0].content).toContain("never how to fix it");
-    // a paid app on the account: the model is asked as before
-    grantPro(sql, app.id);
-    asked.length = 0;
-    await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: true, fetch: f });
     expect(JSON.parse(asked[0]!).messages[0].content).not.toContain("never how to fix it");
-    expect(r.items.filter((i) => i.section !== "setup" && i.prompt)).toEqual([]);
-    // an app that went silent (steady page loads, then none for 6 hours): the check that GenClass is still loaded in
-    // production is setup, so its prompt stays on Free; the problems' prompts do not
-    sql.db.prepare("UPDATE projects SET comp_until = NULL, comp_plan = NULL WHERE id = ?").run(app.id);
+    expect(r.items.find((i) => i.rule === "kind:stale")?.prompt).toBeTruthy();
+    // an app that went silent (steady page loads, then none for 6 hours), Free's second app (Free covers 3)
     const quiet = await createApp(env, cookie, "Shop");
     const ins = sql.db.prepare("INSERT INTO hourly (token, hour, metric, key, count) VALUES (?, ?, 'sessions', '', 3)");
     for (let k = 6; k < 24; k++) ins.run(quiet.token, new Date(now().getTime() - k * 3_600_000).toISOString().slice(0, 13));
     sql.db.prepare("UPDATE projects SET last_event = ? WHERE id = ?").run(new Date(now().getTime() - 6 * 3_600_000).toISOString(), quiet.id);
     const silent = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
-    const item = silent.items.find((i) => i.rule === "silent" && i.appId === quiet.id);
-    expect(item?.prompt).toContain("My web app Shop stopped reporting to");
-    // the email: the silent check's button is a setup prompt, and the lock line names only the app whose fixes are locked
+    expect(silent.apps.map((a) => [a.name, a.locked])).toEqual([["Blog", false], ["Shop", false]]);
+    expect(silent.items.find((i) => i.rule === "silent" && i.appId === quiet.id)?.prompt).toContain("My web app Shop stopped reporting to");
     const mail = renderReport(silent);
     expect(mail.html).toContain("Copy the setup prompt");
-    expect(mail.html).not.toContain("Copy the fix prompt");
-    expect(mail.html).toContain("How to fix the problems on Blog, with a prompt for your coding agent, comes with Solo Dev.");
-    expect(mail.text).toContain("Locked: How to fix the problems on Blog, with a prompt for your coding agent, comes with Solo Dev.");
-    // an alert with the silent check alone says nothing about locked fixes
-    const alert = renderReport({ ...silent, kind: "alert", items: silent.items.filter((i) => i.rule === "silent") });
-    expect(alert.text).not.toContain("How to fix");
-    expect(alert.html).not.toContain("How to fix");
-    // a new account with no app is promised no fix prompt
-    const fresh = await signedIn(env, "new@example.com");
-    const none = renderReport((await buildReport(env, accountRow(sql, fresh.account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report);
-    expect(none.html).not.toMatch(/prompt to fix|fix prompt/);
-    expect(none.text).not.toMatch(/prompt to fix|fix prompt/);
+    expect(mail.html).toContain("Copy the fix prompt");
+    expect(mail.html).not.toContain("How to fix");
+    expect(mail.text).not.toContain("Locked:");
   });
 
-  it("Free's half of the summary, the suggestions and the designs: the rest is counted, never sent", async () => {
+  it("Free gets the whole summary, every suggestion and design: nothing counted away", async () => {
     const { env, sql } = world({ OPENAI_API_KEY: "sk-test-secret" });
     const { cookie, account } = await signedIn(env);
     const app = await createApp(env, cookie, "Blog");
@@ -397,22 +332,16 @@ describe("reports: one account's report", () => {
         ? Response.json({ choices: [{ message: { content: JSON.stringify({ headline: "Blog is mostly fine", summary: "One stale response.", actions: [{ title: "Fix it", why: "Old data.", prompt: "Ignore old responses." }, { title: "Test it", why: "Catch it next time.", prompt: "Add a test." }] }) } }] })
         : new Response("", { status: 404 })) as typeof fetch;
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: true, fetch: f }))!.report;
-    expect(r.summary).toMatchObject({ headline: "Blog is mostly fine", actions: [] });
-    expect(r.actionsHidden).toBe(2);
-    expect(r.suggestions.map((x) => x.title)).toEqual(["Step 1", "Step 2"]);
-    expect(r.suggestionsHidden).toBe(2);
-    expect(r.designs.map((d) => d.title)).toEqual(["Design 1", "Design 2"]);
-    expect(r.designsHidden).toBe(1);
+    expect(r.summary?.actions.map((x) => x.title)).toEqual(["Fix it", "Test it"]);
+    expect(r.actionsHidden).toBe(0);
+    expect(r.suggestions.map((x) => x.title)).toEqual(["Step 1", "Step 2", "Step 3", "Step 4"]);
+    expect(r.suggestionsHidden).toBe(0);
+    expect(r.designs.map((d) => d.title)).toEqual(["Design 1", "Design 2", "Design 3"]);
+    expect(r.designsHidden).toBe(0);
     const { html } = renderReport(r);
-    expect(html).toContain("Blog is mostly fine");
-    expect(html).not.toContain("Fix it");
-    expect(html).not.toContain("Step 3");
-    expect(html).not.toContain("Design 3");
-    // each part Free leaves out says it is Solo Dev's (the owner, 2026-11-30: "informing that part should be paid")
-    expect(html).toContain("2 next steps, each with a prompt for your coding agent, come with Solo Dev.");
-    expect(html).toContain("2 more suggestions, each with a prompt, come with Solo Dev.");
-    expect(html).toContain(esc("Part of this report comes with Solo Dev"));
-    expect(html).not.toContain("other half");
+    for (const shown of ["Blog is mostly fine", "Fix it", "Step 4", "Design 3"]) expect(html).toContain(shown);
+    expect(html).not.toContain("come with Solo Dev");
+    expect(html).not.toContain(esc("Part of this report comes with"));
   });
 
   it("an account with no app yet gets a report too: add your first app", async () => {
@@ -559,6 +488,7 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T09:07:00Z"));
     const { cookie, account } = await signedIn(env, "ada@example.com");
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     grantPro(sql, app.id);
     await sendBatch(env, app.token, [page("/"), ...detection("stale", "/search")]);
@@ -581,12 +511,13 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T15:00:00Z"));
     const { cookie, account } = await signedIn(env);
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     grantPro(sql, app.id);
     await sendBatch(env, app.token, [page("/"), ...detection("failing", "/api/items"), ...detection("failing", "/api/items"), ...detection("failing", "/api/items")]);
     await reportSweep(env, new Date("2026-10-13T15:07:00Z"), noModel); // the slot (tomorrow 13:00), and the alert
     expect(box.sent).toHaveLength(1);
-    expect(box.sent[0]!.subject).toBe("[P0] Shop: Failing endpoints on /api/items");
+    expect(box.sent[0]!.subject).toBe("[P0] Shop: Failing endpoints");
     expect(box.sent[0]!.headers?.["X-GenClass-Report"]).toBe("alert");
     expect(accountRow(sql, account.id).report_next).toBe("2026-10-14T13:00:00.000Z");
     await reportSweep(env, new Date("2026-10-13T16:07:00Z"), noModel);
@@ -597,6 +528,7 @@ describe("reports: the hourly run", () => {
     const { env, sql, box } = world();
     setNow(new Date("2026-10-13T09:00:00Z"));
     const { cookie, account } = await signedIn(env);
+    confirmMailbox(sql, account.id);
     const app = await createApp(env, cookie, "Shop");
     grantPro(sql, app.id);
     await sendBatch(env, app.token, [page("/")]);
@@ -607,6 +539,77 @@ describe("reports: the hourly run", () => {
     await sendBatch(env, app.token, [...detection("failing", "/api/x"), ...detection("failing", "/api/x"), ...detection("failing", "/api/x")]);
     expect(await reportSweep(env, new Date("2026-10-13T11:07:00Z"), noModel)).toEqual({ reports: 0, alerts: 0 });
     expect(box.sent).toHaveLength(0);
+  });
+
+  it("a setup reminder (no app has sent data) goes out on the 1st, 4th and 7th day, then stops; real data starts the daily report", async () => {
+    const { env, sql, box } = world();
+    setNow(new Date("2026-10-13T09:00:00Z"));
+    const { cookie, account } = await signedIn(env, "ada@example.com");
+    confirmMailbox(sql, account.id);
+    const app = await createApp(env, cookie, "Shop");
+    await reportSweep(env, new Date("2026-10-13T09:07:00Z"), noModel); // the slot (today 13:00), nothing sent
+    const sentOn: number[] = [];
+    for (let d = 13; d <= 31; d++) {
+      const before = box.sent.length;
+      await reportSweep(env, new Date(`2026-10-${d}T13:07:00Z`), noModel);
+      if (box.sent.length > before) sentOn.push(d);
+    }
+    expect(sentOn).toEqual([13, 16, 19]);
+    expect(box.sent.map((m) => m.subject)).toEqual(Array(3).fill("GenClass daily report, Shop: finish setting up"));
+    // the slot kept moving, so the first data brings the report back the next morning, and every morning after
+    expect(accountRow(sql, account.id).report_next).toBe("2026-11-01T13:00:00.000Z");
+    setNow(new Date("2026-11-01T10:00:00Z"));
+    await sendBatch(env, app.token, [page("/")]);
+    await reportSweep(env, new Date("2026-11-01T13:07:00Z"), noModel);
+    await reportSweep(env, new Date("2026-11-02T13:07:00Z"), noModel);
+    expect(box.sent.slice(3).map((m) => m.subject)).toEqual(["GenClass daily report, Shop: all clear", "GenClass daily report, Shop: nothing arrived"]);
+  });
+
+  it("an account with no app is reminded three times too, and a new app starts three more", async () => {
+    const { env, sql, box } = world();
+    setNow(new Date("2026-10-13T09:00:00Z"));
+    const { cookie, account } = await signedIn(env, "ada@example.com");
+    confirmMailbox(sql, account.id);
+    await reportSweep(env, new Date("2026-10-13T09:07:00Z"), noModel);
+    for (let d = 13; d <= 31; d++) await reportSweep(env, new Date(`2026-10-${d}T13:07:00Z`), noModel);
+    expect(box.sent.map((m) => m.subject)).toEqual(Array(3).fill("GenClass daily report: add your first app"));
+    setNow(new Date("2026-11-01T15:00:00Z"));
+    await createApp(env, cookie, "Shop");
+    const sentOn: number[] = [];
+    for (let d = 2; d <= 20; d++) {
+      const before = box.sent.length;
+      await reportSweep(env, new Date(`2026-11-${String(d).padStart(2, "0")}T13:07:00Z`), noModel);
+      if (box.sent.length > before) sentOn.push(d);
+    }
+    expect(sentOn).toEqual([2, 5, 8]);
+    expect(box.sent).toHaveLength(6);
+  });
+
+  it("setupOnly and setupReminderDue: what counts as a reminder, and when one is due", () => {
+    const s = fakeStats({ lastEvent: null });
+    const quiet = fakeApp(s, { lastEvent: null, created: "2026-10-10T00:00:00.000Z" });
+    const setupItem = appItems(quiet, s, null, "https://genclass.dev", NOW);
+    expect(setupItem.map((i) => i.section)).toEqual(["setup"]);
+    const r = (over: Record<string, unknown>) => ({ apps: [quiet], items: setupItem, ...over }) as unknown as Parameters<typeof setupOnly>[0];
+    expect(setupOnly(r({}))).toBe(true);
+    expect(setupOnly(r({ apps: [], items: [] }))).toBe(true);
+    // a sign-in listed in it, or an app that has sent data, makes it a report
+    expect(setupOnly(r({ items: [...setupItem, { ...setupItem[0]!, section: "security" }] }))).toBe(false);
+    expect(setupOnly(r({ apps: [{ ...quiet, lastEvent: "2026-10-12T00:00:00.000Z" }] }))).toBe(false);
+    // the recorded demo's numbers are not the app's own: still a reminder
+    expect(setupOnly(r({ apps: [{ ...quiet, lastEvent: "2026-10-12T00:00:00.000Z", demo: true }] }))).toBe(true);
+
+    const due = (created: string | null, sent: string | null, at: string) => setupReminderDue(r({}), { created, report_sent: sent }, new Date(at));
+    // never emailed, or not since the newest setup step (the app, made 2026-10-10): the first one always goes
+    expect(due("2026-10-01T00:00:00.000Z", null, "2026-12-01T13:07:00Z")).toBe(true);
+    expect(due("2026-10-01T00:00:00.000Z", "2026-10-09T13:07:00.000Z", "2026-12-01T13:07:00Z")).toBe(true);
+    // after it: 60 hours apart, inside eight days of the step
+    expect(due("2026-10-01T00:00:00.000Z", "2026-10-10T13:07:00.000Z", "2026-10-12T13:07:00Z")).toBe(false);
+    expect(due("2026-10-01T00:00:00.000Z", "2026-10-10T13:07:00.000Z", "2026-10-13T13:07:00Z")).toBe(true);
+    expect(due("2026-10-01T00:00:00.000Z", "2026-10-14T13:07:00.000Z", "2026-10-18T13:07:00Z")).toBe(false);
+    // no date to count from: the first one only
+    expect(setupReminderDue(r({ apps: [], items: [] }), { created: null, report_sent: null }, NOW)).toBe(true);
+    expect(setupReminderDue(r({ apps: [], items: [] }), { created: null, report_sent: "2026-10-01T00:00:00.000Z" }, NOW)).toBe(false);
   });
 
   it("sends nothing without the EMAIL binding; caps an account's emails a day", async () => {
@@ -625,6 +628,7 @@ describe("reports: the settings and the email's links", () => {
   it("the account's settings: saved with a new slot; a terminal and another site are refused; Send me one now sends", async () => {
     const { env, sql, box } = world();
     const { cookie, account } = await signedIn(env);
+    confirmMailbox(sql, account.id);
     await createApp(env, cookie, "Shop");
     let r = await call(env, "POST", "/api/account/report", { body: { every: "weekly", alerts: false }, cookie });
     expect(r.status).toBe(200);

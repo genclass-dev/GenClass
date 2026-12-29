@@ -4,9 +4,13 @@
 // Thresholds, each a named constant with its source:
 // - INVISIBLE_RATIO 1.5: below it text is reported as unreadable (VISUAL.md 3.8; far below WCAG 2.2 AA, which is a
 //   design judgement, not breakage).
+// - TOLD_APART_RATIO 1.25 and TOLD_APART_COLOUR 0.1: pale text a reader can still make out because its background has a
+//   colour of its own (white on amber, 1.46:1): hard to read, not unreadable (VISUAL.md 3.8).
 // - AA_RATIO 4.5 and AA_LARGE_RATIO 3: the targets a suggested colour must reach (WCAG 2.2 SC 1.4.3).
 // - LARGE_PX 24 and LARGE_BOLD_PX 18.66 with weight 700: WCAG large text (18 pt, or 14 pt bold, at 96 dpi).
 // - DISTORT_RATIO 0.05 and DISTORT_PX 2: image aspect mismatch (Lighthouse image-aspect-ratio uses THRESHOLD_PX 2).
+// - PLACEHOLDER_PX 20 and PLACEHOLDER_SCALE 4: a file this small, shown at this many times its size or more both ways,
+//   stands in for a picture still to load (VISUAL.md 3.13).
 // - OVERFLOW_PX 1: scroll width beyond client width that counts as sideways scrolling (scrollbar rounding).
 //
 // Colour handling follows CSS Color 4: computed colours come back as rgb(), hsl(), hwb(), lab(), lch(), oklab(),
@@ -17,12 +21,16 @@
 export type RGBA = [number, number, number, number];
 
 export const INVISIBLE_RATIO = 1.5;
+export const TOLD_APART_RATIO = 1.25;
+export const TOLD_APART_COLOUR = 0.1;
 export const AA_RATIO = 4.5;
 export const AA_LARGE_RATIO = 3;
 export const LARGE_PX = 24;
 export const LARGE_BOLD_PX = 18.66;
 export const DISTORT_RATIO = 0.05;
 export const DISTORT_PX = 2;
+export const PLACEHOLDER_PX = 20;
+export const PLACEHOLDER_SCALE = 4;
 export const OVERFLOW_PX = 1;
 /** UA canvases in dark mode (Chrome, Safari, Firefox): a dark-canvas verdict must hold for all three. */
 export const DARK_CANVASES: RGBA[] = [
@@ -270,6 +278,21 @@ export function contrast(a: RGBA, b: RGBA): number {
   return Math.floor(r * 100 + 1e-9) / 100;
 }
 
+/** How far apart two colours are in hue and saturation alone (OKLab a and b), whatever their lightness. */
+export function colourDistance(a: RGBA, b: RGBA): number {
+  const p = toOklab(a);
+  const q = toOklab(b);
+  return Math.hypot(p[1] - q[1], p[2] - q[2]);
+}
+
+/**
+ * Text below INVISIBLE_RATIO that a reader can still tell from its background by colour: the contrast ratio compares
+ * lightness only. Under 1.25:1 nothing helps (yellow on white, 1.07:1).
+ */
+export function toldApartByColour(ratio: number, fg: RGBA, bg: RGBA): boolean {
+  return ratio >= TOLD_APART_RATIO && colourDistance(fg, bg) >= TOLD_APART_COLOUR;
+}
+
 /** WCAG large text: at least 24 px, or at least 18.66 px at weight 700 or more. */
 export function isLargeText(px: number, weight: number): boolean {
   return px >= LARGE_PX || (px >= LARGE_BOLD_PX && weight >= 700);
@@ -347,6 +370,11 @@ export function distortionPx(w: number, h: number, nw: number, nh: number): numb
 /** An image is reported as stretched or squashed (VISUAL.md 3.13). */
 export function isDistorted(w: number, h: number, nw: number, nh: number): boolean {
   return w >= 48 && h >= 48 && nw > 5 && nh > 5 && distortion(w, h, nw, nh) > DISTORT_RATIO && distortionPx(w, h, nw, nh) > DISTORT_PX;
+}
+
+/** The file stands in for a picture still to load: its proportions say nothing about that picture (VISUAL.md 3.13). */
+export function isPlaceholderFile(w: number, h: number, nw: number, nh: number): boolean {
+  return nw <= PLACEHOLDER_PX && nh <= PLACEHOLDER_PX && w >= nw * PLACEHOLDER_SCALE && h >= nh * PLACEHOLDER_SCALE;
 }
 
 /** The page scrolls sideways (VISUAL.md 3.14). */

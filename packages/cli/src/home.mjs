@@ -8,16 +8,20 @@
 // - Simple first: the list of commands is short numbered lines, shown once and again on an empty Enter or `help`.
 //   A number runs that command. A mistyped command names the nearest one. A line that is not a command and reads
 //   like a sentence is a question (ask.mjs).
-// - After every command, an app on Free that can have a paid plan here is told so in one line (the owner's call,
-//   2026-11-12: every query says it), with the way up: upgrade.
+// - After every command, one line when there is something to do about the plan (the owner's call, 2026-11-12: every
+//   query says it): an app past the apps its plan covers, or, on a server that still sells the command, that plan
+//   (manage.mjs freeLine). Since plans.json version 10 every command works on Free, so on Free it is usually silent.
 // - It never opens without someone at a terminal: piped, in CI or with --yes the command prints and ends as before.
 // - A command that fails does not end the home: its message is printed and the prompt comes back.
 
 import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
+import { canDraw } from "./art.mjs";
 import { BUILD } from "./assets.mjs";
 import { installedVersion, installGlobally, latestOnNpm, newer, readPrefs, savePrefs, shortNameWorks, useShortName, viaNpx } from "./name.mjs";
+import { repoCopy, updateLine } from "./repo.mjs";
 import { planName } from "./state.mjs";
-import { clean, header, inHome, note, PROMPT, rule, spinner, typed, warn } from "./tui.mjs";
+import { readNotes, saveNotes } from "./store.mjs";
+import { clean, header, inHome, masthead, note, PROMPT, rule, spinner, typed, warn } from "./tui.mjs";
 
 /** The commands of the home, in the order they are listed: [what is typed, what it is, shown in the short list]. */
 export const COMMANDS = [
@@ -31,6 +35,8 @@ export const COMMANDS = [
   ["suggest", "what your app is missing", true],
   ["profile", "your account and plan, and upgrade", true],
   ["recordings", "visits, each one as a story", false],
+  ["brief", "what goes wrong, with its code", false],
+  ["sessions", "every visit read: where they stop", false],
   ["heatmap", "where they click, FCP and LCP per page", false],
   ["live", "who is on your site right now", false],
   ["health", "how GenClass runs on your pages", false],
@@ -42,17 +48,21 @@ export const COMMANDS = [
   ["site <url>", "check your whole site, signed in too", false],
   ["apps", "the apps in your account", false],
   ["plan", "your plan and what it includes", false],
-  ["upgrade", "start Solo Dev, or see your plan", false],
+  ["upgrade", "a bigger plan, in the browser", false],
   ["team", "the people on your plan", false],
   ["status", "where the setup stands", false],
   ["setup", "walk the setup again", false],
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
+  ["wrapped", "AI Wrapped: your year in AI", false],
 ];
 
 const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout", "whoami", "version", "connect", "init", "audit"];
 
-/** The short list on Free (the account has no Pro): the commands that work there, numbered on their own. */
+/**
+ * The short list signed out, or on a server that still sells the command (cli.paid false): the commands that work
+ * there, numbered on their own. Since plans.json version 10 a signed-in account has every command (the full list).
+ */
 export const FREE_MENU = [
   ["upgrade", "start Solo Dev: its free trial first"],
   ["setup", "set this app up (free)"],
@@ -114,13 +124,13 @@ export function menu(all = false, free = false) {
     if (all) {
       const names = COMMANDS.map(([n]) => n);
       for (let i = 0; i < names.length; i += 4) out(`    ${c.cyan(names.slice(i, i + 4).map((n) => n.padEnd(13)).join(""))}`);
-      note("All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url> and fix <url> come with Solo Dev.");
+      note(free === "out" ? "Every command works once you sign in, and the account is free: setup signs you in." : "All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url> and fix <url> come with Solo Dev.");
       return;
     }
     const pad = Math.max(...FREE_MENU.map(([n]) => n.length)) + 2;
     FREE_MENU.forEach(([name, what], i) => out(`  ${c.gray(String(i + 1).padStart(2))}  ${c.cyan(name.padEnd(pad))}${c.gray(what)}`));
     out(`      ${c.cyan("help".padEnd(pad))}${c.gray("every command")}   ${c.cyan("q")} ${c.gray("leave")}`);
-    note(free === "out" ? "Not signed in: setup signs you in. fix <url> and scan <url> need no account." : "You are on Free: the other commands come with Solo Dev.");
+    note(free === "out" ? "Not signed in: setup signs you in (free), then every command works. fix <url> and scan <url> need no account." : "You are on Free: the other commands come with Solo Dev.");
     return;
   }
   out(`  ${c.bold("What next?")} ${c.gray("A number, a command, or a question.")}`);
@@ -140,13 +150,18 @@ let keptCurrent = false;
  * that is not installed yet, which is always false once it is). A run through npx that is newer than the installed copy
  * replaces it; the installed copy asks npm at most once a day and updates to what npm has. A failed update is tried
  * again a day later and the screen says how by hand. Not with --json, without a terminal, in CI, or with
- * GENCLASS_NO_INSTALL=1; once per process. Returns "updated", "failed" or "skipped".
+ * GENCLASS_NO_INSTALL=1; once per process. A run of the project's own copy (repo.mjs) never touches the installed one:
+ * it says, once a day, how to update the project's. Returns "updated", "failed", "told" or "skipped".
  */
 export async function keepCurrent(deps = {}) {
   if (keptCurrent || process.env.CI || process.env.GENCLASS_NO_INSTALL || !(deps.interactive ?? interactive)()) return "skipped";
   keptCurrent = true;
-  const p = readPrefs();
   const now = deps.now ?? Date.now();
+  // the project's own copy (npx genclass where package.json has it): its version is the project's to change, so the
+  // installed `genclass` is left alone and a newer version is one line to run
+  const repo = (deps.repoCopy ?? repoCopy)();
+  if (repo) return repoNews(repo, now, deps);
+  const p = readPrefs();
   const install = deps.install ?? installGlobally;
   const have = (deps.installedVersion ?? installedVersion)();
   if (!have) return "skipped";
@@ -173,6 +188,18 @@ export async function keepCurrent(deps = {}) {
   sp.stop("warn", `genclass ${want} is out, and this one is ${have}. It could not update itself.`);
   note("By hand: npm install -g genclass@latest");
   return "failed";
+}
+
+/** Asks npm, at most once a day for a project, and says how to update the project's copy when a newer one is out. */
+async function repoNews(dir, now, deps) {
+  const checked = Date.parse(readNotes(dir).commandCheckedAt ?? "");
+  if (now - checked < DAY) return "skipped";
+  saveNotes(dir, { commandCheckedAt: new Date(now).toISOString() });
+  const latest = await (deps.latest ?? latestOnNpm)();
+  if (!latest || !newer(latest, BUILD.version)) return "skipped";
+  out();
+  note(`genclass ${latest} is out, and this project's copy is ${BUILD.version}. To update it: ${updateLine(deps.cwd ?? process.cwd())}`);
+  return "told";
 }
 
 /** For tests: this process has not checked for a newer genclass yet. */
@@ -220,11 +247,13 @@ export async function installShortName(deps = {}) {
 }
 
 /**
- * Where the command stands in this folder, above its prompt when `genclass` opens straight on it: the app, the account
- * and its plan, and what setup has left (or that setup has not run here). Nothing is asked or done.
+ * Where the command stands in this folder, above its prompt when `genclass` opens straight on it: the mark with the
+ * app, the account and its plan beside it, and what setup has left (or that setup has not run here). Nothing is asked or done.
  */
 export function opening(state) {
-  header({ app: state.app?.name, framework: state.app?.framework, account: state.account?.label, plan: planName(state), host: state.host });
+  const h = { app: state.app?.name, framework: state.app?.framework, account: state.account?.label, plan: planName(state), host: state.host };
+  if (canDraw()) masthead({ ...h, cwd: state.cwd, version: BUILD.version });
+  else header(h);
   const cli = state.account?.cli;
   const trial = cli && !cli.paid ? `${cli.trialDays ? `your ${cli.trialDays}-day free trial of ` : ""}${clean(cli.plan, 20)}` : null;
   // what setup has left; without Pro, the parts before Pro's step (Pro and what comes with it are said on their own)

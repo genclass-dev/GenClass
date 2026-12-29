@@ -68,6 +68,7 @@ describe("genclass: how the command is typed here (src/name.mjs)", () => {
   it("a run through npx on a terminal installs the command itself and says so; a failure waits a day; never in CI", async () => {
     const before = process.env.CI;
     delete process.env.CI;
+    delete process.env.GENCLASS_NO_INSTALL;
     try {
       const ran: string[] = [];
       const yes = await at58(async () => expect(await installShortName({ interactive: () => true, install: async (v: string) => (ran.push(v), { ok: true, text: "" }), works: () => false })).toBe("installed"));
@@ -97,6 +98,7 @@ describe("genclass: how the command is typed here (src/name.mjs)", () => {
   it("the installed command stays current: npx replaces an older copy, the installed one asks npm once a day (the 0.3.7 walk)", async () => {
     const before = process.env.CI;
     delete process.env.CI;
+    delete process.env.GENCLASS_NO_INSTALL;
     try {
       const ran: string[] = [];
       const install = async (v: string) => (ran.push(v), { ok: true, text: "" });
@@ -130,6 +132,7 @@ describe("genclass: how the command is typed here (src/name.mjs)", () => {
   it("every command keeps an installed copy current, once per process; a failed update says how by hand (the 2026-11-25 sandbox run)", async () => {
     const before = process.env.CI;
     delete process.env.CI;
+    delete process.env.GENCLASS_NO_INSTALL;
     try {
       const ran: string[] = [];
       let asked = 0;
@@ -254,7 +257,8 @@ describe("genclass: the home (src/home.mjs)", () => {
     expect(ran[2]).toEqual(["fix", "shop.example.com"]);
     const outFlat = plainLines(out).join(" ").replace(/\s+/g, " ");
     expect(outFlat).toContain("fix <url> fix a page's 3 worst problems (free)");
-    expect(outFlat).toContain("Not signed in: setup signs you in. fix <url> and scan <url> need no account.");
+    // signing in is free, and every command works then (plans.json version 10)
+    expect(outFlat).toContain("Not signed in: setup signs you in (free), then every command works. fix <url> and scan <url> need no account.");
     expect(outFlat).toContain("Which page? Its address:");
     expect(outFlat).not.toContain("what GenClass found on your live site");
     expect(tooWide(out)).toEqual([]);

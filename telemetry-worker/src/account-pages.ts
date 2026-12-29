@@ -9,9 +9,15 @@
 // form-action 'self' (for the sign-out form).
 // Copy buttons use gcCopy (pages.ts): the Clipboard API, else the text is selected for the person to copy.
 
-import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, shell, SIGNED_IN_NAV } from "./pages.js";
+import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, SIGNED_IN_NAV } from "./pages.js";
+import { connectWays, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
+import { GLASS_BACK, GLASS_CSS, GLASS_JS } from "./glass.js";
+import { DISCORD_URL } from "./help.js";
+import { VIBE_FOOT } from "./vibe-ui.js";
+import type { Install } from "./installs.js";
 import { icon, studioPage, type ProductMenu, type RailItem } from "./studio.js";
 import { entitled, FREE, planById } from "./plans.js";
+import { sourceFields, sourceHref, type SignupSource } from "./source.js";
 
 /** How many feature lines a pitch shows before "N more" (the owner, 2026-11-13: less written on the plan). */
 export const PITCH_SHOWN = 5;
@@ -155,8 +161,8 @@ function b2u(buf){ var b = new Uint8Array(buf), s = ""; for (var i = 0; i < b.le
 function u2b(s){ s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; var bin = atob(s), out = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out.buffer; }
 function gcPasskeys(){ return !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create); }
 /** Add a passkey to the signed-in account, or, signed out, create an account with it (the sign-up page). */
-function gcRegister(){
-  return gcPost("/api/auth/passkey/register/options", {}).then(function(o){
+function gcRegister(extra){
+  return gcPost("/api/auth/passkey/register/options", extra || {}).then(function(o){
     var pk = o.publicKey; pk.challenge = u2b(pk.challenge); pk.user.id = u2b(pk.user.id);
     (pk.excludeCredentials || []).forEach(function(c){ c.id = u2b(c.id); });
     return navigator.credentials.create({ publicKey: pk }).then(function(cred){
@@ -249,17 +255,24 @@ export function time(iso: string | null, f: "ago" | "date" | "time" = "date", em
   return `<time datetime="${esc(iso)}" data-f="${f}">${esc(fallback)}</time>`;
 }
 
-const q = (next: string | null): string => (next ? `?next=${encodeURIComponent(next)}` : "");
+/**
+ * The query of a sign-in link, ready for an href: where to go afterwards and, on an entry page, where the visitor came
+ * from (src/source.ts: the tag and the linking site's host, carried on to the account a sign-up makes; never shown).
+ */
+const q = (next: string | null, source?: SignupSource | null): string => {
+  const parts = [next ? `next=${encodeURIComponent(next)}` : "", sourceHref(source)].filter(Boolean);
+  return parts.length ? `?${parts.join("&amp;")}` : "";
+};
 
-const googleButton = (p: { google: boolean }, next: string | null): string =>
-  p.google ? `<a class="btn prov paper" href="/auth/google${q(next)}">${GOOGLE_G}<span>Continue with Google</span></a>` : "";
+const googleButton = (p: { google: boolean }, next: string | null, source?: SignupSource | null): string =>
+  p.google ? `<a class="btn prov paper" href="/auth/google${q(next, source)}">${GOOGLE_G}<span>Continue with Google</span></a>` : "";
 
-const githubButton = (p: { github: boolean }, next: string | null): string =>
-  p.github ? `<a class="btn prov paper" href="/auth/github${q(next)}">${GITHUB_MARK}<span>Continue with GitHub</span></a>` : "";
+const githubButton = (p: { github: boolean }, next: string | null, source?: SignupSource | null): string =>
+  p.github ? `<a class="btn prov paper" href="/auth/github${q(next, source)}">${GITHUB_MARK}<span>Continue with GitHub</span></a>` : "";
 
 /** The provider buttons, in the owner's order (2026-10-18): GitHub above Google; empty when neither is set up. */
-const providerButtons = (p: { google: boolean; github: boolean }, next: string | null): string =>
-  [githubButton(p, next), googleButton(p, next)].filter(Boolean).join("\n");
+const providerButtons = (p: { google: boolean; github: boolean }, next: string | null, source?: SignupSource | null): string =>
+  [githubButton(p, next, source), googleButton(p, next, source)].filter(Boolean).join("\n");
 
 /** Every way in, in the owner's order: GitHub, Google, an email and a password, then a small Use a passkey. */
 function signInWays(o: { google: boolean; github: boolean; next: string | null; signup?: boolean }): string {
@@ -298,13 +311,15 @@ export interface AuthPageOptions {
   next: string | null;
   /** A fixed message to show above the options (never text from the request). */
   notice?: string | null;
+  /** Where the visitor came from (?src=, ?from=; src/source.ts), already validated: carried by the buttons and the form, never shown. */
+  source?: SignupSource | null;
 }
 
 /**
  * The way in without an account, under the sign-in page: a dashboard of its own, protected (/start, link-lock.ts).
  * Not on a sign-in the genclass command started (next is /login/device): that one needs the account.
  */
-const optional = (): string => `<p class="opt">Just trying it? <a href="/start">Create a dashboard without an account</a>.</p>`;
+const optional = (source?: SignupSource | null): string => `<p class="opt">Just trying it? <a href="/start${q(null, source)}">Create a dashboard without an account</a>.</p>`;
 
 /** The passkey sign-in button's script: sign in, then go to `next` (or reload, on the device page). */
 const PASSKEY_LOGIN_JS = `
@@ -325,9 +340,11 @@ function gcPasskeyButton(b, err, then){
  * account with one), then an email and a password; under it, the way without an account (/start).
  */
 function entryPage(nonce: string, o: AuthPageOptions, mode: "in" | "up"): string {
-  const providers = providerButtons(o, o.next);
+  const providers = providerButtons(o, o.next, o.source);
   const tab = (m: "in" | "up", href: string, label: string): string =>
-    `<a role="tab" href="${href}${q(o.next)}" data-m="${m}" aria-selected="${mode === m}">${label}</a>`;
+    `<a role="tab" href="${href}${q(o.next, o.source)}" data-m="${m}" aria-selected="${mode === m}">${label}</a>`;
+  // what the page's script sends on with a sign-up: where to go next, and where the visitor came from when the address said
+  const cfg = { next: o.next, ...sourceFields(o.source) };
   const inner = `
 <h1>Welcome to GenClass</h1>
 ${o.notice ? `<p class="notice" role="status">${esc(o.notice)}</p>` : ""}
@@ -340,15 +357,15 @@ ${providers}
 <form class="pwf" id="pwf" novalidate>
   <div><label for="email">Email</label>
   <input id="email" name="email" type="email" autocomplete="username" maxlength="254" placeholder="you@example.com" required></div>
-  <div><div class="row"><label for="password">Password</label><a class="m-in" href="/login/forgot">Forgot?</a></div>
+  <div><div class="row"><label for="password">Password</label><a class="m-in" href="/login/forgot${q(null, o.source)}">Forgot?</a></div>
   <input id="password" name="password" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" maxlength="256"${mode === "up" ? ' placeholder="At least 10 characters"' : ""} required></div>
   <button class="btn prov green" type="submit"><span class="m-in">Sign in</span><span class="m-up">Create account</span></button>
 </form>
 <p class="err" id="err" role="alert"></p>
 </div>
 </div>
-${o.next?.startsWith("/login/device") ? "" : optional()}
-<script type="application/json" id="cfg">${embed({ next: o.next })}</script>`;
+${o.next?.startsWith("/login/device") ? "" : optional(o.source)}
+<script type="application/json" id="cfg">${embed(cfg)}</script>`;
   return authPage(nonce, mode === "in" ? "Sign in | GenClass" : "Create an account | GenClass", inner, ENTRY_JS);
 }
 
@@ -356,7 +373,11 @@ ${o.next?.startsWith("/login/device") ? "" : optional()}
 const ENTRY_JS = `
 (function(){
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
-  gcDropQuery(["next"]);
+  gcDropQuery(["next", "src", "utm_source", "from"]);
+  // a sign-up sends on where the visitor came from: what the server read for this page (its address's ?src= and
+  // ?from=, or the linking site), else what this tab keeps from an earlier page (window.gcCame, src/source.ts SOURCE_JS)
+  var tab = window.gcCame || {};
+  var came = { src: cfg.src || tab.t || null, from: cfg.from || tab.h || null };
   var box = document.getElementById("entry"), err = document.getElementById("err"), f = document.getElementById("pwf"), pk = document.getElementById("pk"), pw = document.getElementById("password");
   if (!box || !f) return;
   function mode(){ return box.getAttribute("data-mode"); }
@@ -380,13 +401,15 @@ const ENTRY_JS = `
     if (!p) { err.textContent = "Enter a password."; return; }
     if (up && Array.from(p.normalize ? p.normalize("NFC") : p).length < 10) { err.textContent = "Use at least 10 characters."; return; }
     busy(b, true);
-    gcPost(up ? "/api/auth/password/signup" : "/api/auth/password/login", { email: email, password: p, next: cfg.next || null })
+    var body = { email: email, password: p, next: cfg.next || null };
+    if (up) { body.src = came.src; body.from = came.from; }
+    gcPost(up ? "/api/auth/password/signup" : "/api/auth/password/login", body)
       .then(function(j){ location.href = j.next || "/account"; }, function(e){ err.textContent = gcWhy(e); busy(b, false); });
   });
   if (!gcPasskeys()) { pk.disabled = true; pk.title = "This browser does not support passkeys."; }
   pk.addEventListener("click", function(){
     err.textContent = ""; busy(pk, true);
-    (mode() === "up" ? gcRegister() : gcLogin())
+    (mode() === "up" ? gcRegister({ next: cfg.next || null, src: came.src, from: came.from }) : gcLogin())
       .then(function(j){ location.href = cfg.next || (j && j.next) || "/account"; }, function(e){ err.textContent = gcWhy(e); busy(pk, false); });
   });
 })();`;
@@ -399,14 +422,17 @@ export function signupPage(nonce: string, o: AuthPageOptions): string {
   return entryPage(nonce, o, "up");
 }
 
-/** /login/forgot: no email reset exists yet (auth.ts resetSender), so the page says whom to write to. */
-export function forgotPage(nonce: string, o: { contact: string }): string {
+/**
+ * /login/forgot: no email reset exists yet (auth.ts resetSender), so the page says whom to write to. `source`: where
+ * the visitor came from (the sign-in page's Forgot? link carries it here), which Back to sign in carries back.
+ */
+export function forgotPage(nonce: string, o: { contact: string; source?: SignupSource | null }): string {
   const mail = `mailto:${o.contact}?subject=${encodeURIComponent("GenClass password")}`;
   const inner = `
 <h1>Forgot your password?</h1>
 <p class="lead">GenClass cannot email you a reset link yet. Write to <a href="${esc(mail)}">${esc(o.contact)}</a> from the address you sign in with, and we will reset it once we have checked that the account is yours.</p>
 <p class="lead">If your account also signs in with Google, GitHub or a passkey, use that now, then choose a new password on your account page under Security.</p>
-<div class="acts"><a class="btn green" href="${esc(mail)}">Email ${esc(o.contact)}</a><a class="btn ghost" href="/login">Back to sign in</a></div>`;
+<div class="acts"><a class="btn green" href="${esc(mail)}">Email ${esc(o.contact)}</a><a class="btn ghost" href="/login${q(null, o.source)}">Back to sign in</a></div>`;
   return authPage(nonce, "Forgot your password | GenClass", inner, "");
 }
 
@@ -483,7 +509,7 @@ export function messagePage(nonce: string, o: { title: string; text: string; lin
  * /account/join/<code>, a team invite link (src/team-routes.ts). `ask`: the signed-in visitor is asked to join the
  * team of `owner` as `me`; `own`: the link is the visitor's own team's; `gone`: unknown, used, revoked or expired.
  */
-export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } | { state: "ask"; code: string; owner: string; me: string }): string {
+export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } | { state: "ask"; code: string; owner: string; me: string; next?: string }): string {
   if (o.state === "gone") {
     return messagePage(nonce, { title: "This invite link does not work", text: "It was used, revoked, or is older than 7 days. Ask the person who sent it for a new one.", links: [["Your apps", "/account"]] });
   }
@@ -495,13 +521,13 @@ export function joinPage(nonce: string, o: { state: "gone" } | { state: "own" } 
 <p class="lead">You are signed in as <b>${esc(o.me)}</b>. Joining lets you open the dashboards of that team's apps. Your own apps, plan and billing stay as they are, and you can leave from your account page.</p>
 <div class="acts"><button class="btn green" id="join" type="button"><span>Join the team</span></button> <a class="btn ghost" href="/account">Not now</a></div>
 <p class="err" id="err" role="alert"></p>
-<script type="application/json" id="cfg">${JSON.stringify({ code: o.code }).replace(/</g, "\\u003c")}</script>`;
+<script type="application/json" id="cfg">${JSON.stringify({ code: o.code, next: o.next }).replace(/</g, "\\u003c")}</script>`;
   const script = `
 (function(){
   var b = document.getElementById("join"), err = document.getElementById("err"), cfg = JSON.parse(document.getElementById("cfg").textContent);
   b.addEventListener("click", function(){
     err.textContent = ""; gcBusy(b, true, "Joining...");
-    gcPost("/api/team/join", { code: cfg.code }).then(function(j){ location.href = j.next || "/account"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    gcPost("/api/team/join", { code: cfg.code }).then(function(j){ location.href = cfg.next || j.next || "/account"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
   });
 })();`;
   return authPage(nonce, "Join a team | GenClass", inner, script);
@@ -591,6 +617,30 @@ ${form}
   });
 })();`;
   return authPage(nonce, "Redeem your AppSumo code | GenClass", inner, script);
+}
+
+/** /account/event, where somebody at a hackathon redeems the event's code (src/event-codes.ts), filled in from ?code=. */
+export function eventPage(nonce: string, o: { me: string; code: string }): string {
+  const plan = planById("team");
+  const inner = `
+<h1>Redeem your event code</h1>
+<p class="lead">Signed in as <b>${esc(o.me)}</b>. The code from your hackathon gives you ${esc(plan.name)}. No card, and nothing renews: when it ends you are on Free, and your apps stay.</p>
+<form id="f" novalidate><label for="code">Your event code</label><input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="YOURHACK-XXXXXX" value="${esc(o.code)}" required><div class="acts"><button class="btn green" id="go" type="submit"><span>Redeem</span></button> <a class="btn ghost" href="/account">Not now</a></div></form>
+<p class="err" id="err" role="alert"></p>
+<p class="notice n-ok" id="ok" role="status" hidden></p>`;
+  const script = `
+(function(){
+  var f = document.getElementById("f"), b = document.getElementById("go"), err = document.getElementById("err"), ok = document.getElementById("ok"), input = document.getElementById("code");
+  f.addEventListener("submit", function(e){
+    e.preventDefault(); err.textContent = ""; ok.hidden = true; gcBusy(b, true, "Redeeming...");
+    gcPost("/api/account/event", { code: input.value }).then(function(j){
+      ok.textContent = (j.already ? "This code is on your account already. " : "Done. ") + "You have " + j.plan + " until " + new Date(j.ends).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) + ".";
+      ok.hidden = false;
+      setTimeout(function(){ location.href = j.next || "/account"; }, 1800);
+    }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+  });
+})();`;
+  return authPage(nonce, "Redeem your event code | GenClass", inner, script);
 }
 
 export function appNotFoundPage(nonce: string): string {
@@ -740,6 +790,13 @@ export interface SessionRow {
   current: boolean;
 }
 
+/** What the pages say about the account's address: see AccountView.mail. */
+export interface MailView {
+  state: "ok" | "unconfirmed" | "stopped" | "blocked";
+  asked: string | null;
+  off: boolean;
+}
+
 export interface AccountView {
   account: { id: string; email: string | null; emailVerified: boolean; google: boolean; githubLogin: string | null; created: string };
   /** `team`: for an app of a team this account is a member of, that team's owner (its email or @login); the app is read-only here. */
@@ -762,6 +819,11 @@ export interface AccountView {
   plan?: string;
   /** This server runs the GitHub App (src/github/config.ts): the projects view links to /account/github. */
   githubApp?: boolean;
+  /**
+   * Whether GenClass may email the account's address (src/report-confirm.ts), when it was last asked to confirm it, and
+   * whether the account turned its reports off; null or left out: nothing to say.
+   */
+  mail?: MailView | null;
   /** No app yet: the page goes on to /account/get-started unless the address names a part of it (#settings). */
   getStarted?: boolean;
   /**
@@ -889,6 +951,51 @@ const SETTINGS_MENU: ProductMenu = {
 function whoOf(a: AccountView["account"]): string {
   return a.email ? `${esc(a.email)}${a.emailVerified ? " (verified by Google)" : ""}` : a.githubLogin ? `@${esc(a.githubLogin)} on GitHub` : "No email";
 }
+/** Why nothing goes to an address whose mailbox stopped the emails, and what to do: the notice and the settings' row. */
+function mailStopped(a: AccountView["account"], state: "stopped" | "blocked", contact: string): string {
+  const email = `<b>${esc(a.email!)}</b>`;
+  return state === "stopped"
+    ? `The emails to ${email} were stopped from a link in one of them. They start again only when that address is confirmed again.`
+    : `Somebody with the mailbox of ${email} told us that an account with this address was not theirs, so GenClass never writes to it. If that was a mistake, write to ${contact} from that address.`;
+}
+/**
+ * The account page's line on where its emails go: this is the notice over everything, while no report or alert can reach
+ * the account for a reason its own settings do not show; the other is Account settings' own row, for every state. Both
+ * say what to do.
+ */
+function mailTop(a: AccountView["account"], m: MailView | null | undefined, contact: string): string {
+  if (!m || !a.email || m.state === "ok") return "";
+  if (m.state !== "unconfirmed") {
+    return `<p class="notice" id="mailtop"><b>You get no reports or alerts.</b> ${mailStopped(a, m.state, contact)}${m.state === "stopped" ? ` <button class="btn sm ghost" type="button" data-askmail><span>Send the link</span></button> <span class="askmail" role="status"></span>` : ""}</p>
+`;
+  }
+  if (m.off) return "";
+  return `<p class="notice" id="mailtop"><b>Confirm your email address.</b> ${m.asked ? `We sent a link to ${esc(a.email)}. Until you open it and press Confirm, GenClass sends you no reports or alerts.` : `Until ${esc(a.email)} is confirmed, GenClass sends you no reports or alerts.`} <button class="btn sm ghost" type="button" data-askmail><span>${m.asked ? "Send it again" : "Send the link"}</span></button> <span class="askmail" role="status"></span></p>
+`;
+}
+/** After "you get an email" about a project somebody sends here: why this account gets none (src/report-confirm.ts mayNotify). */
+function mailMove(a: AccountView["account"], m: MailView | null | undefined): string {
+  if (!m || m.state === "ok" || (m.state === "stopped" && a.emailVerified)) return "";
+  return m.state === "blocked" ? " GenClass does not write to your address now (see Email below), so nobody can send you one." : " Confirm your email address first: until then nobody can send you one.";
+}
+function mailRow(a: AccountView["account"], m: MailView | null | undefined, contact: string): string {
+  if (!m || !a.email) return "";
+  const email = `<b>${esc(a.email)}</b>`;
+  const words: Record<MailView["state"], string> = {
+    ok: m.off ? `Reports and alerts to ${email} are turned off.` : `Reports and alerts go to ${email}.`,
+    unconfirmed: `${email} is not confirmed, so GenClass sends no reports or alerts to it. ${m.asked ? "Open the email we sent there and press Confirm this address." : "Send it the link, then open that email and press Confirm this address."}`,
+    stopped: mailStopped(a, "stopped", contact),
+    blocked: mailStopped(a, "blocked", contact),
+  };
+  const ask = m.state === "unconfirmed" || m.state === "stopped" ? `<button class="btn ghost" type="button" data-askmail><span>${m.state === "unconfirmed" && m.asked ? "Send it again" : "Send the link"}</span></button> ` : "";
+  return `<section class="blk" id="email">
+  <div class="blk-h"><h2>Email</h2></div>
+  <p class="intro">${words[m.state]}</p>
+  <div class="acct-form">${ask}<a class="btn ghost" href="/account/report">Email reports</a></div>
+  <p class="intro askmail" role="status"></p>
+</section>
+`;
+}
 const labelOf = (a: AccountView["account"]): string => a.email ?? (a.githubLogin ? `@${a.githubLogin}` : "Your account");
 
 export function accountPage(nonce: string, v: AccountView): string {
@@ -900,9 +1007,9 @@ export function accountPage(nonce: string, v: AccountView): string {
     .map((p) => {
       const live = !!p.last_event;
       return `<li class="pcard" data-name="${esc(p.name.toLowerCase())}">
-  <div><h2><a href="/account/apps/${esc(p.id)}">${esc(p.name)}</a></h2><p class="pk" data-genclass-mask>${esc(p.token)}</p></div>
+  <div><h2><a href="/account/apps/${esc(p.id)}">${esc(p.name)}</a></h2><p class="pk" data-genclass-mask data-dev>${esc(p.token)}</p></div>
   <div class="meta"><span class="bdg ${live ? "brand" : "warning"}"><i></i>${live ? "Live" : "Waiting"}</span>${live ? `<span>Last event ${time(p.last_event, "ago")}</span>` : ""}</div>
-  <div class="acts"><span data-genclass-block><button class="btn sm ghost" type="button" data-copy="${esc(p.token)}" aria-label="Copy the project API key of ${esc(p.name)}">Copy key</button></span>${
+  <div class="acts"><span data-genclass-block data-dev><button class="btn sm ghost" type="button" data-copy="${esc(p.token)}" aria-label="Copy the project API key of ${esc(p.name)}">Copy key</button></span>${
     p.team
       ? `<span>Team of ${esc(p.team)}</span>`
       : p.privateLink
@@ -923,7 +1030,7 @@ export function accountPage(nonce: string, v: AccountView): string {
   <a class="btn" href="${esc(v.trial.start)}" id="starttrial"><span>${v.trial.days ? `Start your ${v.trial.days}-day free trial` : `Start ${esc(v.trial.plan)}`}</span></a>
   ${v.trial.days ? `<p>${v.trial.days} days free, then ${esc(v.trial.price)}. Cancel before the trial ends and you pay nothing.</p>` : ""}
   <p class="skipit"><a href="/account/new" id="skiptrial">Skip</a></p></div></div>`
-      : `<div class="pgrid"><div class="empty-p"><h2>Create your first app</h2><p>Set it up and watch GenClass work first. The trial comes last.</p><div class="row"><a class="btn" href="/account/new">${icon("plus", 14)}<span>Create your app</span></a><a class="btn ghost" href="/account/get-started">Get started</a></div></div></div>`;
+      : `<div class="pgrid"><div class="empty-p"><h2>Create your first app</h2><p>Set it up and watch GenClass work. Free has every feature.</p><div class="row"><a class="btn" href="/account/new">${icon("plus", 14)}<span>Create your app</span></a><a class="btn ghost" href="/account/get-started">Get started</a></div></div></div>`;
   // with the GitHub App set up on this server, its page sits next to New project (src/github/pages.ts)
   const newBtn = `<a class="btn sm" href="/account/new" id="newproj">${icon("plus", 14)}<span>New app</span></a>`;
   const newProject = v.githubApp ? `<div class="row"><a class="btn sm ghost" href="/account/github" id="ghapp">${icon("bot", 14)}<span>GitHub</span></a>${newBtn}</div>` : newBtn;
@@ -989,15 +1096,15 @@ ${rows.map((s, i) => sessionRow(s, kind, i)).join("\n")}
   const body = `
 <div class="sb-page" id="mc" tabindex="-1">
 ${v.notice ? `<p class="notice n-${v.notice.kind}" role="status"><b>${v.notice.kind === "ok" ? "Done." : "Not changed."}</b> ${esc(v.notice.text)}</p>` : ""}
-<div id="projects" data-v="projects">
-<header class="sb-ph"><div><h1>Apps</h1></div></header>
+${mailTop(a, v.mail, recovery)}<div id="projects" data-v="projects" data-both>
+<header class="sb-ph"><div><h1 data-dev>Apps</h1><h1 data-vibe>Your apps</h1></div></header>
 ${planBlock}
 <section id="apps">
   <div class="ptool"><div class="psearch">${icon("search", 14)}<input type="search" id="psearch" placeholder="Search your apps" aria-label="Search your apps" autocomplete="off"></div>${newProject}</div>
   ${grid}
   <p class="err" id="linkerr" role="alert"></p>
 </section>
-<section class="blk mt-xl" id="claim">
+<section class="blk mt-xl" id="claim" data-dev>
   <div class="blk-h"><h2>Import a dashboard</h2><span class="aside">From a private link</span></div>
   <form class="acct-form" id="claimf" novalidate>
     <div class="f"><label for="link">Dashboard link</label><input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="https://genclass.dev/dashboard/..."></div>
@@ -1006,14 +1113,14 @@ ${planBlock}
   <p class="err" id="claimerr" role="alert"></p>
 </section>
 </div>
-<div id="settings" data-v="settings">
-<header class="sb-ph"><div><h1>Account settings</h1><p class="who">${who} · since ${time(a.created)}</p></div></header>
-<section class="blk" id="account-id">
+<div id="settings" data-v="settings" data-both>
+<header class="sb-ph"><div><h1 data-dev>Account settings</h1><h1 data-vibe>Settings</h1><p class="who">${who} · since ${time(a.created)}</p></div></header>
+<section class="blk" id="account-id" data-dev>
   <div class="blk-h"><h2>Account ID</h2></div>
   <div class="acct-form"><code id="acid">${esc(a.id)}</code><button class="btn sm ghost" type="button" data-copy="${esc(a.id)}" aria-label="Copy your account ID">Copy</button></div>
-  <p class="intro">To receive a project from another GenClass account, give its owner this ID. You get an email and accept it before anything moves.</p>
+  <p class="intro">To receive a project from another GenClass account, give its owner this ID. You get an email and accept it before anything moves.${mailMove(a, v.mail)}</p>
 </section>
-<section class="blk" id="security">
+${mailRow(a, v.mail, recovery)}<section class="blk" id="security">
   <div class="blk-h"><h2>Security</h2></div>
   <div class="tablewrap"><table class="dt rows"><thead><tr><th>Method</th><th>Details</th><th>Added</th><th>Last used</th><th></th></tr></thead><tbody>
   ${pwRow}
@@ -1047,6 +1154,7 @@ ${planBlock}
   <p class="err" id="delerr" role="alert"></p>
 </section>
 </div>
+${VIBE_FOOT}
 </div>
 <script type="application/json" id="acfg">${embed({ claim: !!v.pick?.claim, save: !!v.pick?.save, start: !!v.getStarted })}</script>`;
 
@@ -1054,7 +1162,7 @@ ${planBlock}
 (function(){
   gcDropQuery([]);
   // views: Projects (the default) and Account settings; the hash names the part, so links and the back button work
-  var VIEW = { projects: "projects", apps: "projects", claim: "projects", "new-app": "projects", settings: "settings", security: "settings", password: "settings", passkeys: "settings", sessions: "settings", cli: "settings", "delete": "settings" };
+  var VIEW = { projects: "projects", apps: "projects", claim: "projects", "new-app": "projects", settings: "settings", security: "settings", password: "settings", passkeys: "settings", sessions: "settings", cli: "settings", email: "settings", "account-id": "settings", "delete": "settings" };
   var parts = [].slice.call(document.querySelectorAll("[data-v]"));
   function show(id, jump){
     if (id === "new-app") { location.replace("/account/new"); return true; }
@@ -1096,6 +1204,14 @@ ${planBlock}
       });
     });
   }
+  // the "confirm your address" email again (POST /api/account/report/confirm); what happened, beside the button
+  document.querySelectorAll("[data-askmail]").forEach(function(b){
+    b.addEventListener("click", function(){
+      var box = b.closest("p, section"), out = box && box.querySelector(".askmail");
+      b.disabled = true;
+      gcPost("/api/account/report/confirm", {}).then(function(j){ if (out) out.textContent = j.message; b.disabled = false; }, function(e){ if (out) out.textContent = gcWhy(e); b.disabled = false; });
+    });
+  });
   del("[data-revoke]", "data-revoke", function(id){ return "/api/account/sessions/" + encodeURIComponent(id); }, "clierr", null);
   // removing a passkey asks for a passkey first when this session has not used one in the last few minutes
   document.querySelectorAll("[data-rmkey]").forEach(function(b){
@@ -1188,130 +1304,249 @@ export interface GetStartedView {
   glance: import("./auth.js").Glance;
   /** The command that connects the first app (pages.ts setupCommand), or null before there is one. */
   command: string | null;
+  /** What init reported of the first app's install (src/installs.ts), if it ran. */
+  install?: Install | null;
+  /** Whether GenClass may email the account's address: one line asks for the confirmation while it waits. */
+  mail?: MailView | null;
 }
 
 /**
- * Get started's own look: the header, then the setup as a terminal (dark in both themes, as the genclass command's own
- * screen is): the command, the steps with the command's marks (✔ done, ● next, ◌ waiting on a person, → the command
- * does it, ○ later), the step running and what each step came to; the ways without a terminal under it.
+ * Get started's own look, in Liquid Glass (src/glass.ts; the owner, 2026-12-22: "so inconsistent with the whole
+ * GenClass theme ... make it easier to see"): the home page's painting, and on it three panes: the steps, the one thing
+ * to do now, and the rest of the setup. Before that it was a terminal drawn inside two boxes. Vibe Coder leaves the
+ * third pane out. The same day he found it too big and the check ugly: the sizes are the dashboard's own, a connected
+ * app is one row, and the check is drawn (--tick), its character in the markup hidden.
  */
 export const GS_CSS = `
-.gs{max-width:920px}
-.gs-top{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:flex-end;justify-content:space-between}
-.gs-top p{color:var(--ink2);font-size:15px;margin-top:6px;max-width:62ch}
-.gs-prog{font:13px var(--mono);color:var(--ink3);white-space:nowrap}
-.gs-prog b{color:var(--ink);font-weight:600}
-.gs-bar{height:4px;background:var(--s300);margin:18px 0 22px;overflow:hidden}
-.gs-bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .4s}
-.gs-bar[data-n="1"] i{width:25%}.gs-bar[data-n="2"] i{width:50%}.gs-bar[data-n="3"] i{width:75%}.gs-bar[data-n="4"] i{width:100%}
-.ob{background:#0F1115;color:#E9EBF1;border:1px solid #232832;box-shadow:0 24px 60px -28px rgba(8,10,14,.6)}
+.gs{max-width:800px;padding-top:44px;color:var(--gl-ink);--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.4 8.5l3 3 6.2-7'/%3E%3C/svg%3E");--cross:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M4.4 4.4l7.2 7.2M11.6 4.4l-7.2 7.2'/%3E%3C/svg%3E")}
+/* the check: a thin drawn line, never the font's own (a heavy one on most machines) */
+.gs :is(.wz-rail li.done .wz-n,.wz-ok,.ob-row.done .ob-g,.ob-row.blocked .ob-g){font-size:0;place-content:center}
+.gs :is(.wz-rail li.done .wz-n,.wz-ok,.ob-row.done .ob-g,.ob-row.blocked .ob-g)::before{content:"";width:16px;height:16px;background:currentColor;-webkit-mask:var(--tick) center/contain no-repeat;mask:var(--tick) center/contain no-repeat}
+.gs .ob-row.blocked .ob-g::before{-webkit-mask-image:var(--cross);mask-image:var(--cross)}
+.gs h1{font-size:clamp(28px,3.2vw,38px);line-height:1.08;color:var(--gl-ink);text-shadow:0 2px 30px var(--gl-lo-s,transparent)}
+.gs-top p{color:var(--gl-ink);font-size:16px;line-height:1.45;margin-top:8px;max-width:44ch}
+/* the three steps: one long pane, the step you are on lifted out of it */
+.wz-rail{display:flex;list-style:none;margin:22px 0 12px;padding:5px;gap:4px}
+.wz-rail li{flex:1;display:flex;align-items:center;gap:9px;min-width:0;min-height:36px;padding:0 14px 0 8px;border-radius:999px;font-size:14px;font-weight:500;color:var(--gl-ink2)}
+.wz-rail li>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wz-rail li.now{color:var(--gl-ink);font-weight:600;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line),0 8px 20px -12px rgba(0,0,0,.5)}
+.wz-rail li.done{color:var(--gl-ink)}
+.wz-n{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font:600 12px/1 var(--sans)}
+.wz-rail li.now .wz-n{background:var(--gl-btn);color:var(--gl-btn-t);box-shadow:none}
+.wz-rail li.done .wz-n{color:var(--gl-ok);background:none;box-shadow:none}
+/* the card for the step you are on (src/connect-ways.ts has the same card on a dashboard, without glass) */
+.gs .wz{border:0;padding:26px 28px 28px;background:linear-gradient(140deg,var(--gl-t2),transparent 44%),var(--gl-t);text-align:left}
+.gs .wz+.wz{margin-top:14px}
+.gs .wz h2{font-size:clamp(20px,2.2vw,24px);line-height:1.2;letter-spacing:-.022em;font-weight:600;color:var(--gl-ink)}
+.gs .wz-sub,.gs .wz-panel>p{color:var(--gl-ink2);font-size:15px;line-height:1.5;margin-inline:0;max-width:58ch}
+.gs .wz-sub{margin-top:6px}
+.gs .wz-ways{gap:10px;margin-top:20px}
+.gs .wz-way{padding:13px 16px;border:0;border-radius:14px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font-size:14px;transition:background-color .15s}
+.gs .wz-way b{color:var(--gl-ink);font-size:15px}
+.gs .wz-way span{color:var(--gl-ink2);font-size:13.5px}
+.gs .wz-way:hover{background:var(--gl-t2)}
+.gs .wz-way[aria-selected="true"]{background:var(--gl-t2);box-shadow:inset 0 0 0 1.5px var(--gl-ink)}
+.gs .wz-panel{margin-top:18px}
+.gs .wz-code,.gs .wz-line{border:0;border-radius:12px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line)}
+.gs .wz-code{padding:14px 16px}
+.gs .wz-line{align-items:center;padding:5px 5px 5px 2px}
+.gs .wz-line code{color:var(--gl-ink);font-size:14px}
+.gs .wz-copy{min-height:36px;padding:0 16px;border:0;border-radius:9px;background:var(--gl-btn);color:var(--gl-btn-t);font-weight:600;font-size:14px}
+.gs :is(.wz-fine,.hint,.shp-fine,.shp,.shp-h>span){color:var(--gl-ink2)}
+.gs :is(.shp-code,.shp-mock){border:0;border-radius:12px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);overflow:hidden}
+.gs .shp-n{border-radius:50%}.gs .shp-btn{border-radius:999px}
+.wz-field{display:flex;gap:8px;margin-top:20px;max-width:540px}
+.gs .wz-field input{flex:1;min-width:0;min-height:46px;padding:0 18px;border:0;border-radius:999px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line);font:500 16px var(--sans)}
+.wz-field input::placeholder{color:var(--gl-ink2);opacity:.85}
+.gs .wz-field input:focus{outline:2px solid var(--gl-ink);outline-offset:0}
+.wz-field .wz-go{min-height:46px}
+.gs .hint{margin-top:10px;font-size:14px}
+.wz-err{margin-top:10px;color:var(--warn);font-size:14px;font-weight:500}
+.wz-err:empty{display:none}
+.wz-skip{margin-top:14px;font-size:14px}
+.wz-skip a,.gs-help a,.gs-mail a{color:var(--gl-ink);text-underline-offset:4px}
+/* connected: one short row, the check, the words, the button */
+.wz-done{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 16px;align-items:center}
+.gs .wz-done h2{display:contents}
+.gs .wz-done h2>span:last-child{align-self:end}
+.wz-ok{grid-row:1/3;display:inline-grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line);color:var(--gl-ok)}
+.gs .wz-ok::before{width:18px;height:18px}
+.gs .wz-done .wz-sub{grid-column:2;margin:0;align-self:start}
+.gs .wz-done .gl-btn{grid-column:3;grid-row:1/3}
+.gs .wz-done{padding-block:22px}
+.gs .wz-wait{display:flex;gap:14px;align-items:flex-start;padding:16px 22px}
+.gs .wz-wait h2{font-size:16px;letter-spacing:-.012em}
+.gs .wz-wait :is(p,li){color:var(--gl-ink2);font-size:14px}
+.gs .wz-spin{margin:0;width:20px;height:20px;border-width:2px;border-color:var(--gl-ok);border-right-color:transparent}
+/* the rest of the setup: one pane, a row a thing, with the command that does them all on top */
+.gs-more{margin-top:12px;padding:0}
+.gs-more>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;padding:18px 60px 18px 28px;font-size:17px;font-weight:600;letter-spacing:-.025em;color:var(--gl-ink);border-radius:inherit}
+.gs-more>summary::-webkit-details-marker{display:none}
+.gs-more>summary span{font-size:14px;font-weight:400;letter-spacing:0;color:var(--gl-ink2)}
+.gs-more>summary::after{content:"";position:absolute;right:30px;top:23px;width:8px;height:8px;border:solid var(--gl-ink);border-width:0 1.7px 1.7px 0;transform:rotate(45deg);transition:transform .2s}
+.gs-more[open]>summary::after{transform:translateY(4px) rotate(225deg)}
+.gs-more>summary:focus-visible{outline:3px solid var(--gl-ink);outline-offset:-6px}
+.gs-prog-row{display:none}
+.ob{padding:0 28px 16px}
 .ob [hidden]{display:none!important}
-.ob-bar{display:flex;align-items:center;gap:10px;height:42px;padding:0 16px;border-bottom:1px solid #232832;font:12.5px var(--mono);color:#858C9C}
-.ob-dots{display:inline-flex;gap:6px}.ob-dots i{width:10px;height:10px;border-radius:50%;background:#2A2F39}
-.ob-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ob-live{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;max-width:55%;overflow:hidden;text-overflow:ellipsis}
-.ob-live i{flex:none;width:7px;height:7px;border-radius:50%;background:#5B6272}
-.ob-live.on{color:#E9EBF1}.ob-live.on i{background:#3DDC97;animation:ob-pulse 1.4s ease-in-out infinite}
-@keyframes ob-pulse{50%{opacity:.3}}
-.ob-cmd{padding:20px 18px 16px;border-bottom:1px solid #232832}
-.ob-ask{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:center;justify-content:space-between}
-.ob-ask p{max-width:60ch;color:#AEB4C2;font-size:14.5px;line-height:1.55}
-.ob-ask p b{color:#fff;font-weight:600}
-.ob-go{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 20px;border:0;background:#3DDC97;color:#06140D;font:700 15px/1 var(--sans);cursor:pointer;white-space:nowrap}
-.ob-go:hover{background:#6BE7AE;color:#06140D}
-.ob-go:disabled{opacity:.6;cursor:progress}
-.ob-go:focus-visible,.ob-copy:focus-visible,.ob-a:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.ob-line{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;background:#0A0C0F;border:1px solid #323946;font:14px/1.4 var(--mono);min-width:0}
-.ob-line .p{color:#3DDC97;flex:none}
-.ob-line code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:#fff;font:inherit}
-.ob-copy{flex:none;min-height:34px;padding:0 14px;border:1px solid #323946;background:#161A21;color:#E9EBF1;font:600 13px var(--sans);cursor:pointer}
-.ob-copy:hover{border-color:#E9EBF1;background:#1E232C;color:#fff}
-.ob-fine{margin-top:9px;font-size:12.5px;line-height:1.5;color:#858C9C}
-.ob-fine a{color:#AEB4C2}
-.ob-err{margin-top:10px;color:#FF8A70;font-size:13.5px}
-.ob-rows{list-style:none;padding:8px 18px 6px;font:13.5px/1.5 var(--mono)}
-.ob-row{display:grid;grid-template-columns:20px 128px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:38px;padding:4px 0;border-bottom:1px dashed #1E232C}
+.ob-cmd{padding:14px 14px 14px 18px;border-radius:14px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line)}
+.ob-ask{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between}
+.ob-ask p{flex:1 1 320px;color:var(--gl-ink2);font-size:14px;line-height:1.5}
+.ob-ask p b{display:block;color:var(--gl-ink);font-weight:600;font-size:15px;letter-spacing:-.01em}
+.ob-go{min-height:38px;padding:0 18px;font-size:14px}
+.ob-line{display:flex;align-items:center;gap:12px;font:14px/1.4 var(--mono);min-width:0}
+.ob-line .p{color:var(--gl-ok);flex:none}
+.ob-line code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;color:var(--gl-ink);font:inherit}
+.ob-copy{flex:none;min-height:36px;padding:0 18px;border:0;border-radius:999px;background:var(--gl-btn);color:var(--gl-btn-t);font:600 14px var(--sans);cursor:pointer}
+.ob-fine{margin-top:10px;font-size:13.5px;line-height:1.5;color:var(--gl-ink2)}
+.ob-fine a{color:var(--gl-ink)}
+.ob-err{margin-top:10px;color:var(--warn);font-size:14px}
+.ob-live{display:flex;align-items:center;gap:9px;margin-top:12px;font-size:14px;font-weight:500;color:var(--gl-ink)}
+.ob-live:has(#ob-live-t:empty){display:none}
+.ob-live i{display:none}
+.ob-live.on i{display:block;flex:none;width:14px;height:14px;border:1.8px solid var(--gl-ok);border-right-color:transparent;border-radius:50%;animation:ob-spin .8s linear infinite}
+.ob-rows{list-style:none;margin:6px 0 0;padding:0}
+.ob-row{display:grid;grid-template-columns:20px 124px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:46px;padding:7px 0;border-bottom:1px solid var(--gl-line)}
 .ob-row:last-child{border-bottom:0}
-.ob-g{display:inline-grid;place-items:center;width:16px;color:#5B6272;font-weight:700}
-.ob-row.done .ob-g{color:#3DDC97}
-.ob-row.next .ob-g{color:#fff}
-.ob-row.waiting .ob-g{color:#F2C879}
-.ob-row.blocked .ob-g{color:#FF8A70}
-.ob-row.running .ob-g{color:transparent;position:relative}
-.ob-row.running .ob-g::after{content:"";position:absolute;width:11px;height:11px;border:2px solid #3DDC97;border-right-color:transparent;border-radius:50%;animation:ob-spin .7s linear infinite}
+.ob-g{display:inline-grid;place-items:center;position:relative;width:20px;height:20px;border-radius:50%;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);color:transparent;font-size:12px;font-weight:600}
+.ob-row.done .ob-g{color:var(--gl-ok);background:none;box-shadow:none}
+.ob-row.blocked .ob-g{color:var(--warn)}
+.ob-row.next .ob-g{color:var(--gl-btn-t);background:var(--gl-btn);font-size:0}
+.ob-row.next .ob-g::before{content:"";width:5px;height:5px;margin-left:-2px;border:solid var(--gl-btn-t);border-width:1.6px 1.6px 0 0;transform:rotate(45deg)}
+.ob-row.running .ob-g::after{content:"";position:absolute;inset:4px;border:1.8px solid var(--gl-ok);border-right-color:transparent;border-radius:50%;animation:ob-spin .7s linear infinite}
 @keyframes ob-spin{to{transform:rotate(360deg)}}
-.ob-row.running{background:linear-gradient(90deg,rgba(61,220,151,.08),transparent 70%)}
-.ob-t{color:#E9EBF1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ob-row.later .ob-t,.ob-row.auto .ob-t,.ob-row.optional .ob-t{color:#AEB4C2}
-.ob-d{color:#858C9C;font:13px/1.45 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ob-row.done .ob-d,.ob-row.running .ob-d{color:#C9CED9}
-.ob-a{color:#3DDC97;font:600 13px var(--sans);white-space:nowrap;text-decoration:none;border-bottom:1px solid rgba(61,220,151,.4)}
-.ob-a:hover{color:#6BE7AE;border-bottom-color:#6BE7AE}
-.ob-log{list-style:none;padding:10px 18px 16px;border-top:1px solid #232832;font:12.5px/1.7 var(--mono);color:#AEB4C2}
+.ob-t{color:var(--gl-ink);font-size:15px;font-weight:600;letter-spacing:-.01em}
+.ob-d{color:var(--gl-ink2);font-size:14px;line-height:1.4}
+.ob-row:not([data-key="suggestions"]) .ob-d::first-letter{text-transform:uppercase}
+/* what the steps above already say, unless the command is running and ticking them off one by one */
+.ob:not(.run) .ob-row.done:is([data-key="account"],[data-key="runtime"],[data-key="dashboard"],[data-key="plan"]){display:none}
+.ob-a{display:inline-flex;align-items:center;min-height:30px;padding:0 14px;border-radius:999px;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line);color:var(--gl-ink);font:600 13.5px var(--sans);white-space:nowrap;text-decoration:none}
+.ob-a:hover{background:var(--gl-btn);color:var(--gl-btn-t)}
+.gs :is(.ob-copy,.ob-a,.wz-copy,.wz-way):focus-visible{outline:3px solid var(--gl-ink);outline-offset:2px}
+.ob-log{list-style:none;margin:12px 0 0;padding:12px 16px;border-radius:12px;background:var(--gl-in);font:13px/1.8 var(--mono);color:var(--gl-ink2)}
 .ob-log:empty{display:none}
-.ob-log li.done{color:#3DDC97}.ob-log li.failed{color:#FF8A70}
+.ob-log li.done{color:var(--gl-ok)}.ob-log li.failed{color:var(--warn)}
+/* Vibe Coder: the same panes, everything in the middle */
+:root[data-mode="vibe"] .sb-page.gs{max-width:800px;padding-top:clamp(28px,4vw,52px)}
+:root[data-mode="vibe"] .gs .wz-go{min-height:46px;padding:0 24px;font-size:16px}
+:root[data-mode="vibe"] .gs-top{text-align:center}
+:root[data-mode="vibe"] .gs-top p{margin-inline:auto;font-size:18px}
+:root[data-mode="vibe"] .gs h1{font-size:clamp(36px,4.6vw,54px)}
+:root[data-mode="vibe"] .gs .wz:not(.wz-wait){padding:clamp(28px,3.4vw,42px) clamp(20px,4vw,44px)}
+:root[data-mode="vibe"] .gs .wz h2{font-size:clamp(26px,2.8vw,34px)}
+:root[data-mode="vibe"] .gs .wz-wait h2{font-size:17px}
+:root[data-mode="vibe"] .gs :is(.wz-sub,.wz-panel>p){margin-inline:auto;font-size:16px}
+:root[data-mode="vibe"] .gs .wz-code{background:var(--gl-in);margin-top:20px}
+:root[data-mode="vibe"] .gs .wz-field{margin-inline:auto}
+:root[data-mode="vibe"] .gs :is(.vb-ways){color:var(--gl-ink)}
+:root[data-mode="vibe"] .wz-done{grid-template-columns:minmax(0,1fr);justify-items:center}
+:root[data-mode="vibe"] .wz-ok{grid-row:auto;margin-bottom:10px;width:46px;height:46px}
+:root[data-mode="vibe"] .gs .wz-ok::before{width:22px;height:22px}
+:root[data-mode="vibe"] .gs .wz-done .wz-sub{grid-column:1}
+:root[data-mode="vibe"] .gs .wz-done .gl-btn{grid-area:auto;margin-top:18px}
+:root[data-mode="vibe"] :is(.wz-skip,.gs-help,.gs-mail){justify-content:center;text-align:center}
+.gs-help{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:20px;font-size:14px}
+.gs-mail{margin-top:20px;font-size:14px;overflow-wrap:anywhere}
 @media (prefers-reduced-motion:reduce){.ob-live.on i,.ob-row.running .ob-g::after{animation:none}}
-@media (max-width:640px){.ob-row{grid-template-columns:18px minmax(0,1fr) auto;gap:8px 10px}.ob-d{grid-column:2/-1;white-space:normal}.ob-cmd{padding:16px 14px}.ob-rows{padding:6px 14px}}
-.gs-other{margin-top:22px;border:1px solid var(--rule);background:var(--panel)}
-.gs-other>summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:14.5px;color:var(--ink)}
-.gs-other>summary::marker{color:var(--ink3)}
-.gs-ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;border-top:1px solid var(--rule)}
-.gs-way{padding:18px;min-width:0}
-.gs-way+.gs-way{border-left:1px solid var(--rule)}
-.gs-way h2{font-size:15.5px}
-.gs-way p{color:var(--ink2);font-size:14px;margin-top:4px;max-width:52ch}
-.gs-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
-.gs-cmd{display:flex;align-items:stretch;margin-top:12px;max-width:100%;min-width:0;border:1px solid var(--rule2);background:var(--code)}
-.gs-cmd code{flex:1;min-width:0;padding:9px 12px;font:12.5px/1.5 var(--mono);color:var(--codeink);overflow-x:auto;white-space:nowrap}
-.gs-cmd .btn{border-width:0 0 0 1px;min-height:0}
-.gs-help{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:24px;font-size:13.5px;color:var(--ink3)}
-.gs-help a{color:var(--ink2)}
-@media (max-width:640px){.gs-ways{grid-template-columns:minmax(0,1fr)}.gs-way+.gs-way{border-left:0;border-top:1px solid var(--rule)}}
+@media (max-width:767px){
+  .gs{padding-top:26px}.wz-rail{margin:18px 0 10px}.gs .wz-rail{border-radius:18px}
+  .wz-rail li{flex-direction:column;justify-content:flex-start;gap:5px;padding:8px 4px;border-radius:13px;font-size:13px;line-height:1.2;text-align:center}.wz-rail li>span:last-child{white-space:normal}
+  .gs .wz{padding:20px 18px 22px}.wz-field{flex-direction:column}.gs .wz-go,.ob-go{width:100%}
+  .wz-done{grid-template-columns:auto minmax(0,1fr);gap:2px 12px}.gs .wz-done .gl-btn{grid-column:1/-1;grid-row:auto;margin-top:16px}
+  .gs-more>summary{padding:16px 50px 16px 18px}.gs-more>summary::after{right:22px;top:22px}
+  .ob{padding:0 18px 12px}.ob-cmd{padding:14px}.ob-line{flex-wrap:wrap}.ob-line code{flex:1 0 80%}.ob-copy{width:100%}
+  .ob-row{grid-template-columns:20px minmax(0,1fr) auto;gap:2px 10px;padding:10px 0}.ob-d{grid-column:2/-1;grid-row:2}.ob-a{grid-column:3;grid-row:1}
+}
 `;
 
 /** The command's marks (packages/cli/src/tui.mjs): done, next, waiting on a person, the command's own, later. */
 const OB_MARK: Record<string, string> = { done: "✔", next: "●", waiting: "◌", auto: "→", later: "○", optional: "–", todo: "○", blocked: "✖" };
 
+/** The three steps a new account sees on Get started, and the step it is on (1: name the app, 2: add GenClass, 3: done). */
+export function wizardStep(g: import("./auth.js").Glance): 1 | 2 | 3 {
+  return !g.first ? 1 : g.first.live ? 3 : 2;
+}
+
 /**
- * Get started (the owner, 2026-11-24: "the onboarding system actually gives you a command for the CLI ... it goes
- * through the entire setup ... the CLI should connect to the dashboard and should show you a visualization"): one
- * command, `npx genclass onboard <code>` (POST /api/account/onboard), which signs the terminal in with its code and
- * runs the whole setup; the steps below it are the command's own, drawn from what this server knows (src/auth.ts
- * glance) and, while it runs, from what the command reports (GET /api/account/onboard). Creating the app by hand,
- * and its own connect command, stay under "No terminal?".
+ * Get started, step by step (the owner, 2026-12-05, after a new user's recording showed him clicking the page's
+ * words and leaving: "you click get started and you have to type your app name, and then you can do the whole
+ * setup"). One thing at a time:
+ *   1. no app yet: one field, the app's name (filled in with the site this browser checked, SITE_CHECKED_JS), and
+ *      Continue, which makes the app (POST /api/account/projects) and reloads this page on step 2;
+ *   2. the first app has no visit yet: three ways to add GenClass to it (a prompt for the coding agent, the setup
+ *      command, the script tag), each with its Copy, and under them the wait for the first visit, which this page
+ *      follows (GET /api/account/projects every 4 s while the tab is shown) and reloads on step 3 when it arrives; the
+ *      wait says where to ask (src/help.ts), so the links under the page leave Discord out on this step;
+ *   3. a visit arrived: the dashboard's button.
+ * The genclass command's whole setup (`npx genclass onboard`, ONBOARD_JS: tests, the GitHub App, the coding agent's
+ * tools) stays under it from step 2 on, folded until step 3. Every key, command and prompt sits under
+ * data-genclass-block (test/self.test.ts).
  */
 export function getStartedPage(nonce: string, v: GetStartedView): string {
   const g = v.glance;
   const n = g.steps.filter((x) => x.done).length;
   const f = g.first;
+  const step = wizardStep(g);
   const row = (s: import("./auth.js").SetupStep): string =>
     `<li class="ob-row ${s.state}" data-key="${s.key}"><span class="ob-g" aria-hidden="true">${OB_MARK[s.state] ?? "○"}</span><span class="ob-t">${esc(s.title)}</span><span class="ob-d">${esc(s.detail)}</span>${
       s.link ? `<a class="ob-a" href="${esc(s.link.href)}">${esc(s.link.label)}</a>` : "<span></span>"
     }</li>`;
-  const cmd = (c: string, label: string): string =>
-    `<div class="gs-cmd" data-genclass-block><code>${esc(c)}</code><button class="btn sm ghost" type="button" data-copy="${esc(c)}" aria-label="${esc(label)}">Copy</button></div>`;
-  const byHand = f
-    ? `<div class="gs-way"><h2>Connect ${esc(f.name)} by hand</h2><p>In your app's folder, this adds GenClass to ${esc(f.name)} with its key. Then open a page of your app.</p>${v.command ? cmd(v.command, `Copy the command that connects ${f.name}`) : ""}<div class="gs-acts"><a class="btn sm ghost" href="/account/apps/${esc(f.id)}#connect">Other ways to connect</a></div></div>`
-    : `<div class="gs-way"><h2>Create the app here</h2><p id="gs-app-t">Name it. It gets its own key and dashboard, and its page shows the ways to connect it.</p><div class="gs-acts"><a class="btn" id="gs-new" href="/account/new">${icon("plus", 14)}<span>Create your app</span></a></div></div>`;
-  const body = `
-<div class="sb-page gs" id="mc" tabindex="-1">
-<div class="gs-top"><div><h1>Get started</h1><p>One command sets GenClass up in your app, the whole setup the genclass command does, and this page shows each step as it runs.</p></div><span class="gs-prog" id="gs-prog"><b>${n}</b> of ${g.steps.length} done</span></div>
-<div class="gs-bar" data-n="${n}" aria-hidden="true"><i></i></div>
-<section class="ob" id="ob" aria-labelledby="ob-h">
-<div class="ob-bar"><span class="ob-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="ob-title" id="ob-h">npx genclass onboard</span><span class="ob-live" id="ob-live" role="status"><i></i><span id="ob-live-t">not running</span></span></div>
+  const STEPS = ["Name your app", "Add GenClass", "See your first visit"];
+  const rail = `<ol class="wz-rail gl pill" aria-label="Setup">${STEPS.map((t, i) => {
+    const k = i + 1 < step || step === 3 ? "done" : i + 1 === step ? "now" : "todo";
+    return `<li class="${k}"${k === "now" ? ' aria-current="step"' : ""}><span class="wz-n" aria-hidden="true">${k === "done" ? "✔" : i + 1}</span><span>${t}</span></li>`;
+  }).join("")}</ol>`;
+  let card: string;
+  if (!f) {
+    card = `<section class="wz gl" aria-labelledby="wz-h"><form id="wz-name" novalidate>
+<h2 id="wz-h">What's your app called?</h2>
+<p class="wz-sub">The website or web app you want GenClass to watch. You can rename it later.</p>
+<div class="wz-field"><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="e.g. My Shop or myshop.com" required autofocus aria-labelledby="wz-h"><button class="wz-go gl-btn" type="submit" id="wz-go"><span>Continue</span></button></div>
+<p class="hint" id="namehint" hidden>From the site you checked. You can change it.</p>
+<p class="wz-err" id="wz-err" role="alert"></p>
+</form></section>`;
+  } else if (step === 2) {
+    // the same card as the app's dashboard while it waits (src/connect-ways.ts)
+    card = connectWays({
+      token: f.token,
+      name: f.name,
+      command: v.command ?? setupCommand(f.token),
+      appId: f.id,
+      install: v.install ?? null,
+      glass: true,
+      after: `\n<p class="wz-skip"><a href="/account/apps/${esc(f.id)}">Skip for now and open the dashboard</a></p>`,
+    });
+  } else {
+    card = `<section class="wz wz-done gl" aria-labelledby="wz-h">
+<h2 id="wz-h"><span class="wz-ok" aria-hidden="true">✔</span> <span>${esc(f.name)} is connected</span></h2>
+<p class="wz-sub">Your dashboard fills in as people use your app.</p>
+<a class="wz-go gl-btn" href="/account/apps/${esc(f.id)}">Open your dashboard</a>
+</section>
+<p class="wz-skip">For now it only reports, and changes nothing for your visitors. Want it to fix problems live too? <a href="/account/apps/${esc(f.id)}#connect">See how</a></p>`;
+  }
+  // the genclass command's whole setup: from step 2 on, folded until the app is connected
+  const more = !f
+    ? ""
+    : `<details class="gs-other gs-more gl"${step === 3 ? " open" : ""} data-dev><summary>Set up more <span>Tests, GitHub reviews and your coding agent</span></summary>
+<div class="gs-prog-row"><span class="gs-prog" id="gs-prog"><b>${n}</b> of ${g.steps.length} done</span></div>
+<section class="ob" id="ob" aria-label="Set up with one command">
 <div class="ob-cmd">
-<div class="ob-ask" id="ob-ask"><p><b>Run one command in your app's folder.</b> It signs in with its own code, adds GenClass to your app, puts the app in your account, adds the test workflow and connects your coding agent. Nothing to do by hand.</p><button class="ob-go" type="button" id="ob-make"><span>Get my command</span></button></div>
+<div class="ob-ask" id="ob-ask"><p><b>One command does all of it.</b> Run it in your app's folder. Each step shows up here as it happens.</p><button class="ob-go gl-btn" type="button" id="ob-make"><span>Get my command</span></button></div>
 <div id="ob-got" data-genclass-block hidden><div class="ob-line"><span class="p" aria-hidden="true">$</span><code id="ob-code"></code><button class="ob-copy" type="button" id="ob-copy">Copy</button></div><p class="ob-fine"><span id="ob-fine">Works once, for 10 minutes. Paste it to Claude Code, Cursor or Codex and they run it too.</span> <a href="#" id="ob-new">New command</a></p></div>
+<p class="ob-live" id="ob-live" role="status"><i></i><span id="ob-live-t"></span></p>
 <p class="ob-err" id="ob-err" role="alert" hidden></p>
 </div>
 <ol class="ob-rows" id="ob-rows" aria-label="The setup">${g.setup.map(row).join("")}</ol>
 <ol class="ob-log" id="ob-log" aria-label="What it did"></ol>
 </section>
-<details class="gs-other"${f ? "" : " open"}><summary>No terminal? Two other ways</summary><div class="gs-ways">
-${byHand}
-<div class="gs-way"><h2>Ask your coding agent</h2><p>Get your command above and paste it to Claude Code, Cursor, Codex or Gemini CLI: it runs the setup in your project and this page shows it.</p><div class="gs-acts"><a class="btn sm ghost" href="https://genclass.dev/docs/coding-agents" target="_blank" rel="noopener">How it works with agents</a></div></div>
-</div></details>
-<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">The genclass command</a><a href="https://discord.gg/kN9kRnFtZm" target="_blank" rel="noopener">Ask on Discord</a><a href="/account">All apps</a></p>
+</details>`;
+  const body = `${GLASS_BACK}
+<div class="sb-page gs" id="mc" tabindex="-1">
+<div class="gs-top"><h1>${step === 3 ? "You're set up" : "Get started"}</h1><p>${step === 3 ? `GenClass is watching ${esc(f?.name ?? "your app")}.` : "Three steps, and GenClass is watching your app."}</p></div>
+${rail}
+${card}
+${more}
+${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `<p class="gs-mail" id="gs-mail">${v.mail.asked ? `We sent a link to ${esc(v.account.email)}. Open it and press Confirm to get reports and alerts there.` : `Confirm ${esc(v.account.email)} to get reports and alerts there.`} <a href="/account/report">${v.mail.asked ? "Send it again" : "Send the link"}</a></p>\n` : ""}<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a>${step === 2 ? "" : `<a href="${DISCORD_URL}" target="_blank" rel="noopener">Ask on Discord</a>`}<a href="/account">All apps</a></p>
 </div>`;
   return studioPage(nonce, {
     title: "Get started | GenClass",
@@ -1323,11 +1558,49 @@ ${byHand}
     ...orgRail("projects"),
     here: "start",
     railLabel: "Organization",
-    css: DASH_CSS + ORG_CSS + GS_CSS,
+    css: DASH_CSS + ORG_CSS + WAYS_CSS + GLASS_CSS + GS_CSS,
+    glass: true,
     body: body + appNamesJson(v.projects),
-    script: CLIENT_JS + ONBOARD_JS + (f ? "" : SITE_CHECKED_JS),
+    script: CLIENT_JS + (f ? ONBOARD_JS : SITE_CHECKED_JS) + WAYS_JS + WIZARD_JS + GLASS_JS,
   });
 }
+
+/**
+ * Get started's steps in the browser: step 1's form makes the app and reloads on step 2; on step 2 (its tabs are
+ * WAYS_JS's) the page asks GET /api/account/projects every 4 s while the tab is shown (at once when it comes back), every
+ * 30 s after half an hour, says so once init reported the install, and reloads on step 3 once the app has its first visit.
+ */
+export const WIZARD_JS = `
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var f = $("wz-name");
+  if (f) {
+    var name = $("appname"), b = $("wz-go"), err = $("wz-err");
+    f.addEventListener("submit", function(ev){
+      ev.preventDefault(); err.textContent = "";
+      if (!name.value.trim()) { err.textContent = "Type your app's name first."; name.focus(); return; }
+      gcBusy(b, true, "Creating...");
+      gcPost("/api/account/projects", { name: name.value }).then(function(){ location.replace("/account/get-started"); }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    });
+  }
+  // the three ways' tabs are WAYS_JS's (src/connect-ways.ts)
+  var wait = $("wz-wait");
+  if (!wait) return;
+  var id = wait.getAttribute("data-app"), began = Date.now(), timer = null;
+  function check(){
+    clearTimeout(timer);
+    if (document.hidden) return;
+    fetch("/api/account/projects", { credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+      var p = j && (j.projects || []).filter(function(x){ return x.id === id; })[0];
+      if (p && (p.first_event || p.last_event)) { location.replace("/account/get-started"); return; }
+      // init reported the install (src/installs.ts): the wait card says so and asks for the live site
+      if (p && p.installed && window.gcWaitInstalled) window.gcWaitInstalled(p.installed);
+      timer = setTimeout(check, Date.now() - began > 1800000 ? 30000 : 4000);
+    }, function(){ timer = setTimeout(check, 8000); });
+  }
+  document.addEventListener("visibilitychange", function(){ if (!document.hidden) check(); });
+  timer = setTimeout(check, 4000);
+})();`;
 
 /**
  * Get started's script: "Get my command" asks POST /api/account/onboard and shows the command; the page then asks GET
@@ -1341,7 +1614,7 @@ export const ONBOARD_JS = `
   var MARK = ${JSON.stringify(OB_MARK)};
   var KEY = { "github-app": "github" };
   var made = 0, seen = "", timer = null, began = Date.now();
-  function live(t, on){ $("ob-live-t").textContent = t; $("ob-live").className = "ob-live" + (on ? " on" : ""); }
+  function live(t, on){ $("ob-live-t").textContent = t; $("ob-live").className = "ob-live" + (on ? " on" : ""); $("ob").classList.toggle("run", on); }
   function row(key, state, detail, running){
     var li = document.querySelector('.ob-row[data-key="' + key + '"]'); if (!li) return;
     li.className = "ob-row " + (running ? "running" : state);
@@ -1355,7 +1628,7 @@ export const ONBOARD_JS = `
     var log = $("ob-log"); log.textContent = "";
     (run.log || []).slice(-10).forEach(function(l){
       var li = document.createElement("li"); li.className = l.result;
-      li.textContent = (l.result === "done" ? "\\u2714 " : l.result === "failed" ? "\\u2716 " : "\\u2192 ") + l.doing + (l.result === "skipped" || l.result === "quit" ? ": left for later" : l.result === "failed" ? ": did not finish" : "");
+      li.textContent = (l.result === "done" ? "\\u2713 " : l.result === "failed" ? "\\u00D7 " : "\\u2192 ") + l.doing + (l.result === "skipped" || l.result === "quit" ? ": left for later" : l.result === "failed" ? ": did not finish" : "");
       log.appendChild(li);
     });
     if (run.finished) live(run.exit ? "finished, a step needs you" : "done in your terminal", false);
@@ -1434,6 +1707,10 @@ export interface NewProjectView {
   /** The name filled in (?name=: the site checked, from the page check's "Fix it with GenClass" or genclass.dev's
    *  "Get started free" after a check); empty for none, and then the page fills in the site this browser checked last. */
   suggested?: string;
+  /** ?via=shopify (genclass.dev/shopify's "Set it up on your store"): the new app opens its Connect window on Shopify. */
+  shopify?: boolean;
+  /** ?site= (genclass.dev's "Get Started"): the website typed there; the new app opens on its site check. */
+  site?: string | null;
 }
 
 /**
@@ -1445,9 +1722,9 @@ export function newProjectPage(nonce: string, v: NewProjectView): string {
   const body = `
 <div class="sb-page" id="mc" tabindex="-1">
 <form class="pnl newp" id="new-app" novalidate>
-  <div class="pnl-h"><h1>Create a new app</h1></div>
-  <div class="frow"><label for="org">Organization</label><div><select id="org" disabled><option>${esc(org)}</option></select></div></div>
-  <div class="frow"><label for="appname">App name</label><div><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Acme checkout" required autofocus${v.suggested ? ` value="${esc(v.suggested)}"` : ""}><p class="hint" id="namehint"${v.suggested ? "" : " hidden"}>From the site you checked. You can change it.</p></div></div>
+  <div class="pnl-h"><h1 data-dev>${v.shopify ? "Add your Shopify store" : "Create a new app"}</h1><h1 data-vibe>${v.shopify ? "What's your store called?" : "What's your app called?"}</h1></div>
+  <div class="frow" data-dev><label for="org">Organization</label><div><select id="org" disabled><option>${esc(org)}</option></select></div></div>
+  <div class="frow"><label for="appname">${v.shopify ? "Store name" : "App name"}</label><div><input id="appname" type="text" maxlength="80" autocomplete="off" placeholder="${v.shopify ? "e.g. My Store" : "e.g. Acme checkout"}" required autofocus${v.suggested ? ` value="${esc(v.suggested)}"` : ""}><p class="hint" id="namehint"${v.suggested ? "" : " hidden"}>${v.site ? "From the website you typed. You can change it." : "From the site you checked. You can change it."}</p></div></div>
   <div class="pnl-f"><p class="err" id="newerr" role="alert"></p><div class="row"><a class="btn ghost" href="/account">Cancel</a><button class="btn" type="submit" id="newgo"><span>Create app</span></button></div></div>
 </form>
 <p class="intro newp"><a href="/account#claim">Import an existing dashboard</a></p>
@@ -1459,7 +1736,7 @@ export function newProjectPage(nonce: string, v: NewProjectView): string {
     ev.preventDefault(); err.textContent = "";
     if (!name.value.trim()) { err.textContent = "Give the app a name."; name.focus(); return; }
     gcBusy(b, true, "Creating...");
-    gcPost("/api/account/projects", { name: name.value }).then(function(j){ location.href = "/account/apps/" + encodeURIComponent(j.project.id) + "#connect"; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    gcPost("/api/account/projects", { name: name.value }).then(function(j){ location.href = "/account/apps/" + encodeURIComponent(j.project.id) + ${v.shopify ? '"#shopify"' : v.site ? `"?check=${encodeURIComponent(v.site)}"` : '"#connect"'}; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
   });
 })();`;
   return studioPage(nonce, {

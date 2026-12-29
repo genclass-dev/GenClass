@@ -89,6 +89,30 @@ describe("genclass without Pro: every opt-out and the app's own link keep workin
     expect(r.err).toMatch(/there is no part .*maybe.*analytics on.* or .*analytics off/s);
   });
 
+  it("Live Watch is turned off signed out, with no gate: live off, and init --no-watch; turning it on is behind it", async () => {
+    const dir = tempDir();
+    viteApp(dir);
+    await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--token", TOKEN])).toBe(0));
+    const config = () => readFileSync(join(dir, "src/genclass.config.js"), "utf8");
+    expect(config()).toContain("watch: true");
+    forgetPro();
+    const off = await printed(async () => expect(await run(["live", "off", "--yes", "--cwd", dir])).toBe(0));
+    expect(off).not.toContain("Sign in first");
+    expect(config()).not.toContain("watch");
+    const on = await printed(async () => expect(await run(["live", "on", "--yes", "--cwd", dir])).toBe(1));
+    expect(flat(on)).toContain("Sign in first: npx genclass login");
+    expect(config()).not.toContain("watch");
+    await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--watch"])).toBe(0));
+    expect(config()).toContain("watch: true");
+    const flag = await printed(async () => expect(await run(["init", "--no-watch", "--yes", "--no-install", "--cwd", dir])).toBe(0));
+    expect(flag).not.toContain("Sign in first");
+    expect(config()).not.toContain("watch");
+    expect(telemetryOnly(["--no-watch"])).toBe(true);
+    expect(telemetryOnly(["--watch"])).toBe(false);
+    const r = await quietErr(() => printed(async () => expect(await run(["live", "maybe", "--cwd", dir])).toBe(2)));
+    expect(r.err).toMatch(/there is no .*maybe.*live on.* and .*live off/s);
+  });
+
   it("signed in without Pro, the setup's commands run (the owner's call, 2026-11-24): init adds GenClass, apps lists the account's apps", async () => {
     const dir = tempDir();
     viteApp(dir);
@@ -175,15 +199,22 @@ describe("genclass login: the sign-in only, no card, and the folder's app offere
       expect(no.indexOf("Set up your app first")).toBeLessThan(no.indexOf("Not a terminal"));
       expect(readFileSync(join(dir, "src/main.jsx"), "utf8")).toBe(before);
       expect(locked.calls.some((x) => x.method === "POST")).toBe(false);
-      // Pro: said in one line, then the same offer
+      // a paid plan: said in one line, with the plan's own name, then the same offer
       const paid = fakeServer({ "GET /api/me": me, "GET /api/cli/overview": { json: overview({ plan: { id: "team", name: "Solo Dev" }, cli: { paid: true, via: "plan" } }) } });
       vi.stubGlobal("fetch", paid.fetchFn);
       forgetPro();
       const yes = flat(await printed(async () => expect(await run(["login", "--cwd", dir])).toBe(0)));
-      expect(yes).toContain("Solo Dev is on: every genclass command works.");
+      expect(yes).toContain("You are on Solo Dev: every genclass command works.");
       expect(yes).not.toContain("Set up your app first");
       expect(yes).toMatch(/Not a terminal: run \S+( \S+)? connect --yes here to connect this app\./);
-      expect(yes.indexOf("Solo Dev is on")).toBeLessThan(yes.indexOf("Not a terminal"));
+      expect(yes.indexOf("You are on Solo Dev")).toBeLessThan(yes.indexOf("Not a terminal"));
+      // Free with the command (plans.json version 10): its own name, never "Solo Dev is on", and no trial line
+      const free = fakeServer({ "GET /api/me": me, "GET /api/cli/overview": { json: overview({ cli: { paid: true, via: "plan" } }) } });
+      vi.stubGlobal("fetch", free.fetchFn);
+      forgetPro();
+      const onFree = flat(await printed(async () => expect(await run(["login", "--cwd", dir])).toBe(0)));
+      expect(onFree).toContain("You are on Free: every genclass command works.");
+      expect(onFree).not.toMatch(/Solo Dev|free trial|Set up your app first/);
     } finally {
       vi.unstubAllGlobals();
       if (saved === undefined) delete process.env.GENCLASS_TEST_DIST_TAGS;
@@ -218,13 +249,16 @@ describe("genclass: a team member's new app goes into the team's account (src/pa
 });
 
 describe("genclass: the plan's card and its answers (src/paywall.mjs, src/suggest/index.mjs layOut)", () => {
-  it("a used trial is not promised in the card; a Pro account with no plan from the server sees every suggestion", () => {
+  it("a used trial is not promised in the card; with no plan from the server, the overview's suggestions.shown says how many are in full", () => {
     const features = ["7 days free to start", "Up to 3 apps", "Visitor analytics"];
     expect(proOffer({ plan: "Solo Dev", price: "$15", trialDays: null, checkoutUrl: CHECKOUT }, { features } as never).features).toEqual(["Up to 3 apps", "Visitor analytics"]);
     expect(proOffer({ plan: "Solo Dev", price: "$15", trialDays: 7, checkoutUrl: CHECKOUT }, { features } as never).features).toEqual(features);
     const results = [1, 2, 3].map((i) => ({ id: `c${i}`, status: "fail", weight: i, title: `t${i}`, why: "w", fix: "f", prompt: "p" }));
+    // no server said: FREE_SHOWN, the fallback
     expect(layOut(results as never, null).filter((i) => i.open)).toHaveLength(1);
-    expect(layOut(results as never, null, true).filter((i) => i.open)).toHaveLength(3);
+    // the overview's suggestions.shown: null is every one (every plan since plans.json version 10), a number that many
+    expect(layOut(results as never, null, null).filter((i) => i.open)).toHaveLength(3);
+    expect(layOut(results as never, null, 2).filter((i) => i.open)).toHaveLength(2);
   });
 });
 

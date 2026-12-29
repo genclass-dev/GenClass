@@ -25,6 +25,9 @@
 import { CLIENT_JS, ORG_CSS, orgRail } from "../account-pages.js";
 import { DASH_CSS, esc, orgName, shell } from "../pages.js";
 import { PLANS_FILE } from "../plans.js";
+
+/** Free reviews private repositories too (plans.json version 10, the owner's 2026-12-04 decision): any account does. */
+const FREE_PRIVATE = (PLANS_FILE.plans[0]?.entitlements as Record<string, boolean | undefined> | undefined)?.github_private === true;
 import { studioPage } from "../studio.js";
 import { SETTINGS_PATH } from "./settings.js";
 import { WORKFLOW_LINK_JS, WORKFLOW_PATH, workflowLinkData } from "./workflow-file.js";
@@ -100,7 +103,7 @@ function steps(slug: string): string {
   return `<div class="steps">
 <div><h3>Use the fixture in your Playwright tests</h3>
 <p>The fixture puts the GenClass runtime on each page under test, in observe mode: it reports and never holds, delays or changes anything your app does. With chaos on, each seed delays and reorders responses differently.</p>
-${snippet("Install", "npm i -D @genclass/playwright @genclass/runtime@beta")}
+${snippet("Install", "npm i -D @genclass/playwright @genclass/runtime")}
 ${snippet("Configure", FIXTURE)}</div>
 <div><h3>Upload the race files from your workflow</h3>
 <p>The fixture writes one small JSON file per test and seed to <code>test-results/genclass</code>. ${esc(slug)}[bot] reads the artifact when the workflow run finishes, also for pull requests from forks, whose own token cannot comment.</p>
@@ -132,21 +135,24 @@ function inShort(privateRepos: "plan" | "open"): string {
 <li><b>What it does:</b> on a pull request it posts one check and, when something is flagged, one comment: a request that left twice, an older response applied over a newer one, a write that was overwritten, each with its test, its seeds and the evidence line.</li>
 <li><b>What it reads:</b> the race files your workflow uploads, never your source code. It cannot read, clone or change your code, branches, workflows, secrets or settings, and it never opens a pull request.</li>
 <li><b>What installing changed:</b> nothing. Nothing is written when the app is installed, and the GenClass runtime is not added to your app or your repositories: it runs only on the pages your tests open in that workflow's run.</li>
-<li><b>What it costs:</b> public repositories are free, for every account and organization. ${privateRepos === "open" ? "This server reviews private repositories too." : "Private repositories come with Team or Enterprise."}</li>
+<li><b>What it costs:</b> public repositories are free, for every account and organization. ${privateRepos === "open" ? "This server reviews private repositories too." : FREE_PRIVATE ? "Private repositories are free too, once the installation is connected to a genclass.dev account." : "Private repositories come with a paid plan."}</li>
 <li><b>How to remove it:</b> uninstall it in your GitHub settings. Uninstalling the app deletes what was kept for it at once.</li>
 </ul>`;
 }
 
 /** /github: what the app is and does, for someone who has not installed it. */
-export function githubLandingPage(nonce: string, o: { slug: string; privateRepos: "plan" | "open" }): string {
+export function githubLandingPage(nonce: string, o: { slug: string; privateRepos: "plan" | "open"; url?: string; listed?: boolean }): string {
   const bot = `${esc(o.slug)}[bot]`;
   const body = `
 <style nonce="${nonce}">${GH_CSS}</style>
 <section class="stack mt-xl">
-  <h1>Runtime evidence on your pull requests</h1>
-  <p class="lead">${bot} is GenClass's GitHub App. While your Playwright tests run, the GenClass runtime watches the page: which request was sent twice, which older response was applied over a newer one, which write was overwritten. The app puts that on the pull request, with the test, the seeds it happened in and the evidence line. It reads the race files your workflow uploads, never your source code. Free on public repositories.</p>
+  <h1 data-dev>Catch timing bugs in your pull requests</h1><h1 data-vibe>Catch the bug before you merge it.</h1>
+  <p class="lead" data-vibe>GenClass watches your app while its tests run. If something goes wrong, it says so on the pull request. It never reads your code.</p>
+  <p class="lead" data-dev>${bot} is GenClass's GitHub App. While your Playwright tests run, the GenClass runtime watches the page: which request was sent twice, which older response was applied over a newer one, which write was overwritten. The app puts that on the pull request, with the test, the seeds it happened in and the evidence line. It reads the race files your workflow uploads, never your source code. Free on public repositories.</p>
   <div class="gh-cta"><a class="btn green xl" href="/github/install">Install on GitHub</a><a class="btn ghost" href="${DOCS}">Read the guide</a></div>
 </section>
+<p class="lead mt-l" data-vibe>Free on public repositories. <button class="lnk ul" type="button" data-mode-set="dev">Show me the full page</button></p>
+<div data-dev>
 <section class="stack mt-l">
   <h2 class="h2l">What a review contains</h2>
   <ul class="facts">
@@ -178,10 +184,14 @@ export function githubLandingPage(nonce: string, o: { slug: string; privateRepos
   <h2 class="h2l">Plans</h2>
   <ul class="facts">
     <li><b>Public repositories:</b> free, for every account and organization.</li>
-    <li><b>Private repositories:</b> ${o.privateRepos === "open" ? "included while the app is in beta." : `with the Team or Enterprise plan (<a href="/account/billing">the plans</a>). Without one, a private repository is not read at all.`}</li>
+    <li><b>Private repositories:</b> ${o.privateRepos === "open" ? "included while the app is in beta." : FREE_PRIVATE ? `with any genclass.dev account, Free included (<a href="/account/github">connect it</a>). Without one, a private repository is not read at all.` : `with a paid plan (<a href="/account/billing">the plans</a>). Without one, a private repository is not read at all.`}</li>
   </ul>
-</section>`;
-  return shell(nonce, `GenClass for GitHub: ${o.slug}[bot]`, body, "", { index: true });
+</section>
+</div>`;
+  // what a search result and a link preview say about the page (the lead paragraph, shortened)
+  const description = `The ${o.slug}[bot] GitHub App comments on pull requests with what your Playwright tests hit: requests sent twice, older responses applied over newer ones.`;
+  // listed (the default) is false only for a copy of the page on a host that is not this server's own address
+  return shell(nonce, "GenClass for GitHub: Catch Timing Bugs in Pull Requests", body, "", { index: o.listed !== false, description, canonical: o.url, image: "https://genclass.dev/og-dark.jpg?v=3" });
 }
 
 /**
@@ -267,15 +277,16 @@ export function githubSetupPage(nonce: string, o: { slug: string; canConnect: bo
 <style nonce="${nonce}">${GH_CSS}</style>
 <section class="stack mt-xl">
   <h1>${esc(o.slug)}[bot] is installed</h1>
-  <p class="lead">One step is left: a workflow file that runs your Playwright tests under GenClass. Until race files were read for a repository once, the app stays silent there.</p>
+  <p class="lead" data-vibe>One step left: add one file to your repository.</p>
+  <p class="lead" data-dev>One step is left: a workflow file that runs your Playwright tests under GenClass. Until race files were read for a repository once, the app stays silent there.</p>
   ${next}
 </section>
-<section class="stack mt-l">
+<section class="stack mt-l" data-dev>
   <h2 class="h2l">In short</h2>
   ${inShort(o.privateRepos ?? "plan")}
 </section>
 ${workflowSection(link)}
-<details class="gh-more mt-l">
+<details class="gh-more mt-l" data-dev>
 <summary>Other ways to set it up, settings and commands</summary>
 <section class="stack mt-l">
   <h2 class="h2l">Or in your own e2e job</h2>

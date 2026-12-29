@@ -15,14 +15,14 @@ Thanks for looking. Issues and pull requests are welcome.
   `connect`, `whoami`, `logout`, `fetch-model`, `info`). Read `docs/runtime/CONTRACT.md` (binding design rules),
   `docs/runtime/API.md` and `packages/runtime/INTERCEPTION.md` before changing behaviour.
 - `packages/runtime-model/` is the data-only model package and its model card.
-- `packages/playwright/` is `@genclass/playwright` (0.1.0 on npm): the Playwright fixture that writes race files, the
+- `packages/playwright/` is `@genclass/playwright` (on npm): the Playwright fixture that writes race files, the
   command that gives an unmodified suite the same (`genclass-playwright-run`), and the reporter that turns the files
   into one markdown report for a pull request. `packages/genclass-runtime/` is `genclass-runtime`, the former short name for the
   CLI: deprecated in this repository and not published by the release workflow, but not yet marked with
   `npm deprecate` on the registry, so `npx genclass-runtime init` still installs its newest npm version, 0.1.0-beta.3,
   with an unsupported runtime and no deprecation warning from npm. Marking it is a maintainer step:
   `npm deprecate genclass-runtime "Use @genclass/runtime: npx @genclass/runtime init"`. Use
-  `npx @genclass/runtime@beta init` (or `npx @genclass/runtime init` for 0.2.x).
+  `npx @genclass/runtime init`.
 - `sim/`, `realapps/`, `training/` produce and train on the model's data; `demos/`, `compat/`, `bench/heal/`
   evaluate the result; `bench/visual/` measures the visual checks' false reports, recall and cost (GitHub Actions
   only). `docs/runtime/RESULTS.md` is where every measured number lives.

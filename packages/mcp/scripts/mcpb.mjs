@@ -49,8 +49,10 @@ export function manifestFor(pkg, server, tools) {
 }
 
 function mcpb(args, cwd) {
-  // npx is a .cmd shim on Windows, which Node spawns only through a shell
-  execFileSync("npx", ["--no-install", "mcpb", ...args], { cwd, stdio: "inherit", shell: process.platform === "win32" });
+  // its bin, run with this Node: npx is a .cmd shim on Windows, which starts only through a shell, and a shell splits
+  // the paths here at a space
+  const cli = join(dirname(fileURLToPath(import.meta.resolve("@anthropic-ai/mcpb"))), "cli", "cli.js");
+  execFileSync(process.execPath, [cli, ...args], { cwd, stdio: "inherit" });
 }
 
 async function main() {

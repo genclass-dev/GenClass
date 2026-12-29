@@ -20,8 +20,14 @@ import { notifyOwner } from "./stripe.js";
 
 /** The team sizes the form offers (site/build.py sales_fields). */
 export const SALES_SIZES: readonly string[] = ["1-10", "11-50", "51-200", "201-1000", "1000+"];
-/** The plans a request can name; anything else is kept as enterprise. */
-const SALES_PLANS = new Set(["enterprise", "business", "pro"]);
+/** The plans a request can name; anything else is kept as enterprise. "team" is Solo Dev's id (billing/plans.json);
+ * "pro" is its name before 2026-11-29, kept so an older page's form still names it. */
+const SALES_PLANS = new Set(["enterprise", "business", "team", "pro"]);
+/** The plan a request names, in the owner's words (the e-mail): the plans file's own names. */
+const PLAN_WORDS: Record<string, string> = { enterprise: "Enterprise", business: "Startup", team: "Solo Dev", pro: "Solo Dev" };
+/** Where the owner answers a request: the Sales Navigator on genclass.dev, which brings every request in as a contact
+ * with an answer to approve (genclass-site, site/src/sales-inbound.js). */
+export const NAVIGATOR_URL = "https://genclass.dev/admin/sales#today";
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
 const SITE = "https://genclass.dev";
 const FROM = { email: "report@genclass.dev", name: "GenClass" };
@@ -57,11 +63,11 @@ function salesText(r: SalesRequest): string {
       `Email: ${r.email}`,
       `Company: ${r.company}`,
       `Team size: ${r.size ?? "not given"}`,
-      `Plan: ${r.plan}`,
+      `Plan: ${PLAN_WORDS[r.plan] ?? r.plan}`,
       "",
       r.need ? `What they need:\n${r.need}` : "What they need: not given",
       "",
-      `Request ${r.id}, ${r.at}. Reply to this email to write to them.`,
+      `Request ${r.id}, ${r.at}. Reply to this email to write to them, or answer it in the Sales Navigator: ${NAVIGATOR_URL}`,
     ].join("\n")
   );
 }

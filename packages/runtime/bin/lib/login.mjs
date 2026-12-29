@@ -37,8 +37,9 @@ import { CMD, HOST_CLI } from "./version.mjs";
 
 export const USAGE = `Usage:
   genclass-runtime login   [--yes] [--no-browser] [--no-connect] [--app <id|name>] [--name <name>]
-                           [--no-install] [--cwd <dir>]
-  genclass-runtime connect [--app <id|name>] [--name <name>] [--yes] [--dry-run] [--no-install] [--cwd <dir>]
+                           [--no-install] [--no-watch] [--cwd <dir>]
+  genclass-runtime connect [--app <id|name>] [--name <name>] [--yes] [--dry-run] [--no-install] [--no-watch]
+                           [--cwd <dir>]
   genclass-runtime whoami
   genclass-runtime logout
   genclass-runtime dashboard [--open] [--cwd <dir>]
@@ -55,9 +56,9 @@ connect  connects the app in this folder to your account: pick one of your apps,
 whoami   shows the signed-in account and its apps.
 logout   ends the CLI session at genclass.dev and deletes the saved file.
 dashboard
-         prints the link to this app's dashboard: what GenClass found, on which pages and what it did
-         (Free shows one app's totals; every problem, its pages and how visitors use each page come
-         with the Pro plan). It reads the private link in ${LOCAL_FILE} without contacting anything;
+         prints the link to this app's dashboard: what GenClass found, on which pages and what it did,
+         and how visitors use each page (what each plan shows: https://genclass.dev/pricing). It
+         reads the private link in ${LOCAL_FILE} without contacting anything;
          signed in, it finds the app in your account (or lists your apps).
 
   --yes, -y        no questions: login connects this folder's app; connect uses your app named like
@@ -69,6 +70,8 @@ dashboard
   --name <name>    create a new app with this name (default: package.json's name)
   --dry-run        connect: show what would change; it reads your app list, and creates and writes nothing
   --no-install     do not run the package manager (when connect sets GenClass up)
+  --no-watch       login, connect: leave Live Watch out (it comes on with the app's first key; init --help says what it
+                   records)
   --cwd <dir>      the project directory (default: the current directory)
 
 These commands contact genclass.dev when you run them; creating an app or writing a file is asked first. The
@@ -77,11 +80,11 @@ logout ends it.`;
 
 const SPECS = {
   login: {
-    bool: { yes: "yes", y: "yes", "no-browser": "noBrowser", "no-connect": "noConnect", "no-install": "noInstall", help: "help", h: "help" },
+    bool: { yes: "yes", y: "yes", "no-browser": "noBrowser", "no-connect": "noConnect", "no-install": "noInstall", "no-watch": "noWatch", help: "help", h: "help" },
     value: { cwd: "cwd", app: "app", name: "name" },
   },
   connect: {
-    bool: { yes: "yes", y: "yes", "dry-run": "dryRun", "no-install": "noInstall", help: "help", h: "help" },
+    bool: { yes: "yes", y: "yes", "dry-run": "dryRun", "no-install": "noInstall", "no-watch": "noWatch", help: "help", h: "help" },
     value: { cwd: "cwd", app: "app", name: "name" },
   },
   whoami: { bool: { help: "help", h: "help" }, value: { cwd: "cwd" } },
@@ -158,10 +161,12 @@ function refuse(st) {
 /** The code to add by hand when GenClass is set up without init (connect does not edit hand-written code). */
 function printManual(token) {
   out(`  GenClass is set up by hand in this project, so connect does not edit your code. Add the key yourself:`);
-  out(`    ${c.cyan(`GenClass.init({ token: "${token}" })`)}`);
-  out(`  or on the script tag ${c.cyan(`data-token="${token}"`)}, or in <head> ${c.cyan(`<meta name="genclass" content="token=${token}">`)},`);
-  out(`  or set ${c.cyan(`window.GENCLASS_CONFIG = { token: "${token}" }`)} before the ${c.cyan(AUTO())} import runs.`);
-  out(`  ${c.gray("The key needs @genclass/runtime 0.3.0-beta.0 or later (0.2.x has no token option).")}`);
+  out(`    ${c.cyan(`GenClass.init({ token: "${token}", watch: true })`)}`);
+  out(`  or on the script tag ${c.cyan(`data-token="${token}" data-watch="on"`)}, or in <head>`);
+  out(`  ${c.cyan(`<meta name="genclass" content="token=${token}, watch=on">`)},`);
+  out(`  or set ${c.cyan(`window.GENCLASS_CONFIG = { token: "${token}", watch: true }`)} before the ${c.cyan(AUTO())} import runs.`);
+  out(`  ${c.gray("watch: true is Live Watch: visits to your live site can be watched and replayed on your dashboard, with typed text hidden. Say so in your privacy page, or leave it out.")}`);
+  out(`  ${c.gray("The key needs @genclass/runtime 0.3.0-beta.8 or later (0.2.x has no token option).")}`);
   out();
 }
 
@@ -548,9 +553,9 @@ async function whoami() {
       if (p.dashboard_url) out(`      ${c.cyan(p.dashboard_url)}`);
     }
   }
-  // Free (on the website) shows one app's totals; through a host CLI the terminal's views come with its plan
-  if (me.projects.length && HOST_CLI) more(c.gray(`Open a dashboard from its link above. In the terminal, with Pro: ${CMD} dashboard`), 2);
-  else if (me.projects.length) more(c.gray(`Open a dashboard from its link above, or run ${CMD} dashboard in the app's folder. One app's totals are free; the rest comes with Pro.`), 2);
+  // no plan is named here: what each plan shows is genclass.dev's (genclass.dev/pricing)
+  if (me.projects.length && HOST_CLI) more(c.gray(`Open a dashboard from its link above. In the terminal: ${CMD} dashboard`), 2);
+  else if (me.projects.length) more(c.gray(`Open a dashboard from its link above, or run ${CMD} dashboard in the app's folder.`), 2);
   out();
   return 0;
 }

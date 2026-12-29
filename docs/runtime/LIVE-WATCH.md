@@ -4,7 +4,7 @@ Live Watch shows every screen on an app's site right now, as rounded phone and d
 fit the area; click one to follow that visitor. Recordings replays a visit: every page, click and scroll, with
 typed text hidden. The Heatmap adds every recorded visit up: where visitors click most, how fast each page paints
 (FCP and LCP on every page), what to fix and a prompt for the developer's coding agent. All three come from one
-recorder in `@genclass/runtime`, off by default. A developer reads the same from a terminal (`genclass recordings`,
+recorder in `@genclass/runtime`, off by default in the library and turned on by every setup (section 2). A developer reads the same from a terminal (`genclass recordings`,
 `recording`, `live`, `heatmap`) and their coding agent through `@genclass/mcp` (`genclass_sessions`,
 `genclass_heatmap`), so the app is built around what visitors do (sections 10 to 13).
 
@@ -17,11 +17,12 @@ FCP ... and tells your AI how to fix it", "LCP and FCP should be done on every p
 
 | | Free | Solo Dev | Startup | Enterprise |
 |---|---|---|---|---|
-| Recordings kept a month, per app | 5 | 5,000 | 20,000 | no limit |
-| Live Watch | sample screens behind the trial | yes | yes | yes |
+| Recordings kept a month, per app | 5,000 | 20,000 | no limit | no limit |
+| Live Watch | yes | yes | yes | yes |
 
-(`billing/plans.json` `limits.recordings_per_month` and the `live_watch` entitlement; a collector you host yourself
-locks nothing.)
+(`billing/plans.json` version 10, 2026-12-04, `limits.recordings_per_month` and the `live_watch` entitlement; until
+then Free kept 5 and saw Live Watch's sample screens behind the trial, and Solo Dev kept 5,000 and Startup 20,000. A
+collector you host yourself locks nothing.)
 
 ## 1. What is recorded
 
@@ -41,11 +42,102 @@ What the screen shows, as structure, not video:
 
 Never recorded: scripts, `<noscript>`, `<template>`, objects and embeds, inline handlers (`on*`), `javascript:`
 addresses, `nonce` and `integrity`, iframe sources (a grey box instead), video and audio sources (the poster only),
-a hidden input's value, anything in a password, card or one-time-code field (`isSensitiveField`: not even its length),
-the query string or fragment, `[data-genclass-ignore]` (the devtools overlay). Typed values are dots of the same
-length (at most 24) unless the field or an ancestor has `data-genclass-unmask`. In every text and `title`, `alt`,
-`aria-label` and `placeholder`, e-mail addresses and runs of 9 or more digits are dots. `data-genclass-mask` turns an
-element's text into dots; `data-genclass-block` keeps only its box; `watch: { maskText: true }` masks every text.
+a hidden input's value, anything in a password, card or one-time-code field (`isSensitiveField`: not even its length,
+and `data-genclass-unmask` does not show it; a password field that "show password" makes a text field stays one),
+`[data-genclass-ignore]` (the devtools overlay). In every text and `title`, `alt`,
+`aria-label` and `placeholder`, e-mail addresses and runs of 9 or more digits are dots; a space, a dot or a hyphen
+between digits does not end a run. After 0.3.2 brackets around a phone number's area code do not either
+(`(416) 555-1234`, `+44 (0)20 7946 0958`), nor do pairs (`01 23 45 67 89`): both were recorded in clear text until
+then. A count or a year in brackets followed by a price, an amount or a date (`Shirts (120) 1299.99`) stays readable. A
+number split over several elements, or with non-breaking spaces and no brackets, is not found: mask that element.
+`data-genclass-mask` turns an element's text into dots, and with it the attributes there that hold text and the paths
+of its links; `data-genclass-block` keeps only its box; `watch: { maskText: true }` masks every text so.
+
+**Typed text** is dots of the same length (at most 24) unless the field or an ancestor has `data-genclass-unmask` (which
+shows nothing of an editor, a custom element or a code's boxes that are a password's or a code's either). After
+0.3.2 (until then only a field's own value was, and the rest of this list was sent as the page had it):
+
+- a field's value, and all text in an editor: `contenteditable`, `role="textbox"` or `"searchbox"`,
+  `document.designMode`, the lines that Monaco, CodeMirror, Ace and xterm draw (a read-only one too), and a
+  one-time-code field drawn as boxes (`input-otp`: nothing at all). What was typed in an editor stays typed when the app
+  closes it;
+- in an editor, the attributes that hold text, the addresses of links and pasted pictures, and the names an app makes
+  from what is typed: a heading's `id`, a `name`, a `for` and the `aria-*` attributes that refer to an id;
+- a custom element's `value`, and what an attribute on, around or next to a field repeats of it
+  (`data-replicated-value`);
+- what the app shows again of a text typed on this page, in any text or attribute, an error's message, a finding's
+  subject, a style and an address. Texts are compared by their letters and digits only, so a line break, a bullet, a
+  `**` or one word in bold between them makes no difference; capitals do. Found are: a typed line (3 characters or
+  more) that is a line of the text shown; a typed line of two words and 8 letters or more anywhere in it (`You: he
+  hits me`), and the first 8 to 11 letters of a longer one, which a list cuts short; and any 12 letters and digits in
+  a row of what was typed, anywhere. In an error, a finding and the words of an address also a typed line of one word
+  (4 characters or more). In a link a name made of typed text goes too (`/search/winter-tires`); in what the replay
+  loads and in the page's own address such a name stays, because it is the site's as often (`/img/winter-tires.jpg`),
+  and only words with spaces and a parameter that is nothing else go.
+
+For this the recorder keeps numbers in memory, a hash of every 12 letters in a row and of every shorter line, and the
+last text of each field; never a secret field's, never stored or sent. It reads the fields and editors when the
+recording begins (consent may come after the typing; what the page itself put in a field nobody has touched is the
+page's), then with every change and before that change is recorded, so it does not matter whether the app draws a
+preview or the field first. With a change it reads the field that has the focus, and it reads what is pasted, or dropped
+where text is typed, for an app that takes it without a field ever holding it. It holds the newest 150,000 letters and
+20,000 short lines, and reads at most 100,000 characters of one change. A short line that the next key press made
+longer is forgotten about 200 key presses later unless the app showed it, so that a sentence that began with `Home`
+does not hide the menu's `Home` for the rest of the visit; a menu that the app draws again while the person types
+keeps the word dots until the next page load.
+
+It also hides page text that says the same as someone typed: after a search for `wireless headphones` a product's name
+with these words has dots in a replay, and on a page someone has touched, the name of a product that also stands in a
+field of its edit form (`data-genclass-unmask` on the field shows both).
+
+Not found, so page text: one typed word (`Results for tires`), or a piece of fewer than 12 letters from the middle of
+what was typed, inside a longer text or alone, so also a text drawn with every letter or word in a block of its own; in
+a script without spaces a whole sentence of fewer than 12 characters counts as one word, and one of two characters is
+never found; the first two characters of a line while it is typed into a live preview, and with a label in the same text
+(`You: I have`) the opening up to two words and 8 letters, or 12 letters of one word; a text in other capitals (a
+heading's link made of small letters) or translated; one shown after the next page load (a comment read back from the
+server); a picture the app made of it; what is typed in an iframe (TinyMCE and CKEditor 4 edit in one) or in a closed
+shadow root; what a script puts in a field that has not the focus with no event (dictation can do that; most often it is
+the page's own: a picked option, a form's loaded values); and what is
+typed into a canvas or drawn by an editor not named above. **A password, a card or a code that the app shows outside its
+field** is not found either, because such a field is never read: a card preview, a password shown as text next to its
+field. `data-genclass-mask` hides all of those.
+
+**Addresses.** A link and a form's action keep where they lead, without query and fragment; of `mailto:`, `tel:`,
+`sms:` and any address that is no page only the scheme is kept. What the replay loads (`src`, `srcset`, `poster`, a
+sheet, `url()` in any CSS) keeps its query, which image services read, without the parameters that look secret: by
+name (`token`, `sig`, `signature`, `X-Amz-*`, `key`, `auth`, `code`, `session`, `secret`, `password`, `email`, `jwt`
+and the like) and by value (an e-mail address, a signed token, a long random string), also in an address inside one
+(`/_next/image?url=...`, encoded once or twice, as a parameter or as a part of the path), after a `;` as after a `&`
+(in the path too: `;jsessionid=...`), and in an SVG's paint (`fill="url(...)"`). A UUID or an id of 24 hex digits
+stays under a parameter named `id` or ending in `Id` or `_id`, which is how an app names a file. An image or a font
+that needs a parameter left out does not load in the replay. A user name and password in an address are dropped. A
+part of a path that looks like a token (a UUID, a JWT, a long random id, the part after `/invite/` or `/reset/`), an
+e-mail address or a long number becomes `•••`, in links and in the page's own address (`:id` in the route). In the
+path of what the replay loads only a signed token (JWT), an e-mail address and typed text do: a file whose path is its
+only protection can be opened by whoever sees the recording. An address or a key that the page shows as text is page
+text and is sent as it is shown (an invite link to copy): `data-genclass-mask` hides it.
+
+**Errors.** In an error's message and place and a finding's subject, typed text, e-mail addresses, long numbers, query
+values, what looks like a token and what follows a secret's name (`token: ...`, and so also `code: 500`) are hidden. A
+script's file name stays as it is (`index-BkQz3x9a.js:120`); an inline script's place is the last part of the page's
+address, and is hidden where it looks like a one-time link's.
+
+**Attributes.** Of `<meta>`, only `charset`, the `name` or `property`, and the contents of `viewport`, `color-scheme`
+and `theme-color`. Names and states that styles select on stay (`class`, `id`, `data-state="open"`). In every other
+attribute but the ones named below a value under a secret's name and JSON are hidden, and a piece that looks like a
+token is `•••`; a secret's names are those of the parameters above, with `otp`, `pin`, `sid`, `pass`, `nonce`, `phone`
+and `authorization`, but a state stays (`data-auth-state`), and so does a value without a digit under a name that ends
+in `key` or `code` (`data-key="Enter"`, `data-code="CA"`; not under `api-key` or `access-key`); in a `data-*`
+attribute (or another one with a hyphen or a colon in its name) a text of more than 32 characters is dots too. An
+address in a `title`, an `alt` or a `data-*` value loses its query as one in a link does, and `name=value` pairs under
+a secret's name their value (JSON in a `title` or an `alt` is text). Of an `id`, a `class`, a `name`, `for`, `form`,
+`list`, `role`, `rel`, the `aria-*` attributes that hold no words, and SVG drawing attributes only an e-mail address
+and a signed token (JWT) are hidden, of the `name` of a hidden input any token; the rest is sent as it is. A CSS
+comment with an address in it is left out.
+
+What looks like a token is a guess by its shape (letters and digits that change all the time), not a promise: a short
+secret under a harmless name is sent. Mask or block the element that has it.
 
 Nothing it records reaches the event log, a situation, a fact, the gate or the model (rules 1 to 3; the test "the
 event log and the situation are identical with Live Watch on and off").
@@ -61,16 +153,24 @@ automation (`navigator.webdriver`) start nothing, so a page Googlebot renders us
 from the player (Delete, twice; `DELETE .../watch/<recording>`, our Origin only); deleting the app or the account
 deletes every recording with it.
 
+**The setup turns it on** (the owner, 2026-12-23: it is part of the whole GenClass). `init` and `connect` write
+`watch: true` with an app's first token and say so before they write: what is recorded, what never is, where not, the
+privacy page and the way off. The onboarding prompt, the script tags and the Connect window on genclass.dev have the
+option too, with a line that says it. `--no-watch` leaves it out; `genclass live off` and `live on` switch it in an app
+that has GenClass (off needs no sign-in). The library's own default stays off, and `init` run again on an app that has
+a token leaves the option as it is: an update never starts recording a site whose owner did not ask for it.
+
 The first load carries only a stub (`src/watch/start.ts`, 0.14 KB on `/auto`); the recorder is the lazy chunk
-`dist/watch/index.js` (6.9 KB minified and gzipped since 0.3.0-beta.9, 9.1 KB with the paint timings and what a flag was; rrweb's recorder is 24.1 KB). Before a new recording the chunk asks
-the collector `GET /v1/watch/ok`, so an app past its plan's recordings sends nothing. A recording is one tab's visit:
-`sessionStorage["genclass.watch.<token>"]` keeps its id and next chunk number for 30 idle minutes, so the pages of a
-multi-page site are one recording, each page load starting with a new copy. One console line per page says the page
-is recorded. GenClass records no visit from the EU, the EEA, the UK, Switzerland or Quebec, whatever the page asks:
-the collector sees where each request comes from (the runtime cannot tell a province), answers the check with
-`rec: false` and stores no chunk (src/watch.ts `consentRegion`; the owner, 2026-11-30). Anywhere else an app asks
-first, leave it off and call `runtime.watch.start()` once the visitor agrees; `runtime.watch.stop()` stops and forgets
-the tab's recording.
+`dist/watch/index.js` (6.9 KB minified and gzipped since 0.3.0-beta.9, 9.1 KB with the paint timings and what a flag
+was, 16.3 KB with the rules of section 1 for typed text, addresses and attributes; rrweb's recorder is 24.1 KB).
+Before a new recording the chunk asks the collector `GET /v1/watch/ok`, so an app past its plan's recordings sends
+nothing. A recording is one tab's visit: `sessionStorage["genclass.watch.<token>"]` keeps its id and next chunk number
+for 30 idle minutes, so the pages of a multi-page site are one recording, each page load starting with a new copy. One
+console line per page says the page is recorded. GenClass records no visit from the EU, the EEA, the UK, Switzerland
+or Quebec, whatever the page asks: the collector sees where each request comes from (the runtime cannot tell a
+province), answers the check with `rec: false` and stores no chunk (src/watch.ts `consentRegion`; the owner,
+2026-11-30). Anywhere else an app asks first, leave it off and call `runtime.watch.start()` once the visitor agrees;
+`runtime.watch.stop()` stops and forgets the tab's recording.
 
 ## 3. The format (`genclass-watch/1`)
 
@@ -79,7 +179,7 @@ first item is its type and second its time in ms since the recording started:
 
 | type | rest | what |
 |---|---|---|
-| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, and `again: 1` on a fresh copy of the same page |
+| `S` | `meta, nodes, [scrollX, scrollY]` | a copy of the page; `meta` = `{ w, h, url, route, dev, dpr, load }`, `again: 1` on a fresh copy of the same page, and from 0.3.5 `g: 1`: this recorder marks live fixes (`G`) |
 | `M` | `ops` | changes, in order: `["-", id]`, `["+", parent, before, nodes]`, `["a", id, name, value or null]`, `["t", id, text]` |
 | `P` | `x, y` | pointer |
 | `C` | `x, y, id[, fx, fy]` | click (the recorded element under it; `fx`, `fy`: where in that element, 0 to 1000 across and down, when it has a box) |
@@ -89,6 +189,7 @@ first item is its type and second its time in ms since the recording started:
 | `Ri` / `Rd` | `id, index, rule` / `id, index` | CSS-in-JS rule inserted / deleted on a recorded `<style>` |
 | `U` | `route` | page change inside the app |
 | `F` | `kind, what?` | flag: `rage`, `error`, `finding`. From 0.3.0-beta.11 an error carries `{ m, s? }` (its name and message, its place as `file:line`) and a finding `{ d, w?, p? }` (its diagnosis, its subject, `p: "1"` for a possible one): section 14 |
+| `G` | `{ a, d? }` | from 0.3.5: a live fix that ran: the action (`discard`, `coalesce`, ...) and the diagnosis it answered. Never in `observe`, which fixes nothing |
 | `H` | `1` or `0` | tab hidden or visible |
 | `X` | | the page is going |
 | `T` | `{ n, v, r, fcp?, lcp?, el?, tag?, key?, url?, size?, ttfb?, nt?, rd?, rl?, ed?, ts? }` | the paint timings of one page view (section 10); sent again when a later, larger paint replaces the largest |
@@ -100,7 +201,12 @@ Node ids live in a WeakMap in the recorder; the page is never written to.
 
 The copy runs in idle slices of 8 ms (as the visual checks do), so it never makes a long task of its own; changes the
 observer reports meanwhile are applied after it, from the page as it is then. A batch of changes over 3,000 nodes
-starts a new sliced copy instead of serialising in the observer callback. A page over 25,000 nodes is not recorded.
+starts a new sliced copy instead of serialising in the observer callback. A page over 25,000 nodes is not recorded. A
+long line of small elements (highlighted code) is read 200 texts at a time, so a slice always gets on.
+
+Nothing in the recorder throws into the page. An element that cannot be read (its properties replaced, a form with a
+field named like a DOM method) is left out, a text that cannot be read is `•••`, and the recording goes on; an error
+nobody expected in copying the page or sending a chunk ends it with `runtime.watch.reason` `"error"`.
 
 A fresh copy of the same page (`again: 1` in its meta, the same node ids, the same `load`) is made once 24 chunks have
 gone since the last copy and 4 minutes have passed (`COPY_AFTER`, `COPY_EVERY_MS`), while the tab is in sight and the
@@ -141,6 +247,7 @@ flags, device class, window size, the route it started on, `e=1` on the last chu
 | `GET .../watch/<recording>?story=1` | the recording as a story (`genclass-story/1`, section 11): `{ recording, story, text }` |
 | `GET .../watch/heat?days=1\|7\|30&route=&dev=` | the heatmap (`genclass-heat/1`, section 12); `&read=0`: from the visits already read only, so it answers at once |
 | `GET .../watch/heat?part=read&days=` | reads visits not read yet (240 chunks at most) and answers with `visits` only |
+| `.../shares` | the app's shared clips, for its owner only (section 15) |
 
 `...` is `/api/account/projects/<id>` (the browser session of the app's owner or a team member) or
 `/api/projects/<secret>` (a private link: an app without an account, so Free's rules). The sample dashboard answers
@@ -149,8 +256,11 @@ through `/api/cli/watch` (section 13); it never gets a recording's chunks, the l
 
 ## 6. Retention, the room, the player's frame
 
-Recordings and their rows go after 30 days (the daily sweep, 200 recordings a run; add an R2 lifecycle rule on
-`watch/` too). `WatchRoom` keeps nothing: sockets hibernate while idle, `/push` sends a chunk to each, `/watched`
+Recordings and their rows go after 30 days: `recordingSweep` (`src/watch.ts`) deletes the oldest first, every 20
+minutes (about 210 recordings a run, 15,000 a day) and in the daily run (about 500: all there is on a collector with
+only the daily trigger). Chunks go before the row that finds them; a recording that cannot be deleted goes to the end of
+the queue and never holds up the others. From the thirtieth day no list, read or story answers for a recording,
+whether the sweep has come to it or not. An R2 lifecycle rule on `watch/` is a second net. `WatchRoom` keeps nothing: sockets hibernate while idle, `/push` sends a chunk to each, `/watched`
 counts them. A viewer that connects reads what came before from R2 and then follows the room; a gap in chunk numbers
 is filled from R2.
 
@@ -161,7 +271,11 @@ its own, to the recorded page's address) or a refresh. Images, styles and fonts 
 fonts on hosts without CORS fall back to the browser's. The app's token is public, so anyone can send a made-up
 recording to its Live Watch: it cannot run anything in the dashboard, but its styles and images can make the viewer's
 browser load addresses of the sender's choice (as an e-mail's images can). Ingest's per-IP limit and the plan's
-monthly count bound how many.
+monthly count (1,000,000 on a plan without one) bound how many. Its words reach the story, the heatmap's findings and the coding agent's prompt only as
+data: pages go through the collector's rule for names (`src/names.mjs`; THREAT-MODEL.md T5, forged names), error
+messages, findings and element names are on one line inside quotes they cannot close, with nothing hidden in them, an
+element's tag is one a page can have or "element", and the story and the prompt start by saying so. Stories made
+before that rule, their click, rage-click and typing steps included, are cleaned when they are read.
 
 ## 7. The dashboard
 
@@ -181,12 +295,16 @@ monthly count bound how many.
   last 30, side by side, starting from the latest copy of the page among them, or looking back 60 chunks at a time
   for it; the screen shows as soon as one copy has come and plays forward as the rest does. The store is read ten
   chunks a request, six requests at once (a Worker keeps at most six storage connections open), and each request
-  reads its chunks in parallel. Click a screen (or Tab to it and press Enter) to follow it:
+  reads its chunks in parallel. A screen's events always play in order: what an earlier chunk still has waiting
+  plays at once before the next chunk starts (a page's leave landing after the next page's copy counted a visitor
+  still browsing as gone; 30 visitors on genclass.dev, 2026-12-04). While a screen is pressed the rows hold still,
+  and the click follows the screen that was pressed. Click a screen (or Tab to it and press Enter) to follow it:
   it is shown alone, as large as fits beside a panel that lists the visit and what they do ("Clicked 'Add to cart'",
   from the rebuilt page's own button text), with "2 of 9" and buttons for the previous and next visitor. Esc or
   Everyone goes back, and the arrow keys go to the previous or next visitor, wherever the focus is on the page (not
-  while typing in a field, nor under the recording player). Free sees sample screens behind a card with the trial; an
-  app that has never recorded is told how to turn it on.
+  while typing in a field, nor under the recording player). A plan without Live Watch (Free until plans.json version
+  10; none since) sees sample screens behind a card with the trial; an app that has never recorded is told how to turn
+  it on.
 - **Recordings**: the table the Activity view uses (when, first page, device, location, pages, length, problems, Play),
   this month's count against the plan's limit, and a player: play and pause, 1x to 8x, skip idle time, a timeline
   with page loads, clicks and problems, arrow keys to jump 5 s. An app with no recordings gets the one line to add and
@@ -204,7 +322,7 @@ it from a keepNames bundle).
 
 This is the first GenClass feature that sends page text. It is off unless the app turns it on, disclosed on the
 console, in TELEMETRY.md and here, and every opt-out applies. It sends: the page's markup and text as listed in
-section 1 (masked as listed), image and stylesheet addresses, the page's address without its query, the pointer,
+section 1 (masked as listed), image and stylesheet addresses (cleaned as listed), the page's address without its query, the pointer,
 clicks, scrolling, the window size, device class, and field state as dots. It is stored 30 days in R2 and D1, never
 fed to a decision or the model, and never forwarded to third-party tools.
 
@@ -222,10 +340,15 @@ they?"): from 0.3.0-beta.11 a flag says what it was. An error's flag carries the
 characters of its message (as the runtime's event log already holds them) and its place as `file:line`; a finding's
 flag carries its diagnosis (`stale`, `duplicate`, ...), its subject as the runtime words it (`GET /api/search was
 answered.`) and whether it was a possible one. **An error's message is text the app wrote, and can hold what the app
-put in it.** It goes through the recorder's own masking (e-mail addresses and runs of 9 or more digits become dots,
-query values become `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis
+put in it.** It goes through the recorder's own masking (e-mail addresses, runs of 9 or more digits and, after 0.3.2, what was typed
+on this page become dots, query values become `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis
 only. Only an app with `watch` on sends it, with the same opt-outs; it is kept and deleted with the recording, never
 fed to a decision or the model.
+
+Added 2026-12-25, **not released, waiting for the owner's OK**: a live fix that ran is one event, `G`, with two words
+from the runtime's own lists (the action and the diagnosis). No page text, nothing about the visitor. Only an app with
+`watch` on, in `guard` or `heal`, sends it, with the same opt-outs. And a recording can now leave the account: its
+owner can make a public link to a few seconds of one (section 15). Nothing is shared unless they press the button.
 
 ## 9. Measured, and not yet
 
@@ -273,7 +396,9 @@ reaches the event log, a situation or the model (the test of section 1 covers it
 
 At ingest (`src/watch-heat.ts` `saveVitals`) each `T` of a recording that has a row becomes one row of `watch_vitals`
 (migration 0029; at most 20 a chunk, values clamped, the route cleaned, the address cut to its origin and path), so the
-heatmap reads timings without opening a recording.
+heatmap reads timings without opening a recording. A recording keeps at most 400 (a page view every 9 seconds for its
+hour), and an app at most five a day for each recording its plan has a month, up to 50,000 (Free 25,000), ten times what
+a heatmap reads, both checked in the insert: the token is public, so the number of chunks and of recordings is the sender's.
 
 ## 11. A recording as a story (`telemetry-worker/src/watch-story.ts`)
 
@@ -402,7 +527,65 @@ Where it shows:
   clicks and the paint timings; only flagged recordings are read). The block stays away for an app with no recording.
 - **Heatmap**: the same list in full ("Problems visitors ran into"), and each error and finding as an item of "What
   to fix" with the visit to watch, so the prompt for the coding agent names them too.
+- **To fix, Problems and the email report**: each error as a problem of its own, and each finding's card,
+  with the visits that met it out of those recorded, how many left within 30 seconds or tried again, and a link that
+  opens the recording at that moment (`?rec=<id>&at=<ms>#recordings`). Cluks reads a few of them once a day and says
+  which ones stopped a visitor (telemetry-worker/README.md, "Which problems come first").
 - **`genclass recordings`, `genclass heatmap`, `genclass_sessions`, `genclass_heatmap`**: the same, as text.
 
-`STORY_VERSION` is 2: a story kept before this is made again the first time something reads it. The facts are on
-every plan; how to fix each one is the `prompts` entitlement, as for every finding (section 12).
+`STORY_VERSION` is 3: an older story is made again when the lists, the heatmap or the sweep read it, and until then
+only its controls (buttons and fields) are named, because what someone wrote in an editor could be the name of
+anything else. The facts are on every plan; how to fix each one is the `prompts` entitlement, as for every finding
+(section 12).
+
+## 15. Shared clips (`telemetry-worker/src/share*.ts`)
+
+The owner of an app can make a public link to a few seconds of a recording: `https://genclass.dev/s/<id>`. **Share**
+is in the replay and beside "Watch it" on a problem. Where GenClass fixed the problem live, the clip can stand next to
+another visit in which the same problem was not fixed.
+
+| route | who | what |
+|---|---|---|
+| `POST .../shares/preview` | the owner | the clip as the link would show it; nothing is kept |
+| `POST .../shares` | the owner | makes the link; with `id`, changes one |
+| `GET .../shares`, `DELETE .../shares/<id>` | the owner | the app's links; ends one at once |
+| `POST .../shares/<id>/send` | the owner | the link to the app's own Slack or Discord destination |
+| `GET /s/<id>`, `/s/<id>/clip.json`, `/s/<id>/before.json` | anyone with the link | the page and its clips |
+
+A team member and a private dashboard link cannot share. `...` is `/api/account/projects/<id>`.
+
+**What a clip holds.** `src/share-clip.ts` builds a new, short recording (`genclass-clip/1`, a minute at most) from an
+allowlist: what it does not name is left out. It starts with the page as it was at the clip's first moment, so nothing
+from before it is inside. The recording itself is never linked, copied or read for a viewer.
+
+| | default | the owner can choose |
+|---|---|---|
+| Words on the page | dots, except on buttons, tabs and field labels | hidden, or shown |
+| Images and fonts | grey boxes; the player's frame refuses every address | shown (they load from the app, which says whose it is) |
+| The app's name, how often it happened | not said | said |
+| What is in a field or an editor | always dots, also where the app unmasked it for its own recordings | |
+| The page's address and title, link and form addresses, `<meta>`, `alt` and `aria-label` texts, `data-*` values, when and where the visit was | never | |
+
+What the recorder masked stays masked (section 1). With words shown, a name the app printed on the page is in the clip:
+the panel says so, and the preview is what the link will show, cut by the same code with the same options.
+
+**Places GenClass does not record** (section 2) cannot be shared: nothing of such a visit is stored, and one that is
+still there from before that rule makes no clip and is no "before" (its row's country; a row does not say Quebec).
+
+**Before and after.** "Before" is a real visit: the same diagnosis on the same page, in which GenClass fixed nothing of
+that kind. The owner can pick among five. With none, there is no "before". It shows what another visitor met, not what
+this visitor would have met. A visit counts as not fixed only if every page of it came from a recorder that marks its
+fixes (`g: 1`) and all of it was read.
+
+**The page** is not indexed, sets no cookie, loads nothing from another site, and says "Fixed live by GenClass" or
+"Caught by GenClass" with a link to genclass.dev (`?src=share`). It counts opens and keeps nothing about who opened it.
+
+**The end of a link.** When its owner deletes it, when either recording, the app or the account is deleted, and at the
+latest 30 days after the older of its recordings. `shareSweep` deletes ended clips daily. An app has 200 links at most.
+
+**Elsewhere.** "Post on X" and "GitHub issue" open that site's own form, filled in; the person reads it and presses its
+button. "Save video" records the preview in the browser (Chromium: it needs `CropTarget` and an MP4 `MediaRecorder`)
+and uploads nothing. An invite made from a recording opens that recording once the teammate has joined.
+
+Migration `0048_shares.sql` adds the table; without it the panel says sharing is not set up, and deleting a recording
+works as before. The worker needs the route `genclass.dev/s/*` (`wrangler.toml`).

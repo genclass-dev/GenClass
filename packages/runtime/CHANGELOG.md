@@ -1,5 +1,482 @@
 # Changelog
 
+## 1.0.0 (2026-12-27)
+
+This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the
+options and the technical documents it is called Reflex (`model: { engine: "reflex" }`). The version goes from 0.3.6 to 1.0.0 for the new model; an app that asks for `^0.3` stays on 0.3.6
+until you change that.
+
+- **New default: GenClass 1 decides, in the page and at once.** A small network (about 440,000 parameters) that is part of the
+  package reads about 350 numbers and yes/no facts about the moment and answers in the same task (about 0.2 ms,
+  the first ones on a page a few milliseconds), so nothing is held while it thinks. It is plain JavaScript in two files that load after the start (about
+  0.7 MB, 0.4 MB compressed): no ONNX Runtime, no worker, no WebAssembly, no limit per minute. It reads no names and no text: renaming a
+  variable or an endpoint cannot change a decision, and it cannot tell an order from an add-to-cart by its name (only at a second press a few words
+  on the button count, see `skip` below). It runs on
+  small devices and Save-Data connections too. On held-out moments
+  from apps built with real libraries, `heal` takes 55% of the possible improvement and `guard` 32%, touching 0.47% and
+  0.08% of the healthy moments. In 910 whole visits to such apps, `heal` with one line installed
+  put 21 of 511 right that went wrong without it and broke 4 of 399 that went right (0.3.5: 4 and 7)
+  ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
+- **`status.model` is `"GenClass 1"`**, and so is the name in the console line `Model ready`. It was `"genclass-runtime-r17"`, and still is with
+  `model: { engine: "text" }`.
+- **The text model loads only when words are needed** (`@genclass/runtime-model`, still 0.2.0): `rt.ask()`, `rt.decide()`,
+  standing questions, custom actions, plugin diagnoses, a `vocabulary` of your own, or when GenClass 1's files cannot load
+  (one console warning). `model: { engine: "text" }` brings back the old behaviour for everything. Only then do the
+  download of about 13 MB, `model.loadIf`, `fetch-model`, `'wasm-unsafe-eval'` and `worker-src` matter. The first question
+  waits for the download. What plugins add as text (`facts()`, a store's `describe`, `requests.labelsToModel`) reaches the
+  text model and `rt.explain()`, not GenClass 1.
+- **Uncaught errors are reported.** An error nobody caught, a promise rejection nobody handles and `rt.reportError()`
+  give one report line each (`kind: "error"`, `Report.error`), in every mode but off, also before the model is there:
+  name, message (without what looks like a secret), place, and the request and the click before it. It is a fact, so
+  no model is asked and nothing is done. The same error gives one line a minute with its count, a page at most 20
+  lines; `rt.summary().errors` counts them all. No line for errors your own handler takes, rejections handled a moment
+  later (0.75 s, or up to 5 s while a request or a short timer of the app's runs; later than that the line is taken
+  back, `handled: true`), errors an error boundary takes in React's development build, aborted requests, "Script
+  error." without details, ResizeObserver notices and browser extensions. A thrown object that is no error is told by
+  its field names, and no line holds the page's address. "Flagged a duplicate error", which came once for each repeat
+  from about the seventh on, also for ResizeObserver notices, is no line any more. Sinks get the new record only with
+  `kinds: ["error"]`; anonymous telemetry, Live Watch and the dashboard get nothing new.
+- **13 new checks for bugs that cause no error:** what a visitor did, held against what was sent and shown. What was typed is not what the
+  request holds (`value-changed`), a late answer takes away what somebody is typing (`typing-undone`), one press created two
+  things (`write-twice`), a payment was repeated under a new idempotency key (`retry-new-key`), Undo came too late
+  (`undo-ignored`), and `form-refused`, `press-covered`, `enter-removes`, `focus-lost`, `fields-linked`, `old-choice-sent`,
+  `choice-ignored`, `request-malformed`. They are measured checks like those of the page's looks (kind `check`, `rt.checks()`),
+  with fixed limits: no model is asked and nothing is changed or held. They are on wherever `visual` is not off, on the live
+  site too; `visual: false` turns them all off, `visual: { checks: { "write-twice": false } }` one of them. A finding names the control
+  and the field, never what somebody typed, and none of it goes out with telemetry. They say nothing where a correct app may do the
+  same, so they miss some bugs: [VISUAL.md sections 3a and 20](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/VISUAL.md) list
+  when each stays silent and what it misses.
+- **What goes wrong while the model loads is reported, in every mode.** A request that failed at page load, before
+  GenClass's lazy files were there, was never reported in guard and heal, nor in observe when it was faster than the
+  file that reads situations. Everything still goes its way at once (nothing is held for the loading and nothing is
+  done later); up to 32 moments are kept and decided for the report once the model is there, as of the time they
+  happened (`Decision.loading`, `Decision.at`), and at the normal report level (0.3.0 to 0.3.3: in observe only, and
+  as possible ones at most). The same thing going wrong several times in that time is one report; from then on
+  everything is reported as before. A "+1" pressed twice on purpose before the engine was there is not reported as a
+  duplicate: the numbers on the page are noted at each press that sends a write (in memory only). Telemetry and Live
+  Watch hear of these moments what they heard before; your own `sinks` get them as `detection` records like any other.
+- **Late answers are repaired where GenClass cannot see your state.** It compares overlapping GET requests of one endpoint
+  and whether the newer answer's words are on the page (open shadow roots included; in memory only). `discard` gives the
+  app the newer answer once more in place of the late one (`x-genclass: newer`). What an endpoint's late answers did before is remembered for the tab, as counts per hashed
+  endpoint, in `sessionStorage` (`genclass:learn:late`; in `localStorage` with `learn.persist: true` or `"local"`, nowhere
+  with `false`); `rt.learn.clear()` removes it. To replace an answer, GenClass must have seen the harm on that page itself.
+- **Merging identical requests is safer.** With GenClass 1, writes are all sent, however alike: two equal rows of an import
+  or two presses may both be meant. The one exception is the renewal of a login, when several requests were refused with
+  a 401 and each of them renews it: the second one waits and gets the first one's answer, because a second renewal often ends the
+  session. It does so only where the page has shown that this is right: each earlier renewal at that address brought another refresh token in
+  place of the one it was sent with, no token was taken twice, and the login had worked for several requests. Otherwise each is sent at once. A read no longer gets an answer that was asked for before a write of the page was done (the
+  balance before a payment). Where the text model or your own decider decides, equal writes can still be merged, but not
+  those that one piece of code sends in a row or in one go, two with another write to that address between them (on,
+  off, on), an answer that already led to another write, a write the user asked for again after its answer was there, or
+  one that went through before on this page (+1, +1, +1). A request that waits for its twin is sent itself when the twin
+  hangs: after 8 s for a write that would do its work twice (for the renewal of a login 3 s, or 2 × its usual p95 if that is longer), else after 2 × the endpoint's usual p95 (at least 1 s; 3 s
+  with no baseline). Fetches are identical only when `credentials`, `cache`, `mode` and `redirect` match as well.
+- **GraphQL operations are told apart.** They share one address, so a mutation used to inherit the history of every query,
+  and the query's text made it look like a big order. GenClass 1 takes each operation for an endpoint of its own and counts the
+  variables only.
+- **"Prevented a stale response" is told and counted when something was dropped.** GenClass said so, and counted it, for
+  every late answer it was ready to drop writes of, also in an app that leaves late answers out by itself and writes
+  nothing. Now the line, `rt.interventions()`, the "act" event and `rt.summary()` come with the first write that is dropped
+  and name the fields it was. An app with such guards of its own shows fewer actions than before. A late answer that only
+  adds its own rows, a count or a word in a history is no "stale write" any more, and a count of open requests goes down
+  also for an address that answers for the first time ("Loading" could stay).
+- **Counts that agree.** One double press is one finding in `rt.summary()`, telemetry, the devtools and for your coding agent
+  (telemetry counted it twice, or as another kind); `rt.summary().model.decisions` counts every decision whose detection is
+  counted; `rt.summary().denied` has "expected" for what the model saw nothing wrong in (it was "the").
+- **A page that stays open for long.** Pages the visitor left are let go after failed saves, and `rt.explain()` keeps 400
+  entries also where actions are many.
+- **`serve_cached` before a request is sent** is offered only while the endpoint is failing or the browser is offline, and
+  not while the same request is already on its way (merging gives the app that one answer). On a slow but healthy endpoint a
+  second press of Refresh could be answered from the old copy.
+- **A retry never undoes a newer write.** When the app wrote to the same address again during the pause before a retry of a
+  PUT or DELETE, the old one is not sent and the app gets the failure. An abort during that pause reaches the app at once.
+  When the second copy is told that the first one did the work (412, or 404 and 410 for a DELETE), the app gets the first
+  failure, not that answer.
+- **Failed writes are saved, not only reads.** With GenClass 1, `retry` sends a failed write again, twice at most and within 8 s,
+  over fetch and XHR: a write with an idempotency key; and, where the server says when to come back (a 429 or 503 with
+  Retry-After), a PUT or PATCH that sets fields of a thing the app had read to new values, or a DELETE of one entry of a list
+  it had read. With GenClass 1 no other write is sent again, also no other PUT or DELETE, as `retry` did before. A repeat ends,
+  and the app has its first failure at once, when the visitor presses or types anything, for a newer write, another login, an
+  abort, or a page that is left. A newer write waits for one that is on its way, but never a protected one, one to another
+  origin or one on a route in observe: that goes at once, and the repeat is broken off.
+- **A second request no longer waits for the first one's place in the browser's cache.** `hedge` sent an identical GET that
+  Chrome kept back for up to 20 s; it asks with `cache: "reload"` now. With GenClass 1 it is offered only where the server lets
+  its answers be kept (`Cache-Control`), since a GET can also hand out the next ticket. An error never wins over the first
+  request.
+- **Turning GenClass off ends what it holds at once**: `pause()`, `observe`, `enabled: false`, the breaker and `destroy()` also
+  end the pause before a retry. The app gets its failure in the same moment, and nothing more is sent.
+- **An XHR that is opened again in its own error or timeout handler** (a poll) is no longer taken for a failed one when the
+  next answer is good.
+- **Dropping a late response no longer breaks the app's own count.** `discard` used to drop every field over newer data,
+  also the number of open requests or the list of finished ones, so a spinner could turn for good. Steps of the app's own
+  bookkeeping go through now: a count, a sum of what every answer cost, a history (also one that keeps only the last few),
+  and the row, the drawer or the cache tag the answer was about, when nobody else has touched that part since. Taking
+  back a single write leaves them too, and what an answer writes after it was dropped is not judged a second time.
+- **One store is one store.** A Redux or Zustand store that GenClass had found was followed a second time through every
+  React component that read it (react-redux, Zustand's `useStore`, `useSyncExternalStore`), written when React drew it and
+  not always with the same cause: twice the fields and conflicts, decisions about the copy, and a repair of the store that
+  was refused because the copy had been written since. A hook is no state of its own now while the fields of a followed
+  store tell what it shows, also when a react-redux or Zustand selector computes it. Everything else a hook shows is still
+  recorded: other stores, values made by a function of the app, parts of class instances and of large maps, rows of lists.
+  Not covered, as before: Zustand 4 with `devtools`, and several Zustand stores in one `devtools` connection.
+- **Polls whose numbers grow evenly are no repeats.** An update that adds as much as the last one, but comes from another
+  answer, is never taken back.
+- **A shared answer looks like the first one**: `redirected`, `type` and `clone()` too.
+- **Request headers given as an iterator** (`map.entries()`, a generator) reach the server; they used to be read by GenClass
+  and were gone, in every mode.
+- **Leaving a page is no failure.** The browser breaks off the requests that are still open, and the page hears "Failed to
+  fetch". GenClass 1 is fast enough to judge that before the page is gone, so GenClass looks whether the page is being left:
+  such a request is in no report, console line, sink, event or count, in any mode. A request that failed before is
+  still told, also when the visitor leaves then. To know the difference, a network error is told a moment later than before: on the next
+  task, in Safari after one second, and in the first second of a navigation once the page has stayed for 10
+  seconds (a download, a navigation that was called off).
+- **A smaller first load.** The code that writes a situation down (facts, texts, questions) loads with GenClass 1 instead of with
+  your app, and the script-tag file no longer holds the text model's code and the flow expectations, which come when a page
+  turns them on: `/auto` 109.8 to 109.2 KB, the main entry 101.1 to 99.3 KB, the script-tag file about 129 to 112.4 KB (0.3.6
+  against this version, minified and gzipped). What changes: a decider of your own given to `GenClass.init()` or to the script tag is
+  asked once `await rt.ready` resolves; `rt.situation()` answers with a note until the code is there. `createRuntime()` from
+  the package is as before. If you host `dist/` yourself, serve all of it: `dist/situation/index.js`, `dist/reflex/`, `dist/learn/` and `dist/text-model.js` are new.
+- **New actions, for GenClass 1 only.** `again` shows the newest data once more when the page fell back to older data. `resync`
+  also answers a change the page showed before it was saved, when the save failed, with the `resync` handler of a store. They
+  appear under these names in reports, `rt.explain()`, the devtools, telemetry and the dashboard; nothing else new is sent.
+- **The second press of a double click can be kept from the page** (`skip`, guard, for GenClass 1 only; new trigger `press`). A
+  press that comes less than 0.3 s after the one before it, on the same control or on what stands in its place now, is asked
+  about before any listener of the page hears it, and only when the first press made the app send something. Every later press
+  is heard and nothing is asked. A press is judged once: one that is heard goes on untouched, one that is skipped is gone,
+  also when the first write then fails; GenClass never presses anything itself. For a checkbox or a switch it is less than
+  0.2 s: people do flick those. At most two presses in a row are skipped, and
+  once the visitor pressed again, that control is left alone. Never skipped: a press after anything else the visitor did
+  (scrolled, went back, another key), after a write that failed, a press of the same control after one that only read something ("Next month",
+  unless the button sends a form or says that it orders, pays or sends), or on a key of a keypad the page draws. A browser test that
+  presses that fast sees what a visitor would. The `click` and
+  `submit` listeners on `window` are no longer passive for this. GenClass 1 tells a press on "Place order" from one on "+1" by a few words that the button says
+  ([what is never skipped](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md#triggers-and-actions)).
+- **A slow device gets the same decisions as a fast one.** A page that is busy hears of a press late. How far apart two
+  presses are is now told to GenClass 1 by when the visitor pressed, without the time the app's own code took.
+- **An old answer that the page itself ignores is no longer reported as a likely problem.** In observe, a report about
+  a response now waits for what the page does with it. If the page writes state from it, the report is what it was. If
+  it wrote nothing a second after the body was read (two seconds when a request it started because of it was answered meanwhile), as a
+  correct page does with an old answer, and was not seen to show it in place of a newer one, the report is a possible one that says "The page wrote nothing from this
+  response." (`Decision.wroteNothing`): by default it is hidden in the console and does not reach `rt.on("detect")` or
+  your `report` function. If the page writes the old answer later still, that write is judged on its own. The response
+  is not delayed; only the report, and the `decide` and `shadow` events with it, come later, and until then
+  `Decision.detection` is unset, also for a standing question's `onAnswer`. GenClass 1 by itself names an old answer only
+  once the page shows it, so this is mostly about its other findings, the text model and your own decider. A page that
+  writes an old answer straight into its HTML gets a possible report where GenClass could not see that on the page. Where GenClass cannot tell, nothing
+  changes. `detect: "likely"`, or `policy.thresholds.report` without `detect: "possible"`, turns the wait off. Numbers
+  in RESULTS.md section 34.
+- The coding-agent link's `whenSettled()` waits for such a report too (at most about two seconds), so a run closed there
+  does not lose it. It sends `wroteNothing` with the detection, and the devtools card of one says so.
+- A report made while the page is being left reaches a sink also when the tab had been hidden once before.
+- **Fewer false reports.** Each name has a limit of its own in the kinds of moments that may be healthy (`reportOwn`), fitted on
+  how many false names a visit gets, not on how many moments. A request that is told as failing is told once a minute for
+  its address, not once a try.
+- **The gate can differ by trigger and by mode.** A model's gate may carry `reportBy` (a report threshold per trigger) and
+  `guardInHeal` (the lower margin `discard`, `defer`, `coalesce` and `delay` need in heal mode, whose user accepts more
+  risk). `policy.thresholds` still wins; `rt.gates(trigger)` shows the values in force.
+- **`requests.crossOrigin: { own: ["api.example.com"] }`** names the hosts that are your own API: requests to them are
+  treated as the page's own origin. Every other origin stays observe-only, as before.
+- **The hold budget "auto" is 800 ms with GenClass 1**, all of it for what the chosen action waits for. With the text model it
+  stays 1.5 × its median latency, 150 to 800 ms.
+- **XHR gets repairs too.** `coalesce` shares an answer between XHRs that read it the same way, and an asynchronous GET or
+  HEAD that failed with 502, 503, 504, a network error or a timeout can be retried once (with GenClass 1 up to three times, also
+  after another 5xx, 408 or 429), before the app hears of the failure (README, Known limitations, has the exact conditions). Listeners of a held XHR see the `xhr` as
+  `e.currentTarget`; before it was `null`.
+- **A held fetch is sent as it was at the call.** GenClass copies the options, headers and body during the call, so an app
+  may reuse its `URLSearchParams` or `FormData` at once; what cannot be copied cheaply (a stream, a buffer over 1 MB) is not
+  held and not sent again, nor is a buffer that was sent while GenClass could hold nothing (it was still loading). When your own `AbortSignal.timeout()` runs out only because GenClass held an answer that was
+  there in time, you get the answer (`x-genclass: held`).
+- **The breaker does not blame an action for a failure that was there before it.** An action on a subject that had already
+  failed on its own within the last 30 s no longer counts towards the breaker.
+- **GenClass can load before zone.js** (Angular): an XHR listener whose call waited for a decision runs in the zone it would
+  have run in, and GenClass's own listeners are no tasks of the app's zone.
+- **In observe, GenClass 1 decides in hidden tabs too**, at once. The text model still waits until the tab is visible.
+- **Telemetry volume.** Nothing new is sent, but the limit of 30 decisions a minute belonged to the text model: a busy page
+  makes more decisions, all counted. To keep what is sent where it was, at most 30 detections a minute are sent with their
+  records ([TELEMETRY.md](TELEMETRY.md)); actions and vetoes always are.
+- **Removed: the export `IdleUnloadProvider`** (undocumented). `model.unloadAfterIdleMs` works as before.
+
+## 0.3.6 (2026-12-26)
+
+- **GenClass sees the state of React apps again in the production builds of today's bundlers.** Vite 8.4.4 and later,
+  webpack 5.114, Rsbuild, Parcel and Next.js 16.2 and later with Turbopack leave some components without a name: the
+  root `App` of a small app, a route page written `element: <Page/>`. React Router's framework mode does it to every
+  page, and every bundler to a component passed straight to `memo()`. GenClass skipped components without a name, so on
+  the live site it saw nothing of their state, and an old response that landed over newer React state was neither
+  reported nor deferred. Nothing said so, and development builds were fine. In production builds such a component is
+  now recorded: its state is named after the first labelled element it renders, else `Component`. So is one that the
+  build names after the key it is under (`component`, `Image`, `Link`). **If you build with one of these, update**, and
+  expect more reports than before, right and wrong ones: GenClass now judges responses in these apps as it does in any
+  other. A component without a name gets at most one store (a named one up to three), in one of 16 new places next to
+  the 48 there were, so none of your named components loses its own; a component the build named after its key counts as
+  one without a name. A `forwardRef` component whose name the build
+  dropped is not recorded, unless it has a `displayName`.
+- **What people type into a password, card or one-time-code field is redacted in more of the places React state copies
+  it to**: inside an object or a list (`{ card: { number } }`), without the spaces it was typed with, and after the
+  field is gone. Until now only a state value, or a text directly inside a state object, that was exactly what a field
+  held at that moment was. Any other copy could be read in `rt.history()`, in the questions to the model (it runs in
+  the page) and, for apps that opted into situation text, in telemetry. A code or card number typed over up to 8
+  neighbouring boxes is recognised, a field whose label or hint comes later, and a password that is being shown; a
+  field that was emptied is recorded as empty. This compares values, so it is a best effort. Not recognised, among
+  others: a longer text that contains the secret, a `Map` or a `Set`, a CVC or a code with a leading zero kept as a
+  number, a value a script put into the field, a field in an iframe or a closed shadow root, and a field nothing marks
+  as secret. Cover those with your own `redact(path, value)`.
+- **State that cannot be read no longer stops the recording.** An object that throws when it is read (a revoked proxy,
+  another origin's window) made GenClass miss that commit, or an app's own store write throw. Such a value is left out.
+- A component that opens again no longer looks as if the last response had written its starting values, and the state
+  of a React root that was unmounted is let go of.
+- **The coding-agent link's "older answer over newer data" says it less often about correct pages**
+  (`overwrote-newer`, also what `@genclass/playwright` reports). No longer counted as newer: a request that the
+  write's own request led to (a list read again after a save), the click from before the request left, and a data
+  library's own flags of what is on its way (`isFetching`). In TanStack Query, polling and optimistic-update pages that
+  were flagged on every run, none is now; the buggy pages next to them are found as before (RESULTS.md section 33).
+- **A page no longer crashes when React state holds objects that point at each other and functions.** TanStack Table 9,
+  Ant Design's `TreeSelect`, and its `Tree` when titles are elements keep such state. Each time the page came to rest,
+  GenClass copied the state of every store for a possible rollback, and made a new copy of an object for each way that
+  led to it: by calculation, 29 trillion for a table of two rows. An object is now copied once, and state GenClass
+  cannot write back (React's) is not copied at all. A store it cannot copy (functions among more than 1,000,000
+  objects) is still recorded, but no longer rolled back. **If you use one of these with an earlier version, update.
+  Until you can, put `<meta name="genclass" content="autostate=off">` in the page's `<head>`**: GenClass then finds no
+  state by itself, so it reports no late responses for it.
+- **A long list of objects that point at each other costs less**, a tree whose nodes know their parent for one: in a
+  test page, opening one of 1,000 nodes took GenClass half a second, now about 35 ms. In a list of more than 100 such
+  objects, each is compared by its own fields and the first 1,000 characters of what they lead to: a change deeper
+  than that can go unnoticed.
+- **Two copies of GenClass on one page both see which response wrote React's state.** This happens when an app that
+  starts GenClass from npm runs in a `@genclass/playwright` test, or on a page that also has the script tag. With React
+  18 and 19 only the copy that started last knew the response, so those tests missed late ones. If the copy that starts
+  first is 0.3.5 or older it still misses them: update `@genclass/runtime` where your tests run.
+- If GenClass starts after React's first render (a dynamic import), it no longer replaces React's setters when a second
+  renderer such as react-three-fiber loads later. Before, each setter changed once at that moment, and effects that
+  depend on one ran again. GenClass then cannot tell which response wrote state in that second renderer.
+- `renderToString` in the browser works on a page with GenClass when a component it renders calls
+  `renderToStaticMarkup` itself. React 18 and 19 threw "This is a bug in React" before.
+- A React store is no longer named after an `aria-label` that says what its component shows just now ("3 items",
+  "Results for tea"), nor after React Router's `data-discover` attribute.
+- A rollback that cannot copy what it is about to replace now stops before it changes anything.
+- **The measured visual checks stop reporting six kinds of finding that were not problems.** A person looked at 85
+  findings from 340 public home pages on 2026-12-25: 12 of the 19 pages called seriously broken were not. genclass.dev's
+  page check was corrected that day; these are the same rules in the runtime, so your app's own reports follow them too.
+  How often apps with GenClass installed got these reports has not been measured.
+  - `scroll-lock-stuck`: not while a consent or sign-up window is open that holds the page's scroll until it is
+    answered, also when it is not marked up as a dialog. **With `visual: { on: true, fix: true }` in guard or heal mode,
+    GenClass could release that lock and let the page scroll behind the window; now it leaves it alone.** A lock such a
+    window leaves behind is still reported, and released if it appeared after the page settled, as before.
+  - `text-invisible`: not for a pale "/" or "|" between links, the fallback text inside a `video`, transparent text over
+    an ancestor's `background-clip: text`, a product mock-up's text drawn under 9 px, or pale text on a coloured
+    background at 1.25:1 or more (white on amber: poor contrast, readable). A close button whose only sign is a white
+    "×" on white is still reported.
+  - `image-broken` and `media-failed`: not for a file off screen whose address still waits in a `data-` attribute for a
+    lazy loader. An answer of 400 or above is still reported, 401, 403 and 429 included.
+  - `image-distorted`: not for a placeholder of at most 20 x 20 px shown at four times its size or more.
+  - `page-blank`: looks three times, 3, 5 and 7 s after the page settled (it was two, at 3 and 5 s), so it is reported 2 s
+    later than before; and not when the page's content is painted over an empty `main` from outside it.
+
+  What each rule can miss is in docs/runtime/VISUAL.md section 19.
+- **`scan` reports a blank page.** It read the findings before the last `page-blank` look, so a page that renders nothing
+  came back clean (seen with 0.3.5 on our own test page, at both sizes). When the page's main region shows no text, it now
+  waits 3.5 s longer per size; other pages take as long as before.
+
+## 0.3.5 (2026-12-25)
+
+- **`scan` never checks a government website, and keeps limits on a site you do not run.** A government address
+  (`.gov`, `.gc.ca`, `gov.uk`, a Canadian provincial or US locality namespace, or a name on the list in
+  `bin/lib/safeguards.mjs` such as canada.ca or toronto.ca) is refused before anything is loaded or sent to the hosted
+  check: "GenClass does not check government websites." A page whose redirects end on one is dropped. Ordinary `.ca`
+  and `.com` sites are checked as before. A local scan starts at most 4 page loads (`--max-loads`), one at a time
+  (`--concurrency`, at most 4), at least 1 second apart on one host (`--delay`), and stops early when the site answers
+  429 or 503, sends `Retry-After`, times out twice in a row or answers much slower than at first: it reports what it
+  measured, with the note "Stopped early: the site started to slow down or asked us to wait." The defaults scan a
+  healthy site as before. Its browser adds `GenClassScan/1.0 (+https://genclass.dev/scan)` to its user agent, as the
+  hosted check does; `--plain-ua` leaves it out for your own site. The rules are in one module the `genclass` command
+  and genclass.dev's Cyber Safe use too (`bin/lib/safeguards.mjs`), and
+  [docs/runtime/SCANNING.md](../../docs/runtime/SCANNING.md) says what each GenClass tool sends to a site, its limits,
+  what an active assessment needs, and what the operator and GenClass are each responsible for.
+- **`scan` follows a page's redirects itself before loading it, and your own dev server is measured as it is.**
+  Before the browser loads the page, a local scan of a site this computer does not run follows the address's
+  redirects itself (GET, one hop at a time, at most 20 like Chromium, with the browser's own user agent and the
+  cookies the site set on the way, within the scan's gap) and checks each hop before asking it, since Chromium follows
+  redirects without showing them. A redirect to a government site is never asked from there, and an address whose
+  redirects do not end on a page (more than 20, or a redirect to something that is not a web address) is not loaded.
+  When the walk cannot see where the browser ends (its request failed, or the site answers the browser differently), a
+  page that ends on a government site is dropped after its load, with nothing of it reported. A navigation of the
+  page, or of a popup it opens, to a government site is aborted and counted as "skipped: government site". A
+  redirect that carries `Retry-After` is followed as a browser follows it; a 429 or 503 stops the scan. A site on this
+  machine or its network (`localhost`, `*.localhost`, `*.test`, the private ranges) gets no walk, no gap and no strain
+  stop, so a dev server's 503 while it compiles is measured; `--max-loads` still holds. The strain watch times an
+  answer to its headers and takes its baseline from the page's first answer that is not a redirect, and a load whose
+  first byte time is unknown sets none. `--delay` now counts the walk's requests too.
+- **The government rule, the same in genclass.dev's scanner.** The short labels count only where governments use
+  them: `go` before jp, kr, th, id, ke, tz, ug, cr and ci; `gv` before at and ao; `gc` before ca (so `shop.go.co`,
+  `go.io` and `gc.ai` pass). Added: anything under `fed.us`, `gov.scot`, `gov.wales`, `gov.yt.ca` and `gouv.yt.ca`, and
+  london.ca, markham.ca, vaughan.ca, burnaby.ca, richmond.ca, oakville.ca, citywindsor.ca and longueuil.quebec. Both
+  repositories test it with one table of refused and passed hosts (`test/install/government-table.ts`).
+- **The `GenClassScan/1.0` token stays in the local scan's user agent by default**, so a site's owner can tell a
+  GenClass scan from a visitor and block it. A firewall rule that blocks "scan" user agents can block it too; on your
+  own site, `--plain-ua` leaves the token out.
+- **The visual bench no longer loads government sites.** The five in `bench/visual/sites.json` are gone (35 public
+  sites from 2026-12-16), and `corpus.mjs` skips and counts any that is added back. Past numbers in RESULTS.md stay as
+  measured.
+- **`init` no longer loses your app's key in projects with `"sideEffects": false`.** That line in `package.json` tells
+  bundlers to drop files that are imported only for their effect, and `genclass.config.ts`, which holds the key and your
+  options, is one. The app worked in development; its production build ran GenClass without the key, so the dashboard
+  stayed on "Waiting" with no error anywhere. Lovable's TanStack Start projects have that line. `init` now lists this
+  one file as the exception (`"sideEffects": ["./src/genclass.config.ts"]`, or one more entry in your list), shows it in
+  the diff and says why; every other file is treated as before, and `remove` puts the field back. **If you set GenClass
+  up in such a project with 0.3.4 or earlier, run `init` again**: it adds the missing line. Checked with esbuild and
+  Vite production builds; webpack documents the same field and was not run.
+- **`init` knows TanStack Start.** It adds the import to `src/client.tsx`, or creates that file as the framework's own
+  default client entry with GenClass first. If your version's default differs from the one `init` knows, it changes
+  nothing and says what to create. Before, it took the app for Vite + React and stopped because it found no entry file.
+- **A recording marks each live fix.** With `watch` on and in `guard` or `heal`, a fix that ran is one event in the
+  recording: what GenClass did and the problem it answered, two words from its own lists, no page text
+  (TELEMETRY.md). The dashboard shows it on the replay's timeline, and its owner can share a clip of that moment.
+- **The console says who found the problems.** Once per page, after the diagnostics notice: `[GenClass] Finds bugs:
+  https://genclass.dev/?src=console`. Only where that notice is printed (so not on a local host by default, nor with
+  telemetry off), and only with `report` left at `"console"`. It sends nothing.
+
+## 0.3.4 (2026-12-23)
+
+- **Coming back from paying or signing in is the same visit.** With interaction analytics on, every page load that came
+  from another site opened a new visit, so someone back from Stripe or Google sign-in counted twice, the second time as
+  a visit from there. Within 30 minutes such a return now goes on with the visit it left (a fixed list of payment and
+  sign-in hosts, GitHub, Discord and Facebook among them, and addresses that start with `auth.`, `login.`, `checkout.` or
+  the like), so an app that sends people through one counts fewer visits than before. Reloading a page that was reached
+  from another site or a tagged link no longer opens a second visit either. Nothing new is sent.
+- **An e-mail address in a link's `utm_` value is not sent.** `?utm_source=jane.doe@example.com` was sent as
+  `jane.doeexample.com`. A value with an `@` is left out now.
+- **The dashboard says what goes well next to what to fix.** The runtime sends nothing more for it. For an app with
+  interaction analytics on, the collector now keeps with each visit where it came from, its country and whether the
+  browser had visited before (deleted after 90 days as the visit is), and counts the visits that reached a page the app's
+  owner named as a purchase, a sign-up, a form or a key page.
+
+## 0.3.3 (2026-12-23)
+
+- **Live Watch no longer sends text typed in an editor, nor the tokens a page holds.** Up to 0.3.2 only the value of an
+  `<input>` or `<textarea>` was dots. Text typed in a rich-text editor (`contenteditable`, `role="textbox"`: chat boxes,
+  comments, notes, documents) was recorded as page text, key by key; so were whole link, form and image addresses with
+  their query, the contents of every `<meta>` (a CSRF token), and `data-*` values. **If your app has recordings on,
+  update**; recordings made before keep what they hold until they are deleted (30 days, or from the player). Now:
+  - Typed text is dots in editors too, also when the app closes the editor, in the lines Monaco, CodeMirror, Ace and
+    xterm draw, in attributes that mirror a field (`data-replicated-value`), and where the app shows it again on the same
+    page: a live preview (also one drawn before the field says it changed), an `<output>`, a sent message, a review step,
+    a title, an error's message, a map image's address. It is known however much was typed, with one word in bold, with
+    two lines run together, and when it was typed before the recording began. `data-genclass-unmask` on the field or
+    around it shows it, as before.
+  - Page text that repeats what was typed is dots too: after a search for `wireless headphones` a product's name with
+    these words has dots in a replay. One typed word inside a longer text (`Results for tires`) and a piece of fewer
+    than 12 letters are still page text, and so is what is shown after the next page load: `data-genclass-mask` hides those.
+  - Links and forms are recorded without query and fragment, `mailto:`, `tel:` and `sms:` as the scheme only. Images,
+    stylesheets and `url()`s keep the query their service reads, without the parameters that look secret by name or by
+    value; an image that needs its signature no longer loads in a replay. Parts of a path that look like a token
+    (`/reset/<token>`) are `•••`, in links and in the page's own address.
+  - Of `<meta>` only `viewport`, `color-scheme` and `theme-color`; in other attributes, tokens, long texts and JSON are
+    dots. What styles select on (`class`, `data-state="open"`) stays, so a replay looks the same.
+  - `data-genclass-mask` and `watch: { maskText: true }` cover the attributes that hold text and the paths of links.
+
+  The recorder, a lazy chunk, is 16.3 KB gzip (9.4 KB before); the first load does not change.
+- **Live Watch masks phone numbers with a bracketed area code.** Recordings turn runs of 9 or more digits into dots, but
+  a bracket ended the run, so `(416) 555-1234` and `+1 (416) 555-1234` were recorded in clear text; so were numbers
+  written in pairs with no three digits in a row, as `01 23 45 67 89`. Both are dots now. Prices, amounts, dates, times
+  and short numbers next to a count or a year in brackets stay readable. Recordings made before the update keep what
+  they hold until they are deleted (30 days, or from the player).
+- **A very long text without a space no longer holds the page while it is recorded.** Looking for e-mail addresses read
+  such a text (base64, for one) again from each of its characters: 200,000 characters took more than 20 seconds on the
+  development Mac, and take about 35 ms now.
+- **`init` and `remove` on Windows give your package manager exactly what they say.** npm, pnpm, yarn and bun were
+  started through cmd.exe with nothing escaped: the `^` of `@genclass/runtime@^0.3.2` was lost, so pnpm, yarn and bun
+  could pin the exact version, and `--from` with a path that has a space in it (`C:\Users\Jane Doe\...`) failed.
+- **GenClass emails an address only once somebody with that mailbox confirmed it** (the collector on genclass.dev;
+  nothing changes in the package). Anyone could sign up with anyone's address, and that person then got the account's
+  reports and alerts. A typed address now gets one email, "Confirm your email address for GenClass", with nothing the
+  account's maker wrote in it, and no report, alert, reminder or test until its link is confirmed. An address Google
+  vouched for goes on as before, and an account made before we began to ask counts as confirmed. "This
+  wasn't me" on the link's page stops every GenClass email to that address for good, with a +tag or without, also when
+  the account that used it is gone; it names your own account first if that one's emails would stop too. Emails stopped
+  from a link in one of them start again only from that mailbox. An address on genclass.dev/unsubscribe is not asked.
+  Confirming is not a way to sign in. PRIVACY.md, "Reports and alerts by email", says which ways to write an address
+  count as one, and what is kept.
+- **What one app's key can add to genclass.dev's database is bounded** (the collector on genclass.dev, deployed
+  separately; nothing changes in the package). A project key is public, and a batch of made-up pages added hundreds of
+  rows to the database, without end. Now an app has a set number of different pages, elements, functions and errors a
+  day; new ones past it count under "(other)" on the dashboard, so sums and totals stay right, and one the day already
+  has always goes on counting. The limits are above what a site of 400 pages with 100,000 page views a day has (1,000
+  pages; 12,000 steps from page to page; 8,000 elements clicked), but for the tail of its paths of up to five pages.
+  Past 50,000 page loads a day an app's further ones share rows and are counted as before; past 40,000 visits a day the
+  further ones are counted, and entry and exit pages, bounces and funnels cover the first ones, which the page says.
+  The export lists an app's batches from storage instead of a database row for each, a coding agent's findings are kept
+  up to 1,000 per app, and the dashboard of an app that was flooded opens (telemetry-worker/README.md "What one key can
+  add").
+
+## 0.3.2 (2026-12-23)
+
+- **Setup turns Live Watch on.** `init` (and `connect`, when it adds an app's first token) now writes `watch: true` next
+  to the token, or `data-watch="on"` and `watch=on` in plain HTML, so visits show in Live Watch, Recordings and the
+  heatmap from the first one. It says so before it writes: the page's layout and text, clicks and scrolling are
+  recorded; what people type is dots; passwords and card fields are never read; visits from the EU, the EEA, the UK,
+  Switzerland and Quebec, and from localhost, are not recorded. Say in your privacy page that visits are recorded.
+  `--no-watch` leaves it out or takes it out again. **The library's own default is still off**: updating the package,
+  or running `init` again on an app that already has a token, changes nothing; `init --watch` turns it on there.
+- **`init` works with pnpm 11 and 12.** They end `pnpm add` with an error (`ERR_PNPM_IGNORED_BUILDS`) while a package's
+  install script waits for your yes or no, although the package is in. `init` read that as a failed install and stopped
+  before it changed your app, with the package left in `package.json`. Now `init` and `remove` go by what is in
+  `package.json` and `node_modules`, and say in one sentence what pnpm still wants: until you run
+  `pnpm approve-builds` and commit `pnpm-workspace.yaml`, every later `pnpm install` fails, in a fresh clone and in a
+  deploy too. The script is `protobufjs`'s (it comes with `onnxruntime-web`), it only prints a version warning, and
+  GenClass does not need it: leave it off. `init` never answers for you (docs/runtime/INSTALL.md, "pnpm").
+- **A failed install leaves every file as it was**, also when the package manager had already written some (pnpm 12
+  leaves a new `pnpm-workspace.yaml` when a download breaks).
+
+## 0.3.1 (2026-12-19)
+
+- **`init` tells genclass.dev the app is installed, and says to publish it.** A new user's recording (2026-12-10) showed
+  a developer add GenClass, open the app on localhost and wait 20 minutes on a dashboard that said only "Waiting":
+  pages on a local host send nothing, and nothing said so where they were looking. Now, once `init` has written its
+  changes into an app with a token, it sends `POST https://genclass.dev/api/v1/installed` with the token, the framework
+  it found, its version and the mode (nothing of the app's code, files or pages; TELEMETRY.md "App tokens and
+  dashboards", PRIVACY.md), and the app's Get started page and dashboard say "Installed. Now publish it". Its
+  "Next" steps end with "Publish the change and open your live site". `--no-network` (and `--dry-run`) sends no such
+  report, nor does a run with nothing to write; a failed request changes nothing about the run. `--token` no longer
+  says "(no network)" in `--help`: it still makes no new app.
+- **npm description and README wording.** The package's npm description now starts with "GenClass runtime:" and
+  says what it reports, that it only reports by default and that guard mode is opt-in. The README's plans sentence
+  says "a custom model" for the model a person from GenClass trains. Nothing the runtime does changes.
+- **Docs: TELEMETRY.md says exactly what situation text can hold of a body.** The "never, in either setting" list
+  named request and response bodies without a qualifier; with `include: { situation: true }` the situation text can
+  hold a short redacted summary (at most 60 characters) of a small JSON request body or of a WebSocket or EventSource
+  message, as the runtime has always built it. Nothing the runtime sends changes. SECURITY.md's supported-versions
+  sentence now matches its own table (the newest release and the newest `0.2.x`).
+
+## 0.3.0 (2026-12-05)
+
+- **0.3.0 is the stable release.** It is 0.3.0-beta.11 plus the changes below, and npm's `latest` moves to it from
+  0.2.3, so `npm install @genclass/runtime` and `npx @genclass/runtime init` install it without `@beta`. The `beta`
+  dist-tag points at 0.3.0 too, so an existing `@beta` line keeps working. Every install line in the READMEs, the
+  docs, the templates and the CLI's printed commands drops `@beta`. `heal` stays experimental and Live Watch stays
+  marked beta: those labels are about the features, not the package. Upgrading from 0.2.x: read the 0.3.0-beta.0 to
+  beta.11 entries below.
+- **`init`, `login` and `scan` no longer describe the old Free.** genclass.dev's plans moved up one tier on
+  2026-12-04: Free has every problem with its fix, the genclass command and the full page check. The lines under a
+  dashboard link point to genclass.dev/pricing instead of saying Free shows the totals, and the hosted page check's
+  free view says the rest comes with a free genclass.dev account. Nothing the runtime does or sends changes.
+- **Security: `requests.protect` and `requests.ignore` now match the path a server routes on.** Both lists matched the
+  URL exactly as the app sent it, so a request to `/api/check%6Fut`, `/api/checkout;jsessionid=1` or
+  `/api/check%6Fut%2Fconfirm` was not covered by `protect: ["/api/checkout"]` or `"preset:payments"`, although a
+  server decodes those to the same endpoint. In guard or heal mode such a request was an ordinary subject: with a
+  model that asked for it, heal could retry it (with an idempotency key) or block it. Now an entry that does not
+  match the URL as sent is also tried on the URL with its path percent-decoded, `;` path parameters dropped, dot
+  segments resolved and repeated slashes collapsed (the form `routes` rules already used for the page's path;
+  `util/match.ts` `normalizeRequestUrl`). The query string is matched as sent, matching stays case-sensitive, and
+  `requests.labels` are unchanged. Both lists only take interventions away, so the broader match never adds one.
+  Affected: every version with `requests.protect`, 0.2.3 included; `observe` mode never acted on any request.
+  Reported privately (SECURITY.md).
+- **Docs: where a protected request's causal chain ends.** INTERCEPTION.md said protection covers everything a
+  protected response's callbacks cause. That holds for what the causal context reaches: the callbacks themselves,
+  their promise continuations in the same task, and `setTimeout` / `setInterval` callbacks they schedule. Work
+  deferred through an API GenClass does not wrap (`requestAnimationFrame`, `MessageChannel`, `postMessage`, the
+  others in its "Not wrapped or observed" list) starts a new chain: a store write made there is an ordinary write.
+  The page now says so and names the `routes` rule that keeps a whole page observe-only. No behaviour change.
+
 ## 0.3.0-beta.11 (2026-12-03)
 
 - **Live Watch measures how fast every page paints, and where in an element a click lands.** With `watch` on, the

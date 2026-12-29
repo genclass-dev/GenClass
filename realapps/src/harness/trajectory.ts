@@ -4,16 +4,19 @@
 // k, over up to K paired futures -> cost -> soft action label (sim's actionLabel) and diagnosis. Each
 // counterfactual must reproduce the base run's decisions 0..k byte for byte (prefix check), else it is dropped.
 
-import { actionLabel, TIER, W } from "../../../sim/src/oracle/cost.js";
+import { actionLabel, asWanted, endsWrong, swallowed, TIER, W } from "../../../sim/src/oracle/cost.js";
+import { named } from "../../../sim/src/gen/named.js";
 import { hashAll, Rng } from "../../../sim/src/rng.js";
+import { handledVisit } from "../../../sim/src/run/presses.js";
 import { transformQuestions } from "../../../sim/src/run/transform.js";
 import { askQuestions } from "../../../sim/src/ask/questions.js";
 import type { Runner } from "./browser.js";
-import { runCost, states, type CostBreakdown, type State } from "./cost.js";
+import { endOf, misnamed, runCost, serverDist, states, writesOf, type CostBreakdown, type State } from "./cost.js";
 import { diagnosisFromOutcome, finishDiagnosis, S1_GAP } from "./labels.js";
-import { buildScenario, scenarioOpts, type Scenario } from "./scenario.js";
+import { devtoolsOf, wayOf, type Sight } from "./way.js";
+import { buildScenario, earlierVisit, idealVariant, poolOf, scenarioOpts, usesNewWorld, type Scenario } from "./scenario.js";
 import type { AppManifest } from "../shared/manifest.js";
-import type { DecisionRec, RunConfig, RunResult } from "../shared/types.js";
+import type { DecisionRec, RunConfig, RunResult, Way } from "../shared/types.js";
 
 import { PASSIVE as RT_PASSIVE } from "@rt/questions";
 import { readFileSync, existsSync } from "node:fs";
@@ -21,13 +24,13 @@ import { DIST } from "./browser.js";
 import { join } from "node:path";
 
 /** Passive action per trigger from the runtime build in use; unknown triggers: the first offered action. */
-export const PASSIVE: Record<string, string> = { ...(RT_PASSIVE as Record<string, string>) };
+export const PASSIVE: Record<string, string> = { press: "hear", ...(RT_PASSIVE as Record<string, string>) };
 const passiveOf = (t: string, actions: string[]) => PASSIVE[t] || actions[0]!;
 /** Runtime tag the apps were built with (build.mjs: RW_RUNTIME_TAG). */
 export const RUNTIME_TAG = existsSync(join(DIST, "runtime-tag.txt")) ? readFileSync(join(DIST, "runtime-tag.txt"), "utf8").trim() : "unknown";
-const TRIGGER_W: Record<string, number> = { mutation: 1, request: 1, failure: 1.6, stall: 2.2, inconsistency: 3, transition: 3, error: 2.2 };
+const TRIGGER_W: Record<string, number> = { mutation: 1, delivery: 1.2, request: 1, failure: 1.6, stall: 2.2, inconsistency: 3, transition: 3, error: 2.2, press: 2 };
 // real observers (perf off: long-task timing is real time); the harness's input events are synthetic
-export const OBSERVE = { fetch: true, xhr: true, user: true, errors: true, nav: true, storage: true, perf: false, websocket: true, timers: true, untrustedEvents: true };
+export const OBSERVE = { fetch: true, xhr: true, user: true, errors: true, nav: true, storage: true, perf: false, websocket: true, eventsource: true, timers: true, untrustedEvents: true };
 
 export interface Row {
   id: string;
@@ -36,6 +39,8 @@ export interface Row {
   state: Record<string, unknown>;
   questions: Record<string, unknown>;
   labels: Record<string, unknown>;
+  /** The Reflex model's numeric inputs (absent: a runtime without it). */
+  features?: Record<string, number>;
   meta: Record<string, unknown>;
 }
 
@@ -63,6 +68,8 @@ export interface TrajectoryOut {
   points: PointStat[];
   drops: Record<string, number>;
   notes: Record<string, number>;
+  /** What GenClass sees of the app's state (meta.sight), once a scenario was drawn and not skipped. */
+  sight?: string;
   /** Base-run steps that ran / were skipped (by reason), and the ideal run's skips: dead sessions show up here. */
   steps?: { ran: number; skipped: number; why: Record<string, number>; idealSkipped: number; idealWhy: Record<string, number> };
   runs: number;
@@ -88,6 +95,8 @@ export interface GenOptions {
   /** Certification runs: "clean" (calm network, benign user, sampled flags) or "chaos" (the usual chaos mix, never a
    * clean run); both without exploration, so the base run is the passive run. */
   cert?: "clean" | "chaos";
+  /** Draw the newer troubles (scenario.ts addTroubles) for every app. */
+  troubles?: boolean;
   /** Only scenarios of this split (gen.ts already filters seeds; this guards direct callers). */
   split?: "train" | "dev" | "test";
   /** Diagnosis-only rows (single-action decisions) per trajectory (default 3). */
@@ -96,6 +105,31 @@ export interface GenOptions {
    * rows carry meta.cert_weight = points of that trigger / labelled ones, so weighted counts are the natural mix).
    * Replaces maxPoints' trigger-weighted sample. */
   perTrigger?: number;
+  /** Label only these decisions, all without it (`named` in sim/src/gen/named.ts says how they are written). */
+  triggers?: string[];
+  /** Label only writes that could be answered by an equal one before them (a double click, or meant twice). */
+  repeats?: boolean;
+  /** Label only decisions about an answer whose request overlapped another one for the same thing ("flips": and where a
+   * late answer of that endpoint was seen to replace a newer one on the page before). */
+  overlapped?: boolean | "flips";
+  /** Share of the scenarios (with a decision to label) that had 1-3 earlier visits in the same tab: the runtime starts
+   * with the evidence it kept of them, in the base run and in every counterfactual. */
+  earlier?: number;
+  /** Which way the page runs GenClass (apps/_shared/way.ts): the trajectory's seed draws it unless this says one way. */
+  sight?: Sight;
+}
+
+/** What the runtime still knows after n earlier visits, each one knowing those before it. */
+export async function earlierVisits(run: (c: RunConfig) => Promise<RunResult>, scn: Scenario, n: number, way: Partial<RunConfig> = {}): Promise<string | undefined> {
+  let learned: string | undefined;
+  for (let i = 0; i < n; i++) learned = (await run(runConfig(earlierVisit(scn, i), { runId: `${scn.seed}-earlier-${i}`, ...way, ...(learned ? { learned } : {}) }))).learned ?? learned;
+  return learned;
+}
+
+/** The part of a run's config that says which way the page runs GenClass. */
+export function runs(scn: Scenario, way: Way): Partial<RunConfig> {
+  const devtools = way === "wired" ? undefined : devtoolsOf(scn.seed, scn.app);
+  return { sight: way, ...(devtools === undefined ? {} : { devtools }) };
 }
 
 export function runConfig(scn: Scenario, o: Partial<RunConfig> & { runId: string }): RunConfig {
@@ -113,11 +147,15 @@ export function runConfig(scn: Scenario, o: Partial<RunConfig> & { runId: string
     net: o.ideal ? { ...scn.net, ideal: true } : scn.net,
     steps: scn.steps,
     ...(scn.recover.length ? { recover: scn.recover } : {}),
+    ...(scn.touch ? { touch: true } : {}),
+    ...(scn.keys ? { keys: true } : {}),
     external: scn.external,
     vocab: scn.vocab,
     budget: scn.budget,
     modelMs: scn.modelMs,
-    variant: scn.variant,
+    holdMs: process.env.SIM_MODEL === "text" ? 1e9 : 800,
+    variant: o.ideal ? idealVariant(scn) : scn.variant,
+    ...(usesNewWorld(scn.app) ? { marks: true } : {}),
     domRoot: scn.app.domRoot ?? "body",
     errorSelector: scn.app.errorSelector ?? "[role=alert]",
     epoch: scn.epoch,
@@ -148,12 +186,16 @@ function pickPoints(decs: DecisionRec[], max: number, rng: Rng): DecisionRec[] {
   return chosen.sort((a, b) => a.k - b.k);
 }
 
+const tally = (xs: string[]): Record<string, number> => {
+  const m: Record<string, number> = {};
+  for (const x of xs.sort()) m[x] = (m[x] ?? 0) + 1;
+  return m;
+};
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
 export async function generateTrajectory(seed: number, apps: AppManifest[], runner: Runner, o: GenOptions): Promise<TrajectoryOut> {
   const t0 = Date.now();
-  const pool = o.apps?.length ? apps.filter((a) => o.apps!.includes(a.name)) : apps;
-  const scn = buildScenario(seed, pool, scenarioOpts(o));
+  const scn = buildScenario(seed, poolOf(apps, o), scenarioOpts(o));
   const out: TrajectoryOut = { seed, app: scn.app.name, split: scn.split, rows: [], points: [], drops: {}, notes: {}, runs: 0, decisions: 0, realMs: 0, runMs: 0 };
   const drop = (k: string) => (out.drops[k] = (out.drops[k] ?? 0) + 1);
   /** Not drops: the row is kept (without a diagnosis label when the sampled vocabulary lacks it). */
@@ -167,8 +209,11 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
     out.skipped = "test-subsample";
     return out;
   }
+  const way = wayOf(seed, o.sight);
+  const how = runs(scn, way);
   const run = async (cfg: RunConfig): Promise<RunResult> => {
-    const r = await runner.run(cfg);
+    const r = await runner.run({ ...cfg, ...how });
+    if (r.ok && r.sight !== way) throw new Error(`${scn.app.name}: the page ran ${r.sight}, not ${way}: build the apps again`);
     out.runs++;
     out.runMs += r.realMs;
     return r;
@@ -184,7 +229,22 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
   // the ideal run defines the user's intents: every other run acts on the same items (RunConfig.pins)
   const pins = ideal.pins ?? {};
   const altPicks = ideal.altPicks ?? {};
-  const base = await run(runConfig(scn, { runId: `${seed}-base`, record: true, explore: scn.explore, pins, altPicks, ...(o.ask === false ? {} : { askTimes: scn.askTimes }) }));
+  let flips = false;
+  const wanted = (d: DecisionRec) => (!flips || !!d.features?.["y.flips"]) && (!o.triggers?.length || named(d, o.triggers)) && (!o.repeats || (d.trigger === "request" && d.actions.includes("coalesce") && !d.features?.["q.get"])) && (!o.overlapped || !!d.features?.["y.newer"] || !!d.features?.["y.older"]);
+  let learned: string | undefined;
+  const handled = handledVisit(R.fork("handled"), o.triggers);
+  const runBase = () => run(runConfig(scn, { runId: `${seed}-base`, record: true, ...(handled ? { handled } : {}), explore: scn.explore, pins, altPicks, ...(learned ? { learned } : {}), ...(o.ask === false ? {} : { askTimes: scn.askTimes }) }));
+  let base = await runBase();
+  let visits = 0;
+  const E = R.fork("earlier");
+  if (o.earlier && base.ok && E.next() < o.earlier && base.decisions.some((d) => d.actions.length >= 2 && wanted(d))) {
+    visits = E.int(1, 3);
+    learned = await earlierVisits(run, scn, visits);
+    if (learned) base = await runBase();
+  }
+  flips = o.overlapped === "flips"; // the earlier visits may bring them, so only now
+  // the same visit in the other way is another moment
+  const sfx = `${way === "installed" ? "-i" : ""}${visits ? "-e" : ""}`;
   out.decisions = base.decisions.length;
   if (!base.ok) {
     drop("base-error");
@@ -193,6 +253,8 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
     return out;
   }
   const baseStates = states(base);
+  for (const x of misnamed(scn.app, baseStates[baseStates.length - 1]!)) note(`manifest-names-no-field-of:${scn.app.name}/${x}`);
+  out.sight = way === "installed" ? "auto" : scn.app.integration === "stores" ? "atoms" : "none";
   out.steps = { ran: base.stepsRun, skipped: base.stepsSkipped, why: base.skipWhy ?? {}, idealSkipped: ideal.stepsSkipped, idealWhy: ideal.skipWhy ?? {} };
   const meta0 = {
     source: "realapps",
@@ -201,6 +263,10 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
     framework: scn.app.framework,
     libs: scn.app.libs,
     integration: scn.app.integration,
+    // what the runtime sees of the app's state, in the sim's words (sim/src/run/sight.ts), and "auto": the app hands over
+    // nothing, and GenClass has what automatic discovery finds (`found`: from where, how many stores in the base run)
+    sight: out.sight,
+    ...(way === "installed" ? { found: tally((base.found ?? []).map((s) => `${s.source ?? "app"}/${s.kind}`)), ...(how.devtools === undefined ? {} : { devtools: how.devtools }) } : {}),
     domain: scn.app.domain,
     program_family: scn.family,
     family: scn.family,
@@ -209,6 +275,7 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
     clean: scn.clean,
     ...(o.cert ? { cert: o.cert, explore: scn.explore } : {}),
     budget: scn.budget,
+    ...(visits ? { earlier: visits } : {}),
     runtime: RUNTIME_TAG,
     browser: "chromium-headless",
     ...(scn.app.source ? { oss: scn.app.source.repo } : {}),
@@ -218,7 +285,7 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
   let points: DecisionRec[];
   if (o.perTrigger) {
     const byT = new Map<string, DecisionRec[]>();
-    for (const d of base.decisions) if (d.actions.length >= 2) (byT.get(d.trigger) ?? byT.set(d.trigger, []).get(d.trigger)!).push(d);
+    for (const d of base.decisions) if (d.actions.length >= 2 && wanted(d)) (byT.get(d.trigger) ?? byT.set(d.trigger, []).get(d.trigger)!).push(d);
     points = [];
     for (const [t, ds] of byT) {
       const pick = ds.length <= o.perTrigger ? ds : R.fork("points", t).sample(ds, o.perTrigger);
@@ -226,20 +293,22 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
       points.push(...pick);
     }
     points.sort((a, b) => a.k - b.k);
-  } else points = pickPoints(base.decisions, o.maxPoints, R.fork("points"));
+  } else points = pickPoints(base.decisions.filter(wanted), o.maxPoints, R.fork("points"));
   for (const p of points) {
     const passive = passiveOf(p.trigger, p.actions);
     const forcedPrefix: [number, string][] = base.decisions.filter((d) => d.k < p.k && d.explored).map((d) => [d.k, d.chosen]);
-    const laterExplored = base.decisions.some((d) => d.k >= p.k && d.explored);
+    const sorted = handled || p.trigger === "press";
+    const laterExplored = base.decisions.some((d) => d.k >= p.k && (d.explored || (sorted && d.k > p.k && d.trigger === "press" && d.diagnosis === "duplicate" && d.actions.includes("skip"))));
     const costs: Record<string, number[]> = {};
     const parts: Record<string, CostBreakdown> = {};
+    const ends: Record<string, number[]> = {};
     let passiveStates: State[] | null = null;
     let dropped: string | undefined;
     for (let j = 0; j < Math.max(1, o.futures) && !dropped; j++) {
       if (j === 1 && o.adaptive) {
+        // (good or bad alike: one future is luck as often as not, and to look again only at what helped makes acting look worse)
         const cp = costs[passive]?.[0];
-        const gain = cp === undefined ? 0 : Math.max(...p.actions.filter((a) => a !== passive).map((a) => cp - (costs[a]?.[0] ?? cp)));
-        if (!(gain > 0.05)) break;
+        if (cp === undefined || !p.actions.some((a) => Math.abs(cp - (costs[a]?.[0] ?? cp)) > 0.05)) break;
       }
       const future = j === 0 ? undefined : { k: p.k, salt: hashAll("future", seed, p.k, j), t: p.t };
       let idealJ = ideal;
@@ -252,6 +321,8 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
         }
         idealJStates = states(idealJ);
       }
+      const now: Record<string, CostBreakdown> = {};
+      const ran: Record<string, RunResult> = {};
       for (const a of p.actions) {
         let cf: RunResult;
         let cfStates: State[];
@@ -261,7 +332,7 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
           cfStates = baseStates;
         } else {
           const forced: [number, string][] = [...forcedPrefix, [p.k, a]];
-          cf = await run(runConfig(scn, { runId: `${seed}-cf-${p.k}-${a}-${j}`, forced, fpUpTo: p.k, pins, altPicks, ...(o.ask === false ? {} : { askTimes: scn.askTimes }), tStop: Math.min(scn.tEnd, p.t + W.finalMs), snapFrom: Math.max(0, p.t - 1), ...(future ? { future } : {}) }));
+          cf = await run(runConfig(scn, { runId: `${seed}-cf-${p.k}-${a}-${j}`, forced, fpUpTo: p.k, ...(sorted ? { handled: true } : {}), pins, altPicks, ...(learned ? { learned } : {}), ...(o.ask === false ? {} : { askTimes: scn.askTimes }), tStop: Math.min(scn.tEnd, p.t + W.finalMs), snapFrom: Math.max(0, p.t - 1), ...(future ? { future } : {}) }));
           if (!cf.ok) {
             dropped = "cf-error";
             break;
@@ -275,13 +346,23 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
           }
           cfStates = states(cf);
         }
-        const c = runCost(cf, idealJ, cfStates, idealJStates, p.t, scn.tEnd, scn.app);
-        (costs[a] ??= []).push(Math.round(c.total * 1e4) / 1e4);
-        if (j === 0) {
-          parts[a] = c;
-          if (a === passive) passiveStates = cfStates;
-        }
+        ran[a] = cf;
+        now[a] = runCost(cf, idealJ, cfStates, idealJStates, p.t, scn.tEnd, scn.app);
+        if (j === 0 && a === passive) passiveStates = cfStates;
       }
+      if (dropped) break;
+      if (p.trigger === "press" && p.diagnosis && now.skip && now.hear) {
+        const meant = p.diagnosis === "expected";
+        const [skip, hear] = [ran.skip!, ran.hear!];
+        const at = [p.t, scn.tEnd] as const;
+        Object.assign(now, asWanted({ skip: now.skip, hear: now.hear }, meant, { skip: writesOf(skip, ...at), hear: writesOf(hear, ...at) }, serverDist(endOf(skip, ...at), endOf(hear, ...at))));
+        if (meant) now.skip = swallowed(now.skip, now.hear);
+      }
+      for (const [a, c] of Object.entries(now)) {
+        (costs[a] ??= []).push(Math.round(c.total * 1e4) / 1e4);
+        (ends[a] ??= []).push(endsWrong(c));
+      }
+      if (j === 0) Object.assign(parts, now);
     }
     if (dropped) {
       drop(dropped);
@@ -292,7 +373,7 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
     const lab = actionLabel(costs, passive);
     const harm: Record<string, number> = {};
     for (const a of p.actions) if (a !== passive) harm[a] = Math.round((mean[a]! - mean[passive]!) * 1e3) / 1e3;
-    let diag = finishDiagnosis(p, scn.app, baseStates, passiveStates);
+    let diag = finishDiagnosis(p, scn.app, baseStates, passiveStates, idealStates);
     const diagSubject = diag;
     // S1: never `expected` where acting clearly wins (sim/README.md "The oracle")
     let diagS1: string | undefined;
@@ -309,15 +390,17 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
     else if (diag && dq && !(diag in dq.criteria)) note(`diagnosis-not-in-vocab:${diag}`);
     else if (!diag) note("diagnosis-uncorrelated");
     out.rows.push({
-      id: `real-${scn.app.name}-${seed}-d${p.k}`,
+      id: `real-${scn.app.name}-${seed}-d${p.k}${sfx}`,
       split: scn.split,
       family: `${scn.family}/${p.trigger}`,
       state: p.state!,
       questions: tr.questions as Record<string, unknown>,
       labels,
+      ...(p.features ? { features: p.features } : {}),
       meta: {
         ...meta0,
         trigger: p.trigger,
+        actions: p.actions,
         decision: p.k,
         t: Math.round(p.t),
         explored_before: forcedPrefix.length,
@@ -326,11 +409,12 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
         passive,
         costs: mean,
         cost_futures: costs,
+        ends_wrong: ends,
         futures: costs[passive]?.length ?? 1,
         adjusted: lab.adjusted,
         se: lab.se,
         non_passive_mass: lab.nonPassiveMass,
-        cost_parts: Object.fromEntries(Object.entries(parts).map(([a, c]) => [a, { area: r3(c.area), final_client: r3(c.finalClient), final_server: r3(c.finalServer), relation_s: r3(c.relationS), relation_final: c.relationFinal, errors: c.shownErrors, uncaught: c.uncaught, wasted: c.wasted, latency_s: r3(c.latencyS), blocked: c.blocked }])),
+        cost_parts: Object.fromEntries(Object.entries(parts).map(([a, c]) => [a, { area: r3(c.area), final_client: r3(c.finalClient), final_server: r3(c.finalServer), relation_s: r3(c.relationS), relation_final: c.relationFinal, errors: c.shownErrors, uncaught: c.uncaught, wasted: c.wasted, latency_s: r3(c.latencyS), blocked: c.blocked, ...(c.swallowed ? { swallowed: r3(c.swallowed) } : {}) }])),
         tiers: Object.fromEntries(p.actions.map((a) => [a, TIER[a] ?? "heal"])),
         diagnosis: diag ?? null,
         diag_why: p.diagWhy,
@@ -355,7 +439,7 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
       questions[q.qid] = q.question;
       labels[q.qid] = q.label;
     }
-    out.rows.push({ id: `real-${scn.app.name}-${seed}-a${i}`, split: scn.split, family: `${scn.family}/ask`, state: a.state, questions, labels, meta: { ...meta0, trigger: "ask", t: Math.round(a.t), kinds: qs.map((q) => q.kind) } });
+    out.rows.push({ id: `real-${scn.app.name}-${seed}-a${i}${sfx}`, split: scn.split, family: `${scn.family}/ask`, state: a.state, questions, labels, meta: { ...meta0, trigger: "ask", t: Math.round(a.t), kinds: qs.map((q) => q.kind) } });
   });
   // ---------------------------------------------------------------------------------------- unlabeled rows
   // Every other base-run decision with >= 2 actions (no counterfactuals): the situation, the questions as the runtime
@@ -365,35 +449,37 @@ export async function generateTrajectory(seed: number, apps: AppManifest[], runn
     const pool = base.decisions.filter((d) => d.state && d.actions.length >= 2 && !used.has(d.k));
     for (const d of R.fork("unlabeled").sample(pool, o.unlabeled ?? 40).sort((a, b) => a.k - b.k)) {
       const passive = passiveOf(d.trigger, d.actions);
-      const diag = finishDiagnosis(d, scn.app, baseStates, d.chosen === passive && !base.decisions.some((x) => x.k >= d.k && x.explored) ? baseStates : null);
+      const diag = finishDiagnosis(d, scn.app, baseStates, d.chosen === passive && !base.decisions.some((x) => x.k >= d.k && x.explored) ? baseStates : null, idealStates);
       const dq = (d.questions as Record<string, { type: string; criteria: Record<string, unknown> }> | undefined)?.diagnosis;
       const labels: Record<string, unknown> = {};
       if (diag && dq && dq.type === "choice" && diag in dq.criteria) labels.diagnosis = { type: "choice", label: diag };
       out.rows.push({
-        id: `real-${scn.app.name}-${seed}-u${d.k}`,
+        id: `real-${scn.app.name}-${seed}-u${d.k}${sfx}`,
         split: scn.split,
         family: `${scn.family}/${d.trigger}`,
         state: d.state!,
         questions: d.questions!,
         labels,
-        meta: { ...meta0, trigger: d.trigger, decision: d.k, t: Math.round(d.t), passive, unlabeled: true, ...(d.repeat ? { repeat: true } : {}), diagnosis: diag ?? null, diag_why: d.diagWhy, explored_before: base.decisions.filter((x) => x.k < d.k && x.explored).length, base_choice: d.chosen, subject: d.subject },
+        ...(d.features ? { features: d.features } : {}),
+        meta: { ...meta0, trigger: d.trigger, actions: d.actions, decision: d.k, t: Math.round(d.t), passive, unlabeled: true, ...(d.repeat ? { repeat: true } : {}), diagnosis: diag ?? null, diag_why: d.diagWhy, explored_before: base.decisions.filter((x) => x.k < d.k && x.explored).length, base_choice: d.chosen, subject: d.subject },
       });
     }
   }
   // ------------------------------------------------------------------------------- diagnosis-only rows
-  const single = base.decisions.filter((d) => d.actions.length < 2 && d.state);
+  const single = base.decisions.filter((d) => d.actions.length < 2 && d.state && (!o.triggers?.length || named(d, o.triggers)));
   for (const d of R.fork("single").sample(single, o.diagOnly ?? 3)) {
-    const diag = finishDiagnosis(d, scn.app, baseStates, null);
+    const diag = finishDiagnosis(d, scn.app, baseStates, null, idealStates);
     const dq = (d.questions as Record<string, { type: string; criteria: Record<string, unknown> }> | undefined)?.diagnosis;
     if (!diag || !dq || dq.type !== "choice" || !(diag in dq.criteria)) continue;
     out.rows.push({
-      id: `real-${scn.app.name}-${seed}-s${d.k}`,
+      id: `real-${scn.app.name}-${seed}-s${d.k}${sfx}`,
       split: scn.split,
       family: `${scn.family}/${d.trigger}`,
       state: d.state!,
       questions: d.questions!,
       labels: { diagnosis: { type: "choice", label: diag } },
-      meta: { ...meta0, trigger: d.trigger, decision: d.k, t: Math.round(d.t), diagnosis: diag, diag_why: d.diagWhy, diagnosis_only: true, subject: d.subject },
+      ...(d.features ? { features: d.features } : {}),
+      meta: { ...meta0, trigger: d.trigger, actions: d.actions, decision: d.k, t: Math.round(d.t), diagnosis: diag, diag_why: d.diagWhy, diagnosis_only: true, subject: d.subject },
     });
   }
   out.realMs = Date.now() - t0;

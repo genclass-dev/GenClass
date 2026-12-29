@@ -8,17 +8,24 @@ import type { VirtualLoop } from "../loop.js";
 import { hashAll, Rng } from "../rng.js";
 import { canonical, type ServerResponse, type VirtualServer } from "./server.js";
 
+/** How long Chromium lets a GET wait for another one of the same address. */
+const LOCK_MS = 20000;
+
 export const BASE_URL = "https://app.example.test";
 
 export interface Win {
   start: number;
   end: number;
 }
-export type OutageMode = "503" | "500" | "502" | "neterr" | "hang" | "empty";
+export type OutageMode = "503" | "500" | "502" | "504" | "429" | "408" | "neterr" | "hang" | "empty";
 export interface Outage extends Win {
   endpoints: string[] | "*";
   mode: OutageMode;
+  /** Only this share of the requests is hit, each by its own draw: trouble that a second try may get past. */
+  p?: number;
 }
+/** Failures of a gateway or of the way back: the write behind them may have been carried out. */
+const UNSURE = new Set<OutageMode>(["502", "503", "504", "hang", "neterr", "empty"]);
 export interface SlowPeriod extends Win {
   endpoints: string[] | "*";
   mul: number;
@@ -46,6 +53,13 @@ export interface NetProfile {
   /** Share of random 500s that happen after the server committed the write. */
   postCommitP: number;
   netErrP: number;
+  /** Share of writes answered 502, 503 or 504, or not at all in an outage, that the server carried out all the same. */
+  gatewayCommitP?: number;
+  /**
+   * Chromium and its relatives: one plain GET per address at a time. A second one for the same address waits until the
+   * first has its answer, or for 20 s (the lock of the HTTP cache). `cache: "reload"` and "no-store" do not wait.
+   */
+  oneGetPerUrl?: boolean;
   /** Gateway timeout (504) after this many ms in flight. */
   gatewayMs: number;
   outages: Outage[];
@@ -54,7 +68,10 @@ export interface NetProfile {
   /** Server-wide capacity: arrivals per second beyond which requests degrade. */
   capacity?: { perSec: number; mode: "503" | "429" | "latency" };
   rateLimits: Record<string, { perSec: number; retryAfter: boolean }>;
-  /** Windows where the device is offline: every request fails at once with a network error (navigator.onLine false). */
+  /**
+   * Windows where the device is offline (navigator.onLine false): every request fails at once with a network error, and
+   * so do those on their way when it starts, although the server may have them already.
+   */
   offline?: Win[];
   /** Windows where the server drops every live socket and refuses new ones. */
   socketDrops?: Win[];
@@ -143,6 +160,8 @@ export interface NetEntry {
   cause: NetCause;
   committed: boolean;
   slowCause?: "spike" | "slow-period" | "overload";
+  /** ms the browser kept it back for another GET of the same address. */
+  waited?: number;
   /** Future salt active when the request was sent (counterfactual futures). */
   salt?: number;
   /** Name of the abort reason when the app aborted the request ("TimeoutError" = app timeout). */
@@ -187,7 +206,43 @@ export class Network {
     if (!L || t >= L.t) return original;
     return new Rng(hashAll("latent-commit", L.salt, identity, occurrence)).next() < p;
   }
+  /** A draw of its own for this request at the server, so that the draws of other requests stay put. */
+  private own(tag: string, e: NetEntry): number {
+    const L = this.latent;
+    const salt = L && e.t0 < L.t && e.ta! >= L.t ? L.salt : e.salt;
+    return new Rng(salt === undefined ? hashAll(this.seed, tag, e.identity, e.occurrence) : hashAll(this.seed, salt, tag, e.identity, e.occurrence)).next();
+  }
+  /** Did a write behind a failed gateway get through? */
+  private behindGateway(e: NetEntry, ta: number, run: () => { committed: boolean }): void {
+    const p = this.profile.gatewayCommitP;
+    if (!p || e.method === "GET") return;
+    if (this.latentCommit(ta, e.identity, e.occurrence, p, this.own("gateway", e) < p)) e.committed = run().committed;
+  }
   private occ = new Map<string, number>();
+  /** GETs per address in the order they were asked for: the browser sends the first, the others wait (`oneGetPerUrl`). */
+  private lines = new Map<string, { start: () => void; sent: boolean }[]>();
+  private inLine(url: string, go: () => void): () => void {
+    const line = this.lines.get(url) ?? [];
+    this.lines.set(url, line);
+    let timer: unknown = null;
+    const me = {
+      sent: false,
+      start: () => {
+        this.loop.cancel(timer);
+        if (!me.sent) go();
+        me.sent = true;
+      },
+    };
+    line.push(me);
+    if (line.length === 1) me.start();
+    else timer = this.loop.schedule(LOCK_MS, me.start, "net");
+    return () => {
+      this.loop.cancel(timer);
+      me.sent = true;
+      line.splice(line.indexOf(me), 1);
+      line[0]?.start();
+    };
+  }
   private arrivals: number[] = [];
   private arrivalsBySig = new Map<string, number[]>();
   private subs: PushSub[] = [];
@@ -202,6 +257,7 @@ export class Network {
     private readonly seed: number,
   ) {
     server.now = () => loop.now();
+    server.exact = profile.ideal;
     server.publish = (topic, msg) => this.publish(topic, msg);
   }
 
@@ -256,13 +312,13 @@ export class Network {
         .then((raw) => this.send(href, method, headers, raw, signal, simOp));
     }
     const raw = bodyInit === undefined || bodyInit === null ? "" : typeof bodyInit === "string" ? bodyInit : String(bodyInit);
-    return this.send(href, method, headers, raw, signal, simOp);
+    return this.send(href, method, headers, raw, signal, simOp, init?.cache ?? req?.cache);
   };
 
   /** Called synchronously when a request enters the network (after the runtime let it through). */
   onSend: ((e: NetEntry) => void) | null = null;
 
-  private send(href: string, method: string, headers: Headers, raw: string, signal: AbortSignal | null, simOp: number | undefined): Promise<Response> {
+  private send(href: string, method: string, headers: Headers, raw: string, signal: AbortSignal | null, simOp: number | undefined, cache?: string): Promise<Response> {
     const url = new URL(href, BASE_URL);
     const t0 = this.loop.now();
     const identity = `${method} ${url.pathname}${url.search} ${raw}`;
@@ -326,7 +382,7 @@ export class Network {
     this.log.push(e);
     this.inflight++;
     if (this.onSend) this.onSend(e);
-    if (!P.ideal && P.offline?.some((w) => inWin(w, t0))) {
+    if (this.offlineAt(t0)) {
       e.cause = "offline";
       return new Promise<Response>((_resolve, reject) => {
         this.loop.schedule(r.float(2, 12), () => {
@@ -342,9 +398,20 @@ export class Network {
     return new Promise<Response>((resolve, reject) => {
       let settled = false;
       let deliver: unknown = null;
+      let leave: (() => void) | null = null;
+      // The network goes away while the request is on its way: the browser gives it up. The server may have it already.
+      const cut = P.ideal ? Infinity : Math.min(Infinity, ...(P.offline ?? []).filter((w) => w.start > t0).map((w) => w.start));
+      const gone = cut === Infinity ? null : this.loop.at(cut + 3, () => {
+        this.loop.cancel(deliver);
+        delete e.status;
+        e.cause = "offline";
+        e.outcome = "neterr";
+        finish(() => reject(new TypeError("Failed to fetch")));
+      }, "net");
       const finish = (fn: () => void) => {
         if (settled) return;
         settled = true;
+        this.loop.cancel(gone);
         this.inflight--;
         e.td = this.loop.now();
         this.lastDelivered = e;
@@ -353,6 +420,7 @@ export class Network {
         });
         signal?.removeEventListener("abort", onAbort);
         fn();
+        leave?.();
       };
       const onAbort = () => {
         if (settled) return;
@@ -393,92 +461,105 @@ export class Network {
         }, "net");
       };
       // Arrival at the server.
-      this.loop.schedule(up, () => {
-        const ta = this.loop.now();
-        // S2: a request sent before the labelled decision but arriving after it: its server-side draws are part of
-        // the (unobserved) future, so they are re-drawn per future.
-        const L = this.latent;
-        const r2 = L && t0 < L.t && ta >= L.t ? new Rng(hashAll(this.seed, L.salt, identity, occurrence, "arrive")) : r;
-        e.ta = ta;
-        this.noteArrival(signature, ta);
-        if (P.ideal) {
-          const out = this.process(e, method, url, headers, raw, ta);
-          e.committed = out.committed;
-          respond(out.res, ta, out.res.status === 404 ? "notfound" : "ok");
-          return;
-        }
-        const gw = t0 + P.gatewayMs;
-        // Outages.
-        const outage = P.outages.find((o) => inWin(o, ta) && epMatch(o.endpoints, signature));
-        if (outage) {
-          switch (outage.mode) {
-            case "neterr":
-              return netError(ta + 5 + down * 0.2, "outage");
-            case "hang":
-              e.cause = "outage";
-              return respond({ status: 504, body: { error: "gateway_timeout" } }, gw, "outage");
-            case "empty": {
-              if (method === "GET") {
-                const out = this.process(e, method, url, headers, raw, ta, "empty-list");
-                return respond(out.res, ta + proc + down, "outage");
+      const go = () => {
+        const sent = this.loop.now();
+        if (sent > t0) e.waited = sent - t0;
+        this.loop.schedule(up, () => {
+          const ta = this.loop.now();
+          if (ta >= cut) return;
+          // S2: a request sent before the labelled decision but arriving after it: its server-side draws are part of
+          // the (unobserved) future, so they are re-drawn per future.
+          const L = this.latent;
+          const r2 = L && t0 < L.t && ta >= L.t ? new Rng(hashAll(this.seed, L.salt, identity, occurrence, "arrive")) : r;
+          e.ta = ta;
+          this.noteArrival(signature, ta);
+          if (P.ideal) {
+            const out = this.process(e, method, url, headers, raw, ta);
+            e.committed = out.committed;
+            respond(out.res, ta, out.res.status === 404 ? "notfound" : "ok");
+            return;
+          }
+          const gw = sent + P.gatewayMs;
+          // Outages.
+          const outage = P.outages.find((o, i) => inWin(o, ta) && epMatch(o.endpoints, signature) && (o.p === undefined || this.own(`outage${i}`, e) < o.p));
+          if (outage) {
+            const why: NetCause = outage.p === undefined ? "outage" : "transient";
+            if (UNSURE.has(outage.mode)) this.behindGateway(e, ta, () => this.process(e, method, url, headers, raw, ta));
+            switch (outage.mode) {
+              case "neterr":
+                return netError(ta + 5 + down * 0.2, why);
+              case "hang":
+                e.cause = "outage";
+                return respond({ status: 504, body: { error: "gateway_timeout" } }, gw, why);
+              case "empty": {
+                if (method === "GET") {
+                  const out = this.process(e, method, url, headers, raw, ta, "empty-list");
+                  return respond(out.res, ta + proc + down, "outage");
+                }
+                return respond({ status: 503, body: { error: "unavailable" } }, ta + 3 + down * 0.3, "outage");
               }
-              return respond({ status: 503, body: { error: "unavailable" } }, ta + 3 + down * 0.3, "outage");
+              default:
+                return respond({ status: Number(outage.mode), body: { error: "unavailable" }, ...(outage.mode === "429" ? { headers: { "retry-after": String(1 + (e.occurrence % 3)) } } : {}) }, ta + 3 + down * 0.3, why);
             }
-            default:
-              return respond({ status: Number(outage.mode), body: { error: "unavailable" } }, ta + 3 + down * 0.3, "outage");
           }
-        }
-        // Capacity / overload.
-        if (P.capacity && P.capacity.mode !== "latency") {
-          const load = this.recentArrivals(ta, 1000);
-          if (load > P.capacity.perSec) {
-            const st = P.capacity.mode === "429" ? 429 : 503;
-            const h: Record<string, string> = st === 429 ? { "retry-after": "1" } : {};
-            return respond({ status: st, body: { error: "overloaded" }, headers: h }, ta + 2 + down * 0.3, "overload");
+          // Capacity / overload.
+          if (P.capacity && P.capacity.mode !== "latency") {
+            const load = this.recentArrivals(ta, 1000);
+            if (load > P.capacity.perSec) {
+              const st = P.capacity.mode === "429" ? 429 : 503;
+              const h: Record<string, string> = st === 429 ? { "retry-after": "1" } : {};
+              return respond({ status: st, body: { error: "overloaded" }, headers: h }, ta + 2 + down * 0.3, "overload");
+            }
           }
-        }
-        // Per-endpoint rate limits.
-        const rl = P.rateLimits[signature];
-        if (rl) {
-          const n = this.recentArrivalsBySig(signature, ta, 1000);
-          if (n > rl.perSec) {
-            const h: Record<string, string> = rl.retryAfter ? { "retry-after": String(1 + (n % 2)) } : {};
-            return respond({ status: 429, body: { error: "rate_limited" }, headers: h }, ta + 2 + down * 0.3, "ratelimit");
+          // Per-endpoint rate limits.
+          const rl = P.rateLimits[signature];
+          if (rl) {
+            const n = this.recentArrivalsBySig(signature, ta, 1000);
+            if (n > rl.perSec) {
+              const h: Record<string, string> = rl.retryAfter ? { "retry-after": String(1 + (n % 2)) } : {};
+              return respond({ status: 429, body: { error: "rate_limited" }, headers: h }, ta + 2 + down * 0.3, "ratelimit");
+            }
           }
-        }
-        // Random transient failures and network errors.
-        if (r2.next() < P.transientP) {
-          const post0 = method !== "GET" && r2.next() < P.postCommitP;
-          const st = post0 ? 500 : r2.pick([500, 502, 503]);
-          // A 500 on a write may or may not have committed; 502/503 never did (S2 re-draws the ambiguous case).
-          const pc = P.postCommitP;
-          const post = method !== "GET" && st === 500 ? this.latentCommit(ta, identity, occurrence, pc / (pc + (1 - pc) / 3), post0) : post0;
-          if (post) {
-            const out = this.process(e, method, url, headers, raw, ta);
-            e.committed = out.committed;
+          // Random transient failures and network errors.
+          if (r2.next() < P.transientP) {
+            const post0 = method !== "GET" && r2.next() < P.postCommitP;
+            const st = post0 ? 500 : r2.pick([500, 502, 503]);
+            // A 500 on a write may or may not have committed (S2 re-draws it); a 502/503 mostly did not (behindGateway).
+            const pc = P.postCommitP;
+            const post = method !== "GET" && st === 500 ? this.latentCommit(ta, identity, occurrence, pc / (pc + (1 - pc) / 3), post0) : post0;
+            if (post) {
+              const out = this.process(e, method, url, headers, raw, ta);
+              e.committed = out.committed;
+            } else if (st !== 500) this.behindGateway(e, ta, () => this.process(e, method, url, headers, raw, ta));
+            return respond({ status: st, body: { error: "server_error" } }, ta + proc + down, "transient");
           }
-          return respond({ status: st, body: { error: "server_error" } }, ta + proc + down, "transient");
-        }
-        if (r2.next() < P.netErrP) {
-          const c0 = r2.bool(0.5);
-          if (method === "GET" ? c0 : this.latentCommit(ta, identity, occurrence, 0.5, c0)) {
-            const out = this.process(e, method, url, headers, raw, ta);
-            e.committed = out.committed;
+          if (r2.next() < P.netErrP) {
+            const c0 = r2.bool(0.5);
+            if (method === "GET" ? c0 : this.latentCommit(ta, identity, occurrence, 0.5, c0)) {
+              const out = this.process(e, method, url, headers, raw, ta);
+              e.committed = out.committed;
+            }
+            return netError(ta + proc + down * r2.next(), "neterr");
           }
-          return netError(ta + proc + down * r2.next(), "neterr");
-        }
-        // Normal processing (with possible bugs / replica lag).
-        const bug = P.bugs.find((b) => inWin(b, ta) && b.endpoint === signature);
-        const out = this.process(e, method, url, headers, raw, ta, bug?.kind, bug?.field);
-        e.committed = out.committed;
-        const tResp = ta + proc + down;
-        if (tResp > gw) {
-          return respond({ status: 504, body: { error: "gateway_timeout" } }, gw, "gateway-timeout");
-        }
-        const cause: NetCause = out.lagged ? "replica-lag" : bug ? "bug" : slowCause ?? (out.res.status === 404 ? "notfound" : "ok");
-        respond(out.res, tResp, cause);
-      }, "net");
+          // Normal processing (with possible bugs / replica lag).
+          const bug = P.bugs.find((b) => inWin(b, ta) && b.endpoint === signature);
+          const out = this.process(e, method, url, headers, raw, ta, bug?.kind, bug?.field);
+          e.committed = out.committed;
+          const tResp = ta + proc + down;
+          if (tResp > gw) {
+            return respond({ status: 504, body: { error: "gateway_timeout" } }, gw, "gateway-timeout");
+          }
+          const cause: NetCause = out.lagged ? "replica-lag" : bug ? "bug" : slowCause ?? (out.res.status === 404 ? "notfound" : "ok");
+          respond(out.res, tResp, cause);
+        }, "net");
+      };
+      if (P.oneGetPerUrl && method === "GET" && cache !== "reload" && cache !== "no-store") leave = this.inLine(url.href, go);
+      else go();
     });
+  }
+
+  offlineAt(t: number): boolean {
+    return !this.profile.ideal && !!this.profile.offline?.some((w) => inWin(w, t));
   }
 
   private process(
