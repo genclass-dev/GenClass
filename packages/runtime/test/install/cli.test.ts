@@ -1651,4 +1651,62 @@ describe("init on Vite 7 or earlier: the two settings the build needs (bin/lib/v
     expect(r.out).toContain('Add worker: { format: "es" }');
     expect(snapshot(hand)).toEqual(before);
   });
+
+  it("remove leaves them while the app still imports GenClass, since its build needs them; the next remove takes them", () => {
+    const dir = app("^7.0.0", { "vite.config.js": CONFIG, "src/store.js": "" });
+    expect(cli(dir, "init", "--yes", "--no-install").code).toBe(0);
+    writeFileSync(join(dir, "src/store.js"), 'import { GenClass } from "@genclass/runtime";\n');
+    const r = cli(dir, "remove", "--yes");
+    expect(r.code, r.out).toBe(0);
+    expect(readFileSync(join(dir, "src/main.js"), "utf8")).toBe("console.log(1);\n");
+    expect(readFileSync(join(dir, "vite.config.js"), "utf8")).toContain(LINES);
+    writeFileSync(join(dir, "src/store.js"), "");
+    expect(cli(dir, "remove", "--yes").code).toBe(0);
+    expect(readFileSync(join(dir, "vite.config.js"), "utf8")).toBe(CONFIG);
+  });
+
+  it("remove knows the lines and the created file again after a formatter; a line that was edited stays, and init then asks for the missing one", () => {
+    const dir = app("^7.0.0", { "vite.config.js": CONFIG });
+    cli(dir, "init", "--yes", "--no-install");
+    const file = join(dir, "vite.config.js");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/"/g, "'"));
+    cli(dir, "remove", "--yes");
+    expect(readFileSync(file, "utf8")).toBe(CONFIG.replace(/"/g, "'"));
+
+    const bare = app("^7.0.0");
+    cli(bare, "init", "--yes", "--no-install");
+    const made = join(bare, "vite.config.js");
+    const [head] = readFileSync(made, "utf8").split("\n");
+    writeFileSync(made, `${head}\nexport default {\n  worker: { format: 'es' },\n  optimizeDeps: { exclude: ['@genclass/runtime'] },\n}\n`);
+    cli(bare, "remove", "--yes");
+    expect(existsSync(made)).toBe(false);
+
+    writeFileSync(file, CONFIG.replace("  plugins", '  optimizeDeps: { exclude: ["@genclass/runtime", "other"] }, // genclass:vite\n  plugins'));
+    const r = cli(dir, "init", "--yes", "--no-install");
+    expect(r.out).toContain('Add worker: { format: "es" }');
+  });
+
+  it("a mode switch on an earlier setup repairs the config too", () => {
+    const dir = app("^7.0.0", { "vite.config.js": CONFIG });
+    cli(dir, "init", "--yes", "--no-install");
+    writeFileSync(join(dir, "vite.config.js"), CONFIG);
+    const r = cli(dir, "init", "--mode", "guard", "--yes", "--no-install");
+    expect(r.out).toContain("now starts in guard mode; has the Vite settings its build needs.");
+    expect(readFileSync(join(dir, "vite.config.js"), "utf8")).toContain(LINES);
+  });
+
+  it("finds Vite in the folder above in a monorepo, and edits the config Vite reads when there are two", () => {
+    const root = project({
+      "node_modules/vite/package.json": JSON.stringify({ name: "vite", version: "7.3.8" }),
+      "apps/web/package.json": pkg({ vue: "^3", vite: "catalog:" }),
+      "apps/web/index.html": VITE_HTML.replace("main.tsx", "main.js"),
+      "apps/web/src/main.js": "console.log(1);\n",
+      "apps/web/vite.config.js": CONFIG,
+      "apps/web/vite.config.ts": CONFIG,
+    });
+    const web = join(root, "apps/web");
+    expect(cli(web, "init", "--yes", "--no-install").code).toBe(0);
+    expect(readFileSync(join(web, "vite.config.js"), "utf8")).toContain(LINES);
+    expect(readFileSync(join(web, "vite.config.ts"), "utf8")).toBe(CONFIG);
+  });
 });

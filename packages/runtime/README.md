@@ -489,8 +489,9 @@ observing with no download and no worker.
   classic script, which the model's worker cannot be, so `vite build` stops with
   `Invalid value "iife" for option "worker.format"`; and the dev server's pre-bundle has no worker file, so the model
   runs on the page's main thread with a warning on each load of it. Add `worker: { format: "es" }` (the build) and
-  `optimizeDeps: { exclude: ["@genclass/runtime"] }` (the dev server) to your Vite config. `npx genclass` writes both
-  for you and takes them out again; `init` in this package does not yet. Vite 8 needs neither.
+  `optimizeDeps: { exclude: ["@genclass/runtime"] }` (the dev server) to your Vite config. `npx genclass` and,
+  from the release after `1.0.0`, `init` in this package write both for you where they can edit the config safely, and
+  `remove` takes them out again. Vite 8 needs neither.
 - **The models are new and imperfect.** They miss problems, were not evaluated on your app,
   and in observe mode make some false flags ([Model quality](#model-quality)).
 - **GenClass 1 cannot read names or text** (but for a few words on a button that is pressed twice). It cannot tell an order from an add-to-cart by its name, and what plugins add as

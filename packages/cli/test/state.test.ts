@@ -306,6 +306,8 @@ describe("genclass: an app on Vite 7 with GenClass in it (src/state.mjs, runtime
     const dir = tempDir();
     viteApp(dir, { devDependencies: { vite: "^7.0.0", "@vitejs/plugin-react": "^5.0.0" } });
     await addRuntime(dir);
+    // as an earlier init left it: init writes the settings itself now
+    write(dir, { "vite.config.js": "export default { plugins: [] };\n" });
     const s = await readState({ cwd: dir }, { runGit: noGit });
     const rt = s.steps.find((x) => x.id === "runtime")!;
     // signed out, signing in comes first; the step itself is still to do

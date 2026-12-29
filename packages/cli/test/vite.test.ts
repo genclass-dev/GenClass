@@ -107,4 +107,12 @@ describe("genclass: Vite 7 and earlier need two settings (runtime/bin/lib/vite.m
     await printed(async () => expect(await remove(["--cwd", bare, "--yes"], { runtime: async () => 0, runGit: noGit })).toBe(0));
     expect(existsSync(join(bare, "vite.config.js"))).toBe(false);
   });
+
+  it("remove leaves the settings while the app still imports GenClass, and says why", () => {
+    const dir = app("^7.0.0", { "src/store.js": 'import { GenClass } from "@genclass/runtime";\nGenClass.init();\n' });
+    writeFileSync(join(dir, "vite.config.js"), VITE_FILE);
+    const kept = planLeftovers(dir, { runGit: noGit });
+    expect(kept.changes).toEqual([]);
+    expect(kept.kept.map((k) => `${k.file}: ${k.why}`)).toEqual(['vite.config.js: src/store.js still imports GenClass, and "vite build" fails without its two settings']);
+  });
 });
