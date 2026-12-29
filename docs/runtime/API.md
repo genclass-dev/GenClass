@@ -748,8 +748,8 @@ otherwise the first failure, also when a repeat is told 401, 404, 409 or 412. It
 *The look* (after 1.0.0). Whether a write was done is not known after a broken line or a gateway's error. So before each
 send GenClass reads the address again from which the app had read the thing: one GET with the write's own headers (without
 `Content-*` and `If-*`) and `cache: "reload"`, no sooner than 1 s after the write left, or twice the time such a write usually
-takes. The write goes out only when every field it sets still has the value the app had read, or the entry to delete is still
-there. When it was done, somebody else changed it, or the look says nothing (an error, a sign-in page, another shape), the
+takes. The write goes out only when the thing still is as the app had read it, every field of it. When it was done, the server marked
+it in any way, somebody else changed it, or the look says nothing (an error, a sign-in page, another shape), the
 app gets its failure and nothing is sent: GenClass never tells an app that a write went through. The GET is in your server's
 log, and in the browser's network panel. A server that answers reads from a copy of its database that lags more than a
 second behind can say "not done" of a write that was done; where such a write has effects that must not come twice, name it in

@@ -9,8 +9,7 @@
 // Without a key the app must have read the thing, and what is sent must be a new value for fields it has. And the server must
 // have said when to come back (429 or 503 with Retry-After: it took nothing on), or GenClass looks first. After a lost line,
 // a 502 or a plain 503 the work may be done; so before every send, and not before such a write is usually over, the address
-// the app read the thing from is read again. Only where all that the write sets still is as it was (the entry a DELETE takes
-// away still there) is it sent. Where it is done, or the look says nothing, the app gets its failure: that it was done
+// the app read the thing from is read again. Only where the thing still is as it was, all of it, is it sent. Where it is done, or the look says nothing, the app gets its failure: that it was done
 // after all is not GenClass's to say. After a 500, a 504 or a time limit nothing is sent.
 // `barred` says when a write must not go out now. Both are asked again before every send. The app gets its first
 // failure whenever a repeat does not end well (what the server says about the second copy can be the work of the first),
@@ -539,9 +538,9 @@ export class Writes implements Sense {
     l.wake?.();
     const x = b ? inAnswer(at(r.req), resource(r.from), b) : undefined;
     if (x === undefined) return "the server does not say whether it was done";
-    if (r.req.method === "DELETE") return x ? undefined : "it is gone already";
-    const o = sentIn(r, was) ?? {};
-    return x && Object.keys(o).every((k) => text(x[k]) === text(was![k])) ? undefined : "it was done, or somebody else changed it";
+    if (!x) return "it is gone already";
+    // (all of it, not only what is sent: a server can mark an entry as cancelled, or note when it was asked, and do the rest later)
+    return text(x) === text(was) ? undefined : "it was done, or somebody else changed it";
   }
 
   // ---------------------------------------------------------------------------------------------- sending again

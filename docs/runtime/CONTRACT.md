@@ -587,8 +587,7 @@ bit-for-bit compatible with the PyTorch packer (parity fixtures exist in the Gen
 - **Failed writes** (`writes.ts`, loaded with it): `retry` of a write without a key only after an answer that says it was not
   taken on (429 or 503 with Retry-After) or, after 1.0.0, after a look. After a network error, 502, 503 or 520 to 523 the
   address the app had read the thing from is read once more, by GenClass, before every send and no sooner than 1 s after the
-  write left (or twice its usual time). It is sent only where every field it sets still has the value the app had read (a
-  DELETE: where the entry is still there). In every other case the app gets its first failure; GenClass never says that a
+  write left (or twice its usual time). It is sent only where the whole thing still is as the app had read it. In every other case the app gets its first failure; GenClass never says that a
   write was done. Never a POST, never after 500, 504, 408 or a time limit.
 - **The visitor's clock** (`src/trace/acts.ts`): how far two presses are apart, or an answer and the press after it, is told
   to Reflex by when the visitor pressed (`event.timeStamp`), without the time the app's own code ran for a press. So the

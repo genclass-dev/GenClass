@@ -253,6 +253,13 @@ describe("whether the server did it is not known: GenClass looks before it sends
     expect([y.looks, y.writes, y.r.error]).toEqual([1, 1, "TypeError"]);
   });
 
+  it("a server that keeps the entry and marks it, or notes that it was asked: it was done", async () => {
+    for (const [method, list, mark] of [["DELETE", true, { status: "cancelled" }], ["PATCH", false, { askedAt: 1 }], ["PUT", true, { version: 2 }]] as const) {
+      const x = await shop({ method, list, look: (s) => ({ status: 200, body: list ? (s as { id: number }[]).map((i) => (i.id === 1 ? { ...i, ...mark } : i)) : { ...(s as object), ...mark } }) });
+      expect([method, x.looks, x.writes, x.r.error]).toEqual([method, 1, 1, "TypeError"]);
+    }
+  });
+
   it("the look says nothing: it is not sent", async () => {
     for (const look of [{ status: 500, body: {} }, { status: 401, body: {} }, { error: "network" as const }, { status: 200, body: [] }, { status: 200, body: "<p>Please sign in</p>" }, { status: 200, body: { data: null } }]) {
       const x = await shop({ look: () => look });

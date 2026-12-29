@@ -43,8 +43,8 @@ are the apps' own mistakes. A "100x" is not there to be had.
    again after that is heard.
 2. **Look before sending again** (`failure`, `retry`). After a network error, 502, 503 or 520 to 523 nobody knows whether a write was
    done, so 1.0.0 leaves it (of 658 such failures it sent 8 again). Now the address the app itself read the thing from is
-   read again first, no sooner than a second after the write left, or twice its usual time. Only where everything the write
-   sets is still as it was is it sent; a DELETE, where the entry is still there. In any other case the app gets its failure, never an invented success. Only writes that set new values of fields the app had
+   read again first, no sooner than a second after the write left, or twice its usual time. Only where the whole
+   thing is still as it was is it sent. In any other case the app gets its failure, never an invented success. Only writes that set new values of fields the app had
    read; never a POST. Not after a 500: the app's own server code ran and may have sent a mail before it broke, which no look can see.
 
 Both are offers. The network chooses and the gate applies, as for every action. Two harms stay possible and are cases of the
