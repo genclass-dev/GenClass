@@ -880,10 +880,12 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     const live = await page();
     expect(rail(live)).toEqual([["Name your app", "done", "✔"], ["Add GenClass", "done", "✔"], ["See your first visit", "done", "✔"]]);
     expect(live).toContain("<span>Shop is connected</span></h2>");
-    // one short line, true whichever way the app was added, since the page does not know its mode: a new setup only
-    // reports, Shopify's fixes from the start; then live fixing, in the app's Connect window, and the payment pages
+    // one short line, true whichever way the app was added, since the page does not read its mode: a new setup only
+    // reports, Shopify's fixes from the start; then live fixing, in the app's Connect window, and the payment requests
     expect(live).toContain(`A new setup only reports, and changes nothing for your visitors. On Shopify, it fixes problems live from the start. Want live fixing on your app? <a href="/account/apps/${shop.id}#connect">See how</a>.`);
-    expect(live).toContain('Keep payment pages on report only with <a href="https://genclass.dev/docs/api#options"><code>requests.protect</code></a>.');
+    // requests.protect matches request addresses, not the pages they are sent from, so the line says requests
+    expect(live).toContain('Keep payment requests on report only with <a href="https://genclass.dev/docs/api#options"><code>requests.protect</code></a>.');
+    expect(live).not.toContain("payment pages");
     expect(live).not.toContain("For now it only reports");
     // heal is never recommended there, and a held or merged request cannot be undone (2026-12-25)
     expect(live).not.toMatch(/--mode heal|reversible|undone/);

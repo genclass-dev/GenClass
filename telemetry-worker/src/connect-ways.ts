@@ -12,7 +12,7 @@
 // - Every way but Shopify's starts in observe (it reports and changes nothing), and the card says so; before 2026-12-23
 //   the prompt and the command started in heal without a word of it, and the script tag did not. "is connected" says a
 //   new setup only reports (Shopify's fixes from the start), leads to live fixing in the app's Connect window, and says
-//   to keep payment pages on report only. Short on purpose (the owner, 2026-12-23: too much text), and never a
+//   to keep payment requests on report only. Short on purpose (the owner, 2026-12-23: too much text), and never a
 //   promise that a fix can be undone: a request that was held back or merged cannot be.
 // - The scripts only switch tabs and rewrite the wait line; the pages' own polls decide when the app is live.
 // - The Shopify way (until GenClass for Shopify is listed, src/shopify/pages.ts landingPage) is two lines for the
