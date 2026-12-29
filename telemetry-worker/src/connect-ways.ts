@@ -131,7 +131,7 @@ export const WAIT_WHY_MS = 120_000;
 function waitWhy(appId: string | null): string {
   return `<div class="wz-why" id="wz-why"${appId ? ` data-wait="${esc(appId)}"` : ""} hidden><b>Nothing yet? Check these:</b><ul>
 <li id="wz-gpc" hidden>This browser tells sites not to share your data (Global Privacy Control), so GenClass sends nothing from it. Open your site in another browser.</li>
-<li>Your change is published. Visits on localhost are not sent. Want to try it on your own computer first? Add <code>telemetry: true</code> next to the token in <code>genclass.config</code>, and take it out before you publish.</li>
+<li>Your change is published. Visits on localhost are not sent. Want to try it on your own computer first? Add <code>telemetry: true</code> next to the token in <code>genclass.config</code>, or put <code>&lt;script&gt;window.GENCLASS_CONFIG = { telemetry: true }&lt;/script&gt;</code> before the script tag. Take it out before you publish.</li>
 <li>No ad blocker is on when you open your live site. Your phone is a quick way to check.</li>
 </ul></div>`;
 }

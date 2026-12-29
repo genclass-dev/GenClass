@@ -731,7 +731,7 @@ export function openSourcePrompt(c: OpenSourceChoices = {}, n: PromptNames = PRO
       (heal
         ? "Mode heal, as chosen: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, ignores an accidental second press or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos."
         : guard
-          ? "Mode guard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page) and never changes a response."
+          ? "Mode guard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page)."
           : "Mode observe, as chosen: GenClass reports and never changes what the app does.") +
         ' In development builds also mount the devtools overlay, which shows what GenClass sees on the page: if (import.meta.env.DEV) import("@genclass/runtime/devtools").then((d) => d.mountDevtools(rt)); (Next.js: process.env.NODE_ENV === "development"; the script tag\'s data-devtools="local" does the same).',
     ],
@@ -3184,7 +3184,7 @@ export function installPrompt(token: string, endpoint: string | null = null, c: 
     (heal
       ? "3. Mode heal, as chosen on the dashboard: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, ignores an accidental second press or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos."
       : guard
-        ? "3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page) and never changes a response."
+        ? "3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page)."
         : "3. Mode observe, as chosen on the dashboard: GenClass reports and never changes what the app does.") +
       (badge
         ? ' Mount the devtools overlay on every host, the deployed site too, as chosen on the dashboard, so visitors see what GenClass does: import("@genclass/runtime/devtools").then((d) => d.mountDevtools(rt)); (the script tag\'s data-devtools does the same).'

@@ -1344,7 +1344,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(gd).toContain(`const rt = GenClass.init({ token: "${t}", autoState: true, mode: "guard", visual: { on: true, fix: true }, watch: true });`);
     expect(gd).toContain(`<script src="${CDN_SCRIPT}" data-token="${t}" data-mode="guard" data-visual="fix" data-watch="on" data-devtools="local"></script>`);
     expect(gd).toContain(`npx ${RUNTIME_PKG} init --token ${t} --mode guard --yes does steps 1 and 2`);
-    expect(gd).toContain("3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page) and never changes a response.");
+    expect(gd).toContain("3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page).");
     // neither is observe, with no mode flag; heal only with guard
     expect(installPrompt(t)).toContain("3. Mode observe, as chosen on the dashboard: GenClass reports and never changes what the app does.");
     expect(installPrompt(t)).not.toContain("--mode");
@@ -1961,7 +1961,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     expect(g).toContain(`<script src="${CDN_SCRIPT}" data-mode="guard" data-visual="fix" data-devtools="local"></script>`);
     expect(g).toContain(`npx ${RUNTIME_PKG} init --mode guard --yes does steps 1 and 2`);
     expect(g).toContain('; add visual: { on: true, fix: true } to the option file it writes (data-visual="fix" on the tag it writes; Astro gets a <meta name="genclass"> line instead: add visual=fix to its content).)');
-    expect(g).toContain("3. Mode guard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page) and never changes a response. In development builds");
+    expect(g).toContain("3. Mode guard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page). In development builds");
     expect(p).toContain("the webhook sink sends batched POSTs there instead");
     expect(p).toContain('sinks: [webhook({ url: "<the endpoint>" })], requests: { ignore: ["<the endpoint>"] }');
     expect(p).toContain(`npx ${RUNTIME_PKG} fetch-model public/genclass-model`);
