@@ -23,6 +23,7 @@ import {
   billingLive,
   byAgreement,
   entitled,
+  givenPlan,
   GRACE_DAYS,
   hasCli,
   keepDays,
@@ -423,7 +424,9 @@ function planAction(v: BillingView, p: Plan, current: Plan): { cur: boolean; pic
   // back from Checkout (a purchase or a switch) and still waiting for Stripe's word: no buttons, so a second purchase
   // or switch cannot start
   const waiting = !!awaited(v, current);
-  const pick = !cur && v.picked === p.id && v.live && !waiting;
+  // GenClass gave the account a plan that includes this one: no button, and nothing opens its checkout
+  const given = !cur && givenPlan(v.access, p);
+  const pick = !cur && !given && v.picked === p.id && v.live && !waiting;
   // the days free this plan starts with for this account: said on the button while the account has them (never on a switch)
   const days = !subscribed ? (v.trialDays?.[p.id] ?? 0) : 0;
   const price = priceText(p, v.country ?? null).replace(" / month", " a month").replace(/ \/ (seat|project)/, " a $1");
@@ -459,6 +462,7 @@ function planAction(v: BillingView, p: Plan, current: Plan): { cur: boolean; pic
   let note = "";
   if (cur) act = `<span class="muted">${v.access.source === "comp" ? "Set up by GenClass" : v.access.source === "open" ? "On this server" : "Your current plan"}</span>`;
   else if (p.id === "free") act = subscribed && v.live ? '<span class="muted">To go back to Free, <a href="#manage">cancel your plan</a>.</span>' : "";
+  else if (given) act = `<span class="muted">Included in ${esc(v.access.plan.name)}</span>`;
   else if (byAgreement(p)) {
     act = talk;
     note = "Terms, invoices and a contract to fit.";
@@ -627,7 +631,7 @@ function projectsSection(v: BillingView): string {
         : a.plan.id === "free"
           ? "Free"
           : `<b>${esc(a.plan.name)}</b>${a.source === "comp" ? (life ? " (for life, from AppSumo)" : " (set up by GenClass)") : ""}`;
-      const act = a.source === "paid" || life ? `<a href="/account/billing?project=${encodeURIComponent(p.id)}">See plan</a>` : `<a class="btn${a.locked ? "" : " ghost"}" href="/account/billing?project=${encodeURIComponent(p.id)}"><span>${a.locked ? "Choose a plan" : trial ? `Start ${trial} days free` : "Upgrade"}</span></a>`;
+      const act = a.source !== null || life ? `<a href="/account/billing?project=${encodeURIComponent(p.id)}">See plan</a>` : `<a class="btn${a.locked ? "" : " ghost"}" href="/account/billing?project=${encodeURIComponent(p.id)}"><span>${a.locked ? "Choose a plan" : trial ? `Start ${trial} days free` : "Upgrade"}</span></a>`;
       return `<tr><td>${esc(p.name)}</td><td>${what}</td><td class="act">${act}</td></tr>`;
     })
     .join("");
@@ -1258,7 +1262,7 @@ export interface CheckoutView {
 const CHECKOUT_CSS =
   ".co{max-width:560px;margin:0 auto;padding:12px 0 48px}.co h1{font-size:28px;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em}.co .lead{margin:0;color:var(--ink2);font-size:15px}" +
   ".co .lead.test{margin-top:6px;font-size:13px;color:var(--ink3)}#checkout{margin-top:24px}#cowait{margin-top:24px;color:var(--ink3);font-size:14px}.co .err{margin-top:20px}.co .err:empty{display:none}" +
-  ".co .back{margin-top:20px;font-size:13px}.co .back a{color:var(--ink3)}.co .acts{margin-top:24px}";
+  ".co .back{margin-top:20px;font-size:13px}.co .back a{color:var(--ink3)}.co .back a+a{margin-left:16px}.co .acts{margin-top:24px}.co .acts[hidden]{display:none}";
 
 /** The organization frame the checkout pages share with the plan page. */
 function checkoutFrame(nonce: string, o: { title: string; account: CheckoutView["account"]; apps: CheckoutView["apps"]; planName: string; body: string; script: string }): string {
@@ -1281,8 +1285,11 @@ function checkoutFrame(nonce: string, o: { title: string; account: CheckoutView[
 /**
  * GET /account/billing/start: a heading ("Start your 7-day free trial"), the price after it in one line, and Stripe's
  * Embedded Checkout under it. The script asks POST /api/billing/checkout for the session (its errors show here, with
- * the way back); an answer with Stripe's own page (no publishable key) goes there. When the answer has no days free
- * after all (the Stripe customer had a subscription before), the heading says so.
+ * the way back); an answer with Stripe's own page (no publishable key) goes there. A browser that cannot show the form
+ * (Stripe.js blocked or not here after 10 s, a key Stripe refuses) asks for the same checkout on Stripe's own page and
+ * goes there; the route closes the embedded one first, so one checkout is open at a time. A link under the form does the
+ * same by hand: what fails inside Stripe's own frame, or never answers, is not told to this page. When the answer has no
+ * days free after all (the Stripe customer had a subscription before), the heading says so.
  */
 export function checkoutPage(nonce: string, v: CheckoutView): string {
   const charge = `${v.charge[0]!.toUpperCase()}${v.charge.slice(1)}`;
@@ -1307,26 +1314,51 @@ export function checkoutPage(nonce: string, v: CheckoutView): string {
   <p id="cowait" role="status">${v.key ? "Loading the secure form..." : "Opening Stripe..."}</p>
   <div id="checkout"></div>
   <p class="err" id="coerr" role="alert"></p>
-  <p class="back"><a href="${esc(v.back)}">Back</a></p>
+  <p class="back"><a href="${esc(v.back)}">Back</a>${v.key ? '<a href="#" id="cohost" hidden>Form not loading? Continue on Stripe\'s page</a>' : ""}</p>
 </div>
-${v.key ? `<script src="${STRIPE_JS}"></script>` : ""}
 <script type="application/json" id="cfg">${embed({ key: v.key, body: v.body, ...(shown !== plain && !v.switching ? { alt: plain } : {}) })}</script>`;
   const script = `
 (function(){
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
-  var wait = document.getElementById("cowait"), err = document.getElementById("coerr");
+  var wait = document.getElementById("cowait"), err = document.getElementById("coerr"), alt = document.getElementById("cohost"), going = null;
   try { document.querySelectorAll("time[data-day]").forEach(function(t){ t.textContent = new Date(t.dateTime).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }); }); } catch (e) {}
   function fail(e){ wait.hidden = true; err.textContent = gcWhy(e); }
+  // Stripe.js, asked for while the checkout is made: here, or not (blocked, or no answer in 10 s)
+  var stripe = new Promise(function(done){
+    if (!cfg.key) { done(null); return; }
+    var s = document.createElement("script");
+    s.onload = s.onerror = function(){ done(window.Stripe || null); };
+    s.src = ${embed(STRIPE_JS)};
+    document.head.appendChild(s);
+    setTimeout(function(){ done(window.Stripe || null); }, 10000);
+  });
+  function show(secret){
+    if (alt) alt.hidden = false;
+    return stripe.then(function(S){
+      if (!S) throw new Error("no Stripe.js");
+      return S(cfg.key).initEmbeddedCheckout({ fetchClientSecret: function(){ return Promise.resolve(secret); } });
+    }).then(function(ck){ if (going) return; ck.mount("#checkout"); wait.hidden = true; });
+  }
+  // asked for once at a time, by the page or by the link; after a failure the link asks again
+  function hosted(){
+    if (going) return going;
+    wait.hidden = false; wait.textContent = "Opening Stripe..."; err.textContent = "";
+    var body = { hosted: true };
+    for (var k in cfg.body) body[k] = cfg.body[k];
+    going = gcPost("/api/billing/checkout", body).then(function(j){
+      if (!j.url) throw new Error("the payment form did not load. Check your connection, or allow js.stripe.com, then reload this page");
+      location.replace(j.url);
+    });
+    going.catch(function(){ going = null; });
+    return going;
+  }
+  if (alt) alt.addEventListener("click", function(e){ e.preventDefault(); hosted().catch(fail); });
   gcPost("/api/billing/checkout", cfg.body).then(function(j){
     // Stripe's own page (no publishable key here, or a plan sold there): go there, in this page's place, so Back from
     // Stripe does not come here and get sent to Stripe again
     if (j.url) { location.replace(j.url); return; }
     if (!j.trial_days && cfg.alt) { document.getElementById("coh").textContent = cfg.alt.h; document.getElementById("cop").textContent = cfg.alt.p; }
-    if (!cfg.key || !window.Stripe) throw new Error("the payment form did not load. Check your connection, or allow js.stripe.com, then reload this page");
-    return Stripe(cfg.key).initEmbeddedCheckout({ fetchClientSecret: function(){ return Promise.resolve(j.client_secret); } }).then(function(ck){
-      wait.hidden = true;
-      ck.mount("#checkout");
-    });
+    return show(j.client_secret).catch(hosted);
   }).catch(fail);
 })();`;
   return checkoutFrame(nonce, { title: `${shown.h} | GenClass`, account: v.account, apps: v.apps, planName: v.access.plan.name, body, script });
@@ -1341,17 +1373,40 @@ export interface CheckoutDoneView {
   charge: string;
   /** The way on: the app's dashboard, the dashboard, or Get started. */
   go: { href: string; label: string };
+  /**
+   * The plan is not written yet: the /api/billing address that says when it is, and the button waits for it. An app past
+   * the ones the plan covers (`pro_apps`) has nothing more to wait for: the plan is there.
+   */
+  wait?: string;
 }
 
-/** GET /account/billing/return after a trial started: it says so, and the one button on. */
+/**
+ * GET /account/billing/return after a trial started: it says so, and the one button on. While the webhook is on its way
+ * (`wait`) a line stands in the button's place, for 2 minutes at most.
+ */
 export function checkoutDonePage(nonce: string, v: CheckoutDoneView): string {
   const body = `
 <div class="sb-page co" id="mc" tabindex="-1">
   <h1>Your ${v.trialDays}-day free trial has started</h1>
   <p class="lead">${esc(v.plan.name)}, then ${esc(v.charge)}. Cancel anytime in <a href="/account/billing">Plans and billing</a>.</p>
-  <div class="acts"><a class="btn" href="${esc(v.go.href)}" id="cogo"><span>${esc(v.go.label)}</span></a></div>
+  ${v.wait ? '<p id="cowait" role="status">Adding it to your account...</p>\n  ' : ""}<div class="acts"${v.wait ? " hidden" : ""} id="coacts"><a class="btn" href="${esc(v.go.href)}" id="cogo"><span>${esc(v.go.label)}</span></a></div>
 </div>`;
-  return checkoutFrame(nonce, { title: `Trial started | GenClass`, account: v.account, apps: v.apps, planName: v.plan.name, body, script: 'document.getElementById("cogo").focus();' });
+  const script = v.wait
+    ? `
+(function(){
+  var tries = 0, timer = setInterval(look, 3000);
+  function show(){ clearInterval(timer); document.getElementById("cowait").hidden = true; document.getElementById("coacts").hidden = false; document.getElementById("cogo").focus(); }
+  function look(){
+    if (++tries > 40) { show(); return; }
+    fetch(${embed(v.wait)}, { headers: { accept: "application/json" }, cache: "no-store", credentials: "same-origin" })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){ if (j && (j.project ? j.project.source === "paid" || j.project.locked === "pro_apps" : j.access === "paid")) show(); })
+      .catch(function(){});
+  }
+  look();
+})();`
+    : 'document.getElementById("cogo").focus();';
+  return checkoutFrame(nonce, { title: `Trial started | GenClass`, account: v.account, apps: v.apps, planName: v.plan.name, body, script });
 }
 
 // --------------------------------------------------------------------------------------------- app page sections

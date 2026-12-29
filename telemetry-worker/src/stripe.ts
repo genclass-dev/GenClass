@@ -88,7 +88,7 @@ import { randomBase62, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
 import { byQuantity, checkoutPath, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, minSeats, ownedPrice, seatsToBuy, pastDueLapsed, planById, planParam, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Interval, type Plan, type PlanId } from "./plans.js";
 import { equalStrings } from "./webauthn.js";
-import { mailOf, mayNotify } from "./report-confirm.js";
+import { mailOf, mailOfTyped, mayNotify } from "./report-confirm.js";
 import { amountText, FROM, trialEndingEmail } from "./trial-email.js";
 
 export const STRIPE_API = "https://api.stripe.com";
@@ -460,7 +460,8 @@ export async function ownCheckoutSession(env: Env, f: Fetch, accountId: string, 
  * tax_id_collection, payment_method_types, customer_update or invoice settings). `switchFrom`: the GenClass
  * subscription this one replaces (metadata genclass_switch_from on the session and the subscription; the webhook
  * cancels it once the new one is active). Returns the page to open: embedded in genclass.dev when embeddedCheckout says so
- * (ui_mode embedded, a return_url to /account/billing/return; its client secret), else Stripe's own page (its URL). Unless the customer is `fresh`, its open Checkout
+ * (ui_mode embedded, a return_url to /account/billing/return; its client secret), else, or with `hosted` (the browser
+ * could not show the embedded form), Stripe's own page (its URL). Unless the customer is `fresh`, its open Checkout
  * pages are looked at first: GenClass's page for this plan and this switch is reused (a second click, or a second tab), any
  * other page of GenClass's is closed, so an abandoned tab cannot start a second subscription later. A page GenClass
  * did not make is left alone.
@@ -468,7 +469,7 @@ export async function ownCheckoutSession(env: Env, f: Fetch, accountId: string, 
 export async function checkoutSession(
   env: Env,
   f: Fetch,
-  o: { account: BillingAccount; customer: string; plan: Plan; origin: string; now: Date; fresh?: boolean; switchFrom?: string; seats?: number; interval?: Interval; project?: { id: string }; trialDays?: number; backTo?: string; next?: string; country?: string | null; offerCode?: string },
+  o: { account: BillingAccount; customer: string; plan: Plan; origin: string; now: Date; fresh?: boolean; switchFrom?: string; seats?: number; interval?: Interval; project?: { id: string }; trialDays?: number; backTo?: string; next?: string; country?: string | null; offerCode?: string; hosted?: boolean },
 ): Promise<CheckoutPage> {
   // free days only on a first subscription (the caller decides), never on a switch, and only what Stripe allows (1 to 730)
   const trialDays = !o.switchFrom && Number.isInteger(o.trialDays) && o.trialDays! >= 1 && o.trialDays! <= 730 ? o.trialDays! : 0;
@@ -483,7 +484,7 @@ export async function checkoutSession(
   const seats = perSeat ? (seatsToBuy(o.plan, o.seats ?? minSeats(o.plan)) ?? minSeats(o.plan)) : 1;
   if (o.switchFrom !== undefined && !idOf(o.switchFrom)) throw new StripeError("not a subscription id", 400);
   // embedded in genclass.dev (embeddedCheckout), or Stripe's own page
-  const embedded = embeddedCheckout(env, o.plan);
+  const embedded = !o.hosted && embeddedCheckout(env, o.plan);
   // a project's checkout (version 4), or the account's started from an app's plan page (backTo), returns to that page
   const backId = o.project?.id ?? o.backTo;
   const back = backId ? `${o.origin}/account/billing?project=${encodeURIComponent(backId)}` : `${o.origin}/account/billing`;
@@ -510,7 +511,7 @@ export async function checkoutSession(
         (x.metadata?.genclass_trial_days ?? "0") === String(trialDays) &&
         (x.metadata?.genclass_seats ?? "1") === String(seats) &&
         (x.metadata?.genclass_next ?? "") === (o.next ?? "") &&
-        // the same kind of page (a hosted session from before the publishable key was set is closed), back to the same place
+        // the same kind of page (the other kind is closed: a hosted page from before the publishable key was set, an embedded one the browser could not show), back to the same place
         (x.ui_mode === "embedded") === embedded &&
         (!embedded || x.return_url === returnUrl);
       if (same && embedded && typeof x.client_secret === "string" && x.client_secret) return { url: null, clientSecret: x.client_secret };
@@ -1078,25 +1079,33 @@ export async function handleEvent(x: EventContext, event: Obj): Promise<EventRes
   return result;
 }
 
+/** How long one delivery of an event has to send its email before another may (trialReminder). */
+const SENDING_MS = 5 * 60_000;
+
 /**
  * customer.subscription.trial_will_end (three days before a trial ends): the account's email gets the day the trial
  * ends, what is charged then (the subscription's own price and quantity) and the plan page where it is cancelled
  * (src/trial-email.ts). Only for the account's own GenClass subscription, still in its trial and not set to end with
  * it, and only to an address that is proven (src/report-confirm.ts mailOf: every sender asks it; a typed address nobody
- * confirmed gets no reminder). A send that fails, or an address whose state could not be read, throws, so the webhook
- * answers 500 and Stripe's retry sends it; once sent, the event is recorded and a redelivery sends nothing. Without the
- * EMAIL binding (a self-hosted collector) nothing is sent.
+ * confirmed gets no reminder). An account made with GitHub or a passkey has no address, so the one on its Stripe customer
+ * is asked about instead: its buyer typed it on Stripe's form, so today it is never proven either (mailOfTyped).
+ * A send that fails, or an address whose state could not be read, throws, so the webhook answers 500 and Stripe's retry
+ * sends it; once sent, the event is recorded and a redelivery sends nothing. Two deliveries at the same moment send one
+ * email: the first marks the event as being sent, and the other throws, for Stripe to ask again later. Without the EMAIL
+ * binding (a self-hosted collector) nothing is sent.
  */
 async function trialReminder(x: EventContext, account: BillingAccount, subId: string, event: Obj): Promise<EventResult> {
   const sub = await fetchSubscription(x, subId);
   if (!accountsSubscription(account, sub) || !isGenClassSubscription(sub)) return ignored("not the account's GenClass subscription", event, true);
   if (sub.status !== "trialing" || typeof sub.trial_end !== "number" || sub.trial_end * 1000 <= x.now.getTime()) return ignored("not in a trial", event, true);
   if (trialCancelled(sub)) return ignored("set to end with its trial", event, true);
-  if (!account.email) return ignored("the account has no email", event, true);
   if (!x.env.EMAIL) return ignored("this server sends no email", event, true);
-  const to = await mailOf(x.db, account.id, account.email);
-  if (to.state === "unknown") throw new Error("whether the account's address may be written to could not be read");
-  if (!mayNotify(to)) return ignored("the account's address is not confirmed", event, true);
+  const whose = account.email ? "the account's address" : "the address on its Stripe customer";
+  const email = account.email ?? sub.customer.email;
+  if (typeof email !== "string" || !email) return ignored("neither the account nor its Stripe customer has an email", event, true);
+  const to = account.email ? await mailOf(x.db, account.id, email) : await mailOfTyped(x.db, email);
+  if (to.state === "unknown") throw new Error(`whether ${whose} may be written to could not be read`);
+  if (!mayNotify(to)) return ignored(`${whose} is ${to.state}`, event, true);
   const plan = planById(subscriptionState(sub).priced ?? "free");
   // what Stripe charges when the trial ends: each item's unit amount times its quantity, in the price's currency
   const items: Obj[] = sub.items.data;
@@ -1107,8 +1116,20 @@ async function trialReminder(x: EventContext, account: BillingAccount, subId: st
   const charge = Number.isFinite(cents) && typeof p0?.currency === "string" && every ? `${amountText(cents, p0.currency)} ${every}${seats}` : null;
   const project = projectOf(sub);
   const url = `${x.origin ?? "https://genclass.dev"}/account/billing${project ? `?project=${encodeURIComponent(project)}` : ""}`;
-  const mail = trialEndingEmail({ plan: plan.name, ends: new Date(sub.trial_end * 1000), charge, discount: Array.isArray(sub.discounts) && sub.discounts.length > 0, url });
-  await x.env.EMAIL.send({ to: account.email, from: FROM, subject: mail.subject, html: mail.html, text: mail.text, replyTo: PLANS_FILE.contact, headers: { "X-GenClass-Billing": "trial-ending" } });
+  const mail = trialEndingEmail({ plan: plan.name, ends: new Date(sub.trial_end * 1000), now: x.now, charge, discount: Array.isArray(sub.discounts) && sub.discounts.length > 0, url });
+  // the mark of a delivery that was cut off before it sent is taken over after SENDING_MS
+  const mark = `${event.id}:sending`;
+  const mine = await x.db
+    .prepare("INSERT INTO billing_events (id, type, received) VALUES (?, 'sending', ?) ON CONFLICT (id) DO UPDATE SET received = excluded.received WHERE billing_events.received <= ? RETURNING id")
+    .bind(mark, x.now.toISOString(), new Date(x.now.getTime() - SENDING_MS).toISOString())
+    .first();
+  if (!mine) throw new Error("another delivery of this event is sending its reminder");
+  try {
+    await x.env.EMAIL.send({ to: email, from: FROM, subject: mail.subject, html: mail.html, text: mail.text, replyTo: PLANS_FILE.contact, headers: { "X-GenClass-Billing": "trial-ending" } });
+  } catch (e) {
+    await x.db.prepare("DELETE FROM billing_events WHERE id = ?").bind(mark).run().catch(() => undefined);
+    throw e;
+  }
   console.log(`stripe webhook: account ${account.id}: trial reminder sent for subscription ${subId}`);
   return { status: "applied", ours: true, account: account.id };
 }

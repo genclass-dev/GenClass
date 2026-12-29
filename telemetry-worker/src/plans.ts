@@ -605,6 +605,13 @@ export function better(a: Access, b: Access): Access {
   return a.seats === null || (b.seats !== null && a.seats >= b.seats) ? a : b;
 }
 
+/**
+ * GenClass gave the account `plan` or one that includes more (a grant by hand or an event code's; a server with its
+ * plans open): nothing of `plan` is left to sell to it, so no page offers it and no checkout opens for it. A plan listed
+ * after the grant's is still for sale.
+ */
+export const givenPlan = (a: Access, plan: Plan): boolean => (a.source === "comp" || a.source === "open") && rank(a.plan) >= rank(plan);
+
 /** The columns a project's own plan is read from (migration 0016). */
 export const PROJECT_PLAN_COLUMNS = "id, token, created, plan, stripe_mode, subscription_status, comp_until, comp_plan";
 export interface ProjectPlanRow {

@@ -1101,26 +1101,36 @@ secret key, `pk_test_` for a test key; any other is ignored), Checkout is Stripe
 own page, `/account/billing/start?plan=<plan>` (a heading such as "Start your 7-day free trial", the days from
 `billing/plans.json`, the price after it in one line, and Stripe's form). The session is the same one as before, with
 `ui_mode=embedded` (the name under the pinned API version, `2025-06-30.basil`; Stripe.js is loaded from
-`js.stripe.com/basil/stripe.js` to match) and a `return_url` to `/account/billing/return?session_id={CHECKOUT_SESSION_ID}`
-in place of `success_url` and `cancel_url`. The return page reads the session (GenClass's own, this account's): a trial
-just started shows a short page with one way on; a session still open (a payment that did not go through) opens the
+`js.stripe.com/basil/stripe.js` to match) and a `return_url` to
+`/account/billing/return?session_id={CHECKOUT_SESSION_ID}` in place of `success_url` and `cancel_url`. The return page
+reads the session (GenClass's own, this account's): a trial just started shows a short page with one way on, whose
+button waits until the webhook has written the plan; a session still open (a payment that did not go through) opens the
 same checkout again; anything else goes where Stripe's page went back to (the plan page, which waits for the webhook).
 Only that page carries Stripe's Content-Security-Policy sources (Stripe's list for Embedded Checkout, Stripe.js and
-Link) and `Cross-Origin-Opener-Policy: same-origin-allow-popups`; every other page keeps the strict one. Every link
-that starts a checkout (`/account/billing?plan=<plan>&start=1`, the genclass command's `checkout_url`, Get started, the
-plan pages' buttons) opens this page. Next to the form a trial's terms are spelled out: its length, the price after it,
-the day of the first charge and that it is cancelled in the dashboard. A plan the account already has, paid or as a
-grant, goes to the plan page instead. Without the key, or for a plan sold through Managed Payments, nothing links to
-this page and the checkout is what it was: the plan page opens Stripe's own page (`src/stripe.ts` checkoutHref; the
-start page, opened by its address, sends the buyer on to Stripe's page too).
+Link) and `Cross-Origin-Opener-Policy: same-origin-allow-popups`; every other page keeps the strict one. When a browser
+cannot show the form (js.stripe.com is blocked or silent for 10 seconds, or Stripe refuses the key), the page asks for
+the same checkout with `hosted: true` and goes to Stripe's own page; the embedded session is closed first, so only one
+can be paid. A link under the form does the same by hand, for a failure that shows only inside Stripe's frame. Every
+link that starts a checkout (`/account/billing?plan=<plan>&start=1`, the genclass command's `checkout_url`, Get started,
+the plan pages' buttons) opens this page while the key is set. Without the key, or for a plan sold through Managed
+Payments, nothing links to this page and the checkout is what it was: the plan page opens Stripe's own page
+(`src/stripe.ts` checkoutHref; the start page, opened by its address, sends the buyer on to Stripe's page too).
+An account GenClass gave a plan (by hand or with an event code) is never offered or sold that plan or a smaller one.
+Next to the form a trial's terms are spelled out: its length, the price after it, the day of the first charge and that
+it is cancelled in the dashboard.
 
-**Trial reminder.** Three days before a trial ends Stripe sends `customer.subscription.trial_will_end`, and the
-worker emails the account the day it ends, what is charged then (the subscription's own price and quantity) and its
-billing page, where it is cancelled (`src/trial-email.ts`; California's automatic renewal law covers free trials that
-turn paid). It goes only to a confirmed address (`src/report-confirm.ts` mailOf): an account whose typed address nobody
-confirmed gets no reminder. The webhook endpoint must have that event: `scripts/stripe-setup.mjs` adds it when run again (it sets the
-endpoint's events to `WEBHOOK_EVENTS`), or add it by hand in the Stripe Dashboard (Developers, Webhooks, the GenClass
-endpoint).
+**Trial reminder.** Three days before a trial ends Stripe sends `customer.subscription.trial_will_end`, and the worker
+emails the account when it ends (the day and the time, in UTC), the day to cancel before (one that starts before the
+end in every time zone, so nobody who goes by it is charged), what is charged then (the subscription's own price and
+quantity) and its billing page, where it is cancelled (`src/trial-email.ts`). It goes only to an address `mailOf` calls
+confirmed. An account made with GitHub or a passkey has no address, and the one on its Stripe customer is what the
+buyer typed on Stripe's form, which nobody confirmed (`mailOfTyped`), so such an account gets no reminder yet; the log
+says so. An email that could not be sent, or an address whose state could not be read, answers Stripe 500, and its
+retry sends it. Two deliveries of the event at once send one email: `billing_events` holds `<event id>:sending` for 5
+minutes. California's automatic renewal law asks for such a notice before a trial longer than 31 days turns paid;
+GenClass's are shorter, and get it all the same. The webhook endpoint must have that event: `scripts/stripe-setup.mjs`
+adds it when run again (it sets the endpoint's events to `WEBHOOK_EVENTS`), or add it by hand in the Stripe Dashboard
+(Developers, Webhooks, the GenClass endpoint).
 
 **Standard Checkout, GenClass the seller.** Managed Payments takes only fully automated digital products, and
 Individual is a person training a model for the buyer, so no plan uses it (`managed_payments` false; `MANAGED_PAYMENTS`
@@ -1245,7 +1255,7 @@ does about it.
 
 | route | behaviour |
 |---|---|
-| `POST /api/billing/checkout` | `{ plan: "<id>", quantity? }` (a plan priced above 0: `team`; `quantity` (or `seats`, read the same) 1 to 200 for a plan sold by quantity becomes the subscription's quantity, which the buyer can change on Stripe's page: the apps for Team, default the apps the account owns, or the seats of a per-seat plan, default 1; Checkout takes promotion codes; Enterprise has no Checkout), browser session and our `Origin` (403 otherwise, also for a CLI token). Creates the account's own Stripe customer once (email, description `GenClass account`, metadata `genclass=1` and `genclass_account`); never looks one up by email. A stored customer is checked first (`GET /v1/customers/<id>`): its metadata must name the account, and every subscription on it must be GenClass's, else 409 with the contact address, nothing opened, and a `shared_customer` notice ("Stripe object ownership" below). Then it asks Stripe, not the database, whether that customer already has a GenClass subscription: one on this plan is a 409, one whose last payment failed (`past_due`, `unpaid`) is a 409 pointing to Manage billing, two at once (a switch still going through) or a paused one is a 409, and an active one on another paid plan is a switch: after the same invoice check as Manage billing, `{ url, switch: true }` of a Checkout for the new plan whose session and subscription carry `genclass_switch_from=<the current subscription>` (success URL `...?done=1&to=<plan>`). With Checkout embedded (above) every answer has `client_secret` in place of `url`. Otherwise `{ url }` of a Checkout Session in subscription mode for that customer and the plan's lookup key (metadata `genclass=1`, `genclass_account`, `genclass_plan`; the subscription gets `genclass` and `genclass_account` and flexible billing mode; `client_reference_id` = account id; success `https://genclass.dev/account/billing?done=1`), with `managed_payments[enabled]=true` for a plan marked `managed_payments` (none today) when `MANAGED_PAYMENTS` is `on`. GenClass's open Checkout page of the account for the same plan (and the same switch) is reused, its other open pages are closed first, and any other open page is left alone. 503 unless the account can buy (above). |
+| `POST /api/billing/checkout` | `{ plan: "<id>", quantity? }` (a plan priced above 0: `team`; `quantity` (or `seats`, read the same) 1 to 200 for a plan sold by quantity becomes the subscription's quantity, which the buyer can change on Stripe's page: the apps for Team, default the apps the account owns, or the seats of a per-seat plan, default 1; Checkout takes promotion codes; Enterprise has no Checkout), browser session and our `Origin` (403 otherwise, also for a CLI token). Creates the account's own Stripe customer once (email, description `GenClass account`, metadata `genclass=1` and `genclass_account`); never looks one up by email. A stored customer is checked first (`GET /v1/customers/<id>`): its metadata must name the account, and every subscription on it must be GenClass's, else 409 with the contact address, nothing opened, and a `shared_customer` notice ("Stripe object ownership" below). Then it asks Stripe, not the database, whether that customer already has a GenClass subscription: one on this plan is a 409, one whose last payment failed (`past_due`, `unpaid`) is a 409 pointing to Manage billing, two at once (a switch still going through) or a paused one is a 409, and an active one on another paid plan is a switch: after the same invoice check as Manage billing, `{ url, switch: true }` of a Checkout for the new plan whose session and subscription carry `genclass_switch_from=<the current subscription>` (success URL `...?done=1&to=<plan>`). Otherwise `{ url }` of a Checkout Session in subscription mode for that customer and the plan's lookup key (metadata `genclass=1`, `genclass_account`, `genclass_plan`; the subscription gets `genclass` and `genclass_account` and flexible billing mode; `client_reference_id` = account id; success `https://genclass.dev/account/billing?done=1`), with `managed_payments[enabled]=true` for a plan marked `managed_payments` (none today) when `MANAGED_PAYMENTS` is `on`. GenClass's open Checkout page of the account for the same plan (and the same switch) is reused, its other open pages are closed first, and any other open page is left alone. With `STRIPE_PUBLISHABLE_KEY` set the answer holds `client_secret` for the embedded form in place of `url`; `hosted: true` asks for Stripe's own page all the same. A plan GenClass gave the account, or a smaller one, is a 409. 503 unless the account can buy (above). |
 | `POST /api/billing/portal` | browser session and `Origin`; `{ url }` of a Billing Portal session (card, email and tax id, invoices; no plan switch, which is a new Checkout) on GenClass's own portal configuration: the one whose id `STRIPE_PORTAL_CONFIGURATION` (live) or `STRIPE_PORTAL_CONFIGURATION_TEST` (test) names, fetched by that id and checked (metadata `genclass=1`, active, not the default; cached 10 minutes), never the account's default one: without it, 503 ("run scripts/stripe-setup.mjs"). The portal acts on everything on the customer, so first the customer must be the account's (metadata), every subscription on it GenClass's, and each of its latest 100 invoices for a GenClass subscription; otherwise 409 with the contact address, no session, and a `shared_customer` notice. 409 before a first purchase, and when Stripe no longer has the customer (the stored ids are then cleared). |
 | `GET /api/billing/pro` | browser session or the genclass command's token; `{ ok, pro, via, trial_days }`: `pro` with the account's own plan, its trial, GenClass's grant or a plan with the entitlement `cli` (every plan since version 10, Free too) (`via: "plan"`), a seat on a paying team (`"team"`), or where nothing is sold (`"open"`), the same answer as the command's own gate; `trial_days` the days free its first paid plan would start with (null with one or none left). The page check (genclass-scan) asks it over its `ACCOUNTS` service binding for each report it shows: the whole report comes with any signed-in genclass.dev account since version 10 (it was Pro's from 2026-11-15). 401 when not signed in. A Checkout with `next` (`/scan?url=...`, the page check's "Start 7 days free") returns there: success `/account/billing?done=1&next=...` (the plan page waits for the payment, then goes to the report), cancel to the report; `GET /account/billing?next=...` keeps it through the sign-in and sends an account that has Pro straight back. |
 | `GET /api/billing/cancel[?project=<id>]` | browser session: what the cancel popups say, `{ ok, plan, trial, ends, refund, discount, offer }` (the plan would end that day; `trial`: nothing was charged; `ends`: the day the paid month would have run to; `refund`: the last payment as text when a cancel now gives it back, else null; `discount`: a discount or free months end with it; `offer`: `{ percent_off, months }` or null); nothing changes |
@@ -2057,7 +2067,7 @@ app names the stranger wrote. Now a typed address gets one kind of email until i
 - **One gate.** `mailOf` answers whether an account's address may be written to: `ok` when Google vouched for it
   (`email_verified`) or its mailbox confirmed it (`report_address` equals the address), else `unconfirmed`, `stopped`,
   `blocked`, `none` or `unknown`. `sendReport` asks it right before every send (reports, alerts, setup reminders, "Send
-  me one now"), and `src/move.ts` before both of its emails; the hourly run also leaves such accounts out of its queue,
+  me one now"), `src/move.ts` before both of its emails and `src/stripe.ts` before a trial's reminder; the hourly run also leaves such accounts out of its queue,
   so they take no place in it. A new sender must ask it too. Not gated, because they do not write to an account:
   `src/unsubscribe.ts` and `src/sales.ts` write to GenClass's own inboxes. Receipts are Stripe's.
 - **The email.** One of two fixed texts: no app or account name, and not the address. "Confirm your email address for
