@@ -434,7 +434,8 @@ Recordings are kept 30 days, so `sessions` and `brief` take a range of up to `30
 Exit codes: 0 when the command did its work, 1 when it failed (`scan`: when it found problems), 2 for a command, an
 option or a value it cannot use, and for a scan that could not run. Signed out, a command that needs the
 account exits 1; with `--json` it prints
-`{ "ok": false, "error": "not signed in", "signed_in": false, "run": "genclass login" }`.
+`{ "ok": false, "error": "not signed in", "signed_in": false, "run": "npx genclass login" }` (`genclass login` where the
+command is installed globally).
 
 ## For coding agents
 

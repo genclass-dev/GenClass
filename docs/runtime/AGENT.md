@@ -500,8 +500,7 @@ or an API's response controls those strings.
   `--no-link`, in an app without GenClass, creates an app at genclass.dev once you approve its diff (section 1). Else
   the page talks to a loopback address; the bridge writes only its state directory (`state.json`, its own `.gitignore`,
   the hook's cursor; fresh temporary names, mode 0600) and its token file, and `init` merges into `.mcp.json` and
-  `.claude/settings.json`. `genclass_analytics` `production` reads the developer's own dashboard with the link they
-  configured. The agent link is not telemetry and does not change what telemetry sends
+  `.claude/settings.json`. The agent link is not telemetry and does not change what telemetry sends
   ([TELEMETRY.md](../../packages/runtime/TELEMETRY.md)).
 - **Where it runs.** Pages served from this machine by default, from a development-only import; inert elsewhere. Its
   own requests are passed through by the runtime's fetch observer (no op, no event).

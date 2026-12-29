@@ -77,8 +77,9 @@ with a beta number (`0.3.0-beta.2`, say) is not in the betas before it.
 > **Anonymous diagnostics are on by default** on public hosts: GenClass's decisions and counts, no text from your
 > page, sent to the GenClass maintainers to improve the model. Off on `localhost` and other local hosts from `0.2.2`
 > (`0.1.0-beta.3` to `0.2.1` send from them too). Opt out for everybody with
-> `npx @genclass/runtime init --no-telemetry`, or with `telemetry: false` in the options GenClass starts with; for one
-> browser with `?genclass=no-telemetry` or `localStorage["genclass.telemetry"] = "off"`. Browsers sending Global Privacy
+> `npx @genclass/runtime init --no-telemetry` when `init` set GenClass up, or with `telemetry: false` in the options
+> GenClass starts with; for one browser with `localStorage["genclass.telemetry"] = "off"`; for one page load with
+> `?genclass=no-telemetry`. Browsers sending Global Privacy
 > Control are never collected.
 > Details: [Privacy and telemetry](#privacy-and-telemetry) and [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md).
 
@@ -441,11 +442,13 @@ observing with no download and no worker.
   load; the summary counts all of them) the trigger, the diagnosis and its confidence, the action and gate, the outcome and latency. The collector
   adds the visitor's coarse country (two letters) and stores no IP address or user agent.
 - **Opt out:** `npx @genclass/runtime init --no-telemetry` writes the opt-out into what `init` added to your project. By
-  hand, put `telemetry: false` in `window.GENCLASS_CONFIG` before the one line (`/auto`), `data-telemetry="off"` on the
-  script tag or `telemetry=off` in the meta tag. `GenClass.init({ telemetry: false })` works only where that call starts
-  GenClass: after `/auto` or the script tag it does nothing, and the console does not say so. One browser:
-  `?genclass=no-telemetry` or `localStorage.setItem("genclass.telemetry", "off")`. Browsers sending Global Privacy
-  Control are never collected. `runtime.telemetry` says whether it is on and why not.
+  hand, with the one line (`/auto`): `<meta name="genclass" content="telemetry=off">` in `<head>`, or
+  `window.GENCLASS_CONFIG = { telemetry: false }` in an inline script in `<head>` or in a file of its own imported right
+  before `/auto` (above the import in the same file it comes too late). Script tag: `data-telemetry="off"`.
+  `GenClass.init({ telemetry: false })` works only where that call starts GenClass: after `/auto` or the script tag it
+  does nothing, and the console does not say so. One browser: `localStorage.setItem("genclass.telemetry", "off")`. One
+  page load: `?genclass=no-telemetry`. Browsers sending Global Privacy Control are never collected. `runtime.telemetry`
+  says whether it is on and why not.
 - **The situation text (what the text model reads) is sent only if you opt in** with
   `GenClass.init({ telemetry: { include: { situation: true } } })`. It is redacted by field meaning, but can still
   contain route names with query strings, short error messages and short field values; read TELEMETRY.md first.

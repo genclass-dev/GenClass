@@ -15,10 +15,11 @@ Since **`0.1.0-beta.3`**, `GenClass.init()` in a browser sends **anonymous diagn
 decisions to the GenClass maintainers (GenClass, Inc.). We use them to measure and improve the GenClass
 model (accuracy, false interventions, latency, which situations it sees in real apps).
 
-**Turn it off:** `npx @genclass/runtime init --no-telemetry`, or `telemetry: false` in the options GenClass starts with
-(`window.GENCLASS_CONFIG` before the one line `/auto`, or your own `GenClass.init()`). One browser:
-`?genclass=no-telemetry` in the URL, or `localStorage.setItem("genclass.telemetry", "off")`. Browsers that send Global
-Privacy Control are never collected. Details under [Opting out](#opting-out).
+**Turn it off:** `npx @genclass/runtime init --no-telemetry` when `init` set GenClass up. By hand:
+`<meta name="genclass" content="telemetry=off">` in `<head>` with the one line (`/auto`), `data-telemetry="off"` on the
+script tag, or `telemetry: false` in your own `GenClass.init()`. One browser:
+`localStorage.setItem("genclass.telemetry", "off")`. One page load: `?genclass=no-telemetry` in the URL. Browsers that
+send Global Privacy Control are never collected. Details under [Opting out](#opting-out).
 
 ## When it is on
 
@@ -733,7 +734,7 @@ Any one of these turns telemetry off for the page:
 
 | how | who |
 |---|---|
-| With `/auto`: `window.GENCLASS_CONFIG = { telemetry: false }` before it, or `<meta name="genclass" content="telemetry=off">`. Script tag: `data-telemetry="off"`. Your own start: `GenClass.init({ telemetry: false })`, which does nothing once `/auto` or the script tag has started GenClass | the app developer |
+| With `/auto`: `<meta name="genclass" content="telemetry=off">`, or `window.GENCLASS_CONFIG = { telemetry: false }` in an inline script in `<head>` or in a file of its own imported right before `/auto` (above the import in the same file it comes too late). Script tag: `data-telemetry="off"`. Your own start: `GenClass.init({ telemetry: false })`, which does nothing once `/auto` or the script tag has started GenClass | the app developer |
 | `npx @genclass/runtime init --no-telemetry`. It writes the opt-out into what `init` adds: `telemetry: false` in its option file, `telemetry=off` in its `<meta name="genclass">` line (Astro), or `data-telemetry="off"` on a plain HTML script tag; from 0.3.0 it implies `--no-token`. One exception: in an Astro layout whose `</head>` shares its line with other markup, `init` puts GenClass inline in `<head>`, cannot write the meta line there and prints a note instead; add `<meta name="genclass" content="telemetry=off">` yourself | the app developer |
 | `?genclass=no-telemetry` in the page URL (`?genclass=off` turns GenClass off entirely) | anyone, for one page load |
 | `localStorage.setItem("genclass.telemetry", "off")` (`localStorage.setItem("genclass", "off")` turns GenClass off entirely, unless the URL has its own `?genclass=` value, which takes precedence) | a user or tester, persistent per origin |

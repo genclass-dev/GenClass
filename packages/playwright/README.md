@@ -66,7 +66,9 @@ These parts of this page are on `main` and come with the next version. With 0.1.
 - **Where the recorder comes from.** The page loads it as a second file, `/__genclass__/agent.js`. A
   Content-Security-Policy with nonces only, a route of the test that answers every request, or a test that ends right
   after its page loads can keep it out. No witnesses are recorded then.
-- **Pages the fixture is not on, iframes, and an app with its own GenClass from npm.** The file does not say so.
+- **Pages the fixture is not on, iframes, and an app with its own GenClass from npm.** The file does not say so. A test is
+  judged by the last page it was on.
+- **Popups.** A window the app opens on a page of its own is not recorded, with `genclass-playwright-run` either.
 - **An old runtime.** `genclass-playwright-run` does not stop at `@genclass/runtime` 0.2.x: it runs the suite and
   records nothing. The fixture does stop.
 - **`GENCLASS_CHAOS`.** A value that is not on or off turns chaos off.

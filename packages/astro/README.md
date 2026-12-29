@@ -96,7 +96,7 @@ over it.
 
 ## What it sees in an Astro site
 
-GenClass watches the network and user input on every page: stale typeahead responses, duplicate submits, failure
+GenClass watches the network and user input on every page: duplicate submits, failure
 storms, retries and stalls, whether the code is a plain `<script>` or a framework island. For React islands it also
 finds component state on its own (automatic state discovery: `useState`, `useReducer`, Redux, Zustand), so it can tell
 when a late response overwrites newer data. Vue, Svelte, Solid and Preact state is not discovered yet; decisions that
