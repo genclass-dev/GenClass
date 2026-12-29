@@ -149,6 +149,9 @@ const RESEND_NOTED = 500;
 /** Issues one call reads hourly counts for (each a bound value). */
 const SPIKE_IDS_MAX = 90;
 const PARALLEL = 4;
+/** Requests to one app's destinations at a time (a Worker has six connections), and how long after its start a call begins new ones: with TIMEOUT_MS it ends within the 30 s after an answer. */
+const SENDING_MAX = 5;
+const SENDING_MS = 18_000;
 const TITLE_MAX = 160;
 const DETAIL_MAX = 400;
 const MIN_MS = 60_000;
@@ -205,15 +208,16 @@ export function isSpike(recent: number, base: number): boolean {
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|py|rb|go|java|kt|kts|scala|swift|php|cs|rs|dart|exs?|erl|vue|svelte|astro|lua|pl|clj|cljs|groovy|m|mm|c|cc|cpp|h|hpp)$/i;
 
 /**
- * An issue's place when it is a stack frame's: "function (file)" or "(file)", the file a path (it has a slash) or a
- * source file's name; null otherwise. An issue with no usable frame is placed by its message with the values evened
- * out, and a message is never sent: what is not plainly a frame's place is left out. Pure.
+ * An issue's place when it is a stack frame's: "function (file)" or "(file)", the file one with a source file's ending;
+ * null otherwise. An issue with no usable frame is placed by its message with the values evened out, and a message is
+ * never sent: what is not plainly a frame's place is left out. Pure.
  */
 export function framePlaceOf(culprit: string): string | null {
   if (typeof culprit !== "string" || culprit.length > 300) return null;
-  // a function can be Go's "main.(*Server).ServeHTTP" or V8's "async load", a path hold "(shop)" or "@scope"
-  const m = /^(?:(?:async )?[^\s(][^\s]{2,99} )?\(([^\s]{1,160})\)$/.exec(culprit);
-  return m && (m[1]!.includes("/") || SOURCE_FILE.test(m[1]!)) ? culprit : null;
+  // a function can be Go's "main.(*Server).ServeHTTP" or V8's "async load", "new Cart" and "Object.next [as load]"; a
+  // path can hold "(shop)" or "@scope"
+  const m = /^(?:(?:async |new )?[^\s(][^\s]{2,99}(?: \[as [\w$]{1,60}\])? )?\(([^\s]{1,160})\)$/.exec(culprit);
+  return m && SOURCE_FILE.test(m[1]!) ? culprit : null;
 }
 
 /** Whether a name holds what reads as a telephone number, or an IP address with a path or a port, which programs make a link of. */
@@ -230,7 +234,7 @@ const LIKE_A_SITE = /[a-z0-9-]\.[a-z]{2,}(?![a-z0-9])/i;
 /** A version that ends in a word ("2.1.0.RELEASE"), alone or behind the app's name and an "@". */
 const VERSION_WORD = /^(?:[\w-]{1,40}@)?v?\d{1,9}(?:\.\d{1,9}){1,3}\.(?:release|final|snapshot|rc|beta|alpha|post)\d{0,4}$/i;
 /** A source file named after a site ("example.com.ts"). */
-const LIKE_A_SITE_FILE = /\.(?:com|net|org)\.[a-z]{1,6}$/i;
+const LIKE_A_SITE_FILE = /\.(?:com|net|org|io)\.[a-z]{1,6}$/i;
 /** More words than a name has. */
 const isSentence = (s: string): boolean => (s.match(/[a-z]{3,}/gi)?.length ?? 0) > 5;
 
@@ -243,7 +247,7 @@ const ENDS_LIKE_A_SITE = /\.(?:rs|py|pl|cc|mm)$/i;
  * is no source file's name and has a dot is none. null when nothing is left. Pure.
  */
 export function placeWords(culprit: string): string | null {
-  const m = framePlaceOf(culprit) ? /^(?:(?:async )?(\S+) )?\((\S+)\)$/.exec(culprit) : null;
+  const m = framePlaceOf(culprit) ? /^(?:(?:async |new )?(\S+)(?: \[as [\w$]+\])? )?\((\S+)\)$/.exec(culprit) : null;
   if (!m) return null;
   const fn = m[1] ? wordOf(m[1]) : null;
   const parts = m[2]!.split("/");
@@ -527,9 +531,10 @@ function claimStmt(db: D1Like, a: Alert, at: string, nowMs: number): D1Stmt {
           "INSERT INTO platform_alerts (token, rule, subject, state, sent, via, told) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6) " +
             "ON CONFLICT (token, rule, subject) DO UPDATE SET state = excluded.state, sent = excluded.sent, via = 0, tries = 0, told = excluded.told " +
             // resendAlerts noted this same problem while its own alert was on the way here: that one tells it
-            "WHERE NOT (platform_alerts.state = excluded.state AND substr(COALESCE(platform_alerts.told, ''), 1, 5) = 'found' AND platform_alerts.sent > ?7) RETURNING via",
+            "WHERE NOT (platform_alerts.state = excluded.state AND substr(COALESCE(platform_alerts.told, ''), 1, 5) = 'found' " +
+            "AND platform_alerts.sent = (SELECT since FROM monitors WHERE token = ?1 AND slug = ?3)) RETURNING via",
         )
-        .bind(a.token, q.rule, a.subject, q.state, at, a.rule, iso(nowMs - 2 * RESEND_AFTER_MIN[2] * MIN_MS));
+        .bind(a.token, q.rule, a.subject, q.state, at, a.rule);
     case "close":
       // the open row closed (its `via` kept), or a closed row written where none is left; nothing when it is closed already
       return db
@@ -587,6 +592,8 @@ interface Run {
    * work after an answer has 30 s).
    */
   sending: Promise<unknown>[];
+  /** When the last request to a destination may start (SENDING_MS). */
+  until: number;
   /** The shares found used up, by app: said on its destinations once their answers are written. */
   heldBack: Map<string, { app: App; share: AlertShare }>;
 }
@@ -670,6 +677,7 @@ async function forApp(run: Run, token: string, changes: PlatformChange[] | null,
   // check's is not sent when no destination took that one (a recovery of what nobody was told of; resendAlerts tells
   // what still lasts)
   const before = new Map<string, Promise<boolean>>();
+  const send = inTurn(SENDING_MAX, run.until);
   // a message to every destination; the requests start now and are awaited after the emails (Run.sending)
   const forward = async (a: Alert, record: AlertRecord, unique: string, c?: Claimed): Promise<void> => {
     const share = shareOf(a, fresh);
@@ -681,7 +689,7 @@ async function forApp(run: Run, token: string, changes: PlatformChange[] | null,
     if (c && !c.recovery) c.via |= VIA_FORWARD;
     const key = `${a.view}\t${a.subject}`;
     const go = (): Promise<boolean> =>
-      Promise.allSettled(rows.map((x) => deliverAlert(env, db, app.id, { kind: x.kind as AlertKind, config: x.config }, r, now, run.f))).then((sent) => {
+      Promise.allSettled(rows.map((x) => send(() => deliverAlert(env, db, app.id, { kind: x.kind as AlertKind, config: x.config }, r, now, run.f)))).then((sent) => {
         const n = sent.filter((x) => x.status === "fulfilled" && x.value === null).length;
         run.out.forwarded += n;
         if (c && n) c.took = true;
@@ -809,6 +817,28 @@ async function saveVia(run: Run, open: { c: Claimed; via: number }[]): Promise<v
   );
 }
 
+/**
+ * Starts what it is given in order, at most `max` at a time, and nothing after `until` (a time of the real clock): what
+ * the collector would be stopped in the middle of counts as not sent, so that it is sent again.
+ */
+function inTurn(max: number, until: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  let busy = 0;
+  const waiting: (() => void)[] = [];
+  return async (fn) => {
+    if (busy >= max) await new Promise<void>((go) => waiting.push(go));
+    else busy++;
+    try {
+      if (Date.now() > until) throw new Error("too late to send");
+      return await fn();
+    } finally {
+      // the place goes to the next in line, or is free
+      const next = waiting.shift();
+      if (next) next();
+      else busy--;
+    }
+  };
+}
+
 /** Runs `fn` over `xs`, PARALLEL at a time; a failure loses that one item. */
 async function inGroups<T>(xs: T[], fn: (x: T) => Promise<void>): Promise<void> {
   for (let i = 0; i < xs.length; i += PARALLEL) await Promise.allSettled(xs.slice(i, i + PARALLEL).map((x) => fn(x).catch(() => undefined)));
@@ -822,7 +852,7 @@ async function deliverAll(env: Env, now: Date, f: Fetch, apps: { token: string; 
   const out: AlertOutcome = { alerts: 0, forwarded: 0, emailed: 0 };
   const db = env.DB;
   if (!db || !apps.length) return out;
-  const run: Run = { env, db, now, at: now.toISOString(), f, origin: originOf(env), out, mail: new Map(), claimed: [], sending: [], heldBack: new Map() };
+  const run: Run = { env, db, now, at: now.toISOString(), f, origin: originOf(env), out, mail: new Map(), claimed: [], sending: [], heldBack: new Map(), until: Date.now() + SENDING_MS };
   try {
     // once more when the database refused a read: nothing is claimed before the last of them, and a change is told once
     await inGroups(apps, (x) => forApp(run, x.token, x.changes, x.alerts).catch(() => forApp(run, x.token, x.changes, x.alerts)));

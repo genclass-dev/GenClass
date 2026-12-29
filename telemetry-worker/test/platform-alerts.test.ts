@@ -643,7 +643,7 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
     expect(JSON.parse(w.out.slack().at(-1)!.body).text).toContain("*Job failed: nightly*");
   });
 
-  it("nor do made-up jobs that were made up days before: a job's first message of the hour always goes", async () => {
+  it("nor do made-up jobs that were made up days before: a job's failure and its recovery always go", async () => {
     expect(JOBS_MAX).toBe(MONITORS_MAX);
     const w = await world({ webhook: false });
     const at = (m: number) => new Date(NOW.getTime() + m * MIN);
@@ -653,10 +653,47 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
     for (let i = 0; i < 60; i++) await w.ingest(checkins(`fake-${i}`, "error", NOW), NOW);
     await w.ingest(checkins("nightly", "error", at(5)), at(5));
     expect(JSON.parse(w.out.slack().at(-1)!.body).text).toContain("*Job failed: nightly*");
-    // the same job again is a repeat, and those have the 20
-    const n = w.out.slack().length;
     await w.ingest(checkins("nightly", "ok", at(6)), at(6));
+    expect(JSON.parse(w.out.slack().at(-1)!.body).text).toContain("*Job recovered: nightly*");
+    // the same job once more is a repeat, and those have the 20
+    const n = w.out.slack().length;
+    await w.ingest(checkins("nightly", "error", at(7)), at(7));
     expect(w.out.slack()).toHaveLength(n);
+  });
+
+  it("many jobs that fail and recover: each recovery is told too, and an app's destination gets five requests at a time", async () => {
+    const w = await world({ webhook: false });
+    const at = (m: number) => new Date(NOW.getTime() + m * MIN);
+    const slugs = Array.from({ length: 30 }, (_, i) => `job-${i}`);
+    failing(w, slugs, new Date(NOW.getTime() - DAY));
+    w.sql.db.prepare("UPDATE monitors SET state = 'ok'").run();
+    let busy = 0;
+    let most = 0;
+    const slow = (async (...a: Parameters<typeof fetch>) => {
+      most = Math.max(most, ++busy);
+      await new Promise((r) => setTimeout(r, 1));
+      busy--;
+      return w.out.f(...a);
+    }) as typeof fetch;
+    const change = (c: "failed" | "recovered", m: number) => slugs.map((slug) => ({ token: w.app.token, slug, kind: "cron" as const, change: c, was: c === "failed" ? ("ok" as const) : ("failing" as const), at: at(m).toISOString(), detail: "The job said so." }));
+    await monitorAlerts(w.env, change("failed", 0), at(0), slow);
+    await monitorAlerts(w.env, change("recovered", 8), at(8), slow);
+    const told = w.out.slack().map((s) => JSON.parse(s.body).text.split(":")[0]);
+    expect(told.filter((t) => t === "*Job failed")).toHaveLength(30);
+    expect(told.filter((t) => t === "*Job recovered")).toHaveLength(30);
+    expect(most).toBe(5);
+  });
+
+  it("a job that fails again after a problem the minute's run found is told of again", async () => {
+    const w = await world({ webhook: false });
+    const at = (m: number) => new Date(NOW.getTime() + m * MIN);
+    failing(w, ["nightly"], at(-2));
+    vi.stubGlobal("fetch", w.out.f);
+    await cron(w.env, MONITOR_CRON, NOW);
+    // it recovered and nobody was told, then failed again
+    w.sql.db.prepare("UPDATE monitors SET since = ?").run(at(30).toISOString());
+    await monitorAlerts(w.env, [{ token: w.app.token, slug: "nightly", kind: "cron", change: "failed", was: "ok", at: at(30).toISOString(), detail: "The job reported an error." }], at(30), w.out.f);
+    expect(w.out.slack()).toHaveLength(2);
   });
 
   it("failed, recovered and failed in one request: a last message that nobody took is sent again, and nothing follows one that nobody took", async () => {
@@ -1049,6 +1086,11 @@ describe("the rules' pure parts", () => {
     expect(framePlaceOf("handler")).toBeNull();
     expect(framePlaceOf("Cannot read properties of undefined (reading '*')")).toBeNull();
     expect(framePlaceOf("Timeout (db.query)")).toBeNull();
+    // a message can look like a place: what has no source file's ending is taken for a message
+    expect(framePlaceOf("Denied (@jo/private-notes)")).toBeNull();
+    expect(framePlaceOf("Denied (jo/private-notes)")).toBeNull();
+    expect(framePlaceOf("Object.next [as load] (src/a.ts)")).toBe("Object.next [as load] (src/a.ts)");
+    expect(placeWords("new Cart (src/a.ts)")).toBe("Cart (src/a.ts)");
     expect(framePlaceOf("Unauthorized (jo@example.com)")).toBeNull();
     expect(framePlaceOf("x".repeat(400))).toBeNull();
     expect(framePlaceOf(null as never)).toBeNull();

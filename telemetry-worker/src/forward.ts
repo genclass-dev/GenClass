@@ -586,8 +586,8 @@ export async function alertRequest(kind: AlertKind, c: Record<string, unknown>, 
 }
 
 /**
- * Claim one record of a share's hour (ALERTS_HOURLY) for an alert. A job's first message of the hour may go past it, as
- * far as an app can have jobs, so that jobs that come and go do not hold back one that did not. "ok"; "last" when it is the SUBJECT_HOURLY-th
+ * Claim one record of a share's hour (ALERTS_HOURLY) for an alert. A job's first two messages of the hour may go past it,
+ * as far as an app can have jobs: that it failed and that it recovered, however many others did. "ok"; "last" when it is the SUBJECT_HOURLY-th
  * about this job or uptime check in the hour; "quiet" when those are used up; "full" when the share is. `unique` tells
  * two alerts of one subject apart: dedupe is the alert engine's own (platform_alerts).
  */
@@ -600,7 +600,7 @@ export async function claimAlertSend(db: D1Like, projectId: string, share: Alert
     n = Number((await db.prepare("SELECT COUNT(*) AS n FROM forward_log WHERE project_id = ?1 AND hour = ?2 AND substr(signature, 1, length(?3)) = ?3").bind(projectId, hour, about).first<{ n: number }>())?.n) || 0;
     if (n >= SUBJECT_HOURLY) return "quiet";
   }
-  const most = share === "job" && !n ? ALERTS_HOURLY + JOBS_MAX : ALERTS_HOURLY;
+  const most = share === "job" && n < 2 ? ALERTS_HOURLY + 2 * JOBS_MAX : ALERTS_HOURLY;
   const got = await db.prepare(CLAIM_ALERT).bind(projectId, `${about}${unique}`.slice(0, 300), hour, most, of).first();
   return !got ? "full" : n === SUBJECT_HOURLY - 1 ? "last" : "ok";
 }
