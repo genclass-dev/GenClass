@@ -291,8 +291,18 @@ The version that groups findings by kind and operation, compares them with the d
 
 - **Stored rows change form by themselves.** A pull request's findings (`github_prs.state`) are written as version 2
   by its next review; version 1 rows are read and regrouped until then ([DESIGN.md](DESIGN.md), "Numbers for life").
-  A rollback to the earlier worker reads a version 2 row as empty: that pull request's findings are numbered from 1
-  again in its existing comment. Nothing else is lost, and nothing has to be repaired by hand.
+  The earlier worker reads a version 2 row as empty, and the database needs no repair by hand. So for a pull request
+  this version reviewed, a rollback loses:
+  - its numbers: the findings are numbered from 1 again, as new, in the existing comment, and one that has an inline
+    comment can get a second;
+  - that somebody deleted the summary comment: it can be written again;
+  - that its commit's race files were read: if they cannot be read again (the artifact expired), the check can change
+    from their result to "No race files for this commit";
+  - that a check waits for the commit's test run: when that run uploads no race files, the sweep finishes the check
+    about an hour later. After a newer commit, a pause or a close in between, a check in progress stays that way.
+
+  And with `issues: merge`, a finding in an issue this version opened can be filed once more: the earlier worker does
+  not know the fingerprint in it.
 - **What the app reads changes**, within the Actions permission it already has: the default branch's workflow runs
   and the race files of its latest commit that has them. [PRIVACY.md](../../PRIVACY.md#the-github-app), the guide and
   the app's page say so from the same change. The Marketplace listing's transparency disclosures on GitHub were
