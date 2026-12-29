@@ -242,10 +242,10 @@ describe("genclass: the home (src/home.mjs)", () => {
     const plain = await at58(async () => expect(await home({}, { runCommand: async (a: string[]) => (ran.push(a), 0), nearest })).toBe(0));
     expect(ran).toHaveLength(1);
     expect(plainLines(plain).join(" ")).toContain('There is no command "y"');
-    // Free: the short list is the commands that work without Pro, and 1 is upgrade
+    // Free: the short list is the commands that work without Pro, and 1 is setup, 2 upgrade
     type("1", "q");
     const free = await at58(async () => expect(await home({ free: true }, { runCommand: async (a: string[]) => (ran.push(a), 0), nearest })).toBe(0));
-    expect(ran[1]).toEqual(["upgrade"]);
+    expect(ran[1]).toEqual(["setup"]);
     const freeFlat = plainLines(free).join(" ").replace(/\s+/g, " ");
     expect(freeFlat).toContain("You are on Free: the other commands come with Solo Dev.");
     expect(freeFlat).not.toContain("what GenClass found on your live site");

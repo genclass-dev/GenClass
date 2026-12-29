@@ -1376,17 +1376,27 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
   const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
   it.skipIf(isRoot || process.platform === "win32")("a project created, then a file cannot be written: the link is saved and printed anyway", () => {
     const dir = viteApp({ ".gitignore": "node_modules\n" });
+    // a read-only file is found before anything is sent: no project is made for it
     chmodSync(join(dir, "src/main.ts"), 0o444);
     try {
       const r = cliEnv({ GENCLASS_TEST_FETCH: "ok" }, dir, "init", "--yes", "--no-install");
       expect(r.code, r.out).toBe(1);
-      expect(r.out).toContain("Could not write src/main.ts");
+      expect(r.out).toContain("src/main.ts cannot be changed: it is read-only. Nothing was written.");
+      expect(existsSync(join(dir, ".genclass.local"))).toBe(false);
+    } finally {
+      chmodSync(join(dir, "src/main.ts"), 0o644);
+    }
+    // one that only the write itself finds (a folder where the options file goes)
+    mkdirSync(join(dir, "src/genclass.config.ts"));
+    {
+      const r = cliEnv({ GENCLASS_TEST_FETCH: "ok" }, dir, "init", "--yes", "--no-install");
+      expect(r.code, r.out).toBe(1);
+      expect(r.out).toContain("Could not write src/genclass.config.ts");
+      expect(r.out).toContain("Your files are as they were");
       expect(r.out).toContain(`--token ${TOKEN}`);
       expect(r.out).toContain(LINK);
       expect(readFileSync(join(dir, ".genclass.local"), "utf8")).toContain(`GENCLASS_DASHBOARD=${LINK}`);
       expect(readFileSync(join(dir, "src/main.ts"), "utf8")).toBe("console.log(1);\n");
-    } finally {
-      chmodSync(join(dir, "src/main.ts"), 0o644);
     }
   });
 

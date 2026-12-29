@@ -178,7 +178,7 @@ describe("only the person's own app is edited, and only what remove finds again 
 
   it.each<[string, Files, string[], string?]>([
     ["Next 14: never the <body> in a mail's text", { ...SHELL, "app/layout.jsx": 'import { Shell } from "@acme/ui";\nexport default ({ children }) => <Shell>{children}</Shell>;\n' }, []],
-    ["Next 14: the component the layout imports", { ...SHELL, "components/shell.jsx": 'export const Shell = ({ children }) => (\n  <html lang="en">\n    <body>{children}</body>\n  </html>\n);\n' }, ["app/genclass-init.tsx", "app/genclass.config.js", "components/shell.jsx"]],
+    ["Next 14: the component the layout imports", { ...SHELL, "components/shell.jsx": 'export const Shell = ({ children }) => (\n  <html lang="en">\n    <body>{children}</body>\n  </html>\n);\n' }, ["app/genclass-init.tsx", "app/genclass.config.ts", "components/shell.jsx"]],
     ["a directive with an import that goes on in the next line", vite8('"use client"; import {\n  useState,\n} from "react";\n'), []],
     ["a directive with a comment that goes on in the next line", vite8('"use client"; /* The app\'s entry.\n   It mounts the page. */\nx();\n'), []],
     ["a directive with a template that goes on in the next line", vite8('"use strict"; const css = `\na`;\n'), []],

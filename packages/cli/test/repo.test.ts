@@ -338,20 +338,18 @@ describe("genclass in the project: an older copy and a newer version (src/repo.m
 });
 
 describe("genclass remove: the command in the project (src/remove.mjs, src/repo.mjs planRemoval)", () => {
-  const ok = async () => 0;
-
   it("shows both, then takes both out: package.json is what it was before setup", async () => {
     const dir = tempDir();
     viteApp(dir, { scripts: { dev: "vite" } });
     const before = readFileSync(join(dir, "package.json"), "utf8");
     const m = manager();
     await printed(() => keepCommand(dir, m));
-    const dry = flat(await printed(async () => expect(await remove(["--cwd", dir, "--dry-run"], { runtime: ok, runGit: noGit, ...m })).toBe(0)));
+    const dry = flat(await printed(async () => expect(await remove(["--cwd", dir, "--dry-run"], { runGit: noGit, ...m })).toBe(0)));
     expect(dry).toContain("package.json the genclass command: its dev dependency and its script");
     expect(m.ran).toHaveLength(1);
     // --no-install keeps packages, so the command stays whole
     expect(planLeftovers(dir, { runGit: noGit, keepPackage: true }).changes).toEqual([]);
-    await printed(async () => expect(await remove(["--cwd", dir, "--yes"], { runtime: ok, runGit: noGit, ...m })).toBe(0));
+    await printed(async () => expect(await remove(["--cwd", dir, "--yes"], { runGit: noGit, ...m })).toBe(0));
     expect(m.ran.at(-1)!.line).toBe("npm uninstall genclass --no-audit --no-fund");
     expect(readFileSync(join(dir, "package.json"), "utf8")).toBe(before);
     expect(planLeftovers(dir, { runGit: noGit })).toEqual({ changes: [], kept: [] });
@@ -381,7 +379,7 @@ describe("genclass remove: the command in the project (src/remove.mjs, src/repo.
     viteApp(dir);
     await printed(() => keepCommand(dir, manager()));
     const install = async () => ({ ok: false, text: "npm error EACCES" });
-    const said = flat(await printed(async () => expect(await remove(["--cwd", dir, "--yes"], { runtime: ok, runGit: noGit, install })).toBe(1)));
+    const said = flat(await printed(async () => expect(await remove(["--cwd", dir, "--yes"], { runGit: noGit, install })).toBe(1)));
     expect(said).toContain("Could not uninstall genclass. By hand: npm uninstall genclass");
     expect(said).not.toContain("Removed.");
   });

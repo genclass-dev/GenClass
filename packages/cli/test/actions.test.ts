@@ -335,7 +335,8 @@ describe("genclass: the command line (src/cli.mjs, src/main.mjs)", () => {
     const all = execFileSync(process.execPath, [main, "status", "--all", "--cwd", dir], { env, encoding: "utf8" });
     for (const part of ["Account", "Runtime", "Dashboard", "Test workflow", "GitHub App", "Coding agent", "Suggestions"]) expect(all, part).toContain(part);
     expect(all).not.toContain("Every part:");
-    expect(status).toContain("Run npx genclass login");
+    // no terminal here: the command that does something without one
+    expect(status).toContain("Run npx genclass setup --yes (then: approve the sign-in in your browser)");
     // a command handed to the runtime CLI's own code prints this command's name
     // (signed out, whoami says how to sign in and exits 1)
     const ran = spawnSync(process.execPath, [main, "whoami"], { env, encoding: "utf8" });

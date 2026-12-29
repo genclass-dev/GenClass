@@ -170,7 +170,7 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     const state = { cwd: dir, steps: [] };
     // not a terminal and no --yes: shown, not written
     const shown = await printed(async () => expect(await addViteSettings(state, {})).toBe("skipped"));
-    expect(shown).toContain('Without them "vite build" fails.');
+    expect(shown).toContain("Without them your build fails.");
     expect(shown).toContain("vite.config.js");
     expect(readFileSync(join(dir, "vite.config.js"), "utf8")).toBe(MULTI);
     const said = await printed(async () => expect(await addViteSettings(state, { yes: true })).toBe("done"));

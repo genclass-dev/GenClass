@@ -237,8 +237,8 @@ export async function keepCommand(cwd, deps = {}) {
     /* the dependency is there: npx genclass runs it without the script */
   }
   // run from another folder (--cwd apps/web), the script is found only in the app's own
-  const away = relative(process.cwd(), resolve(cwd));
-  sp.stop("ok", `genclass is in ${away ? away.split(sep).join("/") : "this project"}${repoCommand(cwd).script === "genclass" ? `: ${c.cyan(runScript(pm))}` : ""}`);
+  const away = relative(process.cwd(), resolve(cwd)).split(sep).join("/");
+  sp.stop("ok", `genclass is in ${away && !away.startsWith("..") ? away : "this project"}${repoCommand(cwd).script === "genclass" ? `: ${c.cyan(runScript(pm))}` : ""}`);
   note("Commit package.json and your lockfile, and everyone who installs the project has it too.");
   return "done";
 }

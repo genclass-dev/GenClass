@@ -401,18 +401,15 @@ function writeChange(ch) {
  */
 export function writeChanges(changes) {
   let at = null;
-  let putBack = () => [];
+  const putBack = [];
   try {
-    putBack = keepBytes(changes.map((ch) => ch.file));
-    for (const ch of changes) {
-      at = ch;
-      writeChange(ch);
-    }
+    for (at of changes) putBack.push(keepBytes([at.file]));
+    for (at of changes) writeChange(at);
     return null;
   } catch (e) {
     const rel = (file) => changes.find((ch) => ch.file === file)?.rel ?? file;
-    const lost = putBack();
-    return `Could not write ${at?.rel ?? "the files"} (${e?.message ?? e}). ${
+    const lost = putBack.flatMap((back) => back());
+    return `Could not write ${at.rel} (${e?.message ?? e}). ${
       lost.length ? `These could not be put back as they were: ${lost.map((x) => `${rel(x.file)}${x.copy ? ` (a copy from before: ${x.copy})` : ""}`).join(", ")}` : "Your files are as they were"
     }`;
   }

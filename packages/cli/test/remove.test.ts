@@ -1,6 +1,6 @@
 // `genclass remove` (src/remove.mjs): after the runtime is out, what this command's other steps wrote goes too, and
 // nothing a person made their own.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { planAgentConfig, skillText, SKILL_PATH, workflowFor, writeSkill } from "../src/actions.mjs";
