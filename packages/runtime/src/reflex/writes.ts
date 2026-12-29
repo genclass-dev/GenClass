@@ -35,6 +35,8 @@ const PAUSE_MS = 400;
  * app's own code ran, and may have sent its mail before it broke.
  */
 const LOOK = /^(0|50[23]|52[0-3])$/;
+/** Such a write is given this long on the server, or twice the time that it usually takes there. */
+const WORK_MS = 1000;
 /** (More brought nothing in the visits, and the app waits.) */
 const SENDS = 2;
 /**
@@ -578,7 +580,7 @@ export class Writes implements Sense {
     const left = () => l.t + LONGEST_MS - clock.now();
     let from = r.op.start;
     /** (A line that broke says nothing about the server: it may be at work on it as long as such a write usually takes.) */
-    const still = () => (this.looks(r) ? from + 2 * (this.host.env.base.latency(r.req.signature)?.p95 ?? 0) - clock.now() : 0);
+    const still = () => (this.looks(r) ? from + Math.max(WORK_MS, 2 * (this.host.env.base.latency(r.req.signature)?.p95 ?? 0)) - clock.now() : 0);
     let sends = 0;
     for (let pause = Math.max(PAUSE_MS, first, still()); sends < SENDS && pause < left(); ) {
       await this.nap(l, pause);

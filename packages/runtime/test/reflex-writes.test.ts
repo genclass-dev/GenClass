@@ -221,7 +221,7 @@ describe("whether the server did it is not known: GenClass looks before it sends
     await a.clock.advance(50);
     const r = a.go(method, path, method === "DELETE" ? undefined : body, { headers });
     if (during) {
-      await a.clock.advance(425);
+      await a.clock.advance(1100);
       during(a);
     }
     await a.clock.advance(ms);
@@ -242,7 +242,7 @@ describe("whether the server did it is not known: GenClass looks before it sends
     for (const [method, list] of [["PATCH", false], ["PUT", false], ["PATCH", true], ["DELETE", true]] as const) {
       const x = await shop({ does: true, method, list });
       expect([method, list, x.looks, x.writes, x.mails.length, x.r.error]).toEqual([method, list, 1, 1, 1, "TypeError"]);
-      expect(x.r.at! - 1050).toBeLessThan(500);
+      expect(x.r.at! - 1050).toBeLessThan(1100);
     }
   });
 
@@ -305,10 +305,22 @@ describe("whether the server did it is not known: GenClass looks before it sends
     const slow = (s: unknown) => ({ status: 200, body: s, latency: 500 });
     for (const act of [(a: ReturnType<typeof app>) => a.say("pointerdown"), (a: ReturnType<typeof app>) => a.rt.disable(), (a: ReturnType<typeof app>) => a.rt.destroy()]) {
       const x = await shop({ look: slow }, act);
-      expect([x.looks, x.mails.length, x.writes, x.r.error, x.r.at! - 1050 < 460]).toEqual([1, 0, 1, "TypeError", true]);
+      expect([x.looks, x.mails.length, x.writes, x.r.error, x.r.at! - 1050 < 1200]).toEqual([1, 0, 1, "TypeError", true]);
     }
     const x = await shop({ look: slow }, (a) => void a.go("PATCH", "/api/items/1", { name: "c" }));
-    expect([x.mails, x.r.error, x.r.at! - 1050 < 460]).toEqual([['{"name":"c"}'], "TypeError", true]);
+    expect([x.mails, x.r.error, x.r.at! - 1050 < 1200]).toEqual([['{"name":"c"}'], "TypeError", true]);
+  });
+
+  it("a line that broke while the server was still at work on it: no second mail", async () => {
+    const a = app();
+    const state = { ...ITEM };
+    a.on("GET", "/api/items/1", () => ({ status: 200, body: { ...state }, latency: 5 }));
+    a.on("PATCH", "/api/items/1", (h) => (a.clock.setTimeout(() => void Object.assign(state, JSON.parse(h.body)), 900), { error: "network", latency: 200 }));
+    void a.fetch("/api/items/1");
+    await a.clock.advance(50);
+    const r = a.go("PATCH", "/api/items/1", { name: "b" });
+    await a.clock.advance(5000);
+    expect([sent(a, "PATCH").length, sent(a, "GET").length, r.error]).toEqual([1, 2, "TypeError"]);
   });
 
   it("not before such a write is usually over: the server may still be at work on it", async () => {
