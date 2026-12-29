@@ -160,10 +160,11 @@ export function exportedObject(code) {
 
 /**
  * The keys of the object literal at `obj` ({ open, end }) in blanked text: Map name -> { at (its value's start), end }.
- * `text` is the original (a quoted key's name is in it). Spreads and computed keys are under "...".
+ * `text` is the original (a quoted key's name is in it). Spreads and computed keys are under "..." (the last one), and
+ * all of them, in order, in the map's `spreads`.
  */
 export function keysOf(text, code, obj) {
-  const keys = new Map();
+  const keys = Object.assign(new Map(), { spreads: [] });
   let i = obj.open + 1;
   const stop = obj.end - 1;
   while (i < stop) {
@@ -179,7 +180,10 @@ export function keysOf(text, code, obj) {
     while (k < stop && code[k] !== ",") k = "([{".includes(code[k]) ? closing(code, k) : k + 1;
     if (k <= from) return keys;
     const m = /^(?:([A-Za-z_$][\w$]*)|(["'])\s*\2)\s*(:|\(|$|(?=[,}\s]))/.exec(code.slice(from, k));
-    if (!m) keys.set("...", { at: from, end: k });
+    if (!m) {
+      keys.set("...", { at: from, end: k });
+      keys.spreads.push({ at: from, end: k });
+    }
     else {
       const name = m[1] ?? text.slice(from + 1, code.indexOf(m[2], from + 1));
       const at = m[3] === ":" ? skipSpace(code, from + m[0].length) : from;

@@ -422,7 +422,7 @@ export function detectProject(cwd) {
     const site = sitePages(dir, pkg, opts);
     if (site.kind?.id === "wordpress")
       return { ...p, refused: "this is a whole WordPress site, whose own files an update writes over. Run it in the folder of the theme you made (wp-content/themes/<your theme>)" };
-    return site.files.length ? { ...p, framework: "html", label: site.kind?.label ?? "Plain HTML (no bundler)", details: { pages: site.files, below: site.below, kind: site.kind?.id ?? null } } : p;
+    return site.files.length ? { ...p, framework: "html", label: site.kind?.label ?? "Plain HTML (no bundler)", details: { pages: site.files, below: site.below, kind: site.kind?.id ?? null, more: !!site.more } } : p;
   };
   if (!pkg) {
     const text = readText(join(dir, "package.json"));

@@ -183,6 +183,7 @@ describe("only the person's own app is edited, and only what remove finds again 
     ["a directive with a comment that goes on in the next line", vite8('"use client"; /* The app\'s entry.\n   It mounts the page. */\nx();\n'), []],
     ["a directive with a template that goes on in the next line", vite8('"use strict"; const css = `\na`;\n'), []],
     ["a directive and a whole import on one line", vite8('"use client"; import a from "a";\nimport b from "b";\n'), ENTRY],
+    ["Next 14: the component by a name of tsconfig's paths", { ...SHELL, "tsconfig.json": '{ "compilerOptions": { "paths": { "@ui/*": ["./packages/ui/*"] } } }\n', "app/layout.jsx": 'import { Shell } from "@ui/shell";\nexport default ({ children }) => <Shell>{children}</Shell>;\n', "packages/ui/shell.jsx": 'export const Shell = ({ children }) => (\n  <html lang="en">\n    <body>{children}</body>\n  </html>\n);\n' }, ["app/genclass-init.tsx", "app/genclass.config.ts", "packages/ui/shell.jsx"]],
     ["a string that starts an expression is no directive", vite8('"abc"\n  .split("").forEach(x);\n'), ENTRY],
     ["a page of more than 1 MB", { "index.html": PAGE("a"), "big.html": PAGE("b").replace("<body>", `<body>${"x".repeat(1_300_000)}`) }, ["big.html", "index.html"]],
     ["Vite with its root outside the folder", { "server/package.json": pkg({ vite: "^8.0.0" }), "server/vite.config.js": 'export default { root: path.resolve(__dirname, "../client") };\n', "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n" }, [], "server"],
@@ -212,10 +213,33 @@ describe("only the person's own app is edited, and only what remove finds again 
     ["a.jsp", "<%-- <%= x %> <head> --%>\n"],
     ["a.heex", "<%!-- <%= x %> <head> --%>\n"],
     ["a.gohtml", "{{/* {{ }} <head> */}}\n"],
+    ["base.gohtml", "{{/* The <head> of every page. */ -}}\n"],
+    ["trim.gohtml", "{{- /* <head> */}}\n"],
     ["a.php", "<?php // don't <head> \n # it's\n $x = <<<EOT\n<head> ?> '\nEOT;\n /* ' */ ?>\n"],
   ])("a comment in %s is no page", (name, comment) => {
     expect(headStart(comment + PAGE("x"))).toBe((comment + PAGE("x")).indexOf("<head>", comment.length) + "<head>".length);
     expect(headStart(comment), name).toBe(null);
+  });
+
+  it("options asked for on a hand-written setup are written next to its import, or said not to be", () => {
+    const dir = project(vite8('import "@genclass/runtime/auto";\n' + MAIN));
+    const before = bytes(dir);
+    const r = cli(dir, "init", "--no-telemetry", "--yes", "--no-install");
+    expect(r.code, r.out).toBe(0);
+    expect(bytes(dir)["src/genclass.config.js"]).toContain("telemetry: false");
+    expect(cli(dir, "remove", "--yes", "--no-install").code).toBe(0);
+    expect(bytes(dir)).toEqual(before);
+    const own = project(vite8('import { GenClass } from "@genclass/runtime";\nGenClass.init();\n'));
+    const r2 = cli(own, "init", "--no-telemetry", "--yes", "--no-install");
+    expect(r2.code).toBe(1);
+    expect(r2.out).toContain("not written: GenClass is set up by hand here");
+    expect(r2.out).not.toMatch(/Telemetry\s+off/);
+  });
+
+  it("says that pages below a lone page were left alone", () => {
+    const r = init(project({ "main.html": PAGE("m"), "pages/a.html": PAGE("a") }));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("The pages in folders below this one were left alone");
   });
 
   it("a link to another place is not followed", () => {

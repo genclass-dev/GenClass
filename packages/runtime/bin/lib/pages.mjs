@@ -107,6 +107,7 @@ export function htmlFiles(dir) {
 
 /**
  * Every page of the site in `dir`: `{ files, below, kind }`. `files`: absolute paths, the folder's own pages first.
+ * `more`: pages in the folders below were left out, because nothing says that they belong to this one.
  * `below`: the folder itself has no page, they are all in folders under it. `kind`: serverKind. `docs: false` leaves a
  * docs/ folder out (a library's documentation is not the app).
  */
@@ -121,7 +122,10 @@ export function sitePages(dir, pkg = null, { docs = true } = {}) {
   let from = [];
   // a page that merely lies in a folder (saved.html among other sites) says nothing about what is below it
   if (looksLikeProject(root, kind) || (own.some((f) => /^(?:index|home|default)\.html?$/i.test(basename(f))) && root !== resolve(homedir()))) from = [root];
-  else if (own.length) return { files, below: false, kind };
+  else if (own.length) {
+    const more = names(root).some((e) => e.isDirectory() && !e.name.startsWith(".") && !SKIP.has(e.name.toLowerCase()) && htmlFiles(join(root, e.name)).length > 0);
+    return { files, below: false, kind, more };
+  }
   else if (root !== resolve(homedir()) && dirname(root) !== root) from = SITE_DIRS.map((d) => join(root, d)).filter((d) => isDir(d) && !has(d, ".git", "package.json"));
   let seen = 0;
   const walk = (at, depth) => {

@@ -22,6 +22,7 @@
 // - A step that fails or is skipped does not stop the ones after it that do not depend on it.
 
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pollDeviceLogin, readCredentials, saveCredentials } from "../../runtime/bin/lib/account.mjs";
 import { detectProject } from "../../runtime/bin/lib/detect.mjs";
@@ -84,7 +85,8 @@ async function whichApp(cwd, ask = true) {
   let library = false;
   try {
     const at = detectProject(here);
-    library = !!at.refused;
+    // a workspace's root with a bundler of its own (esbuild, rollup) is no library
+    library = !!at.refused && !at.pkg?.workspaces && !existsSync(join(here, "pnpm-workspace.yaml"));
     if (!at.framework) below = appsBelow(here);
   } catch {
     return cwd;

@@ -371,19 +371,22 @@ export async function addRuntime(state, o = {}) {
 /**
  * What this command writes with the runtime, for init's one preview and its one question: the two Vite settings, and
  * the install that keeps the command in the project (a first-time user, 2026-12-29: "you see the change first", and
- * then vite.config.js was changed without being shown). Settings that go in by hand are said after it (addViteSettings).
+ * then vite.config.js was changed without being shown). Settings that go in by hand are named there (`notes`) and shown after it (addViteSettings).
  */
 function alongside(state, o) {
   let vite = null;
+  const notes = [];
   try {
     const plan = planViteSettings(state.cwd, detectProject(state.cwd));
     vite = plan?.change ? plan : null;
+    if (plan && !vite) notes.push(`Vite ${plan.major} also needs two settings in ${plan.file} that you add yourself. They are shown at the end.`);
   } catch {
     vite = null;
   }
   const command = !o.noInstall && mayKeep() && repoCommand(state.cwd).possible && repoCommand(state.cwd).version === null;
   return {
     changes: vite ? [{ rel: vite.change.file, file: vite.change.path, kind: vite.change.kind, before: vite.change.before, after: vite.change.after, why: `Vite ${vite.major} needs these two settings with GenClass in the app: without them your build fails.` }] : [],
+    notes,
     install: command ? [addArgs(packageManager(state.cwd), ownRange(), state.cwd).flat().join(" ")] : [],
   };
 }
@@ -419,12 +422,19 @@ export async function sameApp(state, o = {}) {
     return null;
   }
   const name = String(st.project.name || "").slice(0, 80);
-  const { app, made } = appFor(name, state.projects, o.deps?.now ?? Date.now());
+  let { app, made } = appFor(name, state.projects, o.deps?.now ?? Date.now());
+  // set up before the app was named after its repository: package.json's own name is asked about, never taken as a
+  // yes, because a starter gives it to every project (detect.mjs projectName)
+  let old = false;
+  if (!app && !o.yes && st.project.pkg?.name && st.project.pkg.name !== name) {
+    app = (state.projects ?? []).find((p) => !p.shared && p.token && p.name === st.project.pkg.name) ?? null;
+    old = !!app;
+  }
   if (!app) return null;
   if (!o.yes) {
     if (!interactive()) return null;
     out();
-    if (!(await agree(`${made ? `Is this ${clean(app.name, 60)}, the app you made on genclass.dev?` : `Your account already has an app named ${clean(app.name, 40)}. Is this it?`} ${c.gray("(No makes a new one)")}`))) return null;
+    if (!(await agree(`${made ? `Is this ${clean(app.name, 60)}, the app you made on genclass.dev?` : `Your account already has an app named ${clean(app.name, 40)}. Is this it?`} ${c.gray("(No makes a new one)")}`, !old))) return null;
   } else note(`Using ${clean(app.name, 60)}, the app ${made ? "you made on genclass.dev" : "of that name in your account"}. A different project? Give it its own dashboard: npx genclass connect --name "Another name" --yes`);
   const { args } = runtimeArgs(state, o);
   const creds = readCredentials();

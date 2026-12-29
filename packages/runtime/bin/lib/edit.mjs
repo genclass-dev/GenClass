@@ -43,7 +43,7 @@ export function topOffset(text) {
     while (rest && !rest.startsWith("//")) {
       const whole = rest.startsWith("/*") ? /^\/\*[\s\S]*?\*\// : /^(?:import\s*(?:[\w$*{}, \t]+?from\s*)?)?(?:"[^"\\]*"|'[^'\\]*')\s*;/;
       const m = whole.exec(rest);
-      if (!m) throw new NoPlace("what is on its first line goes on in the next one");
+      if (!m) throw new NoPlace("there is more code on the line of its first directive or comment");
       rest = rest.slice(m[0].length).trimStart();
     }
     return end;

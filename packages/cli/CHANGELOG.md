@@ -11,7 +11,7 @@
   (exit code 1 until then).
 - **`remove` gives every file back byte for byte**, in one preview and with one question: line endings, encodings, the order and
   the indentation of `package.json` and `.mcp.json`. Lines you or your agent wrote are named with their place, and it then says that GenClass is
-  still in the app. It also says that your live site keeps GenClass until you publish.
+  still in the app; the two Vite settings then stay too, because the build needs them. It also says that your live site keeps GenClass until you publish.
 - **An app is no longer called what its starter called it.** Lovable, v0, Bolt and the framework starters give every project the same
   name, so two projects ended up as one app with one dashboard. Such an app takes the name of its repository or its folder.
 - **Shorter for a plain website.** A folder of pages without a repository is not asked about tests, pull requests and coding agents.

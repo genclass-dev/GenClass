@@ -14,9 +14,11 @@
 
 import { readdirSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { detectProject } from "../../runtime/bin/lib/detect.mjs";
+import { detectProject, walkSources } from "../../runtime/bin/lib/detect.mjs";
 import { rewriteJson } from "../../runtime/bin/lib/json-text.mjs";
 import { readText as read, writeText } from "../../runtime/bin/lib/text.mjs";
+import { manualRefs } from "../../runtime/bin/lib/init.mjs";
+import { isPageFile } from "../../runtime/bin/lib/pages.mjs";
 import { c, out } from "../../runtime/bin/lib/ui.mjs";
 import { SKILL_MARK, SKILL_PATH, workflowFor } from "./actions.mjs";
 import { gitInfo } from "./git.mjs";
@@ -61,7 +63,10 @@ export function planLeftovers(cwd, deps = {}) {
   }
   // the two Vite settings this command wrote (vite.mjs), or the config file when it created it
   const vite = planViteRemoval(cwd);
-  if (vite?.kind === "kept") kept.push({ file: vite.file, why: vite.why });
+  // lines a person wrote stay in the app (init.mjs remove): its build still needs the settings then
+  const user = vite && manualRefs(walkSources(cwd)).find((f) => f !== vite.path && !isPageFile(f));
+  if (user) kept.push({ file: vite.file, why: `${relative(cwd, user).split(sep).join("/")} still uses GenClass, and your build fails without these two settings. Delete it there, then run remove again` });
+  else if (vite?.kind === "kept") kept.push({ file: vite.file, why: vite.why });
   else if (vite) changes.push({ ...vite, what: vite.kind === "delete" ? "the Vite config this command created" : "the two Vite settings GenClass needed; the rest of the file stays" });
   // 2. the skill, while it is the file this command wrote
   const skill = read(join(cwd, SKILL_PATH));

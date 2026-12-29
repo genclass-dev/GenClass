@@ -70,6 +70,9 @@ const LINE = new RegExp(`^[ \\t]*(?:${PIECES}),?[ \\t]*// ${VITE_MARK}[ \\t]*(?:
 const INLINE = `(?:(?:${PIECES}), )+/\\* ${VITE_MARK} \\*/`;
 const INLINE_RE = new RegExp(`(?<=[{[]) ${INLINE} (?=[}\\]])| ${INLINE}|${INLINE} `, "g");
 
+/** A file's text without what a formatter changes: space, quotes, semicolons and last commas. */
+const bare = (text) => text.replace(/[\s;]/g, "").replace(/'/g, '"').replace(/,(?=[}\])])/g, "");
+
 /** Vite's major version in this project, or null: its own dependency, else the copy its framework brings. */
 function viteMajor(cwd, project, home) {
   const own = versionOf(cwd, "vite", project.deps?.vite);
@@ -128,8 +131,28 @@ function insertFirst(text, open, pieces) {
   return `${text.slice(0, at)}${lineEnd[0]}${pieces.map((p) => `${indent}${p}, // ${VITE_MARK}${eol}`).join("")}${rest.slice(lineEnd[0].length)}`;
 }
 
-/** The two settings put into the config text: { after } (null: they are there), or { why } it was left alone. */
-function editConfig(before, key) {
+/**
+ * Whether what a config takes in at `spread` (`...base`, `...(CI ? {} : {})`) plainly holds no `name` setting: it is
+ * written in this file or comes from a file next to it, and neither has the word. A package's, or a computed key: no.
+ */
+function harmless(text, code, spread, name, path) {
+  const src = code.slice(spread.at, spread.end);
+  if (!src.startsWith("...")) return false;
+  const holds = (t) => new RegExp(`\\b${name}\\s*["']?\\s*[:(,}]|\\brequire\\s*\\(`).test(t);
+  if (holds(code)) return false;
+  for (const id of new Set(src.match(/[A-Za-z_$][\w$]*/g))) {
+    const from = [...text.matchAll(/\bimport\s+([^;"']*?)\s*from\s*["']([^"']+)["']/g)].find((m) => m[1].split(/[^\w$]+/).includes(id))?.[2];
+    if (!from || from === "vite") continue;
+    const base = from.startsWith(".") && join(dirname(path), from);
+    const file = base && [base, ...["ts", "js", "mjs", "mts", "cjs", "cts"].map((e) => `${base.replace(/\.[cm]?js$/, "")}.${e}`)].find((f) => /\.\w+$/.test(f) && existsSync(f));
+    const its = file && blank(read(file) ?? "");
+    if (!its || holds(its) || /\.\.\.|\bfrom\b/.test(its)) return false;
+  }
+  return true;
+}
+
+/** The two settings put into the config text (of the file at `path`): { after } (null: they are there), or { why } it was left alone. */
+function editConfig(before, key, path) {
   const parse = (text) => {
     const code = blank(text);
     const root = exportedObject(code);
@@ -140,7 +163,7 @@ function editConfig(before, key) {
       return v && code[v.at] === open && closing(code, v.at) >= 0 ? { open: v.at, end: closing(code, v.at) } : null;
     };
     // a spread, a computed key or a line further down may set it again: what is written here would then do nothing
-    const after = (m, name) => m.has("...") && !(m.has(name) && m.get(name).at > m.get("...").at);
+    const after = (m, name) => m.spreads.some((s) => !(m.has(name) && m.get(name).at > s.at) && !harmless(text, code, s, name, path));
     const elsewhere = { why: "part of its settings comes from elsewhere" };
     if (after(keys, key ?? "worker") || new RegExp(`\\.\\s*(?:worker|${key ?? "worker"})\\s*=(?!=)|\\bget\\s+(?:worker|${key ?? "worker"})\\b`).test(code)) return elsewhere;
     if (key && !keys.has(key)) return { text, root, holder: null };
@@ -218,7 +241,7 @@ export function planViteSettings(cwd, project) {
   if (!path) return home.create ? { major, change: { file, path: join(cwd, file), kind: "create", before: "", after: home.create[1] } } : byHand(`there is no ${home.files[0]} yet`);
   const before = read(path) ?? "";
   if (before.startsWith(FILE_HEAD)) return null;
-  const r = editConfig(before, home.key);
+  const r = editConfig(before, home.key, path);
   if (r.why) {
     // the settings may be there in a shape that is not followed: found as text, nothing is asked for
     return new RegExp(`\\bworker\\s*:\\s*\\{[^}]*${loose(FORMAT)}`).test(before) ? null : byHand(`${file} was left alone: ${r.why}`);
@@ -242,7 +265,7 @@ export function planViteRemoval(cwd) {
     const text = read(path) ?? "";
     if (!text.includes(VITE_MARK)) continue;
     const file = relative(cwd, path).split(sep).join("/");
-    if (Object.values(HOME).some((h) => h.create?.[1] === text.replace(/\r\n/g, "\n"))) return { file, path, kind: "delete" };
+    if (Object.values(HOME).some((h) => h.create && bare(h.create[1]) === bare(text))) return { file, path, kind: "delete" };
     const after = text.replace(LINE, "").replace(INLINE_RE, "");
     const line = after.split("\n").findIndex((l) => l.includes(VITE_MARK)) + 1;
     if (line) return { file, path, kind: "kept", why: `the settings marked ${VITE_MARK} (line ${text.split("\n").findIndex((l) => l.includes(VITE_MARK)) + 1}) were changed since, so they are yours to delete` };

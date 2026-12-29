@@ -18,6 +18,8 @@ The command line only (`genclass-runtime`, and the setup of `genclass`); the lib
   tag with the app's key where a framework takes it in its own config.
 - The advice about a Content-Security-Policy names only what the default engine needs (`script-src` for a script tag, `connect-src`),
   and says nothing when the policy allows it.
+- `init --no-telemetry` (and `--model-url`, `--sink`) on an app that imports GenClass by hand, as the starter templates do, writes the option
+  next to that import. It used to say "off" and change nothing. Where it cannot, it says so.
 - `remove` names lines that were added by hand, with their place, instead of saying GenClass is gone.
 
 ## 1.0.0 (2026-12-27)

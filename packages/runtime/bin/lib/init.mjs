@@ -373,7 +373,7 @@ const posix = (p) => p.split(sep).join("/");
 const REF_RE = /(?:from\s+|import\s*\(?\s*|require\s*\(\s*)['"]@genclass\/(?:runtime(?:\/[\w/-]+)?|nuxt|astro)['"]|['"]@genclass\/nuxt['"]|genclass\.global(?:\.min)?\.js/;
 
 /** Files that use GenClass outside init's markers (a hand-written setup). */
-function manualRefs(files) {
+export function manualRefs(files) {
   const found = [];
   for (const f of files) {
     const t = readText(f);
@@ -1407,7 +1407,7 @@ export async function init(o, ctx = {}) {
 
   if (marked.length || manual.length) {
     const where = (marked.length ? marked : manual).map((f) => posix(relative(cwd, f)));
-    row("Setup", marked.length ? `already added by init in ${where.join(", ")}` : `GenClass is already imported in ${where.join(", ")}; ${actor} ${keyed ? "adds this app's key next to it and leaves that import as it is" : "leaves your code alone"}`);
+    row("Setup", marked.length ? `already added by init in ${where.join(", ")}` : `GenClass is already imported in ${where.join(", ")}; ${actor} ${keyed ? "adds this app's key next to it and leaves that import as it is" : isEmptyConfig(writtenConfig(cfg)) ? "leaves your code alone" : "leaves that import as it is"}`);
     // `init --mode <m>` again: switch what init added to that mode, in place (GenClass.init() keeps the first
     // runtime's options, so a later GenClass.init({ mode }) in app code would not change it)
     const switches = o.mode
@@ -1419,7 +1419,9 @@ export async function init(o, ctx = {}) {
           .filter((ch) => ch.after !== ch.before)
       : [];
     // --no-telemetry / --telemetry / --model-url again: change (or add) the options init wrote, on top of a mode switch
-    if ((marked.length || keyed) && !isEmptyConfig(cfg)) {
+    // (on a hand-written setup too when they were asked for and fit next to its import, like its key)
+    const asked = handWritten && !keyed && !isEmptyConfig(writtenConfig(cfg));
+    if ((marked.length || keyed || asked) && !isEmptyConfig(cfg)) {
       const byFile = new Map(switches.map((ch) => [ch.file, ch]));
       const sw = planConfigSwitch(project, cwd, marked.length ? marked : manual, cfg, (f) => byFile.get(f)?.after ?? readText(f));
       for (const ch of sw.changes) {
@@ -1431,6 +1433,8 @@ export async function init(o, ctx = {}) {
     // the options file, there already or added just now, in an app whose "sideEffects" drops it from production builds:
     // a setup made by 0.3.4 or earlier runs without its key there, and this repairs it
     const keeps = [...marked, ...switches.filter((ch) => ch.kind === "create").map((ch) => ch.file)].filter((f) => CONFIG_FILE_RE.test(f)).map((f) => [keepChange(f, cwd), posix(relative(cwd, f))]).filter(([ch]) => ch);
+    const unwritten = asked && !switches.length;
+    if (unwritten) cfg = {};
     const optionsChanged = switches.some((ch) => !o.mode || ch.kind === "create" || switchMode(ch.before, o.mode) !== ch.after);
     switches.push(...keeps.map(([ch]) => ch));
     out();
@@ -1438,6 +1442,7 @@ export async function init(o, ctx = {}) {
     analyticsNotice({ ...currentConfig(marked), ...cfg }, null);
     watchNotice({ ...currentConfig(marked), ...cfg }, null);
     tokenRow(tk);
+    if (unwritten) row("Options", `not written: GenClass is set up by hand here, so they go into your own GenClass.init() or script tag (${o.noTelemetry ? 'telemetry: false, or data-telemetry="off"' : "docs/runtime/API.md"})`, c.yellow(sym.warn));
     const overlay = o.devtools && !HOST_CLI ? null : overlayHint(project, overlayFiles(marked).map((f) => posix(relative(cwd, f))));
     if (overlay) row("Overlay", overlay, c.yellow(sym.warn));
     if (tk.token && !tk.app && !ctx.creds && readCredentials()) more(c.gray(`Signed in: ${CMD} connect adds this app to your account if it is not there yet.`));
@@ -1445,16 +1450,16 @@ export async function init(o, ctx = {}) {
     cspAdvice(project, files, cfg);
     out();
     if (switches.length) {
-      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed, kept: keeps.length ? keepNote(...keeps[0]) : null }, tk);
+      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed || asked, kept: keeps.length ? keepNote(...keeps[0]) : null }, tk);
       dashboardNotice(r.tk ?? tk, cwd, r.applied);
       return r.code;
     }
     if (!install) {
       if (older) out(`  ${c.yellow(sym.warn)} --no-install: upgrade it yourself: ${c.cyan(installArgs(project.pm, spec, cwd).flat().join(" "))}`);
-      out(`  ${c.green("Nothing to do.")}${marked.length ? ` To take it out: ${c.cyan(`${CMD} remove`)}` : ""}`);
+      if (!unwritten) out(`  ${c.green("Nothing to do.")}${marked.length ? ` To take it out: ${c.cyan(`${CMD} remove`)}` : ""}`);
       out();
       dashboardNotice(tk, cwd, false, true);
-      return 0;
+      return unwritten ? 1 : 0;
     }
     out();
     out(`  ${older ? `${PKG} ${older} is older than this init.` : `${PKG} is not in package.json yet.`} Will run: ${c.cyan(installArgs(project.pm, spec, cwd).flat().join(" "))}`);
@@ -1527,7 +1532,7 @@ export async function init(o, ctx = {}) {
   if (install) commandLine("Install", installArgs(project.pm, spec, cwd).flat().join(" "));
   else if (needsPackage) out(`  ${c.yellow(sym.warn)} --no-install: ${older ? `upgrade ${PKG} yourself (${installArgs(project.pm, spec, cwd).flat().join(" ")})` : `add ${PKG} to your dependencies yourself`}.`);
   for (const cmd of (install && ctx.also?.install) || []) commandLine("And", cmd);
-  for (const n of plan.notes ?? []) out(`  ${c.yellow(sym.warn)} ${n}`);
+  for (const n of [...(plan.notes ?? []), ...(ctx.also?.notes ?? [])]) out(`  ${c.yellow(sym.warn)} ${n}`);
   out();
 
   const recs = recommendations(project, detectState(project, files));

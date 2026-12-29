@@ -17,8 +17,6 @@ const CODE = [
   ["<%", "%>"],
   ["{{!--", "--}}"],
   ["{{--", "--}}"],
-  ["{{/*", "*/}}"],
-  ["{{- /*", "*/ -}}"],
   ["{{", "}}"],
   ["{%", "%}"],
   ["{#", "#}"],
@@ -51,6 +49,11 @@ function phpEnd(text, i) {
 
 /** The end of the code or comment that starts at `i`, or -1 when none starts there. One without an end runs to the end of the file. */
 function codeEnd(text, i) {
+  // Go: {{/* ... */}}, and with {{- or -}} at either end, whichever the other end has
+  if (text[i] === "{" && /^\{\{(?:-\s)?\/\*/.test(text.slice(i, i + 6))) {
+    const end = /\*\/(?:\s-)?\}\}/.exec(text.slice(i));
+    return end ? i + end.index + end[0].length : text.length;
+  }
   for (const [open, close] of CODE) {
     if (!text.startsWith(open, i)) continue;
     if (open === "<?" && !/^<\?xml\b/i.test(text.slice(i, i + 6))) return phpEnd(text, i);

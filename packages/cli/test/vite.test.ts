@@ -125,8 +125,9 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
       [MULTI.replace("server: { port: 3000 },", 'worker: { format: "iife" },'), "worker.format"],
       [MULTI.replace("server: { port: 3000 },", "worker: shared,"), "worker setting"],
       // what comes later in the file would undo it
-      [MULTI.replace("server: { port: 3000 },", "...shared,"), "comes from elsewhere"],
-      [MULTI.replace("server: { port: 3000 },", "worker: { ...shared },"), "comes from elsewhere"],
+      ['import shared from "@acme/vite";\n' + MULTI.replace("server: { port: 3000 },", "...shared,"), "comes from elsewhere"],
+      ["const shared = { worker: { plugins: () => [] } };\n" + MULTI.replace("server: { port: 3000 },", "...shared,"), "comes from elsewhere"],
+      ['import shared from "@acme/vite";\n' + MULTI.replace("server: { port: 3000 },", "worker: { ...shared },"), "comes from elsewhere"],
       ["const config = { plugins: [] };\nconfig.worker = { format: 'iife' };\nexport default config;\n", "comes from elsewhere"],
     ] as const) {
       const p = plan(app("^7.0.0", { "vite.config.js": text }))!;
@@ -137,6 +138,24 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     }
     const workers = app("^7.0.0", { "vite.config.js": MULTI, "src/thumbs.js": 'export const w = new Worker(new URL("./resize.js", import.meta.url));\n' });
     expect(plan(workers)!.why).toContain("workers of its own");
+  });
+
+  it("a spread that plainly holds no worker setting is no reason to stop", () => {
+    for (const files of [{ "vite.config.js": MULTI.replace("server: { port: 3000 },", "...(process.env.CI ? { base: '/x/' } : {}),") }, { "vite.config.js": 'import base from "./vite.base.js";\n' + MULTI.replace("server: { port: 3000 },", "...base,"), "vite.base.js": "export default { server: { port: 3000 } };\n" }]) {
+      const dir = app("^7.0.0", files);
+      expect(plan(dir)!.change!.after).toContain('  worker: { format: "es" }, // genclass:vite\n');
+      write(dir, { "vite.base.js": "export default { worker: { plugins: () => [] } };\n" });
+    }
+  });
+
+  it("remove leaves the settings while the app still uses GenClass, since its build needs them, and the next one takes them", async () => {
+    const dir = app("^7.0.0", { "vite.config.js": MULTI, "src/store.js": 'import { GenClass } from "@genclass/runtime";\nGenClass.init();\n' });
+    writeFileSync(join(dir, "vite.config.js"), plan(dir)!.change!.after);
+    const left = planLeftovers(dir, { runGit: noGit });
+    expect(left.changes).toEqual([]);
+    expect(left.kept).toEqual([{ file: "vite.config.js", why: "src/store.js still uses GenClass, and your build fails without these two settings. Delete it there, then run remove again" }]);
+    write(dir, { "src/store.js": "" });
+    expect(planLeftovers(dir, { runGit: noGit }).changes).toMatchObject([{ file: "vite.config.js", after: MULTI }]);
   });
 
   it("a framework's own Vite counts, not a newer one another tool brought", () => {
@@ -157,6 +176,8 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     const dir = tempDir();
     write(dir, { "package.json": '{ "dependencies": { "astro": "^5.0.0" } }', "astro.config.mjs": one.replace("  integrations", "  vite: {\n    worker: { format: 'es' },\n    optimizeDeps: {\n      exclude: ['@genclass/runtime'],\n    },\n  }, // genclass:vite\n  integrations") });
     expect(planViteRemoval(dir)!.after).toBe(one);
+    const made = app("^7.0.0", { "vite.config.js": VITE_FILE.replace("export default { ", "export default {\n  ").replace(/"/g, "'").replace(" };", ",\n}") });
+    expect(planViteRemoval(made)).toMatchObject({ kind: "delete" });
     const mine = app("^7.0.0", { "vite.config.js": MULTI });
     writeFileSync(join(mine, "vite.config.js"), plan(mine)!.change!.after.replace('format: "es"', 'format: "es", plugins: () => []'));
     expect(planViteRemoval(mine)).toMatchObject({ kind: "kept", why: expect.stringContaining("line 5") });

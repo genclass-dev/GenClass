@@ -296,7 +296,7 @@ function planTanStackStart(p, o) {
  * The files whose <body> every page of a Next.js app/ folder is in: app/layout.*, else the root layouts of its route
  * groups and its [locale] folder, else the one component of the app a layout leaves its <body> to.
  */
-function bodyFiles(srcDir, appDir) {
+function bodyFiles(srcDir, appDir, root) {
   const holds = (f) => bodyTagEnd(readText(f) ?? "") >= 0;
   const main = firstFile(appDir, withExts("layout", ["tsx", "jsx", "js", "ts"]));
   if (main && holds(main)) return [main];
@@ -306,10 +306,18 @@ function bodyFiles(srcDir, appDir) {
   // the files the layouts import, and those import (`@/components/shell`, `../ui/shell`): only one of them can hold it
   const used = new Set(all.filter((f) => /[\\/]layout\.[jt]sx?$/.test(f) && f.startsWith(appDir + sep)));
   const known = new Set(all);
+  // tsconfig's or jsconfig's own names for folders: "@ui/*": ["./src/ui/*"], from its baseUrl
+  const conf = ["tsconfig.json", "jsconfig.json"].map((f) => readText(join(root, f)) ?? "").join("\n");
+  const from = join(root, /"baseUrl"\s*:\s*"([^"]+)"/.exec(conf)?.[1] ?? ".");
+  const names = [...conf.matchAll(/"([^"\n]+)"\s*:\s*\[\s*"([^"\n]+)"/g)].map((m) => [m[1].split("*")[0], m[1].includes("*"), m[2].split("*")[0]]);
+  const places = (spec) => [
+    ...names.filter(([k, star]) => (star ? spec.startsWith(k) : spec === k)).map(([k, star, to]) => join(from, to, star ? spec.slice(k.length) : "")),
+    ...[...new Set([from, srcDir, dirname(srcDir)])].map((d) => join(d, spec.replace(/^[@~#]?\//, ""))),
+  ];
   for (const f of used) {
     if (used.size > 500) break;
     for (const m of (readText(f) ?? "").matchAll(/\b(?:from|import)\s*\(?\s*["']([^"'\n]+)["']/g)) {
-      const bases = /^\.\.?\//.test(m[1]) ? [resolve(dirname(f), m[1])] : /^[@~#]?\//.test(m[1]) ? [srcDir, dirname(srcDir)].map((d) => join(d, m[1].replace(/^[@~#]?\//, ""))) : [];
+      const bases = /^\.\.?\//.test(m[1]) ? [resolve(dirname(f), m[1])] : places(m[1]);
       const hit = bases.flatMap((b) => [b, ...withExts(b, ["tsx", "jsx", "ts", "js"]), ...withExts(join(b, "index"), ["tsx", "jsx", "ts", "js"])]).find((x) => known.has(x));
       if (hit) used.add(hit);
     }
@@ -337,7 +345,7 @@ function planNext(p, o) {
 
   if (strategy === "layout") {
     if (!appDir) return { changes: [], manual: "no app/ directory", place: "head" };
-    const layouts = bodyFiles(srcDir, appDir);
+    const layouts = bodyFiles(srcDir, appDir, p.dir);
     if (!layouts.length) return { changes: [], manual: firstFile(appDir, withExts("layout", ["tsx", "jsx", "js", "ts"])) ? `no <body> element found in ${posix(relative(p.dir, appDir))}/` : "no app/layout.* found", place: "head" };
     const comp = join(appDir, `genclass-init.${jsx}`);
     const s = snippets(DQ, { ...o, devCond: DEV.node }, comp);
@@ -500,6 +508,7 @@ function planHtml(p, o, ctx) {
         : `No integrity (SRI) attribute: this copy of the CLI has no built dist/genclass.global.min.js to hash.`,
     );
   }
+  if (p.details.more) notes.push("The pages in folders below this one were left alone: nothing here says they are the same site. A repository (git init) or an index.html does.");
   if (kind === "shopify" || kind === "wordpress-theme") notes.push("An update of a theme you did not write takes this line out again. Edit a copy of your own (a child theme) then.");
   return { entry: mainPage(files, p.dir), changes, notes };
 }
