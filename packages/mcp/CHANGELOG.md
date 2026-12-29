@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- `genclass_analytics` takes `range: "180d"` and `"1y"`, the ranges the dashboard has on plans with that much history.
+- `genclass_analytics` takes `range: "1y"` too, for a Shopify store whose own plan has a year of history. The private
+  link of any other app shows up to 30 days, whatever range is asked for.
 
 ## 0.2.8 (2026-12-27)
 

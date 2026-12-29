@@ -1505,7 +1505,7 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
   const body = `${GLASS_BACK}
 <div class="sb-page gs" id="mc" tabindex="-1">
 <div class="gs-top"><h1>${step === 3 ? "You're set up" : "Get started"}</h1><p>${step === 3 ? `GenClass is watching ${esc(f?.name ?? "your app")}.` : "Three steps, and GenClass is watching your app."}</p></div>
-${setupRail(step, !!g.steps.find((x) => x.key === "runtime")?.done)}
+${setupRail(step, !!v.install)}
 ${card}
 ${more}
 ${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `<p class="gs-mail" id="gs-mail">${v.mail.asked ? `We sent a link to ${esc(v.account.email)}. Open it and press Confirm to get reports and alerts there.` : `Confirm ${esc(v.account.email)} to get reports and alerts there.`} <a href="/account/report">${v.mail.asked ? "Send it again" : "Send the link"}</a></p>\n` : ""}<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a>${step === 2 ? "" : `<a href="${DISCORD_URL}" target="_blank" rel="noopener">Ask on Discord</a>`}<a href="/account">All apps</a></p>

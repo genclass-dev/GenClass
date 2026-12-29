@@ -34,7 +34,7 @@ export function dashboardTarget(v: string | undefined): { origin: string; secret
 }
 
 export async function fetchProduction(target: { origin: string; secret: string }, range: string, fetchFn: typeof fetch = fetch): Promise<ProdStats> {
-  const r = ["24h", "7d", "30d", "90d", "180d", "1y"].includes(range) ? range : "7d";
+  const r = ["24h", "7d", "30d", "90d", "1y"].includes(range) ? range : "7d";
   const res = await fetchFn(`${target.origin}/api/projects/${encodeURIComponent(target.secret)}?range=${r}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
   if (res.status === 404) throw new Error("the dashboard was not found (check GENCLASS_DASHBOARD)");
   if (res.status === 402) throw new Error("this dashboard is locked (see its page for the plan it needs)");

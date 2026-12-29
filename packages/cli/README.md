@@ -189,7 +189,7 @@ Purchases, sign-ups and forms are counted once you say on the dashboard which pa
 side has nothing to show, one line says so. Problems only your recordings show are counted too; the dashboard lists
 them.
 
-`--range 24h`, `7d` or `30d` (a plan with more history: `90d`, `1y`) picks the period, `--all` shows every row,
+`--range 24h`, `7d` or `30d` (a plan with more history: `90d`, `180d`, `1y`) picks the period, `--all` shows every row,
 `--app <name>` another app of your account, `--open` the browser dashboard, `--json` the same as data. These are the
 numbers your dashboard on genclass.dev shows, cut by the same plan rules.
 

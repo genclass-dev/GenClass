@@ -8,7 +8,7 @@ import worker from "../src/index.js";
 import { connectWays, WAIT_WHY_MS, WAYS_JS } from "../src/connect-ways.js";
 import { agentPrompt, dashboardPage } from "../src/pages.js";
 import { waitLine } from "../src/installs.js";
-import { advance, call, createApp, detection, ORIGIN, refusingLimiter, resetClock, sendBatch, setup, signedIn } from "./account-helpers.js";
+import { advance, call, cliToken, createApp, detection, ORIGIN, refusingLimiter, resetClock, sendBatch, setup, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 import type { Env } from "../src/collector.js";
 
@@ -94,9 +94,13 @@ describe("the waiting pages say what init reported", () => {
     const { env } = setup();
     const s = await signedIn(env);
     const app = await createApp(env, s.cookie, "Shop");
+    // the rail over the card: signing in from a terminal is not GenClass in the app; init's report is
+    const rail = (html: string) => [.../<ol class="wz-rail[\s\S]*?<\/ol>/.exec(html)![0].matchAll(/<li class="(\w+)"/g)].map((m) => m[1]);
+    await cliToken(env, s.cookie);
     for (const path of ["/account/get-started", `/account/apps/${app.id}`]) {
       const before = await (await call(env, "GET", path, { cookie: s.cookie })).text();
       expect(before, path).toContain('id="wz-prompt"');
+      expect(rail(before), path).toEqual(["done", "now", "todo"]);
       expect(before, path).toContain("Visits from localhost are not counted, so help me publish it");
       expect(before, path).toContain('id="wz-wh">Waiting for the first visit<');
     }
@@ -104,6 +108,7 @@ describe("the waiting pages say what init reported", () => {
     for (const path of ["/account/get-started", `/account/apps/${app.id}`]) {
       const after = await (await call(env, "GET", path, { cookie: s.cookie })).text();
       expect(after, path).toContain('id="wz-wh">Installed. Now publish it<');
+      expect(rail(after), path).toEqual(["done", "done", "now"]);
       expect(after, path).toContain("GenClass is in your code (Vite + React). Visits from localhost are not sent");
     }
     // the dashboard keeps its way to the Connect dialog's other tabs and the agent's tools; setup names no other

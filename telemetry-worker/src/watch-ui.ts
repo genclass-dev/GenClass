@@ -1917,7 +1917,7 @@ function watchClient(): void {
     h.appendChild(mk("h2", "", "No visits recorded yet"));
     h.appendChild(mk("span", "aside", "One line in your app"));
     box.appendChild(h);
-    box.appendChild(mk("p", "", "Setup turns recording on, so visits show here once people open your live site (localhost is not recorded). Nothing after a visit? Add watch: true next to your project key. Typed text is hidden."));
+    box.appendChild(mk("p", "", "Setup turns recording on, so visits show here once people open your live site (localhost only with telemetry: true). Nothing after a visit? Add watch: true next to your project key. Typed text is hidden."));
     const acts = mk("div", "acts");
     // the prompt and the line carry the app's key: a box in a recording of this page (src/self.ts)
     acts.setAttribute("data-genclass-block", "");

@@ -1244,7 +1244,7 @@ const DASH_JS = `
   var secret = location.pathname.split("/").filter(Boolean)[1] || "";
   var statsUrl = P.statsUrl || ("/api/projects/" + encodeURIComponent(secret));
   var range = "7d";
-  try { var saved = localStorage.getItem("gc.dash.range"); if (/^(24h|7d|30d|90d|1y)$/.test(saved || "") && document.querySelector('.seg button[data-r="' + saved + '"]')) range = saved; } catch (e) {}
+  try { var saved = localStorage.getItem("gc.dash.range"); if (/^(24h|7d|30d|90d|180d|1y)$/.test(saved || "") && document.querySelector('.seg button[data-r="' + saved + '"]')) range = saved; } catch (e) {}
   var nf = new Intl.NumberFormat("en-US"), MCP = "${MCP_PKG}", shownS = null, sampling = false, gcShow = null, realS = null, loading = null;
   function fmt(n){ return nf.format(Math.round(n || 0)); }
   function plural(n, one, many){ return fmt(n) + " " + (Math.round(n) === 1 ? one : many); }

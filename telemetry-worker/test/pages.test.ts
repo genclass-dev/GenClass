@@ -43,12 +43,14 @@ function page(html: string): { body: string; script: string } {
  * mode, the Connect dialog's project list). `opts` as dashboardPage takes them: with `account` the account-mode page
  * (/account/apps/<id>: the Connect dialog's ways in, the period controls in #period, no #ptok or #snips).
  */
-async function render(stats: Stats, opts: DashboardOptions = {}, o: { url?: string; copied?: string[]; glance?: Glance; sample?: Stats } = {}) {
+async function render(stats: Stats, opts: DashboardOptions = {}, o: { url?: string; copied?: string[]; glance?: Glance; sample?: Stats; saved?: string } = {}) {
   const html = dashboardPage("NONCE", { name: stats.name, token: stats.token, created: stats.created, lastEvent: stats.lastEvent }, opts);
   const { body, script } = page(html);
   const win = new Window({ url: o.url ?? (opts.account ? `https://genclass.dev/account/apps/${opts.id}` : "https://genclass.dev/dashboard/sample") });
   const doc = win.document;
   doc.body.innerHTML = body;
+  // the period picked last time, as the page keeps it
+  if (o.saved) win.localStorage.setItem("gc.dash.range", o.saved);
   const urls: string[] = [], writes: string[] = [];
   const fetch = async (u: string, init?: { method?: string }) => {
     urls.push(u);
@@ -253,6 +255,19 @@ describe("dashboard page: account mode (/account/apps/<id>) with live stats", ()
     await new Promise((x) => setTimeout(x, 20));
     expect(r.text("#hstatus")).toBe("Waiting");
     for (const id of ["c-trend", "c-found", "c-pages", "c-did"]) expect(r.text(`#${id}`), id).toBe("");
+    await r.close();
+  });
+
+  it("the period picked last time is the one it opens on, every period the plan has; one the plan has not is left", async () => {
+    const ranges = ["24h", "7d", "30d", "90d", "180d"] as const;
+    for (const saved of ranges) {
+      const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", ranges: [...ranges] }, { saved });
+      expect(r.doc.querySelector('.seg button[aria-pressed="true"]')!.getAttribute("data-r")).toBe(saved);
+      expect(r.urls.some((u) => u.includes(`range=${saved}`)), saved).toBe(true);
+      await r.close();
+    }
+    const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", ranges: [...ranges] }, { saved: "1y" });
+    expect(r.doc.querySelector('.seg button[aria-pressed="true"]')!.getAttribute("data-r")).toBe("7d");
     await r.close();
   });
 
