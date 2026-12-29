@@ -85,13 +85,16 @@ function withoutValues(s: string, db: string): string {
       if (eol < 0 && doubt < 0 && !out.trim() && !s.slice(from, i).trim()) {
         // a comment in front and no line break: the statement was put on one line, so where the comment ends is not known
         doubt = 0;
-        i += 2;
+        i += c === "#" ? 1 : 2;
         continue;
       }
+      // after a quote that may have been read wrongly, this may stand inside a text
+      if (doubt >= 0) return `${out.slice(0, doubt)}?`;
       out += s.slice(from, i);
       end = eol < 0 ? n : i + eol;
       put = " ";
     } else if (c === "/" && next === "*") {
+      if (doubt >= 0) return `${out.slice(0, doubt)}?`;
       out += s.slice(from, i);
       const close = s.indexOf("*/", i + 2);
       end = close < 0 ? n : close + 2;

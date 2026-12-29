@@ -254,6 +254,9 @@ describe("sqlShape", () => {
     expect(sqlShape("SELECT * FROM users #secret comment", "mysql")).toBe("SELECT * FROM users");
     expect(sqlShape("SELECT * FROM users # secret comment")).toBe("SELECT * FROM users");
     expect(sqlShape("SELECT q'[it's secret]', nq'{more's here}' FROM dual", "oracle")).toBe("SELECT q?");
+    // a quote behind a backslash: whether it ends the text depends on the database's settings, so what follows goes
+    expect(sqlShape("SELECT * FROM t WHERE p = 'C:\\' AND r = 'SECRET' AND h = '/*'", "postgresql")).toBe("SELECT * FROM t WHERE p = ?");
+    expect(sqlShape("#'SECRET' x SELECT 'a", "mysql")).toBe("?");
     // SQLite takes text in double quotes, so there a backtick still means that they may hold some
     expect(sqlShape('INSERT INTO `t` (`a`) VALUES ("Alice")', "sqlite")).toBe("INSERT INTO `t` (`a`) VALUES (?)");
   });
