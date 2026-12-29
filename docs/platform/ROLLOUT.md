@@ -98,7 +98,9 @@ out the old commit, which is the way back.
 Each needs the collector live. Each name comes after the packages it names.
 
 1. `@genclass/runtime`: the branch and `main` both say 1.0.0, so it needs a new version number.
-2. `@genclass/node` 0.1.0: its first release, and there is no release workflow for it yet.
+2. `@genclass/node` 0.1.0: its first release, and there is no release workflow for it yet. Before it, or any other
+   package for apps without a web page: such an app has to count as connected and its errors have to reach the overview
+   ("Not built yet" in `STATUS.md`). Until then it shows "Waiting for the first event" while it reports.
 3. The Python package: `genclass` on PyPI belongs to somebody else, so it needs another name first.
 4. `genclass` and `@genclass/mcp`: both need new numbers; `npm run sync -w @genclass/mcp` first. The MCP release also
    takes the condition out of `SKILL.md` section 5 and names all the tools in the plugin's README (a test asks for it).
