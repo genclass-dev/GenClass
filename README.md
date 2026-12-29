@@ -106,10 +106,10 @@ Live Watch (beta) shows the open screens on your site all at once, and replays a
 
 ## What it sends
 
-Your live site sends us (genclass.dev) anonymous diagnostics unless you turn them off, with or without an account. We use them to
-make GenClass better: what it decided, counts, your site's name and the page's path, the device type and the country. No text from
-the page. `telemetry: false` or `npx @genclass/runtime init --no-telemetry` turns that off, and your dashboard with it. Nothing is
-sent from `localhost`.
+Your live site sends us (genclass.dev) anonymous diagnostics unless you turn them off, with or without an account: what GenClass
+decided, counts, your site's name and the page's path, the device type and the country. No text from the page. We use them to make
+it better. `npx @genclass/runtime init --no-telemetry` turns that off (`data-telemetry="off"` on a script tag), and your dashboard
+with it. Nothing is sent from `localhost`.
 
 The guided setup also turns on two things. To leave them out, start with `npx genclass setup --no-analytics --no-watch`. If you're
 already set up, run `npx genclass analytics off` and `npx genclass live off`, then publish again.
