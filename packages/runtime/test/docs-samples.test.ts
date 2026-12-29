@@ -63,6 +63,8 @@ declare function loadCart(): Promise<void>;
 declare function startSync(): void;
 declare function onlineUsers(): number;
 declare function showReloadBanner(): void;
+declare const express: { json(o?: { type?: string }): unknown };
+declare const app: { post(path: string, parse: unknown, answer: (req: any, res: any) => void): void };
 declare const reducer: (s: { cart: Cart } | undefined, a: { type: string }) => { cart: Cart };
 
 interface ImportMeta { env: { DEV: boolean; PROD: boolean } }

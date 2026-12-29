@@ -112,18 +112,22 @@ and `0.3.0-beta.0` have no analytics and ignore the option silently: install `@g
 `init` writes `watch: true` with an app's first token (from 0.3.2; `--no-watch` leaves it out).
 `watch: true` with a `token` (or a custom `telemetry.endpoint`) records what the visitor's screen shows, as structure,
 not video, for the app's dashboard: Recordings plays a visit back, Live Watch streams every screen on the site while
-someone watches (every plan). **It sends page text**: the page's elements, attributes, text and styles (with the text of each
-linked stylesheet the page can read, once per recording, since 0.3.0-beta.9), then its changes, the pointer, clicks, scrolling and page changes (TELEMETRY.md "Live Watch and recordings"). Typed text is
-dots, in a field, in an editor (`contenteditable`, `role="textbox"`) and where the app shows it again on the same page; a password, card or one-time-code field is never read, scripts and handlers are never recorded;
-links go without query and fragment, images without the parameters that look secret, `<meta>` contents and token-looking attribute values stay in the page, names and ids (`id`, `class`, `name`, `for`, `role`, `aria-controls`) are sent as they are (after 0.3.2; LIVE-WATCH.md section 1);
-`data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` (never a password's, a card's or a code's) and `watch: { maskText: true }` change what text is
-kept, `watch: { sample }` (0 to 1) records a share of visits, and crawlers and automated browsers are skipped
-(`runtime.watch.reason` "automation") unless `watch: { automation: true }`. From 0.3.0-beta.11 a recording also carries each page
-view's paint timings (FCP, LCP, the first byte, the largest element's tag and name) and where in its element a click
-landed, for the dashboard's Heatmap (LIVE-WATCH.md sections 10 and 12); no option, no new API. A lazy chunk (`dist/watch/index.js`, 16.3 KB gzip),
-outside the event log. `rt.watch` is `{ enabled, reason?, recording, start(), stop() }` (consent: `start()` once the
-visitor agrees, `stop()` stops and forgets the tab's recording). Also `data-watch="on"`, `watch=on` in the meta tag,
-`window.GENCLASS_CONFIG.watch`.
+someone watches (every plan). genclass.dev records no visit from the EU, the EEA, the UK, Switzerland or Quebec. **It
+sends page text**: the page's elements, attributes, text and styles (with the text of each linked stylesheet the page
+can read, once per recording, since 0.3.0-beta.9), then its changes, the pointer, clicks, scrolling and page changes
+(TELEMETRY.md "Live Watch and recordings"). Typed text is dots, in a field, in an editor (`contenteditable`,
+`role="textbox"`) and where the app shows it again on the same page; a password, card or one-time-code field is never
+read, scripts and handlers are never recorded; links go without query and fragment, images without the parameters that
+look secret, `<meta>` contents and token-looking attribute values stay in the page, names and ids (`id`, `class`,
+`name`, `for`, `role`, `aria-controls`) are sent as they are (after 0.3.2; LIVE-WATCH.md section 1);
+`data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` (never a password's, a card's or a code's) and
+`watch: { maskText: true }` change what text is kept, `watch: { sample }` (0 to 1) records a share of visits, and
+crawlers and automated browsers are skipped (`runtime.watch.reason` "automation") unless `watch: { automation: true }`.
+From 0.3.0-beta.11 a recording also carries each page view's paint timings (FCP, LCP, the first byte, the largest
+element's tag and name) and where in its element a click landed, for the dashboard's Heatmap (LIVE-WATCH.md sections 10
+and 12); no option, no new API. A lazy chunk (`dist/watch/index.js`, 16.3 KB gzip), outside the event log. `rt.watch`
+is `{ enabled, reason?, recording, start(), stop() }` (consent: `start()` once the visitor agrees, `stop()` stops and
+forgets the tab's recording). Also `data-watch="on"`, `watch=on` in the meta tag, `window.GENCLASS_CONFIG.watch`.
 
 ## Options
 
@@ -173,7 +177,7 @@ interface InitOptions {
   };
   visual?: boolean | "local" | VisualOptions;           // measured visual checks (see Measured visual checks); default "local" in GenClass.init
                                                         // in a browser (on for development hosts and with the devtools overlay), off in createRuntime
-  autoState?: boolean | { react?: boolean; redux?: boolean; zustand?: boolean; pinia?: boolean };
+  autoState?: boolean | { react?: boolean; redux?: boolean; zustand?: boolean; pinia?: boolean }; // pinia: not built yet, ignored
                                                         // automatic state discovery: default on in @genclass/runtime/auto* and the script tag,
                                                         // off in GenClass.init / createRuntime (there it needs import "@genclass/runtime/discover" first)
   token?: string;                                       // (0.3.0) app token, gc_ + 22 letters/digits: groups telemetry under your private dashboard
@@ -226,7 +230,7 @@ interface InitOptions {
   //        cannot load: loadIf [0.3.0: { minDeviceMemoryGB: 4, saveData: "skip" }: no text model on devices reporting ≤ 2 GB or on Save-Data; () => true forces;
   //        0.2.x: { saveData: "lazy" }],
   //        inlineFallback [true; false (0.3.0): a failed worker means no model, never the main thread; 0.2.x ignored false],
-  //        threads ["auto"], timeoutMs [10000],
+  //        threads ["auto"], timeoutMs [10000], cacheName ["genclass-runtime-v1"]: the Cache Storage name of the download,
   //        maxDecisionsPerMinute [30], unloadAfterIdleMs [false]
 }
 ```

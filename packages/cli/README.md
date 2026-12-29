@@ -106,7 +106,7 @@ never with `--json`, in CI or with `GENCLASS_NO_INSTALL=1`.
 | Part | What the step does | What it changes |
 |---|---|---|
 | Account | Opens genclass.dev in your browser; you approve a short code there. | A session file in your user config folder. Nothing is typed in the terminal. |
-| Runtime | Adds GenClass to the app: one import (or script tag) and the package. It watches the page in your users' browsers for lost edits, double submits and old data shown over new, and only reports, to the console and your dashboard. Nothing is drawn on your pages. Visitor analytics are on too (`analytics: true` next to the app's token): page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, with no cookies and nothing from localhost. `npx genclass setup --no-analytics` leaves them off, `npx genclass analytics off` turns them off later. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and call `runtime.analytics.start()` once the visitor agrees. Live Watch is on too (`watch: true`): you can watch and replay each visit to your live site. What people type is dots, passwords and card fields are never read, and visits from the EU, the EEA, the UK, Switzerland and Quebec are not recorded. Say in your privacy page that visits are recorded. `npx genclass setup --no-watch` leaves it out, `npx genclass live off` turns it off later. | Your entry file, a new `genclass.config.js` (or `.ts`) with the app's token and options, and `package.json` (the runtime, and the `genclass` command as a dev dependency with a script). On Vite 7 or earlier also two settings in the Vite config. You see the code change first. `genclass remove` undoes it. |
+| Runtime | Adds GenClass to the app: one import (or script tag) and the package. It watches the page in your users' browsers for lost edits, double submits and old data shown over new, and only reports, to the console and your dashboard. Nothing is drawn on your pages. Visitor analytics are on too (`analytics: true` next to the app's token): page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, with no cookies and nothing from localhost. `npx genclass setup --no-analytics` leaves them off, `npx genclass analytics off` turns them off later. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and call `GenClass.runtime?.analytics?.start()` once the visitor agrees. Live Watch is on too (`watch: true`): you can watch and replay each visit to your live site. What people type is dots, passwords and card fields are never read, and visits from the EU, the EEA, the UK, Switzerland and Quebec are not recorded. Say in your privacy page that visits are recorded. `npx genclass setup --no-watch` leaves it out, `npx genclass live off` turns it off later. | Your entry file, a new `genclass.config.js` (or `.ts`) with the app's token and options, and `package.json` (the runtime, and the `genclass` command as a dev dependency with a script). On Vite 7 or earlier also two settings in the Vite config. You see the code change first. `genclass remove` undoes it. |
 | App plan | Only for an app past the apps your plan covers: it waits on its plan page in your browser until a plan covers it. An app your plan covers has nothing to choose here. | Nothing in your project. |
 | Dashboard | Waits for your live site to be opened once. GenClass sends nothing from localhost. | Nothing. |
 | Test workflow | Runs your Playwright tests once more per pull request with slow and reordered responses. | One new file, `.github/workflows/genclass.yml`, which you commit. |
@@ -415,7 +415,7 @@ The first `npx genclass` or `npx genclass setup` on a terminal also installs it 
 | `npx genclass fix [number, kind or all]` | hand a problem to your coding agent (`--print`, `--copy`, `--agent <name>`) |
 | `npx genclass ask "..."` | a question about your app, answered from its numbers |
 | `npx genclass suggest [url]` | what your app is missing, then one number hands the list to your coding agent (`--yes`, `--no-model`, `--all`) |
-| `npx genclass scan <url>` | one page on genclass.dev's page check: its score and the three worst problems, with no account (signed in: every finding; `--local`: the 23 visual checks on your machine, with Playwright) |
+| `npx genclass scan <url>` | one page on genclass.dev's page check: its score and the three worst problems, with no account (signed in: every finding; `--local`: the visual checks on your machine, with Playwright) |
 | `npx genclass site <address>` | the site check: your site's pages, links, buttons and accessibility, signed in with a test account if you like (`--user`, `--login-page`, `--out`) |
 | `npx genclass connections` | alerts, GitHub App, coding agent (`add`, `test`, `on`, `off`, `remove` a destination) |
 | `npx genclass agent` | your coding agent and what it did (`agent link`) |
@@ -428,6 +428,9 @@ The first `npx genclass` or `npx genclass setup` on a terminal also installs it 
 
 Options: `--app <name>`, `--range 24h|7d|30d|90d|1y` (visits are kept 30 days, so `sessions` and `brief` take up to
 `30d`), `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
+
+Exit codes: 0 when the command did its work, 1 when it failed (`scan`: when it found problems), 2 for a command or an
+option it does not know, and for a scan that could not run.
 
 ## For coding agents
 

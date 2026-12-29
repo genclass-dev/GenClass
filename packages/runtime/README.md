@@ -37,8 +37,8 @@ app's free dashboard at genclass.dev and sends it your `package.json` `name`; `-
 dashboard](#your-dashboard)). Once its changes are written into an app with a token, `init` tells genclass.dev it is
 installed (the token, the framework it found, its version and the mode; `--no-network` sends nothing), so that app's
 dashboard asks for the live site: pages on localhost send nothing. With a new app `init` also turns on
-[Live Watch](TELEMETRY.md#live-watch-and-recordings-beta), which records visits, page text included, for your dashboard;
-it says so first, and `--no-watch` leaves it out.
+[Live Watch](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta),
+which records visits, page text included, for your dashboard; it says so first, and `--no-watch` leaves it out.
 
 Or by hand:
 
@@ -58,7 +58,8 @@ Or with no build step, first in `<head>`:
 <script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"></script>
 ```
 
-That is the whole setup. Network traffic, user actions, errors and timing are observed, and so is your app's state:
+That is the whole setup. Open the page: the browser's console says `[GenClass] Model ready (GenClass 1). Mode: observe.`
+Network traffic, user actions, errors and timing are observed, and so is your app's state:
 React component state, Redux and Redux Toolkit stores, and Zustand stores with `devtools` are found automatically
 ([Automatic state discovery](#automatic-state-discovery)). Pinia, Svelte stores, signals and a plain HTML page's DOM
 are not: there, stale responses are reported only for stores you register (double submits need no state).

@@ -84,7 +84,9 @@ GenClass.init({
 ```
 
 Observe mode's *possible* detections reach a sink only with `possible: true`; the measured visual checks only when
-its `kinds` lists `"check"`, and uncaught errors (1.0.0) only when it lists `"error"`.
+its `kinds` lists `"check"`, and uncaught errors (1.0.0) only when it lists `"error"`. A `kinds` list replaces the
+default one: for everything the default sends plus errors, write `kinds: ["detection", "intervention", "undo", "breaker",
+"summary", "expectation", "error"]`.
 
 ## What does a sink receive?
 
@@ -101,13 +103,21 @@ gets the full situation text the model read, request or response bodies, headers
 
 The webhook POSTs exactly those records as `{ schema: "genclass-sink/1", version, records }`, by
 `navigator.sendBeacon` (which GenClass never wraps, and which survives page exit), else `fetch` with `keepalive`; the
-body is JSON sent as `text/plain` (no preflight), so parse it as JSON. One POST carries the records GenClass hands
-over in one idle-time round, at most 50 records and 32,000 bytes of them, and each round sends at most one: the
-browser allows 64 KiB of beacons in flight per page, shared with yours (your analytics on page exit, say), so GenClass
-never takes more than about half. What does not fit waits for the next round, and on page hide one last batch goes
-(the session summary first) and the rest is dropped. Pass a `clock` and `flushMs` to batch over a time window
-instead. `headers` switches it to `fetch`; then list the URL in `requests.ignore` (the zero-code forms do that for
-you).
+body is JSON sent as `text/plain` (no preflight), so parse it as JSON. In an Express server:
+
+```js
+app.post("/genclass", express.json({ type: "text/plain" }), (req, res) => {
+  for (const r of req.body.records) console.log(r.kind, r.route, r.diagnosis);
+  res.sendStatus(204);
+});
+```
+
+One POST carries the records GenClass hands over in one idle-time round, at most 50 records
+and 32,000 bytes of them, and each round sends at most one: the browser allows 64 KiB of beacons in flight per page,
+shared with yours (your analytics on page exit, say), so GenClass never takes more than about half. What does not fit
+waits for the next round, and on page hide one last batch goes (the session summary first) and the rest is dropped.
+Pass a `clock` and `flushMs` to batch over a time window instead. `headers` switches it to `fetch`; then list the URL
+in `requests.ignore` (the zero-code forms do that for you).
 
 ## Can GenClass send findings to Sentry, PostHog or Datadog?
 
