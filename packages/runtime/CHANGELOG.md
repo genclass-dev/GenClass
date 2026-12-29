@@ -4,8 +4,9 @@
 
 - **GenClass 1 is asked about impatient presses.** Somebody presses "Order", nothing seems to happen, and a second later they press
   again: two orders. Until now a second press was only asked about within 0.3 s. Now it is up to 2.5 s later too, but only while the first press's
-  requests are not all answered, none has failed, and nothing the visitor can see has changed. A page that shows anything at a press,
-  a stepper, "+1", a switch, "Next" and "Undo" are never asked about later presses. One such press is skipped at most: the next
+  requests are not all answered, none has failed, and nothing the visitor can see has changed, and only on a button that sends a form or
+  says that it is done once ("Order", "Send", "Save"). A page that shows anything at a press, a stepper, "+1", a switch, "Scan" and
+  "Next" are never asked about later presses. One such press is skipped at most: the next
   one is heard ([API.md, "Second presses"](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md)).
 - **A failed save is looked up before it is sent again** (`heal`). After a broken line, a 502, 503 or 520 to 523 nobody knows
   whether a PUT, PATCH or DELETE was done, so 1.0.0 left it alone. Now GenClass reads the thing again, from where the app had

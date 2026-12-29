@@ -48,8 +48,8 @@ What the data has to look like, learned the hard way:
   merge fixed 22 and broke 9, and the merges of writes with one origin (a login renewed by several parts of a page) fixed 3
   and broke none. Of the latter only the renewal of a login is left: two equal rows of an import have one origin too. The
   press itself is asked about, when it comes less than 0.3 s after the one before it, and since the version after 1.0.0
-  up to 2.5 s after it while nothing seems to happen.
-- **Rare moments are asked for by name.** `--triggers 'press:k.gap>5.7'` labels only presses 0.3 s after another or later,
+  up to 2.5 s after it while nothing seems to happen, on what sends a form or is done once (`late_press` in `cache.py`).
+- **Rare moments are asked for by name.** `--triggers press:k.slow` labels only presses 0.3 s after another or later,
   `failure:w.look` only failed writes that are looked up before they are sent again. `VISITOR_HASTE=5` makes second presses, meant and
   not, five times as frequent, so that a visit has one. With `VISITOR_PACE=3` people count three times as slowly: at the usual
   pace nobody in the simulator who means it takes a second, and a network would learn that a slow press never is meant.

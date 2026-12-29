@@ -167,8 +167,8 @@ built-in engine, Reflex (1.0.0), and the text model `@genclass/runtime-model` 0.
   this follows the record of causes (`shareable` in `src/observe/cache.ts`).
 - **Asked at the press** (`src/reflex/second.ts`, 1.0.0, with Reflex). A press less than 0.3 s after the one before it, on the
   same control or on what stands in its place, is asked about before the app hears of it (trigger `press`): `skip` keeps it
-  from the app. Nobody has read an answer that fast. After 1.0.0 a press up to 2.5 s later is asked about too, while the first one's
-  requests are open and nothing the visitor can see has changed since it (`still` in `src/reflex/press.ts`, which watches the
+  from the app. Nobody has read an answer that fast. After 1.0.0 a press up to 2.5 s later is asked about too, on a button that sends a form or says that it is done
+  once, while the first one's requests are open and nothing the visitor can see has changed since it (`still` in `src/reflex/press.ts`, which watches the
   page after a press anyway). Every other later press is heard and nothing is asked. A press is judged once.
   One that is heard goes on as if nobody had asked, and its request is judged like any other; one that is skipped is gone,
   whatever becomes of the first one: GenClass never presses anything itself. Only the control is read

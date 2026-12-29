@@ -324,7 +324,7 @@ Trigger kinds and their **applicable built-in actions** (the first is the passiv
 | `inconsistency` | a learned invariant broke at a settled point | `ignore`, `rollback`*, `resync`* |
 | `transition` | a completed op's state transition differs from its learned profile | `ignore`, `rollback`*, `resync`* |
 | `error` | uncaught error / unhandled rejection (1.0.0: also a report line of its own, a fact without a decision) | `ignore`, `rollback`* |
-| `press` | with Reflex (1.0.0): the visitor presses the same control again within 0.3 s and the first press made the app send something; after 1.0.0 also up to 2.5 s later, while that has no answer and the visitor saw nothing change | `hear`, `skip`* |
+| `press` | with Reflex (1.0.0): the visitor presses the same control again within 0.3 s and the first press made the app send something; after 1.0.0 also up to 2.5 s later on a button that sends a form or says that it is done once ("Order", "Save"), while that has no answer and the visitor saw nothing change | `hear`, `skip`* |
 | `ask` | developer question | (no actions) |
 
 `*` = only offered when applicable (an identical request exists; a cached good response exists; the body is
@@ -386,7 +386,7 @@ state must pack to ≤ 1,000 tokens with the GenClass tokenizer; truncate timeli
 | `resync` | heal | reload the affected state from its source | call the store's `resync` handler, also for a change shown before it was saved (1.0.0) |
 | `again` | heal | (Reflex only, 1.0.0) let it through and, when the page falls back to older data, show the newest once more | hand the newest over once more |
 | `hear` | passive | (Reflex only, 1.0.0) pass the press on to the page | none |
-| `skip` | guard | (Reflex only, 1.0.0) keep this second press from the page: it was not meant | end the event in the capture phase of `window`, before its listener returns. The press is gone: GenClass never presses anything itself, whatever becomes of the first one. Asked only about a press less than 0.3 s after the one before it, or (after 1.0.0) one up to 2.5 s after it while nothing seems to happen; every other later one is heard |
+| `skip` | guard | (Reflex only, 1.0.0) keep this second press from the page: it was not meant | end the event in the capture phase of `window`, before its listener returns. The press is gone: GenClass never presses anything itself, whatever becomes of the first one. Asked only about a press less than 0.3 s after the one before it, or (after 1.0.0) one up to 2.5 s after it, on a button that sends a form or says that it is done once, while nothing seems to happen; every other later one is heard |
 
 "Reflex only": offered when the decider has senses (`decider.senses`), never in a text model's situation, whose text is
 frozen (section 0).
@@ -579,7 +579,8 @@ bit-for-bit compatible with the PyTorch packer (parity fixtures exist in the Gen
   than 0.3 s after the one before it (0.2 s on a checkbox or switch). After 1.0.0 also for one that comes less than 2.5 s after it,
   when three things hold: the first press made the app write, something of what it sent has no answer yet and nothing has
   failed; nothing the visitor can see has changed since (`still` in `press.ts`; where that is not known it has); and the control
-  is no checkbox, switch, stepper, digit, "next" or "undo". Any other later press is heard and nothing is asked. One that is heard
+  sends a form or says that it is done once (`settles`: "Order", "Send", "Save"), so it is no checkbox, switch, stepper, digit,
+  "next" or "undo", nor "Scan" or "Done". Any other later press is heard and nothing is asked. One that is heard
   goes on as if nobody had asked, and its request is judged as every request is. One that is skipped is gone. In observe a
   finding about a press and one about its request are one mistake: one report for each press that was one too many, the surer
   of the two; what is done about the request is the report then, and another request of that press that is likely one too many

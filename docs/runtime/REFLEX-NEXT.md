@@ -38,7 +38,10 @@ are the apps' own mistakes. A "100x" is not there to be had.
    second because nothing seems to happen, and the first write is still on its way. The network is now asked then too: up to
    2.5 s after the press before, only while something that press made the app send has no answer, and only while nothing the
    visitor can see has changed since it. (A page that shows the next post to approve, "Listening…" or a new count, or that emptied the field, has answered,
-   and a press after that is for what it shows.) Not on checkboxes, switches, steppers, "+1", digits, "Next" or "Undo".
+   and a press after that is for what it shows.) Only on a button that sends a form or says that it is done once ("Order", "Send",
+   "Save"). The first plan was every button but checkboxes, switches, steppers, "+1", digits, "Next" and "Undo". The rows of the
+   training apps spoke against it before anything was scored: on "Scan", "Re-run" or "I'll bring it" 176 slow presses were
+   accidents and 156 were meant, and no number the network reads tells them apart. On the buttons that are left it is 68 to 10.
    What 1.0.0 promises stays: a press after a failure is always heard, one slow press is skipped at most, and who presses
    again after that is heard.
 2. **Look before sending again** (`failure`, `retry`). After a network error, 502, 503 or 520 to 523 nobody knows whether a write was
