@@ -4,7 +4,7 @@
 and GenClass watches your site in the browser for race conditions, stale responses, duplicate submits and inconsistent
 state, and reports them while they happen.
 
-GenClass is a browser library with a small local model (ONNX, in a Web Worker). It observes what your pages do at the
+GenClass is a browser library with a small model that runs in the page, in plain JavaScript. It observes what your pages do at the
 network boundary (fetch, XHR, WebSocket, EventSource), user actions, timers and errors, and asks the model about the
 situations that matter: a response that arrives after newer data, two identical requests in flight, a request storm.
 In the default `observe` mode it reports (one console line per finding; nothing is drawn on the page) and changes nothing;
@@ -105,8 +105,9 @@ Visitors can also opt out with `?genclass=no-telemetry` or `localStorage["gencla
 
 ## Content-Security-Policy
 
-If your site sets a CSP, allow `https://cdn.jsdelivr.net` in `connect-src` (the model is downloaded from there once
-and cached) and `'wasm-unsafe-eval'` in `script-src`, or self-host the model
+The default engine needs no change to a CSP: it is part of your own scripts. Add `https://genclass.dev` to `connect-src`
+if you want the diagnostics and the dashboard. Only if your app uses the text model (questions, actions or labels of its
+own), also allow `https://cdn.jsdelivr.net` in `connect-src` and `'wasm-unsafe-eval'` in `script-src`, or self-host that model
 ([README](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#content-security-policy-and-self-hosting)).
 
 ## Development

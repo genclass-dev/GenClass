@@ -30,7 +30,7 @@ discovery). `npx @genclass/runtime init` writes the same line into an existing a
 | mode | import | what it does |
 |---|---|---|
 | observe (default) | `@genclass/runtime/auto` | reports what it finds; never holds, drops or changes anything |
-| guard | `@genclass/runtime/auto/guard` | also prevents failures with small, reversible actions (drop a stale response, reuse a duplicate's result) when its model is confident |
+| guard | `@genclass/runtime/auto/guard` | also prevents failures with small, reversible actions (drop a stale response, keep an accidental second press from the page) when its model is confident |
 | heal (experimental) | `@genclass/runtime/auto/heal` | also retries, serves cached data, rolls back |
 
 Start in observe, watch the console for a while on real traffic, then switch the import to `/auto/guard`. Every action

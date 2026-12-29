@@ -169,13 +169,13 @@ receive them.
   built from this repository.
 - Advisories: [docs/security/](docs/security/). Latest: [2026-10, a link could raise the mode](docs/security/2026-10-mode-raise.md),
   fixed in `0.3.0-beta.2` and `0.2.3`; the four further findings from the review of that fix (route look-alikes,
-  an invalid `mode`, a stale sample bucket, aggressiveness level names) are fixed in `0.2.3` (npm's `latest` since
-  2026-10-28) and `0.3.0-beta.5` (`beta`, 2026-11-03).
+  an invalid `mode`, a stale sample bucket, aggressiveness level names) are fixed in `0.2.3` (npm's `latest` from
+  2026-10-28 to 2026-12-05) and `0.3.0-beta.5` (`beta`, 2026-11-03).
 
 Recommended for production: keep the default `observe` mode until you have looked at what GenClass reports for your
 app; set `mode` explicitly (a URL parameter can then only lower it); keep payment, checkout and sign-in endpoints
-observe-only with `requests: { protect: protectPreset("payments", "auth") }`; self-host the model and onnxruntime-web
-behind a Content-Security-Policy (README, "Content-Security-Policy and self-hosting"); review `rt.audit()`.
+observe-only with `requests: { protect: protectPreset("payments", "auth") }`; if your app uses the text model, self-host it and
+onnxruntime-web behind a Content-Security-Policy (README, "Content-Security-Policy and self-hosting"); review `rt.audit()`.
 
 ## Verifying a published tarball
 

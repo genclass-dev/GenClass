@@ -117,8 +117,8 @@ Say in the PR which of them you could not run.
    green, and the first-load limits in `test/bundle.test.ts` match the README and `docs/runtime/RESULTS.md`. Every place
    a reader sees the version says the same: the version notes at the top of `docs/runtime/API.md`,
    `docs/runtime/OPTIONS-SPEC.md`, `packages/runtime/TELEMETRY.md` and `packages/runtime/INTERCEPTION.md` (and any other
-   page that opens with one), the CDN pins and the `@beta` commands in both READMEs, and the Versions lines in both
-   READMEs (`README.md` and `packages/runtime/README.md`).
+   page that opens with one), the CDN pins in both READMEs, the Versions lines in both
+   READMEs (`README.md` and `packages/runtime/README.md`), `CITATION.cff`, `FAQ.md`, `llms.txt` and `AGENTS.md`.
 2. The previous release is on npm as `latest` (`npm view @genclass/runtime dist-tags`) and
    `https://cdn.jsdelivr.net/npm/@genclass/runtime@<that version>` answers 200.
 3. Merge the release branch into `main` by pull request, with CI green: the READMEs link `TELEMETRY.md`,

@@ -17,7 +17,13 @@ experimental.
 It is for front-end apps in React, Next.js, Vue, SvelteKit, Angular, Solid or plain HTML, and for the timing bugs
 tests rarely catch: a slow response landing after a fast one, a button clicked twice, a save racing an edit, an
 endpoint that starts failing at 2 a.m. Stale responses are reported for state it can see
-([which](#automatic-state-discovery)). It runs in the browser only: during SSR or in Node, `/auto` installs nothing.
+([which](#automatic-state-discovery)).
+
+**It needs a web page.** It runs in web apps and sites on computers and phones, and in web apps packaged with Capacitor,
+Tauri or Electron ([one setting to know](#web-apps-packaged-for-phones-and-desktops)). During server rendering and in Node, `/auto`
+installs nothing. A native mobile or desktop app, a server or a script has no page: it can list its errors on a GenClass
+dashboard through its own Sentry SDK, with no fixing and no replay
+([how](https://github.com/genclass-dev/GenClass/blob/main/telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)).
 
 [Docs](https://genclass.dev/docs) · [Questions](https://github.com/genclass-dev/GenClass/blob/main/FAQ.md) ·
 [Measured results](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) ·
@@ -89,7 +95,7 @@ with a beta number (`0.3.0-beta.2`, say) is not in the betas before it.
 [Your coding agent](#your-coding-agent-replay-and-explore) ·
 [protect()](#function-specific-protect) · [Your dashboard](#your-dashboard) ·
 [Automatic state discovery](#automatic-state-discovery) · [State it can protect](#state-it-can-protect) ·
-[Visual and CSS checks](#visual-and-css-checks-new-in-030) · [Observability](#observability) ·
+[Visual and CSS checks](#visual-and-css-checks) · [Observability](#observability) ·
 [Configuration](#configuration) · [Performance](#performance) ·
 [Content-Security-Policy and self-hosting](#content-security-policy-and-self-hosting)
 
@@ -134,7 +140,8 @@ newer data (search.results). (stale, 0.97; discard 0.98)
 | Model (GenClass 1, `1.0.0`) | about 440,000 parameters in two files of the package, about 0.7 MB (0.4 MB compressed), loaded after start; answers in the same task, in about 0.2 ms; no worker, no WebAssembly, no download from another host |
 | Text model (only when needed from `1.0.0`: [Costs](#costs)) | 10.2 MB (q8: WASM, and WebGPU without `shader-f16`) or 13.6 MB (fp16: WebGPU with `shader-f16`), downloaded once (at idle up to `0.3.6`, on demand from `1.0.0`) and cached; about 180 ms per decision on one WASM thread (estimated in Node, not in a browser); not loaded on devices reporting 2 GB of memory or less, or on Save-Data |
 | Memory | text model: +190 to 280 MB in the renderer while it is loaded (one pilot app, `0.1.0-beta.3`); GenClass 1: +16 MB (the text model +138 MB on the same empty page) |
-| Browsers | measured in Chromium only |
+| Runs in | web pages: any framework or plain HTML, computers and phones, webviews; not native apps or servers |
+| Browsers | measured in Chromium; Firefox, WebKit and a macOS webview had one narrow test each ([Known limitations](#known-limitations)) |
 | Data sent | anonymous diagnostics without page text, on by default on public hosts, off on local hosts; `telemetry: false` turns them off |
 | License | Apache-2.0, the model package too |
 
@@ -253,7 +260,7 @@ signature's fifth success, therefore gets no stall decision.
 
 Clean in-order typeahead and autosave make no model calls and hold nothing. The model does not catch logic that is
 consistently wrong, CSS or security bugs, and it never rewrites your code; some visual and CSS bugs are covered by
-[measured checks](#visual-and-css-checks-new-in-030). Opt-in flow expectations (`learn: { expectations: true }`)
+[measured checks](#visual-and-css-checks). Opt-in flow expectations (`learn: { expectations: true }`)
 report a usual step that did not happen; off by default until their false-report rate is measured
 ([EXPECTATIONS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/EXPECTATIONS.md)).
 
@@ -359,7 +366,7 @@ down four times ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob
 a standing question, a custom action, diagnosis labels of a plugin, a `vocabulary` of your own, `model: { engine: "text" }`,
 or when GenClass 1's files cannot load. What the rest of this section says about the model is about this one.
 
-GenClass's own tests measure the JavaScript every page loads: about 108 KB gzip for `/auto` and 98 KB for the main
+GenClass's own tests measure the JavaScript every page loads: 109.2 KB gzip for `/auto` and 99.3 KB for the main
 entry ([Performance](#performance)). They measure no load times or memory in a browser (the visual bench measures
 only the visual checks' own long tasks, RESULTS.md §13 and §14). The numbers below come from one real app (a pilot
 app: a Next.js 16 ordering site, production build served by `next start`, Chromium, a phone-sized viewport, 4× CPU
@@ -497,9 +504,12 @@ observing with no download and no worker.
   text (`facts()`, `describe`, `requests.labelsToModel`) does not reach it. Use `requests.protect` for endpoints where a
   repeat is deliberate. It is not a substitute for tests. Watch observe mode
   before turning on `guard` or `heal`.
-- **Browsers.** Every browser measurement here ran in Chromium (headless or Playwright); model latency, the perf
-  tests and the simulated apps ran in Node. Firefox and Safari are not tested. Layout shifts and failed CSS
-  background images are checked in Chromium only.
+- **Browsers.** The browser measurements here ran in Chromium (headless or Playwright); the text model's latency, the
+  perf tests and the simulated apps ran in Node. In Firefox and WebKit only one thing was tested, leaving a page with
+  requests open, and in a macOS webview one order button
+  ([RESULTS.md §35 and §36](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)). Safari itself and real phones are not tested. Layout shifts and
+  failed CSS background images are checked in Chromium only.
+- **Web pages only.** There is no GenClass SDK for React Native, iOS, Android, servers or scripts.
 - **Redaction gaps.** A container named by a two-word secret (`cardNumber`, `apiKey`, `creditCard`) counts as broad,
   like `auth`, so `payment.cardNumber.value = "4111 1111 1111 1111"` is shown in the situation text, `explain()`, the
   console evidence and devtools, and the telemetry situation text if you opted in (a leaf with such a name,
@@ -814,7 +824,7 @@ To change GenClass itself, read [AGENTS.md](https://github.com/genclass-dev/GenC
 ## Audit a page
 
 One command checks a page, your own or one you have permission to check, with GenClass's 26 measured visual checks
-([below](#visual-and-css-checks-new-in-030)) and prints a score and each problem with the element, its selector and a
+([below](#visual-and-css-checks)) and prints a score and each problem with the element, its selector and a
 suggested CSS fix, worst first. Nothing needs to be installed in the page. GenClass does not check government
 websites:
 
@@ -930,7 +940,7 @@ writes), the meta tag or the script tag.
 
 ## Your dashboard
 
-**New in `0.3.0`** (`0.2.x` ignores a token). Each web app gets a public **project key** (token: `gc_` + 22 letters and
+Each web app gets a public **project key** (token: `gc_` + 22 letters and
 digits) that groups its diagnostics on a dashboard at genclass.dev, kept in a GenClass account (the CLI's `login`,
 then `connect`, `whoami`, `logout`) or behind one private link per app (anyone with the link can open it), which
 `init` saves in `.genclass.local` and `npx @genclass/runtime dashboard` prints again (from `0.3.0-beta.2`;
@@ -955,6 +965,22 @@ analytics code itself does not load (a self-hosted `dist/` missing `analytics/`)
 `0.3.0-beta.2`) and `runtime.analytics.reason` is `"error"`; files of two releases in one `dist/` get one warning
 naming both ([ANALYTICS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/ANALYTICS.md)
 section 4.1).
+
+### Web apps packaged for phones and desktops
+
+Capacitor, Tauri and Electron serve your app's page from an address inside
+the app, such as `capacitor://localhost`, `tauri.localhost` or `file:`. The runtime works there, but those count as local hosts,
+so nothing is sent and the dashboard, analytics and Live Watch stay empty until you ask for it:
+
+```ts
+GenClass.init({ token: "gc_...", telemetry: true });
+// or, with the /auto import or the script tag, before it:
+window.GENCLASS_CONFIG = { token: "gc_...", telemetry: true };
+```
+
+`data-telemetry` and the meta tag can only turn telemetry off. A policy (CSP) in the app needs `https://genclass.dev` in
+`connect-src`. Tested in a macOS webview at Capacitor's and Tauri's addresses, not in a finished app
+([DASHBOARD.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/DASHBOARD.md#does-it-work-in-a-capacitor-tauri-or-electron-app)).
 
 ## Automatic state discovery
 
@@ -1041,7 +1067,16 @@ const prefs = rt.guard("prefs", { get: () => store.prefs, set: (v) => store.setP
 The default never holds a store write: `set(x); get()` always returns `x` (write holds are opt-in,
 `policy.holdWrites: true`).
 
-## Visual and CSS checks (new in 0.3.0)
+<a id="visual-and-css-checks-new-in-030"></a>
+
+## Visual and CSS checks
+
+**Checks of a visit** (`1.0.0`). 13 more checks compare what a visitor did with what was sent and shown: one press that
+created two things (`write-twice`), a value sent that is not the one typed (`value-changed`), typing undone by a late answer
+(`typing-undone`), a form the browser refuses to send without a visible message (`form-refused`). They only report, load after the page and
+run on the live site too, unless `visual: false`. No false-report rate is measured for them yet; each one stays silent
+where a correct app may do the same ([VISUAL.md, sections 3a and 20](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/VISUAL.md)). The rest of
+this section is about the checks of how a page looks, from `0.3.0`.
 
 GenClass also measures visual bugs that never throw an error, in 26 kinds (23 before `0.3.0-beta.2`): text nearly the
 colour of its background, images, fonts, stylesheets and media that failed to load, pages that scroll sideways on a
@@ -1219,18 +1254,12 @@ retraining, which has not been measured
   1 ms (2 ms for a write from async work) and a settled-point check under 16 ms. Its last recorded run (a shared VM,
   2026-10-07, the runtime just before `0.1.0-alpha.1`, commit `bac4409`; not re-recorded since) measured 0.22 ms,
   about 0.7 ms and 0.3 ms.
-- **Bundle:** the published `0.3.0-beta.0` measured 108.25 KB gzip for `/auto` and 100.13 KB for the main entry
-  ([RESULTS.md §10](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#10-release-030-beta0-first-load-and-telemetry-volume-ci)).
-  The interaction-analytics stub measured about 108.5 / 100.4 KB on its branch (§15); `0.3.0-beta.1` to `beta.4` are
-  not re-measured here (`summary().requests` added 34 B in `0.3.0-beta.2`, §23), and `test/bundle.test.ts` keeps them
-  under 109.2 KB and 100.95 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise, §29 Live
-  Watch's stub, +0.14 KB, §10 the `requests.protect` fix, +0.12 KB). GenClass 1 (`1.0.0`), the text
-  model's worker, ONNX Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm`
-  (3.1 MB brotli; 5.5 MB
-  with WebGPU, per the install tests) is never part of your build. In `1.0.0` the code that writes a situation down moved
-  into GenClass 1's file, and the text model's code and the flow expectations out of the script-tag file: 109.2 KB for
-  `/auto`, 99.3 KB for the main entry and 112.4 KB for the script-tag file (`0.3.6`: 109.8, 101.1 and about 129 KB), measured
-  with Node 22 on the development Mac.
+- **Bundle** (`1.0.0`, minified, gzip): 109.2 KB for `/auto`, 99.3 KB for the main entry and 112.4 KB for the script-tag
+  file (`0.3.6`: 109.8, 101.1 and about 129 KB), measured with Node 22 on the development Mac
+  ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)). `test/bundle.test.ts` keeps them
+  under 109.2 KB and 100.95 KB (the limits follow CI's gzip on Node 22; RESULTS.md §14 lists each raise). GenClass 1, the
+  text model's worker, ONNX Runtime, the devtools, the sinks and the visual checks load on demand; ONNX Runtime's `.wasm`
+  (3.1 MB brotli; 5.5 MB with WebGPU, per the install tests) is never part of your build.
 - **GenClass 1** (`1.0.0`) answers in the same task, so nothing is held while it thinks, and it has
   no per-minute limit. Measured in Chromium on that laptop: median 0.2 ms, longest 2.1 ms (the text model: 81 and 122 ms); the first ones on a page of a real app take a few milliseconds.
 - **Text model:** with onnxruntime-web 1.30 on single-thread WASM, a forward pass takes an estimated 182 / 330 / 599 ms at

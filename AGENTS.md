@@ -13,6 +13,17 @@ and labels, with `model.engine: "text"`, or when Reflex cannot load. Decisions h
 `delivery` trigger); store writes are never held by default.
 Default mode is `observe` (report only); `guard` is opt-in; `heal` is experimental. Without a model it only observes.
 
+**Where it runs. Say it this way in every text:** the runtime needs a web page.
+
+- Web apps and sites, any framework or plain HTML, on computers and phones: everything.
+- Web apps packaged in a webview (Capacitor, Tauri, an Electron window): the runtime works in the page, but `isLocalHost`
+  (`src/telemetry/config.ts`) keeps default telemetry off at their local addresses, so the dashboard, analytics and Live
+  Watch stay empty without `telemetry: true`; `devHost` (`src/devhost.ts`) leaves these hosts out on purpose. Tested in a
+  macOS webview only (RESULTS.md section 36).
+- Apps with no web page (native mobile and desktop, servers, scripts): errors only, through their own Sentry SDK
+  (rule 14). There is no GenClass SDK for React Native, iOS, Android, Node, Python or any other platform on `main` or on a
+  package registry: never write that there is. `packages/runtime` in Node, SSR and workers installs nothing.
+
 ## Repo map
 
 | path | what |
@@ -36,9 +47,14 @@ Default mode is `observe` (report only); `guard` is opt-in; `heal` is experiment
 | `compat/`, `templates/` | framework compatibility matrix (`RESULTS.md`) and starter templates (react-vite, nextjs, vue-vite, sveltekit, astro, nuxt, react-router, angular; `compat/templates-check.mjs` builds and boots them in Chromium against the packed runtime, module and integration); evaluation only |
 | `telemetry-worker/` | the diagnostics collector with the dashboards, accounts, plans (`billing/plans.json`, version 10 since 2026-12-04: Free, Solo Dev (id `team`), Startup (id `business`), Enterprise; what each plan gets comes from that file; `src/plans.ts`) and teams (`src/team.ts`) (Cloudflare Worker), and the GitHub App, genclass-dev[bot], in `src/github/` (webhook, reviews of pull requests from the race files their test runs upload, `@genclass` commands, the link between a repository and an app; off until its secrets are set; `github-app.manifest.json` is the app's permissions and events; tests `test/github*.test.ts` against a fake GitHub; `docs/github-app/`; rule 10), GenClass for Shopify in `src/shopify/` (the embedded admin pages, session tokens and token exchange, webhooks, the runtime mirror, the framed dashboard, the Live view and Cluks for the store with its Shopify guidance (`cluks.ts`, `cluks-ui.ts`, `live-ui.ts`, `guide.ts`); off until its two settings are set; migration 0042; tests `test/shopify*.test.ts` against a fake Shopify; `shopify-app/README.md`), Live Watch and recordings with the Heatmap (`src/watch.ts` ingest and reads, `src/watch-ui.ts` the two views, `src/watch-story.ts` a recording as a story, `src/watch-heat.ts` paint timings at ingest and the heatmap's answer, `src/heat-ui.ts` its view; migrations 0028 and 0029; `docs/runtime/LIVE-WATCH.md`), and the errors of apps with no web page, which their Sentry SDK sends when its DSN names the app's project key (`src/sentry.ts`, `POST /api/<number>/envelope/`, migration 0026, the dashboard's Errors; rule 14). genclass.dev itself (the site, its admin and the pitch deck) and the page check (`scan-worker/`) live in the private repo genclass-dev/genclass-site, which has this repo as its `lib/` submodule |
 | `shopify-app/` | GenClass for Shopify's app configuration (`shopify.app.toml`: managed install, no scopes, webhooks, `[network_access]` genclass.dev only) and theme app extension (`extensions/genclass/`: the embed block that loads the runtime from the app metafield, and `assets/genclass.js`, which starts recordings and analytics after the shopper's consent); the app itself runs on the collector (`telemetry-worker/src/shopify/`); `README.md` has the owner's setup steps; not a workspace, deployed with the Shopify CLI |
+| `billing/` | `plans.json`: the plans, their prices, limits and entitlements, read by the collector, the command and the pricing page |
+| `demo-site/` | sites for recorded demos (a small shop with and without GenClass, and a copy of the Snow Day Predictor before it, with planted bugs) and the scripts that record them; not part of any package |
+| `skills/genclass/` | the agent skill for using the `@genclass/mcp` tools: see a race, replay it, prove the fix |
+| `packages/genclass-runtime/` | the deprecated unscoped name of the runtime's command line; no longer published |
 | `research/` | earlier Jev research: extension, `jev_local` (Python encoder the training scripts import), benchmarks |
 | `docs/adoption/` | listing drafts for directories and registries (`listings/mcp.md`): steps, fields and entries, nothing submitted |
 | `docs/github-app/` | the GitHub App: `README.md` (users: setup, what the lines mean, commands, settings, what it reads and keeps), `SETUP.md` (the owner: registering it with `scripts/github-app-setup.mjs`, secrets, the migration, first run), `DESIGN.md` (why it is built this way, threats, what is not built), `workflows/` (two files users copy); the Marketplace listing draft is `docs/adoption/listings/github-marketplace.md` |
+| `docs/cyber-safe/`, `docs/evidence/`, `docs/security/` | Cyber Safe (what it checks, and its replay on past vulnerabilities), dated records of end-to-end runs, and security advisory drafts for the owner to publish; the last two are history, not updated |
 | `docs/runtime/` | `CONTRACT.md` (binding), `API.md`, `ARCHITECTURE.md`, `OPTIONS-SPEC.md`, `THREAT-MODEL.md`, `VISUAL.md` (measured visual checks: design), `ANALYTICS.md` (interaction analytics: design), **`RESULTS.md`** (every measured number) |
 | `scripts/` | Azure VM helpers (`vm.sh`, `azvm.sh`, `launch_run.sh`); `internal/` is gitignored working notes |
 
@@ -78,9 +94,9 @@ the e2e (`npx vitest run --project e2e`) needs the runtime built, pnpm, Chromium
 `npm run build -w @genclass/runtime && npm run typecheck -w @genclass/nuxt && npm run build -w @genclass/nuxt && (cd packages/nuxt && npx vitest run)`,
 the same for `@genclass/astro`. The templates that use them are checked by `compat/templates-check.mjs`, not in CI.
 
-One test: `npx vitest run test/delivery.test.ts -t "<name>"`. The 14 skipped tests are model-parity tests that need
-`GENCLASS_MODEL_DIR`. CI also runs the `visual-browser` job: the first-load size against the release line (`FIRST_LOAD_BASE`, release/0.3.0 until 0.3.0 is on main; `test/first-load-size.mjs`, fails at 0.6 KB
-growth on the visual branch, 0.5 KB before the review, pending the owner's OK) and `npx playwright test --config test/browser/visual/playwright.config.ts` in Chromium. The visual bench
+One test: `npx vitest run test/delivery.test.ts -t "<name>"`. Some tests skip: the model-parity tests, which need
+`GENCLASS_MODEL_DIR`, and a few for another platform or setup. CI also runs the `visual-browser` job: the first-load size against `main` (`FIRST_LOAD_BASE`: the merge base with `origin/main`; `test/first-load-size.mjs`, fails at 0.6 KB gzip
+growth) and `npx playwright test --config test/browser/visual/playwright.config.ts` in Chromium. The visual bench
 (`visual-measure.yml`) is a separate workflow: manual dispatch (and pushes to `bench/visual/` on the visual branch);
 it loads public sites, so it does not run on pull requests. Not in CI, ask before running: the model Playwright suite (`npm run test:browser`), `test/smoke/smoke.sh`, the
 install suite (`test/install/run-all.sh`), the sim and realapps generators, the demos' eval, training, anything on
@@ -232,7 +248,7 @@ Azure, `git push`, `npm publish`.
 
 - Modules open with a `//` header stating role and invariants; JSDoc on exports; named exports; relative imports
   with `.js`; 2 spaces, double quotes. Never throw into the host app: hooks and callbacks run in `try/catch`.
-- Install lines name the newest runtime release. `0.3.0` is stable (npm `latest` since 2026-12-05), so every command a
+- Install lines name the newest runtime release. `1.0.0` is stable (npm `latest` since 2026-12-27), so every command a
   user or agent copies says plain `@genclass/runtime` (`npm install`, `npx ... init`), script tags pin the exact
   version, templates and peer ranges resolve to it. If a later line ships as prereleases first, its commands name
   `@beta` until its stable release, which moves `latest` and `beta` to it and drops `@beta` everywhere in one change. Exception: what `@genclass/mcp` runs or prints names the exact runtime, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`, set by `npm run sync -w @genclass/mcp`.

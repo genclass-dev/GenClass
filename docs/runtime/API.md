@@ -1,7 +1,7 @@
 # GenClass Runtime API reference (@genclass/runtime)
 
 This page describes every export, option, event, action and type of `@genclass/runtime` on `main`.
-`npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`). Items
+`npm i @genclass/runtime` installs 1.0.0 (npm's `latest` since 2026-12-27). Items marked 1.0.0 are not in 0.3.x, items
 marked 0.3.0 are not in 0.2.x; an item marked with a beta number (0.3.0-beta.1, say) is not in the betas before it.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
@@ -1310,7 +1310,7 @@ Subpath exports: `@genclass/runtime/react` (`useGenClassState(name, initial, opt
 `@genclass/runtime/sinks/{console-json,webhook}` (each also its default export; see "See it where you already
 look"; there is no Sentry, PostHog or Datadog adapter in the free runtime), `@genclass/runtime/visual`
 (`checkPage(options?)`, the measured visual checks without a runtime; 0.3.0). They are documented with their source.
-From 0.3.0-beta.1 (npm dist-tag `beta`) the devtools overlay is in genclass.dev's black design whatever the page's theme
+From 0.3.0-beta.1 the devtools overlay is in genclass.dev's black design whatever the page's theme
 (`theme: "dark"`, the new default; `"light"` is the same design on white, `"auto"` follows `prefers-color-scheme`).
 0.3.0-beta.0 and 0.2.x use their earlier design and default to `"auto"`.
 Nothing GenClass sets up mounts the overlay: you add it yourself (`mountDevtools`, `devtools` in the page

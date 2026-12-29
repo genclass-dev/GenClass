@@ -7,8 +7,8 @@ installs an unsupported runtime.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
 in web apps while they happen: stale responses that land over newer data, duplicate requests such as double
-submits, inconsistent state and failure storms. A small model runs on the user's device, in a Web Worker on WebGPU
-or WASM, and each report comes with its evidence. By default it only reports (`observe`): since `0.2.0` it never
+submits, inconsistent state and failure storms. A small model runs on the user's device, in plain
+JavaScript inside the page, and each report comes with its evidence. By default it only reports (`observe`): since `0.2.0` it never
 holds, delays or changes a request, a response or a state write. The opt-in `guard` mode can prevent a few of these
 failures, and `heal` is experimental.
 
@@ -20,7 +20,7 @@ npx @genclass/runtime init --token gc_...   # use a token you already have (no c
 npx @genclass/runtime init --no-token       # no token, no call to genclass.dev
 ```
 
-`@genclass/runtime` 0.3 is the stable line (npm's `latest`). npm's `genclass-runtime` is still at `0.1.0-beta.3`, so
+`@genclass/runtime` 1.0.0 is the stable release (npm's `latest`). npm's `genclass-runtime` is still at `0.1.0-beta.3`, so
 `npx genclass-runtime init` runs that old CLI unless the project already has `@genclass/runtime` installed (see
 below).
 

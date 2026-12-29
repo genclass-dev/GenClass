@@ -32,7 +32,7 @@ small client component in the root layout instead).
 | mode | import | what it does |
 |---|---|---|
 | observe (default) | `@genclass/runtime/auto` | reports what it finds; never holds, drops or changes anything |
-| guard | `@genclass/runtime/auto/guard` | also prevents failures with small, reversible actions (drop a stale response, reuse a duplicate's result) when its model is confident |
+| guard | `@genclass/runtime/auto/guard` | also prevents failures with small, reversible actions (drop a stale response, keep an accidental second press from the page) when its model is confident |
 | heal (experimental) | `@genclass/runtime/auto/heal` | also retries, serves cached data, rolls back |
 
 Start in observe, watch the console for a while on real traffic, then switch the import to `/auto/guard`. Every action
@@ -74,8 +74,9 @@ or run `npx @genclass/runtime init --no-telemetry`.
 
 ## Content-Security-Policy
 
-If you set a CSP (for example in `next.config.ts` headers), allow `https://cdn.jsdelivr.net` in `connect-src` (the
-model is downloaded from there once and cached) and `'wasm-unsafe-eval'` in `script-src`, or self-host the model
+The default engine needs no change to a CSP: it is part of your own scripts. Add `https://genclass.dev` to `connect-src`
+if you want the diagnostics and the dashboard. Only if your app uses the text model (questions, actions or labels of its
+own), also allow `https://cdn.jsdelivr.net` in `connect-src` and `'wasm-unsafe-eval'` in `script-src`, or self-host that model
 ([README](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#content-security-policy-and-self-hosting)).
 
 ## Compatibility

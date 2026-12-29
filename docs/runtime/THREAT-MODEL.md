@@ -1,7 +1,7 @@
 # GenClass threat model
 
 What could go wrong, or be made to go wrong, when `@genclass/runtime` runs in a web app; what the code does about it;
-and what remains. It covers the runtime on `main` (the 0.3 line is npm's `latest`), its built-in decision engine
+and what remains. It covers the runtime on `main` (1.0.0 is npm's `latest`), its built-in decision engine
 (Reflex, 1.0.0), the text model package it loads on demand (`@genclass/runtime-model` 0.2.0), the telemetry collector
 and the CLI's account commands. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x. Companion documents:
@@ -445,7 +445,7 @@ a heavy page, and findings could carry page text out of the page.
 
 ## T11. Interaction analytics
 
-**Threat.** Interaction analytics (from 0.3.0-beta.1, npm dist-tag `beta`; [ANALYTICS.md](ANALYTICS.md)) send counts of page
+**Threat.** Interaction analytics (from 0.3.0-beta.1; [ANALYTICS.md](ANALYTICS.md)) send counts of page
 views, engaged time, scroll depth and clicks per element key to the collector. The keys could identify a person or
 carry personal data, and in some jurisdictions the collection needs the visitor's consent.
 

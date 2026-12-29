@@ -513,7 +513,7 @@ export interface ModelOptions {
    * What decides. "reflex" (default): a small network that reads the runtime's own numbers and answers in the same
    * task; the text model below is then only loaded for what needs words: questions of your own (rt.ask, rt.decide,
    * standing questions), custom actions, diagnoses a plugin adds. "text": the text model decides everything, as before
-   * 0.4 (also used when `vocabulary` rewords the built-in answers).
+   * 1.0.0 (also used when `vocabulary` rewords the built-in answers).
    */
   engine?: "reflex" | "text";
   baseUrl?: string;

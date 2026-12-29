@@ -2,9 +2,10 @@
 
 GenClass Runtime (`@genclass/runtime`) is a browser library. It watches what a web app does (requests, pushed
 messages, user actions, timers, state writes, errors) and, for the few situations that look risky, asks a small
-on-device model whether something is going wrong and what to do. This page explains how the parts fit together and
-why they are built this way, for `@genclass/runtime` 0.4 with its
-built-in engine, Reflex (1.0.0), and the text model `@genclass/runtime-model` 0.2.0, which loads on demand. Items marked
+on-device model whether something is going wrong and what to do. It needs a web page: a browser tab or an app's webview
+([where it runs](../../README.md#where-it-runs)). This page explains how the parts fit together and
+why they are built this way, for `@genclass/runtime` 1.0.0 with its
+built-in engine, Reflex, and the text model `@genclass/runtime-model` 0.2.0, which loads on demand. Items marked
 0.3.0 are in the 0.3.0 line (0.3.0-beta.0 and later) and not in
 0.2.x. How to use it: [API.md](API.md). Binding rules: [CONTRACT.md](CONTRACT.md). Every measured number:
 [RESULTS.md](RESULTS.md). Terms: the [glossary](README.md#glossary).
@@ -264,7 +265,7 @@ console text later moved into the lazy chunk). The script-tag build carries the 
 - **Flow expectations** (opt-in, `learn: { expectations: true }`, [EXPECTATIONS.md](EXPECTATIONS.md)): learned
   counts of what each user action usually causes (a request, a write, a navigation), and a report when a step did
   not happen. The model is not consulted, and nothing is held, retried or changed in any mode.
-- **Interaction analytics** (opt-in, `analytics: true` with the app's token, from 0.3.0-beta.1, npm dist-tag `beta`;
+- **Interaction analytics** (opt-in, `analytics: true` with the app's token, from 0.3.0-beta.1;
   [ANALYTICS.md](ANALYTICS.md)): page views, engaged time, scroll depth and clicks per element key, counted for the
   app's dashboard with their own passive listeners, outside the event log.
 

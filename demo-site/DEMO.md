@@ -46,7 +46,7 @@ five in the code from GenClass's findings and runs the same check on the result.
 
    ```bash
    cd demo-site/tiny-shop
-   npx @genclass/runtime@beta login
+   npx @genclass/runtime login
    ```
 
    It prints a code and opens https://genclass.dev/login/device; approve it. Back in the terminal it finds the app's
@@ -87,8 +87,8 @@ This is how a developer adds GenClass: one prompt from the dashboard into their 
    key in observe mode, the devtools overlay in development builds, connect the state responses write, the agent
    link for dev builds, the GenClass MCP server for the agent itself, a dev-server check, "tell me what you changed".)
 
-2. **VS Code on `tiny-shop-before`, Claude Code open.** Paste it. Claude installs `@genclass/runtime@beta`, adds
-   the key (two lines, or `npx @genclass/runtime@beta init --token gc_… --yes`), makes the search state a GenClass
+2. **VS Code on `tiny-shop-before`, Claude Code open.** Paste it. Claude installs `@genclass/runtime`, adds
+   the key (two lines, or `npx @genclass/runtime init --token gc_… --yes`), makes the search state a GenClass
    atom and wraps the shop's store, adds `connectAgent` for development builds, runs `npx -y @genclass/mcp@0.2.0 init`
    so it has the GenClass tools itself, starts the dev server, loads a page, calls `genclass_status` and reports back.
    Show the diff: `src/main.js` and the config. Say: no docs read, no integration guide; the dashboard told the agent
@@ -150,7 +150,7 @@ person reads the test and ships.
 ### Act 6. One command on any page (15 s)
 
 ```bash
-npx @genclass/runtime@beta scan https://tiny-shop-gray.vercel.app
+npx @genclass/runtime scan https://tiny-shop-gray.vercel.app
 ```
 
 Visual score 8/100, 10 problems, each with its CSS fix. Say: before anything is installed, on any site.

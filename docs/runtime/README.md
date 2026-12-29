@@ -1,8 +1,8 @@
 # GenClass documentation
 
 This is the index of the GenClass Runtime documentation: which document answers which question, how current each one
-is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs the 0.3 line;
-its [CHANGELOG](../../packages/runtime/CHANGELOG.md) names the newest release) and the text model
+is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs 1.0.0, npm's
+`latest` since 2026-12-27; its [CHANGELOG](../../packages/runtime/CHANGELOG.md) names the newest release) and the text model
 `@genclass/runtime-model` 0.2.0. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x; items marked 1.0.0 are new in the current release.
 The [glossary](#glossary) at the end defines the terms the
@@ -31,11 +31,11 @@ false-intervention rate next to each recall figure.
 
 | document | the question it answers | status | on genclass.dev |
 |---|---|---|---|
-| [Package README](../../packages/runtime/README.md) | What does it do, and how do I install and use it? | current (0.3.0) | [/docs](https://genclass.dev/docs), [npm](https://www.npmjs.com/package/@genclass/runtime) |
+| [Package README](../../packages/runtime/README.md) | What does it do, where does it run, and how do I install and use it? | current (1.0.0) | [/docs](https://genclass.dev/docs), [npm](https://www.npmjs.com/package/@genclass/runtime) |
 | [FAQ](../../FAQ.md) | Short answers to the common questions, with links to the details | current | |
-| [INSTALL.md](INSTALL.md) | Every `init` and `remove` flag, the app token, the tested project setups | reference (0.3.0) | |
-| [DASHBOARD.md](DASHBOARD.md) | How do I see my app's reports on genclass.dev, and what do `login`, `connect`, `whoami`, `logout` and `dashboard` do? | reference (0.3.0) | [/docs/dashboard](https://genclass.dev/docs/dashboard) |
-| [SINKS.md](SINKS.md) | How do I send reports to my own logging (the sink record format and the two adapters)? | reference (0.3.0) | |
+| [INSTALL.md](INSTALL.md) | Every `init` and `remove` flag, the app token, the tested project setups | reference | |
+| [DASHBOARD.md](DASHBOARD.md) | How do I see my app's reports on genclass.dev (packaged apps too), and what do `login`, `connect`, `whoami`, `logout` and `dashboard` do? | reference | [/docs/dashboard](https://genclass.dev/docs/dashboard) |
+| [SINKS.md](SINKS.md) | How do I send reports to my own logging (the sink record format and the two adapters)? | reference | |
 | [API.md](API.md) | Every export, option, event, action and type | reference | [/docs/api](https://genclass.dev/docs/api) |
 | [OPTIONS-SPEC.md](OPTIONS-SPEC.md) | Why each configuration option exists and how the options combine | design spec, built | [/docs/options](https://genclass.dev/docs/options) |
 | [INTERCEPTION.md](../../packages/runtime/INTERCEPTION.md) | Which browser APIs it wraps, what each action does, and how to undo it | reference, checked by a test | [/docs/interception](https://genclass.dev/docs/interception) |
@@ -51,9 +51,11 @@ false-intervention rate next to each recall figure.
 | [GenClass for Playwright](../../packages/playwright/README.md) | How do I put GenClass on every page my Playwright tests open, with seeded network chaos, and get one pull-request report of what it flagged? | reference (`@genclass/playwright` on npm: the fixture, the command for an unmodified suite, and the reporter) | |
 | [Model card](../../packages/runtime-model/MODEL_CARD.md) | What is the text model: size, training data, gate profiles, accuracy | reference (model 0.2.0; not about GenClass 1) | |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How do the parts fit together, and why are they built this way? | design | [/docs/architecture](https://genclass.dev/docs/architecture) |
-| [VISUAL.md](VISUAL.md) | How the measured visual checks work: every check, threshold and exclusion | design; v1 built in 0.3.0 | [/visual](https://genclass.dev/visual) |
+| [VISUAL.md](VISUAL.md) | How the measured checks work (how a page looks, and from 1.0.0 what a visitor did against what was sent): every check, threshold and exclusion | design; built in 0.3.0 and 1.0.0 | [/visual](https://genclass.dev/visual) |
 | [EXPECTATIONS.md](EXPECTATIONS.md) | How flow expectations learn what each user action usually does | design; built in 0.3.0, opt-in, false-report rate not measured | |
-| [ANALYTICS.md](ANALYTICS.md) | How interaction analytics count page views, time on page, scrolls and clicks | design; built in 0.3.0-beta.1 (npm dist-tag `beta`) | |
+| [ANALYTICS.md](ANALYTICS.md) | How interaction analytics count page views, time on page, scrolls and clicks | design; built in 0.3.0 | |
+| [LIVE-WATCH.md](LIVE-WATCH.md) | How Live Watch, recordings and the heatmap work, and what they send | design; built in 0.3.0, beta | |
+| [STALE-REPORT-WAIT.md](STALE-REPORT-WAIT.md) | Why a report about a late response waits for what the page does with it | design; built in 1.0.0 | |
 | [QUERY-CACHE-ADAPTERS.md](QUERY-CACHE-ADAPTERS.md) | Should GenClass ship TanStack Query and SWR adapters? | proposal, not built | |
 | [CONTRACT.md](CONTRACT.md) | The rules for people changing the runtime and its training pipeline | binding, for contributors | |
 | [CHANGELOG](../../packages/runtime/CHANGELOG.md) | What changed in each release | current | |

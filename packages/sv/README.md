@@ -57,12 +57,12 @@ yourself.
 
 ## What happens in the browser
 
-- **The model download.** On a browser's first visit, GenClass downloads its model from jsDelivr: about 13 MB on
-  WASM (the model plus ONNX Runtime's wasm) or 18 MB on WebGPU, cached afterwards, and run in a Web Worker
-  (190 to 280 MB of memory while loaded). Devices that report 2 GB of memory or less and Save-Data connections do
-  not load it and observe without it. For a strict Content-Security-Policy or to serve the model yourself, see
-  [self-hosting](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#content-security-policy-and-self-hosting).
-- **The console.** One line when the model is ready (`[GenClass] Model ready (...). Mode: observe.`), then one
+- **The model.** GenClass 1 comes with the package: two files of your own build, about 0.7 MB (0.4 MB compressed), loaded
+  after the start. It runs in plain JavaScript in the page, with no worker and no WebAssembly, on small devices and
+  Save-Data connections too, and needs no change to a Content-Security-Policy. The larger text model (about 13 MB from
+  jsDelivr, cached) loads only if your app asks its own questions or adds its own actions or labels
+  ([costs](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#costs)).
+- **The console.** One line when the model is ready (`[GenClass] Model ready (GenClass 1). Mode: observe.`), then one
   plain-English line per finding. Nothing is drawn on the page.
 - **What it sees in Svelte.** Automatic state discovery covers React, Redux and Zustand, not Svelte runes or stores
   yet, so in SvelteKit GenClass works from the network and user input. To compare a late response with newer data in

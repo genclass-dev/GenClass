@@ -5,8 +5,8 @@ title: "GenClass Runtime"
 abstract: >-
   GenClass Runtime (@genclass/runtime) is an open-source (Apache-2.0) browser library that reports race
   conditions in web apps while they happen: stale responses that land over newer data, duplicate requests such as
-  double submits, inconsistent state and failure storms. A small model runs on the user's device, in a Web Worker on
-  WebGPU or WASM, and each report comes with its evidence. By default it only reports (observe): it never holds,
+  double submits, inconsistent state and failure storms. A small model runs on the user's device, in plain JavaScript
+  inside the page, and each report comes with its evidence. By default it only reports (observe): it never holds,
   delays or changes a request, a response or a state write. The opt-in guard mode may act on a few of them, and
   heal is experimental.
 authors:
@@ -17,8 +17,8 @@ url: "https://genclass.dev"
 license: Apache-2.0
 # The newest published release of @genclass/runtime (npm `latest`).
 # Update both fields at each release.
-version: "0.3.0"
-date-released: "2026-12-05"
+version: "1.0.0"
+date-released: "2026-12-27"
 keywords:
   - race condition
   - stale response
@@ -27,5 +27,4 @@ keywords:
   - browser
   - runtime monitoring
   - on-device model
-  - WebGPU
-  - WebAssembly
+  - neural network

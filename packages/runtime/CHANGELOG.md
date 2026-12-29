@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **`init` no longer asks for policy changes GenClass does not need.** In an app with a Content-Security-Policy it still
+  described the text model as the default and asked for `'wasm-unsafe-eval'` and a worker. It now says first that the
+  default engine needs no change, and gives those steps for the text model only.
+- **Docs.** The README says where GenClass runs: web pages, web apps packaged with Capacitor, Tauri or Electron (with
+  `telemetry: true` for the dashboard), and, for an app with no web page, its errors through its own Sentry SDK.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the

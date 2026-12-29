@@ -1,6 +1,8 @@
 # training/ — the GenClass runtime model
 
-How the model behind `@genclass/runtime` is built: vocabulary pruning, a synthetic stage-1 curriculum,
+How the text model of `@genclass/runtime` is built (`@genclass/runtime-model`, the default up to runtime 0.3.6). From
+1.0.0 the runtime decides with GenClass 1, called Reflex here: how that one is trained is in
+[`reflex/README.md`](reflex/README.md). For the text model: vocabulary pruning, a synthetic stage-1 curriculum,
 training on the Azure CPU cluster, evaluation with the product metrics, and ONNX export for the browser.
 Owner: TRAIN. Results: `EVAL.md`.
 

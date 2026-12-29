@@ -1,7 +1,7 @@
 // The first-load side of Reflex (the chunk is src/reflex/index.ts): a DecisionProvider that imports the chunk, answers
 // the built-in questions with it in the same task (`now`), and creates the text model only for what needs words: an
 // app's own questions (rt.ask, standing questions) and situations that offer an action or a diagnosis of its own. If
-// the chunk cannot load, the text model takes over as before 0.4.
+// the chunk cannot load, the text model takes over as before 1.0.0.
 
 import type { Answer, DecisionProvider, EvaluateRequest, LiveTrace, ModelStatus } from "../types.js";
 import type { SitEnv, SubjectSpec } from "../situation/env.js";

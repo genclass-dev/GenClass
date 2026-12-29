@@ -3,16 +3,15 @@
 This page collects the measured numbers for GenClass Runtime (`@genclass/runtime`) and its model
 (`@genclass/runtime-model`): model quality, false interventions, detection rates, demo and real-app runs, the
 compatibility matrix, first-load size, browser cost and the measured visual checks. The READMEs and the model card
-quote these numbers; the raw reports they come from are listed below. The current releases are runtime 0.2.2 (npm
-`latest`) and 0.3.0-beta.0 (`beta`) with model 0.2.0, but the measurements span runtimes from before 0.1.0-alpha.1
-to 0.3.0-beta.0, release branches and unreleased work on `main`. Measured on 0.2.2 or on the branches that became
+quote these numbers; the raw reports they come from are listed below. The current release is runtime 1.0.0 (npm's
+`latest` since 2026-12-27), which decides with Reflex: section 31, and sections 34 to 36. The other measurements span runtimes from before
+0.1.0-alpha.1 to 0.3.6, release branches and unreleased work on `main`. Measured on 0.2.2 or on the branches that became
 0.3.0-beta.0: the CI first-load and telemetry-volume numbers (§8 to §11), the dashboard counts (§12) and the visual
 checks (§13, §14). The demo, real-app, compatibility-matrix and browser-cost numbers come from earlier runtimes and
 were not re-run; the model numbers are held-out evaluations of each model, with model 0.2.0 the current one. Each
 section says what it measured and on which model, runtime version or branch.
 
-Updated 2026-10-22 (the summary below and sections 16 and 17 added, and the numbers that were recorded only in the
-READMEs and the model card added to sections 1, 2 and 8; the newest measurement is section 15, 2026-10-18). Model
+Updated 2026-12-29 (section 36 added; the table below was put together on 2026-10-22). Model
 numbers are measured on held-out data. Every recall or fix rate is reported next to its
 false-intervention rate (FIR): the share of cases where doing nothing was best but the gate fired anyway. The raw
 reports are in `training/EVAL.md`, `sim/SEPARABILITY.md`, `realapps/README.md`, `demos/results.md` and
@@ -21,10 +20,14 @@ reports are in `training/EVAL.md`, `sim/SEPARABILITY.md`, `realapps/README.md`, 
 ## Current numbers in one place
 
 **From 1.0.0 the runtime decides with another engine, Reflex: its numbers are in [§31](#31-reflex-the-new-default-decision-engine-100-development-mac-node-22-chromium-153-and-159-2026-12-26).**
-Everything in this table is about the text model.
+In short, at `balanced`, on held-out moments from apps built with real libraries: 53% of the problems named rightly, right 88% of
+the time, 1.2 false names in 100 visits; `guard` takes 32% of the possible improvement at an FIR of 0.08%, `heal` 55% at 0.47%.
+First load, gzip: 109.2 KB for `/auto`, 99.3 KB for the main entry, 112.4 KB for the script tag.
 
-The headline numbers for the current releases, each checked against the section it names. On npm (dist-tags on
-2026-10-22): `@genclass/runtime` 0.2.2 (`latest`) and 0.3.0-beta.0 (`beta`), with the model
+Everything in this table is about the text model and the releases it decided in.
+
+The headline numbers, each checked against the section it names, for the releases of 2026-10-22:
+`@genclass/runtime` 0.2.2 and 0.3.0-beta.0, with the model
 `@genclass/runtime-model@0.2.0` (training run `r17-v2dT`) at its default profile, `balanced`. Rows further down for
 round 1, `r17-v2a` to `r17-v2c` and model 0.1.0 (`r17-v2b`) are superseded and kept as the record.
 
@@ -39,7 +42,7 @@ round 1, `r17-v2a` to `r17-v2c` and model 0.1.0 (`r17-v2b`) are superseded and k
 | Six demos under network chaos (model 0.2.0, runtime 0.1.0-beta.4, `balanced`) | bug rate 72% without GenClass, 70% observe, 72% guard, 73% heal: no mode lowered it (differences under about 5 points are noise); 0 false interventions in 30 clean trials each in guard and heal | §5 |
 | Correct apps left unchanged (always-passive model in heal mode, compared with observe mode, not with running without GenClass; runtime as of 0.1.0-alpha.1, not re-run since) | 0 of 396 clean runs changed (66 real apps × 6 seeds); with network chaos, 3 of 198 | §4 |
 | Compatibility matrix (7 apps: 6 frameworks and plain HTML; 15 data layers, 8 scenarios, 10 seeds, every mode; 2026-10-10, runtime commit `d04eff3`: the 0.1.0-beta.4 code plus the "Model ready" log fix; 0.2.0's audit trail, protect presets and hold-budget ceilings and 0.2.1's first-request hold were not run through the matrix; it was not re-run on 0.2.2 or 0.3.0-beta.0) | 0 bugs introduced in 3,510 runs; 0 actions on correct apps in 1,760 guard and heal runs; 10 double submits prevented, all by heal `block` on one data layer | §16 |
-| Browsers measured | Chromium only (the demos, the compatibility matrix, the visual checks); Firefox and Safari are not measured | §5, §13, §14, §16 |
+| Browsers measured | Chromium only (the demos, the compatibility matrix, the visual checks). Firefox and WebKit: leaving a page only; a macOS webview: one page. Safari itself and real phones are not measured | §5, §13, §14, §16, §35, §36 |
 | First-load JavaScript, minified and gzipped | 0.3.0-beta.0 (the published build, tag `v0.3.0-beta.0`): 108.25 KB for `/auto`, 100.13 KB for the main entry, 128.56 KB for the script tag. 0.2.2: 99.17 / 91.70 KB. With the interaction-analytics stub (branch `feat/interaction-analytics`, train VM, 2026-10-18, since merged into `main` and released in 0.3.0-beta.1; the later builds' sizes are in the limit rows further down): 108.529 / 100.395 KB | §9, §10, §15 |
 | Model files and speed | q8 10.16 MB (WASM), fp16 13.57 MB (WebGPU with `shader-f16`); 8.8M parameters; about 182 / 330 / 599 ms per pass at 500 / 780 / 1,170 tokens on one WASM thread (a least-squares fit over runs of onnxruntime-web 1.30 in Node on the training VM, not in a browser; `training/ortweb/validate.mjs`) | §2 |
 | Browser cost on a pilot app (0.1.0-beta.3, model 0.2.0, 4× CPU throttling) | +190 to 280 MB renderer memory while the model is loaded; 12.7 MB downloaded on a first visit on WASM (the READMEs say about 13 MB); no measurable change to the load event, LCP or long tasks | §17 |
@@ -2175,3 +2178,24 @@ in WebKit 1 s, and one in the first second of a navigation after 10 s, if the pa
 
 **Not checked:** Safari itself and iPhones. Where WebKit says nothing before (an address that is typed, the way back), a next page
 that takes longer than 1 s can still give such a line.
+
+## 36. In an app's webview (development Mac, macOS 27 `WKWebView`, runtime 1.0.0 built from `main`, 2026-12-29)
+
+A web app packaged with Capacitor, Tauri or Electron is a web page served from an address inside the app. To see whether the runtime
+works in one, its script-tag build was loaded in a macOS webview from `capacitor://localhost` and `tauri://localhost`, through a scheme
+handler written for the test. The page has one "Place order" button, pressed twice with real mouse events, and a server that counts orders.
+
+| | result |
+|---|---|
+| GenClass 1 loads and is ready | yes, at both addresses |
+| without GenClass | 2 orders |
+| `observe` | 2 orders, the second press flagged as a duplicate, at both addresses |
+| `guard` | 1 order in 10 of 10 runs (8 with the presses 1 to 2 ms apart, 2 with 269 and 271 ms) |
+| diagnostics by default | off: `localhost` counts as a local host |
+| diagnostics with `telemetry` set in the options | batches from both addresses arrived at a local collector |
+
+This shows that it can work there, and is no rate: one page, one kind of bug, and no correct page was tried, so there is no
+false-intervention rate to put beside it. The window was off the screen, so the test told the page it was visible (`guard` leaves hidden
+pages alone).
+
+**Not checked:** a finished Capacitor, Tauri or Electron app, a phone, Safari itself, and Live Watch in a webview.

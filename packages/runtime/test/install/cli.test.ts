@@ -1232,6 +1232,9 @@ describe("init finds a Content-Security-Policy and prints the self-host steps", 
   it("next.config headers(): names the file, the blocked origin and both fixes", () => {
     const r = cli(next({ "next.config.ts": CSP_CONFIG }), "init", "--dry-run");
     expect(r.out).toContain("Content-Security-Policy found (next.config.ts)");
+    // 1.0.0: the default engine is the package's own scripts; the policy matters to the text model only
+    expect(r.out).toContain("finding and fixing need no change to your policy");
+    expect(r.out.indexOf("need no change to your policy")).toBeLessThan(r.out.indexOf("https://cdn.jsdelivr.net"));
     expect(r.out).toContain("which your policy does not allow (connect-src)");
     expect(r.out).toContain(`${CMD} fetch-model public/genclass-model`);
     expect(r.out).toContain(`${CMD} init --model-url /genclass-model/`);

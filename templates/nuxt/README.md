@@ -39,7 +39,7 @@ stalls. Decisions that compare a late response with newer data already in your s
 | mode | config | what it does |
 |---|---|---|
 | observe (default) | `genclass: {}` | reports what it finds; never holds, drops or changes anything |
-| guard | `genclass: { mode: "guard" }` | also prevents failures with small, reversible actions (reuse a duplicate's result, back off) when its model is confident |
+| guard | `genclass: { mode: "guard" }` | also prevents failures with small, reversible actions (keep an accidental second press from the page) when its model is confident |
 
 Start in observe, watch the console for a while on real traffic, then switch to `guard`. Every action is logged with
 its evidence.

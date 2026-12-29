@@ -1,8 +1,7 @@
 # Svelte listings for @genclass/sv
 
 Where the SvelteKit add-on (`packages/sv`, npm `@genclass/sv`) can be listed, with the text to paste. Submit only
-after `@genclass/sv@0.1.0` and `@genclass/runtime@0.3.0-beta.1` are both on npm: the add-on writes
-`^0.3.0-beta.1`, which npm cannot install before that runtime release exists.
+after `@genclass/sv` is on npm (it was not on 2026-12-29). The add-on writes `@genclass/runtime` `^1.0.0`, which is.
 
 ## npm keyword search (no submission)
 
