@@ -44,6 +44,7 @@ import { parseRaces } from "../../../packages/playwright/src/schema.js";
 import { RACES_LIMITS, type GenClassRacesFile, type RacesFileInput } from "../../../packages/playwright/src/types.js";
 import type { Env } from "../collector.js";
 import { PROJECT_COLUMNS, stats, type D1Like, type Project, type Range } from "../dashboard.js";
+import { pageAsSent, shortPage } from "../names.mjs";
 import { hasDashboard, projectAccess } from "../plans.js";
 import { GithubError, posInt, type GithubClient } from "./api.js";
 import { matchesRoute, routesOfFiles } from "./routes.js";
@@ -474,8 +475,9 @@ export async function productionEvidence(db: D1Like, env: Env, projectId: string
       const label = row.key.slice(0, tab);
       const route = row.key.slice(tab + 1);
       if (!LABEL_RE.test(label) || !route.startsWith("/") || !(row.count > 0)) continue;
-      const hit = patterns.find((pt) => matchesRoute(pt, route));
-      if (hit) touched.push({ group, label, route: route.slice(0, 200), count: Math.round(row.count), file: hit.file });
+      // a file's path has the characters the page list percent-encodes (names.mjs): app/q&a/page.tsx serves /q&a
+      const hit = patterns.find((pt) => matchesRoute(pt, route) || matchesRoute(pt, pageAsSent(route)));
+      if (hit) touched.push({ group, label, route: shortPage(route), count: Math.round(row.count), file: hit.file });
       else {
         other++;
         otherPages.add(route);

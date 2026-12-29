@@ -1,15 +1,16 @@
 // What the fixture and the register entry share (src/session.ts): the plan of a run from the options, the one file
-// per test, and how several pages or contexts of a test become one record. The names, the places and the location
-// are tested through the fixture (fixture.test.ts), which re-exports them.
+// per test, and how several contexts of a test become one record. The names, the places and the location are tested
+// through the fixture (fixture.test.ts), which re-exports them.
 
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Collected } from "../src/install.js";
+import { nothingCollected, type Collected } from "../src/install.js";
+import { recorderOf, type PageLoad } from "../src/loads.js";
 import { parseRaces } from "../src/schema.js";
-import { mergeAgent, mergeCollected, planRun, racesFileOf, writeRun } from "../src/session.js";
-import { fakeTestInfo } from "./helpers.js";
+import { mergeCollected, planRun, racesFileOf, writeRun } from "../src/session.js";
+import { APP, fakeTestInfo } from "./helpers.js";
 
 let root = "";
 beforeEach(() => {
@@ -19,7 +20,10 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const collected = (over: Partial<Collected> = {}): Collected => ({ records: [], witnesses: [], mode: "observe", model: { state: "off" }, agent: null, plans: [], serviceWorker: false, modeOverridden: null, ...over });
+/** A page that was recorded and sent requests. */
+const load = (over: Partial<PageLoad> = {}): PageLoad => ({ origin: APP, mode: "observe", model: { state: "off" }, agent: null, recorded: true, sent: true, ...over });
+/** What a context with these pages collected (one recorded page when none are given). */
+const collected = (over: Partial<Collected> = {}, loads: PageLoad[] = [load()]): Collected => ({ ...nothingCollected(), loads, ...recorderOf(loads, over.plans?.length ?? 0), ...over });
 
 describe("session: the plan of a run", () => {
   it("no chaos: seed 1 plus the repeat index, the model skipped", () => {
@@ -38,40 +42,44 @@ describe("session: the plan of a run", () => {
   });
 });
 
-describe("session: several pages or contexts of one test, as one", () => {
-  it("detections, witnesses and chaos plans are kept in order; a service worker on any counts", () => {
-    const a = collected({ records: [{ n: 1 }], witnesses: [{ kind: "overwrote-newer" }], plans: [{ key: "GET /api/a#1", delayMs: 10 }] });
-    const b = collected({ records: [{ n: 2 }], witnesses: [{ kind: "identical-in-flight" }], plans: [{ key: "GET /api/a#1", delayMs: 10 }], serviceWorker: true, modeOverridden: "heal" });
+describe("session: several contexts of one test, as one", () => {
+  it("detections, witnesses, pages and chaos plans are kept in order; a service worker on any counts, iframe requests are added up", () => {
+    const [one, two] = [load(), load()];
+    const a = collected({ records: [{ n: 1 }], witnesses: [{ kind: "overwrote-newer" }], plans: [{ key: "GET /api/a#1", delayMs: 10 }], framed: 1 }, [one]);
+    const b = collected({ records: [{ n: 2 }], witnesses: [{ kind: "identical-in-flight" }], plans: [{ key: "GET /api/a#1", delayMs: 10 }], framed: 2, serviceWorker: true, modeOverridden: "heal" }, [two]);
     expect(mergeCollected([a, b])).toEqual({
       records: [{ n: 1 }, { n: 2 }],
       witnesses: [{ kind: "overwrote-newer" }, { kind: "identical-in-flight" }],
+      loads: [one, two],
       mode: "observe",
       model: { state: "off" },
       agent: null,
+      recorded: 2,
       plans: [
         { key: "GET /api/a#1", delayMs: 10 },
         { key: "GET /api/a#1", delayMs: 10 },
       ],
+      framed: 3,
       serviceWorker: true,
       modeOverridden: "heal",
     });
     // the parts are not changed
     expect(a.records).toEqual([{ n: 1 }]);
+    expect(a.loads).toEqual([one]);
   });
 
-  it("the agent state: connected only when every part whose runtime started connected", () => {
-    expect(mergeAgent([])).toBe("not-loaded");
-    expect(mergeAgent([null, null])).toBeNull();
-    expect(mergeAgent([null, "not-loaded"])).toBe("not-loaded");
-    expect(mergeAgent(["not-loaded", null, "Failed to fetch dynamically imported module", "no-connectAgent"])).toBe("Failed to fetch dynamically imported module");
-    const never = collected({ mode: null, model: null, agent: "not-loaded" });
-    expect(mergeCollected([])).toMatchObject({ mode: null, model: null, agent: "not-loaded", records: [], witnesses: [] });
-    expect(mergeCollected([never])).toMatchObject({ mode: null, model: null, agent: "not-loaded" });
-    // a context that opened no http page does not hide one that was checked
-    expect(mergeCollected([never, collected()])).toMatchObject({ mode: "observe", model: { state: "off" }, agent: null });
-    // one that was not checked is not hidden by one that was
-    expect(mergeCollected([collected(), collected({ agent: "not-dev-host" })]).agent).toBe("not-dev-host");
-    expect(mergeCollected([collected(), collected({ agent: "not-loaded" })]).agent).toBe("not-loaded");
+  it("the answer is worked out from the pages of all of them: a context that opened none hides nothing, one that was not recorded is not hidden", () => {
+    const never = collected({}, []);
+    expect(mergeCollected([])).toEqual(nothingCollected());
+    expect(mergeCollected([never])).toMatchObject({ mode: null, model: null, agent: "not-loaded", recorded: 0 });
+    expect(mergeCollected([never, collected()])).toMatchObject({ mode: "observe", model: { state: "off" }, agent: null, recorded: 1 });
+    const refused = collected({}, [load({ agent: "not-dev-host", recorded: false })]);
+    for (const parts of [[collected(), refused], [refused, collected()]]) expect(mergeCollected(parts)).toMatchObject({ agent: "not-dev-host", recorded: 1 });
+    // requests held in one context, and none recorded in any
+    const silent = collected({}, [load({ sent: false })]);
+    const held = collected({ plans: [{ key: "GET /api/a#1", delayMs: 10 }] }, [load({ sent: false })]);
+    expect(mergeCollected([silent, held])).toMatchObject({ agent: "requests-unseen", recorded: 2 });
+    expect(mergeCollected([collected(), held])).toMatchObject({ agent: null, recorded: 2 });
   });
 });
 
@@ -88,13 +96,26 @@ describe("session: the file of a test", () => {
       mode: "observe",
       model: { state: "off" },
       chaos: { latencyMs: [10, 20], reorder: true, routes: ["same-origin /api* or Accept: json"] },
-      fixture: { model: "skip", agent: null, chaosApplied: 1, serviceWorker: false },
+      fixture: { model: "skip", agent: null, chaosApplied: 1, serviceWorker: false, recorded: 1 },
     });
+    expect(racesFileOf(info, plan, mergeCollected([one, collected({}, [])]))).toEqual(racesFileOf(info, plan, one));
     const written = writeRun(info, join(root, "races"), plan, one);
     expect(written.path).toBe(join(root, "races", "chromium-checkout-spec-ts-checkout-places-one-order-a1b2c3-d4e5f6-s3.json"));
     const parsed = parseRaces(readFileSync(written.path!, "utf8"));
     expect(parsed.ok && parsed.file).toEqual(written.file);
     expect(writeRun(fakeTestInfo(root, { status: "skipped", testId: "skipped" }), join(root, "races"), plan, one)).toEqual({ file: null, path: null });
     expect(readdirSync(join(root, "races"))).toHaveLength(1);
+  });
+
+  it("carries what could not be recorded: why, on how many pages it could, and requests from an iframe when there were some", () => {
+    const info = fakeTestInfo(root);
+    const plan = planRun({ chaos: true }, info);
+    const some = collected({ framed: 2, serviceWorker: true, modeOverridden: "guard" }, [load(), load({ agent: "hooks-held" }), load({ agent: "blocked", recorded: false })]);
+    const { fixture } = racesFileOf(info, plan, some);
+    expect(fixture).toEqual({ model: "skip", agent: "hooks-held", chaosApplied: 0, serviceWorker: true, modeOverridden: "guard", recorded: 2, framed: 2 });
+    // a message is cut to what the format takes, so the file is read again
+    expect(racesFileOf(info, plan, collected({}, [load({ agent: "x".repeat(700), recorded: false })])).fixture?.agent).toMatch(/^x{599}…$/);
+    expect(parseRaces(JSON.stringify(racesFileOf(info, plan, some)))).toMatchObject({ ok: true, file: { fixture } });
+    expect(racesFileOf(info, plan, collected({}, [])).fixture).toEqual({ model: "skip", agent: "not-loaded", chaosApplied: 0, serviceWorker: false, recorded: 0 });
   });
 });

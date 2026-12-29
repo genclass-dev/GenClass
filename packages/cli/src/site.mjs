@@ -17,10 +17,17 @@
 // - The report's words come from the site's pages: each is cut to length and stripped of control characters, and the
 //   prompt tells the agent they are data from the site, not instructions.
 // - Nothing is written to the folder unless --out names a file. GenClass changes no code: the agent does.
+// - Never a government site (runtime bin/lib/safeguards.mjs, docs/runtime/SCANNING.md): its address is refused with
+//   GOV_MESSAGE (exit 2) before anything is asked of genclass.dev.
+// - Writes (a form post, an order, a sign-up) reach the site only with --allow-writes=test-environment, which adds
+//   `writes: "test-environment"` to the POST body; genclass.dev then lets them through only when the owner marked
+//   the site a test environment in its testing scope (the well-known file's "writes: test-environment" line, or the
+//   genclass-scan-scope meta tag). Any other value is refused before anything is asked.
 
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { readCredentials } from "../../runtime/bin/lib/account.mjs";
+import { GOV_MESSAGE, isGovernmentHost } from "../../runtime/bin/lib/safeguards.mjs";
 import { c, interactive, out, sym } from "../../runtime/bin/lib/ui.mjs";
 import { handOff, isAddress, scanBase } from "./fix-page.mjs";
 import { agree, clean, good, note, PROMPT, secret, spinner, typed, warn, width } from "./tui.mjs";
@@ -163,10 +170,13 @@ async function readStream(res, progress) {
   }
 }
 
+/** The one value --allow-writes takes. */
+export const TEST_ENVIRONMENT = "test-environment";
+
 /**
  * Runs the site check: `{ report }`, or `{ error, code?, meta?, file? }`. `signin` ({ username, password, loginUrl })
- * goes in the POST body only. Waits (and says so through `progress`) while another check of the site or the account
- * is running.
+ * goes in the POST body only; `o.writes` ("test-environment", from --allow-writes) too, and only when given. Waits
+ * (and says so through `progress`) while another check of the site or the account is running.
  */
 export async function runSiteCheck(address, creds, signin, o = {}) {
   const fetchFn = o.fetchFn ?? globalThis.fetch;
@@ -174,7 +184,7 @@ export async function runSiteCheck(address, creds, signin, o = {}) {
   const until = Date.now() + (o.timeoutMs ?? CRAWL_MS);
   const progress = o.progress ?? (() => {});
   const headers = { accept: "application/json, application/x-ndjson", "content-type": "application/json", authorization: `Bearer ${creds.access_token}`, "user-agent": o.userAgent ?? "genclass-cli" };
-  const body = JSON.stringify({ url: address, mode: "verified", ...(signin ? { signin } : {}) });
+  const body = JSON.stringify({ url: address, mode: "verified", ...(signin ? { signin } : {}), ...(o.writes === TEST_ENVIRONMENT ? { writes: TEST_ENVIRONMENT } : {}) });
   try {
     for (;;) {
       const res = await fetchFn(`${base}/api/scan/crawl`, { method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(Math.max(1000, until - Date.now())) });
@@ -204,13 +214,26 @@ export function stepWords(m) {
   return { check: "Checking the address", signin: "Signing in with the test account", browser: "Starting a browser", save: "Saving the report", waiting: "Another site check is running: waiting for it" }[m.step] ?? null;
 }
 
-/** The ways to show the site is the account's own, as lines for the screen. */
+/** The ways to show the site is the account's own, and how to write the testing scope, as lines for the screen. */
 function proofLines(v, host) {
   return [
     `  ${c.bold("1")}  This tag, inside <head> on ${host}'s home page:`,
     `     ${c.cyan(v.meta)}`,
     `  ${c.bold("2")}  Or a file at ${v.file.path}, holding:`,
     `     ${c.cyan(v.file.body)}`,
+    ...scopeLines(v.file.path || "/.well-known/genclass-verification.txt"),
+  ];
+}
+
+/** The testing scope the owner may add (genclass.dev reads it with the proof; docs/runtime/SCANNING.md section 5). */
+export function scopeLines(file = "/.well-known/genclass-verification.txt") {
+  return [
+    `  The scope of the check (optional), as lines in ${file}:`,
+    `     ${c.cyan("hosts: a.example.com, b.example.com")}   other hosts it may act on`,
+    `     ${c.cyan("until: YYYY-MM-DD")}                     the last day it may run`,
+    `     ${c.cyan(`writes: ${TEST_ENVIRONMENT}`)}              this copy is a test environment (with --allow-writes=${TEST_ENVIRONMENT})`,
+    `  or as a tag inside <head>:`,
+    `     ${c.cyan(`<meta name="genclass-scan-scope" content="hosts=a.example.com, b.example.com; until=YYYY-MM-DD; writes=${TEST_ENVIRONMENT}">`)}`,
   ];
 }
 
@@ -239,15 +262,31 @@ async function askSignIn(o, ask) {
 }
 
 /**
- * `genclass site <address>`. Exit code 0; 2 when the word is not an address; 1 when the site is not shown to be the
- * account's, the check could not run, or the agent did not start.
- * @param {{ what: string, user?: string, loginPage?: string, out?: string, print?: boolean, copy?: boolean, agent?: string, all?: boolean, json?: boolean, yes?: boolean, cwd?: string, env?: object }} o
+ * Why `genclass site`'s words cannot run, before anything is asked of genclass.dev, or null: not an address, a
+ * government site's, or an --allow-writes value other than test-environment.
+ * @param {string} address
+ * @param {unknown} allowWrites
+ */
+export function siteWordsError(address, allowWrites) {
+  if (!isAddress(address)) return `"${clean(address, 60)}" is not a site's address. Try npx genclass site shop.example.com`;
+  if (isGovernmentHost(address)) return GOV_MESSAGE;
+  if (allowWrites !== undefined && allowWrites !== TEST_ENVIRONMENT) return `--allow-writes takes one value: --allow-writes=${TEST_ENVIRONMENT} (for a copy of your site you marked a test environment)`;
+  return null;
+}
+
+/**
+ * `genclass site <address>`. Exit code 0; 2 when the word is not an address, is a government site's, or
+ * --allow-writes has another value than test-environment; 1 when the site is not shown to be the account's, the check
+ * could not run, or the agent did not start.
+ * @param {{ what: string, user?: string, loginPage?: string, out?: string, print?: boolean, copy?: boolean, agent?: string, all?: boolean, json?: boolean, yes?: boolean, cwd?: string, env?: object, allowWrites?: string }} o
  * @param {{ fetchFn?: Function, agents?: Function, start?: Function, copy?: Function, creds?: object, timeoutMs?: number }} [deps]
  */
 export async function site(o, deps = {}) {
   const address = String(o.what ?? "").trim();
-  if (!isAddress(address)) {
-    process.stderr.write(`genclass site: "${clean(address, 60)}" is not a site's address. Try npx genclass site shop.example.com\n`);
+  const wrong = siteWordsError(address, o.allowWrites);
+  if (wrong) {
+    if (o.json) out(JSON.stringify({ ok: false, error: wrong, ...(wrong === GOV_MESSAGE ? { government: true } : {}) }));
+    else process.stderr.write(`genclass site: ${wrong}\n`);
     return 2;
   }
   const plain = !!o.print || (!interactive() && !o.copy && !o.json);
@@ -307,6 +346,7 @@ export async function site(o, deps = {}) {
   }
   const spin = quiet ? null : spinner("Starting");
   const got = await runSiteCheck(address, creds, signin, {
+    writes: o.allowWrites,
     fetchFn: deps.fetchFn,
     timeoutMs: deps.timeoutMs,
     progress: (m) => {

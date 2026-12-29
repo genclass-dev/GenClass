@@ -13,7 +13,7 @@ import { Provider, useDispatch, useSelector } from "react-redux";
 import createSagaMiddleware, { eventChannel, type EventChannel } from "redux-saga";
 import { all, call, cancelled, delay, fork, put, select, take, takeEvery, takeLatest } from "redux-saga/effects";
 import { genclassEnhancer } from "@genclass/runtime/redux";
-import { rt, flag } from "../_shared/genclass";
+import { devtools, flag, rt } from "../_shared/genclass";
 
 type Conv = { id: number; customer: string; subject: string; status: string; channel: string; unread: number };
 type Msg = { id?: number; conversationId: number; from: "customer" | "agent"; author: string; text: string; clientId?: string; pending?: boolean };
@@ -222,7 +222,8 @@ function* rootSaga() {
 }
 
 const sagas = createSagaMiddleware();
-const store = createStore(reducer, compose(applyMiddleware(sagas), genclassEnhancer(rt, { name: "support" })) as StoreEnhancer);
+const composeStore = (devtools && (window as { __REDUX_DEVTOOLS_EXTENSION_COMPOSE__?: typeof compose }).__REDUX_DEVTOOLS_EXTENSION_COMPOSE__) || compose;
+const store = createStore(reducer, composeStore(applyMiddleware(sagas), genclassEnhancer(rt, { name: "support" })) as StoreEnhancer);
 sagas.run(rootSaga);
 
 // --------------------------------------------------------------------------------------------------- UI

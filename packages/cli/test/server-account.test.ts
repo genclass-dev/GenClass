@@ -567,6 +567,20 @@ describe("genclass ask (src/ask.mjs)", () => {
     expect(marks("a ` b and ** c")).toBe("a ` b and ** c");
   });
 
+  it("the server's model calls for the day are used up: busy, said plainly, and the question is not counted", async () => {
+    const { env, sql } = setup({ OPENAI_API_KEY: "sk-test-0123456789abcdef0123", MODEL_CALLS_PER_DAY: "0" });
+    const seen: any[] = [];
+    const me = await pro(sql, await account(env, model("Fine.", seen)));
+    const deps = { ...me.deps, readPrefs: () => ({ askTold: true }) };
+    const busy = await said(() => ask({ ...me.o, question: "How is it?" }, deps));
+    expect(busy.code).toBe(1);
+    expect(tooWide(busy.text)).toEqual([]);
+    expect(flat(busy.text)).toContain("GenClass's model is busy today, so there is no answer in words. Ask again tomorrow; this question was not counted.");
+    expect(flat(busy.text)).toContain("npx genclass problems");
+    expect(JSON.parse((await said(() => ask({ ...me.o, json: true, question: "How is it?" }, deps))).text)).toMatchObject({ ok: false, answer: null, why: "busy", remaining_today: 60 });
+    expect(seen).toEqual([]);
+  });
+
   it("no model on the server, a sign-in from before, and no question each say the next step", async () => {
     const { env, sql } = setup();
     const free = await account(env);

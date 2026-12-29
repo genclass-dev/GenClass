@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
 import type { EmailMessage } from "../src/report.js";
-import { call, createApp, resetClock, setup, signedIn } from "./account-helpers.js";
+import { call, confirmMailbox, createApp, resetClock, setup, signedIn } from "./account-helpers.js";
 
 // Moving a project to another account (src/move.ts, test/move.test.ts) on billing/plans.json version 9
 // (test/fixtures/plans-v9.json), where Free covers one app: the receiving account's warning in the singular.
@@ -23,6 +23,7 @@ function world(over: Record<string, unknown> = {}) {
 async function two(w: ReturnType<typeof world>) {
   const a = await signedIn(w.env, "ada@example.com");
   const b = await signedIn(w.env, "bea@daybot.ca");
+  for (const x of [a, b]) confirmMailbox(w.sql, x.account.id);
   const app = await createApp(w.env, a.cookie, "Polar Parts");
   return { a, b, app };
 }
