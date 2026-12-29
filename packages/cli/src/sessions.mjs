@@ -22,7 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { credentialsPath } from "../../runtime/bin/lib/account.mjs";
 import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
-import { fetchRecordings, fetchStory } from "./api.mjs";
+import { fetchRecordings, fetchStory, quietAll, withoutBodies } from "./api.mjs";
 import { n, pickApp } from "./app.mjs";
 import { asking, refused } from "./session.mjs";
 import { planName } from "./state.mjs";
@@ -33,6 +33,8 @@ const WORDS = [...PARTS, "find", "funnel", "read"];
 const KINDS = ["dead", "rage", "error", "finding"];
 const READERS = 8;
 const LIMIT = 1000;
+/** Entries of each list with --json and without --all. */
+const JSON_MAX = 20;
 const KEEP_MS = 30 * 86_400_000;
 /** A visit that sent something this recently may still be going on: it has not ended anywhere yet. */
 const GOING_MS = 120_000;
@@ -44,7 +46,8 @@ const RANGE_MS = { "24h": 86_400_000, "7d": 7 * 86_400_000, "30d": KEEP_MS };
 
 const sorted = (list) => [...list].sort((a, b) => a - b);
 export const median = (list) => (list.length ? sorted(list)[Math.floor((list.length - 1) / 2)] : 0);
-const p75 = (list) => (list.length ? sorted(list)[Math.ceil(list.length * 0.75) - 1] : null);
+/** What three quarters of the loads stay under, as the browsers' own reports count it. */
+export const p75 = (list) => (list.length ? sorted(list)[Math.ceil(list.length * 0.75) - 1] : null);
 const group = (list, key, make) => {
   const by = new Map();
   for (const x of list) {
@@ -163,8 +166,9 @@ export function deadClicks(list) {
 
 /** What visitors ran into (rage clicks, JavaScript errors, GenClass findings), by what it was and where. */
 export function troubles(list) {
-  const all = list.flatMap((v) => (v.story.problems ?? []).map((p) => ({ p, rec: v.rec })));
-  return group(all, (e) => `${e.p.k}\n${e.p.s}\n${e.p.r}`, (e) => ({ kind: e.p.k, what: e.p.s || null, route: e.p.r, items: [] }))
+  const all = list.flatMap((v) => (v.story.problems ?? []).map((p) => ({ p, rec: v.rec, what: withoutBodies(p.s).replace(/\s*\(#\d+\)/, "").replace(/,\s*waiting [\d.]+ ?m?s\b/, "") })));
+  // the same request is one line, whatever its number in the visit and however long it waited
+  return group(all, (e) => `${e.p.k}\n${e.what}\n${e.p.r}`, (e) => ({ kind: e.p.k, what: e.what || null, route: e.p.r, items: [] }))
     .map(({ items, ...g }) => {
       const recs = [...new Set(items.map((e) => e.rec))];
       return { ...g, visits: recs.length, count: items.reduce((k, e) => k + e.p.n, 0), recs: recs.slice(0, 5) };
@@ -311,7 +315,7 @@ export function forgetVisits() {
 const sound = (s) => !!s && Array.isArray(s.pages) && Array.isArray(s.steps) && Array.isArray(s.clicks);
 
 /** The visits a file names (--only, --skip): every recording's id in it, whatever is around them. Null: no such file. */
-function idsIn(file, cwd) {
+export function idsIn(file, cwd) {
   try {
     return new Set(readFileSync(resolve(cwd ?? ".", file), "utf8").toLowerCase().match(/\b[0-9a-f]{16}\b/g) ?? []);
   } catch {
@@ -338,20 +342,29 @@ async function everyVisit(o, creds, id, max, deps) {
   }
 }
 
-/** The visits that pass the filters, each with its story. */
-async function load(o, creds, target, deps) {
+/**
+ * The visits that pass the filters, each with its story. `o.max`: the newest so many. `o.around` (a moment in ms): so
+ * many from before it and so many since, so a fix is compared with what really was before it.
+ */
+export async function load(o, creds, target, deps) {
   const now = deps.now ?? Date.now();
   const spin = o.json || !interactive() ? null : spinner("Reading the visits");
   try {
-    const r = await everyVisit(o, creds, target.id, o.all ? Infinity : LIMIT, deps);
+    const r = await everyVisit(o, creds, target.id, o.around !== undefined ? Infinity : (o.max ?? (o.all ? Infinity : LIMIT)), deps);
     if (!r.ok) return r;
-    const rows = r.recordings.filter((v) => rowFits(v, o, now));
+    let rows = r.recordings.filter((v) => rowFits(v, o, now));
+    if (o.around !== undefined) {
+      const fits = rows.length;
+      const side = (since) => rows.filter((v) => Date.parse(v.started) >= o.around === since).slice(0, o.max ?? LIMIT);
+      rows = [...side(true), ...side(false)];
+      if (rows.length < fits) r.cut = r.capped = true;
+    }
     const had = kept(target.id);
     const got = new Map();
     const ask = [];
     for (const v of rows) {
       const k = had[v.rec];
-      if (k && k.at === v.lastAt && sound(k.story)) got.set(v.rec, k.story);
+      if (k && k.at === v.lastAt && sound(k.story)) got.set(v.rec, quietAll(k.story));
       else ask.push(v);
     }
     let i = 0;
@@ -370,7 +383,7 @@ async function load(o, creds, target, deps) {
     const next = {};
     for (const [rec, k] of Object.entries(had)) {
       const at = Date.parse(k?.at);
-      if (listed.has(rec) || (r.cut && at < oldest && at > now - KEEP_MS)) next[rec] = k;
+      if (listed.has(rec) || (r.cut && at < oldest && at > now - KEEP_MS)) next[rec] = { ...k, story: quietAll(k.story) };
     }
     for (const [rec, story] of got) next[rec] = { at: listed.get(rec).lastAt, story };
     keep(target.id, next);
@@ -550,7 +563,15 @@ export async function sessions(o = {}, deps = {}) {
     if (w === "read") return { visits: list };
     if (w?.startsWith("/")) return { page: onePage(list, w, now) };
     const all = { ends: () => ends(list, now), dead: () => deadClicks(list), problems: () => troubles(list), pages: () => pagesOf(list, now), paths: () => paths(list), list: () => list.map(({ story, ...v }) => ({ ...v, ...facts({ ...v, story }, now) })) };
-    return Object.fromEntries((w ? [w] : PARTS).map((p) => [p, all[p]()]));
+    return Object.fromEntries((w ? [w] : PARTS.filter((p) => p !== "list")).map((p) => [p, all[p]()]));
+  };
+  // as data, the first JSON_MAX of every list and how many more there are: a coding agent reads all it is given, and
+  // every visit of a busy month is more than it can hold (2026-12-29: 168,000 tokens). --all gives everything
+  const bounded = (a) => {
+    if (o.all) return a;
+    const more = {};
+    const cut = Object.fromEntries(Object.entries(a).map(([k, v]) => [k, Array.isArray(v) && v.length > JSON_MAX ? ((more[k] = v.length - JSON_MAX), v.slice(0, JSON_MAX)) : v]));
+    return Object.keys(more).length ? { ...cut, more, everything: "add --all, or --out visits.jsonl for a file" } : cut;
   };
   const counts = { visits: list.length, listed: r.total, unread: r.unread, left_before_recorded: r.gone, older_visits_left_out: r.cut };
   if (o.out) {
@@ -568,7 +589,7 @@ export async function sessions(o = {}, deps = {}) {
     }
   }
   if (o.json) {
-    out(JSON.stringify({ ok: true, app: target.name, ...counts, ...answer() }, null, 2));
+    out(JSON.stringify({ ok: true, app: target.name, ...counts, ...bounded(answer()) }));
     return 0;
   }
   header({ app: target.name, framework: state.app.token === target.token ? state.app.framework : null, account: state.account?.label, plan: planName(state, target.token), host: state.host });

@@ -4,8 +4,8 @@ The working record of the platform build (owner request, 2026-12-05: error monit
 metrics, check-ins, uptime, release health, alerting, server SDKs, Sentry and OpenTelemetry ingest, on top of what
 GenClass already does). Updated as work lands. Branch `feat/platform-parity` in this repository (pull request
 genclass-dev/GenClass#348) and in genclass-site (genclass-dev/genclass-site#169). On 2026-12-29 the local branch
-`feat/platform-parity-refresh` brought this repository's half up to date with `main` (`303df8f3`: runtime 1.0.0,
-GenClass 1). It is not pushed.
+`feat/platform-parity-refresh` brought this repository's half up to date with `main` (runtime 1.0.0, GenClass 1; last
+merged at `f4fc715b`) and was pushed to the pull request.
 
 Nothing here is merged, deployed or published, and none of its migrations (0052 to 0060) has been applied anywhere.
 
@@ -134,7 +134,7 @@ already use those, is decision 11 below.
 |---|---|
 | Collector tests | 2,622 passed, 2 skipped |
 | Runtime tests, with the timing file | 3,354 passed, 17 skipped |
-| `@genclass/mcp`, `genclass`, `@genclass/node` tests | 545, 406 and 134 passed |
+| `@genclass/mcp`, `genclass`, `@genclass/node` tests | 545, 450 and 134 passed |
 | Python tests on 3.12, 3.13 and 3.15 | 147 passed on each |
 | `@genclass/wrapped`, `playwright`, `sv` (unit), `nuxt`, `astro` tests (nothing changed in them) | 146, 342, 24, 8 and 10 passed |
 | Type checks and builds of the runtime, MCP and Node packages | clean |
@@ -148,7 +148,8 @@ Not run, and why:
   runs, `bench/sentry/e2e-browser.mjs`): Chromium is not installed on this Mac. The monitor next to runtime 1.0.0 has
   therefore only been tested without a browser.
 - `bench/sentry` and `bench/otel` with the published SDKs: last run on 2026-12-06.
-- `@genclass/node` on Node 20 and 24, and Python 3.9: CI runs those.
+- `@genclass/node` on Node 20 and 24, and Python 3.9 to 3.14: not on this Mac, but GitHub ran them on the pull request on
+  2026-12-29 and they passed.
 - Cloudflare itself: no deploy, not even a dry run, and no migration against a D1 database.
 
 ## Rules this build changes (each needs the owner's sign-off at review)

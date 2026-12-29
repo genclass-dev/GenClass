@@ -42,7 +42,7 @@
 - **`genclass remove` takes out what `migrate sentry` wrote**, run in the folder `migrate sentry` ran in (a folder
   with no `package.json` below the app's included): each `.env` file gets back the bytes it had, line breaks included
   (LF or CRLF, with or without a last one). A block you edited stays, and is named.
-- In the home's full list the new commands come after `remove` and `wrapped` (30 to 37), so every older command keeps its number.
+- In the home's full list the new commands come after `remove` and `wrapped` (31 to 38), so every older command keeps its number.
 - A hint with one of the new commands, or with `--level`, `--release` or `--every` and its value, is never broken
   across lines.
 - **An issue's number is a row of the list on screen.** `issue`, `resolve`, `ignore` and `reopen` take the same
@@ -64,6 +64,21 @@
 
 ## 0.3.32
 
+- **`genclass brief`: what goes wrong for visitors of your live site, the worst first, with the file and line behind each.**
+  The one command a coding agent (or you) starts a bug from. It reads the recorded visits and the dashboard's problems, puts
+  what belongs together into one list with how many visits met it, and looks up the page's file, the button's line and both
+  ends of a request in the folder it runs in (Next.js, Nuxt, SvelteKit, Astro, Remix and React Router, plain HTML, routers,
+  Express, Flask, Django, Laravel). `genclass brief 1` is one of them in full, with what visitors did just before;
+  `genclass brief /checkout` is one page; `genclass brief --since <commit or day>` says which are gone since a fix, which are
+  still there, and how many more visits it takes to know. What only looks like a problem is left out and counted: a fast
+  click the page answered, a button that works for most people, a visitor whose own connection dropped, a browser's notice.
+  Your code is read on your machine and never sent.
+- **What a visitor sent in a request is no longer shown or kept by the command.** A finding could name a request with part
+  of what was in it. `recordings`, `recording`, `heatmap` (its fix prompt too), `sessions` and `brief` now cut that out as it
+  arrives, and out of the visits already kept on this computer when they are next read.
+- **Shorter answers, for coding agents.** `--json` of `genclass sessions` gives the first 20 of each list and how many more
+  there are (`--all` for everything). `genclass <command> --help`, `genclass help <command>` and a wrong option print that
+  command's part of the help; a word that is no command prints three ways on.
 - **`genclass sessions` reads every recorded visit at once.** Where visits end and the last thing people did there, clicks
   after which nothing changed, what visitors ran into, every page, the ways through the site; one page in full
   (`sessions /pricing`), a funnel over any pages (`sessions funnel / /pricing`), a search through every step (`sessions find

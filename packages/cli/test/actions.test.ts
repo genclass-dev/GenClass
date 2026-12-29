@@ -275,6 +275,19 @@ describe("genclass: the command line (src/cli.mjs, src/main.mjs)", () => {
     expect(parseArgs(["--cwd"]).error).toBe("--cwd needs a value");
   });
 
+  it("one command's help is that command's part, and a wrong option prints no more than it", async () => {
+    const all = await printed(async () => expect(await run(["help"])).toBe(0));
+    const one = await printed(async () => expect(await run(["brief", "--help"])).toBe(0));
+    expect(one).toContain("the file and");
+    expect(one).not.toContain("heatmap");
+    expect(await printed(async () => expect(await run(["help", "brief"])).toBe(0))).toBe(one);
+    expect(await printed(async () => expect(await run(["help", "nonsense"])).toBe(0))).toBe(all);
+    const err = vi.spyOn(process.stderr, "write").mockImplementation((() => true) as never);
+    expect(await run(["events", "--bogus"])).toBe(2);
+    expect(err.mock.calls.join("").length).toBeLessThan(500);
+    err.mockRestore();
+  });
+
   it("help, the version and an unknown command", async () => {
     expect(await printed(async () => expect(await run(["--help"])).toBe(0))).toContain(USAGE);
     expect(await printed(async () => expect(await run(["version"])).toBe(0))).toBe(`genclass ${BUILD.version}\ninstalls @genclass/runtime ${BUILD.runtimeVersion}, @genclass/mcp ${BUILD.mcpVersion}\n`);
