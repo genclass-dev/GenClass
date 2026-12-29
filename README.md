@@ -53,8 +53,7 @@ npx @genclass/runtime init --mode guard
 - **Building with a coding agent?** Tell it to run `npx genclass status --json` and then `npx genclass setup --yes`. It
   gives you a link so that you can approve the sign-in, and turns on the same things as the first command.
 - **Dashboard still empty?** It fills up once people open your live site.
-- **Want it gone?** `npx genclass remove`, or `npx @genclass/runtime remove` if you went without an account. If the setup also
-  installed the command on your computer, `npm uninstall -g genclass` takes that away.
+- **Want it gone?** `npx genclass remove`, or `npx @genclass/runtime remove` if you went without an account.
 
 It works with React, Next.js, Vue, SvelteKit, Angular, Solid and plain HTML
 ([tested in Chromium](docs/runtime/RESULTS.md#framework-apps-compat-react-nextjs-vue-sveltekit-angular-solid-and-plain-html-5-seeds-never-used-for-training)).
