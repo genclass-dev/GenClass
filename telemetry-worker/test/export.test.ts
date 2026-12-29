@@ -347,7 +347,8 @@ describe("retention by plan (the daily sweep)", () => {
       expect(l.tokens).toContain("(a.stripe_mode IS NULL OR a.stripe_mode <> 'test' OR ? = 'test')");
       expect(l.params[l.params.length - 1]).toBe(mode ?? "");
     }
-    expect(longRetention(at)!.tokens).not.toContain("stripe_mode");
+    // without a mode no plan is left out for being a test one; a store's own plan is still read by its 'shopify'
+    expect(longRetention(at)!.tokens).not.toContain("'test'");
   });
 
   it("export copies of a lapsed app go in rounds of 1000, and index rows past 367 days in one statement", async () => {
