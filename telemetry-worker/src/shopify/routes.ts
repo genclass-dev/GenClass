@@ -36,6 +36,7 @@ import { overBudget } from "../billing.js";
 import { json, readCapped } from "../http.js";
 import { appsCovered, accountPlan } from "../plans.js";
 import { routeCyber } from "../cyber.js";
+import { forgetPlatform } from "../platform/lifecycle.js";
 import { forgetRecordings } from "../watch.js";
 import { forgetMilestones } from "../milestones.js";
 import { adminGql, setRuntimeConfig, shopInfo, type Gql } from "./admin.js";
@@ -633,6 +634,8 @@ async function redactShop(env: Env, db: D1Like, shop: string): Promise<void> {
       await unlinkProject(db, p.id).catch(() => undefined);
     }
     await forgetRecordings(db, env.BUCKET, [p.token]).catch(() => undefined);
+    // errors, traces, logs, metrics, page speed, releases, jobs and source maps (src/platform/lifecycle.ts)
+    await forgetPlatform(db, env.BUCKET, [p.token]);
     forgetToken(p.token);
     await forgetExports(db, env.BUCKET, [p.token]).catch(() => undefined);
   }
