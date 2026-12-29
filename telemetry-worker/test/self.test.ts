@@ -6,7 +6,10 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
 import type { Env } from "../src/collector.js";
-import { SELF_ORT, SELF_RUNTIME, SELF_RUNTIME_SRI, selfPage, selfPair, selfPolicy, selfTag, selfWatched, WATCH_STORE } from "../src/self.js";
+import { keyOf } from "../../packages/runtime/src/analytics/index.js";
+import { DATA_LIKE } from "../../packages/runtime/src/telemetry/client.js";
+import { normalizePath } from "../../packages/runtime/src/util.js";
+import { SELF_ORT, SELF_RUNTIME, SELF_RUNTIME_SRI, selfCounts, selfPage, selfPair, selfPolicy, selfTag, selfWatched, WATCH_STORE } from "../src/self.js";
 import { call, createApp, ORIGIN, resetClock, setPlan, setup, signedIn } from "./account-helpers.js";
 
 const TOKEN = `gc_${"Selfapp0123".repeat(2)}`;
@@ -209,6 +212,35 @@ describe("GenClass on its own pages: the tag and the policy (selfTag, selfPolicy
     expect(sent.map((x) => x.init.body).slice(2)).toEqual(['{"rec":"c000000000000003"}', '{"rec":"c000000000000003"}']);
   });
 
+  it("visitor analytics (selfCounts): on only for a visitor who may be counted without asking first", async () => {
+    const from = (cf?: unknown, path = "/account") => {
+      const q = new Request(`${ORIGIN}${path}`);
+      if (cf !== undefined) Object.defineProperty(q, "cf", { value: cf });
+      return q;
+    };
+    for (const cf of [{ country: "US" }, { country: "IN" }, { country: "CA", regionCode: "ON" }]) expect(selfCounts(from(cf)), JSON.stringify(cf)).toBe(true);
+    for (const cf of [undefined, {}, { country: "" }, { country: "DE" }, { country: "GB" }, { country: "CH" }, { country: "XX" }, { country: "T1" }, { country: "CA" }, { country: "CA", regionCode: "QC" }]) {
+      expect(selfCounts(from(cf)), JSON.stringify(cf)).toBe(false);
+    }
+    // one attribute on the tag; everything else, the policy included, is the same page
+    expect(selfTag("N", TOKEN, null, false, true)).toBe(selfTag("N", TOKEN).replace('data-watch="on" ', 'data-watch="on" data-analytics="on" '));
+    const html = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>x</title>\n</head>\n<body>hi</body>\n</html>';
+    const headers = { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP, "cache-control": "no-store" };
+    for (const path of ["/account", "/dashboard/sample"]) {
+      const us = await selfPage(from({ country: "US" }, path), { SELF_TOKEN: TOKEN }, new Response(html, { headers }));
+      const de = await selfPage(from({ country: "DE" }, path), { SELF_TOKEN: TOKEN }, new Response(html, { headers }));
+      expect(us.headers.get("content-security-policy")).toBe(de.headers.get("content-security-policy"));
+      const a = await us.text(), b = await de.text();
+      expect(a.split('data-analytics="on"')).toHaveLength(2);
+      expect(b).not.toContain("data-analytics");
+      expect(a.replace(' data-analytics="on"', "")).toBe(b);
+    }
+    // the worker's own answer to a visitor from each place
+    const w = on();
+    expect(await (await call(w.env, "GET", "/dashboard/sample", { origin: null, country: "US" })).text()).toMatch(/data-watch="on" data-analytics="on" data-token="gc_/);
+    expect(await (await call(w.env, "GET", "/dashboard/sample", { origin: null, country: "FR" })).text()).toMatch(TAG_RE);
+  });
+
   it("the policy keeps the nonce and adds two folders on jsDelivr (never the host), wasm and the model's worker", () => {
     const p = selfPolicy(CSP, ORIGIN)!;
     expect(p).toBe(
@@ -313,6 +345,13 @@ const recorded = (doc: Document): string => recording(doc).map((r) => r.value).j
 /** Where a recording of the page would hold `needle`: empty when it holds it nowhere. */
 const leaks = (doc: Document, needle: string): string[] => [...new Set(recording(doc).filter((r) => r.value.includes(needle)).map((r) => r.where))];
 
+/** Every name visitor analytics could send for a click on the page: each element, named as the runtime's keyOf names it. */
+function clickKeys(doc: Document, path: string): string[] {
+  const route = (p: string): string => normalizePath(p).replace(/[^/]*(?:@|%40)[^/]*/gi, ":id");
+  const k = { route, loc: { href: `${ORIGIN}${path}`, origin: ORIGIN }, url: URL, data: DATA_LIKE };
+  return [...new Set(Array.from(doc.querySelectorAll("*")).map((el) => keyOf(el, k)))];
+}
+
 /** A page of this worker in happy-dom with its own scripts run; its requests go to the same worker with the same cookie. */
 async function open(env: Env, cookie: string, path: string) {
   const res = await call(env, "GET", path, { cookie, origin: null });
@@ -405,6 +444,10 @@ describe("GenClass on its own pages: what a recording of them never holds (data-
     expect(leaks(p.doc, app.token)).toEqual([]);
     // and the recording is not empty of the page: its words are there
     expect(recorded(p.doc)).toContain("Shop");
+    // visitor analytics name an element from its markup: none of the three, nor the app's id or name, is in any name
+    const keys = clickKeys(p.doc, `/account/apps/${app.id}`);
+    expect(keys.length).toBeGreaterThan(100);
+    for (const secretText of [app.token, secret, key, app.id, "Shop", s.account.email, s.account.id]) expect(keys.filter((x) => x.includes(secretText)), secretText).toEqual([]);
     await p.close();
   });
 
@@ -415,6 +458,9 @@ describe("GenClass on its own pages: what a recording of them never holds (data-
     const home = await open(w.env, s.cookie, "/account");
     expect(home.html).toContain(app.token);
     expect(leaks(home.doc, app.token)).toEqual([]);
+    const homeKeys = clickKeys(home.doc, "/account");
+    expect(homeKeys).toContain('a[href="/account/apps/:id"]');
+    for (const t of [app.token, app.id, "Shop", s.account.email, s.account.id]) expect(homeKeys.filter((x) => x.includes(t)), t).toEqual([]);
     expect(recorded(home.doc)).toContain("Shop");
     await home.close();
     const gs = await open(w.env, s.cookie, "/account/get-started");
@@ -425,6 +471,7 @@ describe("GenClass on its own pages: what a recording of them never holds (data-
     const code = command.split(" ").pop()!;
     expect(leaks(gs.doc, code)).toEqual([]);
     expect(leaks(gs.doc, app.token)).toEqual([]);
+    for (const t of [code, app.token, app.id]) expect(clickKeys(gs.doc, "/account/get-started").filter((x) => x.includes(t)), t).toEqual([]);
     await gs.close();
   });
 });

@@ -243,6 +243,11 @@ visitor sends: the diagnostics, and a Live Watch recording of the page (its layo
 scrolling). The text is what your dashboard shows you: your apps' names, their page paths, counts and lists of
 problems.
 
+Interaction analytics are on there too, for GenClass's own app: what [What we collect](#what-we-collect) says they count
+and keep in the browser, with a clicked element named from the page's code (a link by its path, another site's by its
+address only), never by its text, and no account's id. Visits from the EU, the EEA, the UK, Switzerland and Quebec, or
+from a place Cloudflare cannot tell, are not counted, and nothing is stored in those browsers for it.
+
 On the pages you use signed in, the page also tells us which recording is yours: the recording's id, sent to
 genclass.dev with your sign-in and kept with your account's id. People at GenClass use it to see how much each
 account uses the dashboard and to open that account's recordings. It is deleted with the recording, and when you

@@ -67,7 +67,7 @@ export const GLASS_JS = `
     var w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight); if (!w || !h || el.gcGl === w + "x" + h) return;
     el.gcGl = w + "x" + h;
     var url = map(w, h, parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0); if (!url) return;
-    if (!svg) svg = make("svg", { width: 0, height: 0, "aria-hidden": "true", style: "position:absolute" }, document.body);
+    if (!svg) { svg = make("svg", { width: 0, height: 0, "aria-hidden": "true" }, document.body); svg.style.position = "absolute"; }
     var id = el.gcId || (el.gcId = "gl-f" + ++n), old = document.getElementById(id); if (old) old.parentNode.removeChild(old);
     var f = make("filter", { id: id, filterUnits: "userSpaceOnUse", primitiveUnits: "userSpaceOnUse", x: 0, y: 0, width: w, height: h, "color-interpolation-filters": "sRGB" }, svg);
     make("feImage", { href: url, x: 0, y: 0, width: w, height: h, preserveAspectRatio: "none", result: "m" }, f);
