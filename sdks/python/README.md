@@ -13,8 +13,11 @@ Reports a Python app's errors, traces, log lines, metrics and scheduled-job runs
 
 ## Install
 
+It is not on PyPI yet. The name `genclass` there belongs to an unrelated package, so `pip install genclass` installs
+someone else's code. Until this package has a name of its own there, install it from a copy of this repository:
+
 ```
-pip install genclass
+pip install ./sdks/python
 ```
 
 ## Start

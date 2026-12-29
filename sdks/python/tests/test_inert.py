@@ -155,6 +155,23 @@ class InertTest(unittest.TestCase):
             genclass.close()
             stub.close()
 
+    def test_what_was_not_given_is_left_out(self) -> None:
+        stub = Stub()
+        try:
+            with mock.patch.dict(os.environ, {}, clear=False):
+                for name in ("GENCLASS_SERVICE", "GENCLASS_RELEASE", "GENCLASS_ENVIRONMENT"):
+                    os.environ.pop(name, None)
+                client = genclass.init(key=KEY, endpoint=stub.url)
+            # never the text "None", which the dashboard would list as a release
+            self.assertEqual((client.service, client.release, client.environment), (None, None, None))
+            genclass.log("info", "hello")
+            self.assertTrue(genclass.flush(5))
+            body = stub.requests[0]["body"]
+            self.assertEqual([k for k in ("service", "release", "environment") if k in body], [])
+        finally:
+            genclass.close()
+            stub.close()
+
     def test_the_default_endpoint(self) -> None:
         with mock.patch.dict(os.environ, {"GENCLASS_KEY": KEY}):
             os.environ.pop("GENCLASS_ENDPOINT", None)

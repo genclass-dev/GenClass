@@ -225,9 +225,9 @@ class Client:
 
         key = key if key is not None else _env("GENCLASS_KEY")
         endpoint = endpoint if endpoint is not None else (_env("GENCLASS_ENDPOINT") or DEFAULT_ENDPOINT)
-        self.service = one_line(service if service is not None else _env("GENCLASS_SERVICE"), 60) or None
-        self.release = one_line(release if release is not None else _env("GENCLASS_RELEASE"), 64) or None
-        self.environment = one_line(environment if environment is not None else _env("GENCLASS_ENVIRONMENT"), 40) or None
+        self.service = one_line(service if service is not None else _env("GENCLASS_SERVICE") or "", 60) or None
+        self.release = one_line(release if release is not None else _env("GENCLASS_RELEASE") or "", 64) or None
+        self.environment = one_line(environment if environment is not None else _env("GENCLASS_ENVIRONMENT") or "", 40) or None
         rate = finite(traces_sample_rate)
         self.traces_sample_rate = min(1.0, max(0.0, float(rate))) if rate is not None else 0.0
 
