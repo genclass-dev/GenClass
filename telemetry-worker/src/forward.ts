@@ -34,6 +34,8 @@ export const isKind = (v: unknown): v is Kind => typeof v === "string" && (KINDS
 export const HOURLY_CAP = 60;
 /** The platform's alerts forwarded per app, share and UTC hour, at most: besides HOURLY_CAP, never out of it. */
 export const ALERTS_HOURLY = 20;
+/** Jobs an app can have (platform/monitors.ts MONITORS_MAX; a test keeps them the same). */
+export const JOBS_MAX = 100;
 /** The alerts one job or uptime check may forward in a UTC hour; the last of them says that it is the last. */
 export const SUBJECT_HOURLY = 5;
 /**
@@ -584,7 +586,8 @@ export async function alertRequest(kind: AlertKind, c: Record<string, unknown>, 
 }
 
 /**
- * Claim one record of a share's hour (ALERTS_HOURLY) for an alert. "ok"; "last" when it is the SUBJECT_HOURLY-th
+ * Claim one record of a share's hour (ALERTS_HOURLY) for an alert. A job's first message of the hour may go past it, as
+ * far as an app can have jobs, so that jobs that come and go do not hold back one that did not. "ok"; "last" when it is the SUBJECT_HOURLY-th
  * about this job or uptime check in the hour; "quiet" when those are used up; "full" when the share is. `unique` tells
  * two alerts of one subject apart: dedupe is the alert engine's own (platform_alerts).
  */
@@ -597,7 +600,8 @@ export async function claimAlertSend(db: D1Like, projectId: string, share: Alert
     n = Number((await db.prepare("SELECT COUNT(*) AS n FROM forward_log WHERE project_id = ?1 AND hour = ?2 AND substr(signature, 1, length(?3)) = ?3").bind(projectId, hour, about).first<{ n: number }>())?.n) || 0;
     if (n >= SUBJECT_HOURLY) return "quiet";
   }
-  const got = await db.prepare(CLAIM_ALERT).bind(projectId, `${about}${unique}`.slice(0, 300), hour, ALERTS_HOURLY, of).first();
+  const most = share === "job" && !n ? ALERTS_HOURLY + JOBS_MAX : ALERTS_HOURLY;
+  const got = await db.prepare(CLAIM_ALERT).bind(projectId, `${about}${unique}`.slice(0, 300), hour, most, of).first();
   return !got ? "full" : n === SUBJECT_HOURLY - 1 ? "last" : "ok";
 }
 

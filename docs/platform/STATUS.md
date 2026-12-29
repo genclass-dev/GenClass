@@ -325,9 +325,10 @@ The details, and the smaller ones:
   (a new value, rule 15) and both keep it.
 - Alerts to Slack and webhooks: 20 an hour each for an app's errors, its jobs, the jobs it has not had for a day and
   its uptime checks, apart from each other and from detections (`forward.ts` `ALERTS_HOURLY`); more than 3 new errors in
-  one request are one message; one job or check sends at most 5 an hour, and the fifth says so (a recovery after it is on
-  the dashboard only). A job's or an uptime check's problem that nobody was told of is sent again after 1, 10 and 60
-  minutes while it lasts. An e-mail's subject names nothing that comes with the app's public key.
+  one request are one message. A job's first message of the hour always goes; one job or check sends at most 5 an hour,
+  and the fifth says so (a recovery after it is on the dashboard only). A job's or an uptime check's problem that nobody
+  was told of is sent again after 1, 10 and 60 minutes while it lasts. An e-mail's subject names nothing that comes with
+  the app's public key.
   Left: a made-up error or job can use up the day's one e-mail of its rule (rule 13), not the messages to Slack; an app
   whose old errors have a `fingerprint` of their own or more than 30 frames can be told of them as new on the first day;
   an owner who is signed out and opens an alert's link lands on the app, not on the error.
