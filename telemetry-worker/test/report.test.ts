@@ -499,7 +499,7 @@ describe("reports: the email's layout, summary first (the owner, 2026-11-15)", (
       expect(m.html.indexOf("Going well")).toBeGreaterThan(m.html.indexOf("To fix"));
       for (const body of [m.html, m.text]) expect(body).toContain("38 visits came from ChatGPT");
       // it says it stops, and how to stop it now
-      for (const body of [m.html, m.text]) expect(body).toContain("GenClass sends it at most three times, then stays quiet until your app is connected.");
+      for (const body of [m.html, m.text]) expect(body).toContain("GenClass sends it at most three times, then stays quiet until you add or connect an app.");
       expect(m.html).toMatch(/href="https:\/\/genclass\.dev\/account\/report\/email\?a=[A-Za-z0-9]+&#38;t=[A-Za-z0-9_-]+&#38;every=off"[^>]*>Stop these emails<\/a>/);
       expect(m.text).toMatch(/Stop these emails: https:\/\/genclass\.dev\/account\/report\/email\?a=[A-Za-z0-9]+&t=[A-Za-z0-9_-]+&every=off/);
       // the owner's own sign-in is one quiet line
@@ -668,6 +668,8 @@ describe("reports: the hourly run", () => {
     }
     expect(sentOn).toEqual([2, 5, 8]);
     expect(box.sent).toHaveLength(6);
+    // which is what the first three said: quiet until an app is added, not only until one is connected
+    for (const m of box.sent) for (const body of [m.html, m.text]) expect(body).toContain("then stays quiet until you add or connect an app.");
   });
 
   it("setupOnly and setupReminderDue: what counts as a reminder, and when one is due", () => {

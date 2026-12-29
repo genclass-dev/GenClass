@@ -731,7 +731,8 @@ const EXAMPLE: { p: Priority; title: string; detail: string }[] = [
 ];
 const EXAMPLE_GOOD = [countWords({ kind: "purchase", name: null, steps: [] }, 9), "38 visits came from ChatGPT"];
 const EXAMPLE_NOTE = "An example, not your data. Your report lists each problem with the pages it happened on and how often, and what went well.";
-const REMINDER_STOPS = "This is a setup reminder, not a daily email. GenClass sends it at most three times, then stays quiet until your app is connected.";
+/** What ends the silence is src/report.ts setupReminderDue: data from an app, or a new app, which starts reminders of its own. */
+const REMINDER_STOPS = "This is a setup reminder, not a daily email. GenClass sends it at most three times, then stays quiet until you add or connect an app.";
 /** When the first report comes once an app sends data: the account's own schedule (src/report.ts nextSlot). */
 const FIRST_REPORT: Record<Every, string> = {
   hourly: "Your first report follows when GenClass has something to tell you.",
