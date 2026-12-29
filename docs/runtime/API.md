@@ -597,7 +597,7 @@ every observer and restores the globals it wrapped.
 | `inconsistency` | a learned relation between fields broke; or, with Reflex (1.0.0), a write failed after the page had already shown its change, and the page still shows it | `ignore`, `rollback`, `resync` |
 | `transition` | an operation changed state unlike it usually does | `ignore`, `rollback`, `resync` |
 | `error` | an uncaught error or unhandled rejection (reported as the fact it is in any case, without a decision: [below](#reports-explain-and-undo)); the question is only whether to roll back what it left half done | `ignore`, `rollback` |
-| `press` | Reflex only (1.0.0): the visitor presses the same control again within 0.3 s, or what stands in its place now, and the first press made the app send something | `hear`; Reflex only: `skip` |
+| `press` | Reflex only (1.0.0): the visitor presses the same control again within 0.3 s, or what stands in its place now, and the first press made the app send something; after 1.0.0 also up to 2.5 s later while nothing seems to happen | `hear`; Reflex only: `skip` |
 
 A slow request is asked about through `stall`, not `delivery`. A `delivery` decision is about a response overwriting
 newer, pending or typed state: a response with no such conflict is delivered without a decision however long it took
@@ -622,7 +622,7 @@ threshold is at least twice it.
 | `rollback` | heal | inconsistency: restore the involved stores to their last consistent snapshot; error/transition: restore only the fields the operation's own chain wrote to their earlier values (undo: restore the replaced values) |
 | `resync` | heal | call the store's `resync` handler, also for a change that was shown before it was saved, when the save failed (Reflex, 1.0.0) |
 | `again` | heal | Reflex only (1.0.0): let the older data through and, when the page falls back to it, show the newest once more |
-| `skip` | guard | Reflex only (1.0.0): keep the second press of a double click from the page, because it was not meant. See "Second presses" below |
+| `skip` | guard | Reflex only (1.0.0): keep the second press of a double click, or (after 1.0.0) of somebody who thinks that nothing happened, from the page, because it was not meant. See "Second presses" below |
 
 The two marked "Reflex only" need what its lazy files see on the page. `REFLEX_ACTIONS` lists them by trigger. The text
 model and a decider of your own are never offered them. `policy.allow`, `policy.deny`, `onBeforeAction`, the limits and
@@ -633,9 +633,14 @@ for: take the like back, or delete the row that moved up under the pointer. So R
 itself, before the page hears of it. A skipped press ends in GenClass's own listener on `window`: no listener of the page
 hears it, and the browser does not follow the link, tick the box or send the form.
 
-- *Only within 0.3 s.* A press is asked about when it comes less than 0.3 s after the one before it, on the same control or
-  on what stands in its place now; for a checkbox or a switch, less than 0.2 s. Every later press is heard and nothing is
-  asked, whatever the page shows by then. A key that is held down is one press, however long.
+- *Within 0.3 s.* A press is asked about when it comes less than 0.3 s after the one before it, on the same control or
+  on what stands in its place now; for a checkbox or a switch, less than 0.2 s. A key that is held down is one press, however long.
+- *Later only while nothing seems to happen* (after 1.0.0). Up to 2.5 s after the press before it, a press is asked about
+  while all of this holds: that press made the app write something, not all of what it sent is answered and nothing of it
+  has failed, and nothing the visitor can see has changed since: no text, class, style, row, message or dialog, and no
+  field that was emptied. On a page with a canvas or a component with a shadow root of its own GenClass cannot tell, and
+  hears it. A page that shows anything at a press ("Saving…", a disabled button, a new count) is never asked about later presses. Nor
+  is a checkbox, a switch, a stepper, a digit, "Next" or "Undo". Every other later press is heard and nothing is asked.
 - *Pressing again works.* Once 0.3 s have passed since a skipped press, the next one is heard. At most two in a row are
   skipped. When the visitor has pressed again after a skip, no control of that name is skipped any more on that page.
 - *A skipped press is gone.* GenClass never presses anything itself. When the write of the first press fails, the visitor
@@ -652,7 +657,7 @@ hears it, and the browser does not follow the link, tick the box or send the for
   pressing another button.
 - *What Reflex is told:* how the two presses came, what the first one sent, and what the control itself says and looks like
   (its words, its state, its class, whether it is marked busy). The page around it is not read.
-- *Browser tests* (Playwright, Selenium) see what a visitor would: a test that presses one control twice within 0.3 s may
+- *Browser tests* (Playwright, Selenium) see what a visitor would: a test that presses one control twice within 0.3 s, or later while the page shows nothing, may
   find that the page heard it once. Put `data-genclass-ignore` on a control whose presses all count, or on a part of the
   page, and no press in it is kept. Do the same for a button that counts clicks itself (`event.detail`). A `dblclick`
   listener needs nothing.
@@ -730,14 +735,25 @@ otherwise the first failure, also when a repeat is told 401, 404, 409 or 412. It
 
 - a write with an idempotency key, and a GraphQL query, after a network error, 408, 500, 502, 503, 504, 52x, and 429 with
   Retry-After;
-- a PUT or PATCH without a key, only after a 429 or 503 with Retry-After, with which the server says that it took nothing
-  on. (After any other failure, a plain 503 too, it may have been done, and a second time could mail the customer twice.)
+- a PUT or PATCH without a key, after a 429 or 503 with Retry-After, with which the server says that it took nothing
+  on; or (after 1.0.0) after a network error, 502, 503 or 520 to 523, when a look shows that it was not done, see below.
+  Not after 500, 504, 408 or a time limit: it may have been done, and a second time could mail the customer twice.
   It has a JSON body and no query, the app had read the thing (at its address, or in the list that holds it), the thing
   has every field that is sent, and at least one gets a new value. A number must be nearer to the old one than either is
   to 0, or it could be how many more; a list must share something with the old one. Fields such as `delta` or `increment`
   never;
-- a DELETE without a key, after the same two, of an entry that the app had read in a list, by its id, without a query or a
+- a DELETE without a key, after the same, of an entry that the app had read in a list, by its id, without a query or a
   body.
+
+*The look* (after 1.0.0). Whether a write was done is not known after a broken line or a gateway's error. So before each
+send GenClass reads the address again from which the app had read the thing: one GET with the write's own headers (without
+`Content-*` and `If-*`) and `cache: "reload"`, no sooner than 1 s after the write left, or twice the time such a write usually
+takes. The write goes out only when every field it sets still has the value the app had read, or the entry to delete is still
+there. When it was done, somebody else changed it, or the look says nothing (an error, a sign-in page, another shape), the
+app gets its failure and nothing is sent: GenClass never tells an app that a write went through. The GET is in your server's
+log, and in the browser's network panel. A server that answers reads from a copy of its database that lags more than a
+second behind can say "not done" of a write that was done; where such a write has effects that must not come twice, name it in
+`requests.protect` or give it an idempotency key.
 
 Never with `If-Match` and its kind, or a body over 64 KB. A PUT to `/toggle` or `/send` is not sent again: the method alone
 does not say what the server does with it.

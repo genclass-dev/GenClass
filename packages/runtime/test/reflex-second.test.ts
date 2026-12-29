@@ -694,10 +694,32 @@ describe("pressed again because nothing seems to happen: 0.3 to 2.5 s later, whi
     ["the button says something else", () => ($("#b").textContent = "Saving…")],
     ["the button looks different", () => ($("#b").className = "on")],
     ["a part of the page opens", () => ($("p").hidden = true)],
+    ["by its style", () => ($("p").style.color = "green")],
+    ["it is marked as busy", () => $("main").setAttribute("aria-busy", "true")],
+    ["a bar goes on", () => $("main").insertAdjacentHTML("beforeend", `<progress max="9" value="1"></progress>`)],
   ])("not when the visitor saw something change: %s", async (_name, f) => {
     // at once, as the app draws it, and later
     expect(await again(900, { after: f })).toEqual(HEARD);
     expect(await again(900, { between: f })).toEqual(HEARD);
+  });
+  it("not when the app emptied the field that was filled in: it has taken it", async () => {
+    for (const after of [true, false]) {
+      const { s, n } = button({ html: `<main><input id="t"><button id="b">Post</button></main>`, after: () => void (after && (($("#t") as HTMLInputElement).value = "")) });
+      s.server.on("POST", "/api/x", { body: {}, latency: 4000 });
+      ($("#t") as HTMLInputElement).value = "Hello";
+      $("#t").dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      await presses(s, "#b", [600, 900], n);
+      expect([after, n(), why(s)]).toEqual([after, ...(after ? HEARD : ASKED)]);
+      s.rt.destroy();
+    }
+  });
+  it("not where nobody can tell: a canvas, or a component with a shadow root of its own", async () => {
+    expect(await again(900, { html: `<main><button id="b">Fire</button><canvas></canvas></main>` })).toEqual(HEARD);
+    const { s, n } = button({ html: `<main><button id="b">Save</button><x-count></x-count></main>` });
+    s.server.on("POST", "/api/x", { body: {}, latency: 4000 });
+    $("x-count").attachShadow({ mode: "open" }).innerHTML = "<b>0</b>";
+    await presses(s, "#b", [100, 900], n);
+    expect([n(), why(s)]).toEqual(HEARD);
   });
   it("what the page did before the first press is no answer to it", async () => {
     const { s, n } = button();

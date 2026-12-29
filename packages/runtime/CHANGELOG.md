@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **GenClass 1 is asked about impatient presses.** Somebody presses "Order", nothing seems to happen, and a second later they press
+  again: two orders. Until now a second press was only asked about within 0.3 s. Now it is up to 2.5 s later too, but only while the first press's
+  requests are not all answered, none has failed, and nothing the visitor can see has changed. A page that shows anything at a press,
+  a stepper, "+1", a switch, "Next" and "Undo" are never asked about later presses. One such press is skipped at most: the next
+  one is heard ([API.md, "Second presses"](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/API.md)).
+- **A failed save is looked up before it is sent again** (`heal`). After a broken line, a 502, 503 or 520 to 523 nobody knows
+  whether a PUT, PATCH or DELETE was done, so 1.0.0 left it alone. Now GenClass reads the thing again, from where the app had
+  read it, and sends the write only when nothing of it was done. Otherwise the app gets its failure as before. Never a POST, never
+  after a 500 or a time limit. Your server sees one more GET before each such send.
+- **New weights** for GenClass 1, trained with both.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the

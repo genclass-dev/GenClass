@@ -36,16 +36,21 @@ are the apps' own mistakes. A "100x" is not there to be had.
 
 1. **The impatient press** (`press`, `skip`). 1.0.0 asks about a second press only within 0.3 s. People press again after a
    second because nothing seems to happen, and the first write is still on its way. The network is now asked then too: up to
-   2.5 s after the press before, on the very same control, only while a write of that press is unanswered, and only where the
-   control has not changed its state since. Not for checkboxes and switches, and not for a key that is held down. What 1.0.0 promises stays: a press after a failure is always
-   heard, at most two in a row are skipped, and who presses again after that is heard from then on.
+   2.5 s after the press before, only while something that press made the app send has no answer, and only while nothing the
+   visitor can see has changed since it. (A page that shows the next post to approve, "Listening…" or a new count, or that emptied the field, has answered,
+   and a press after that is for what it shows.) Not on checkboxes, switches, steppers, "+1", digits, "Next" or "Undo".
+   What 1.0.0 promises stays: a press after a failure is always heard, one slow press is skipped at most, and who presses
+   again after that is heard.
 2. **Look before sending again** (`failure`, `retry`). After a network error, 502, 503 or 520 to 523 nobody knows whether a write was
    done, so 1.0.0 leaves it (of 658 such failures it sent 8 again). Now the address the app itself read the thing from is
-   read again first. Only where everything the write sets is still as it was is it sent; a DELETE, where the entry is still
-   there. In any other case the app gets its failure, never an invented success. Only writes that set new values of fields the app had
+   read again first, no sooner than a second after the write left, or twice its usual time. Only where everything the write
+   sets is still as it was is it sent; a DELETE, where the entry is still there. In any other case the app gets its failure, never an invented success. Only writes that set new values of fields the app had
    read; never a POST. Not after a 500: the app's own server code ran and may have sent a mail before it broke, which no look can see.
 
-Both are offers. The network chooses and the gate applies, as for every action.
+Both are offers. The network chooses and the gate applies, as for every action. Two harms stay possible and are cases of the
+harm lab (`test/browser/harm/cases/look.mjs`): a list that is read from a copy of the database that lags behind says "not done"
+about a write that was done, and a button that shows nothing at all until the first answer looks the same to somebody who
+wants two of the thing.
 
 ## What is not built
 
@@ -66,7 +71,7 @@ Both are offers. The network chooses and the gate applies, as for every action.
 - **First number:** visits mended and good visits broken, `heal`, one line installed, against `none`, over all 1,820; next to it the same for 1.0.0.
 - **Better** means: mended less broken is higher than 1.0.0's, with the 90% interval over apps above zero, and no more good visits
   broken than 1.0.0 breaks. Anything else is reported as "not shown to be better".
-- **Meant presses:** the same apps, 910 visits with people who count at a slower pace (`--pace 3`): the share of meant presses that
+- **Meant presses:** the same apps, 910 visits with people who count at a slower pace (`VISITOR_PACE=3`): the share of meant presses that
   are kept from the page, next to 1.0.0's.
 - **Once.** The network, the margins and the rules are frozen before. What the exam shows is not repaired and scored again.
 - **Hand checks:** a real order button pressed twice on an empty page, a "+1" pressed five times, plain and GraphQL, and the

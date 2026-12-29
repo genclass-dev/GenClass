@@ -43,6 +43,8 @@ const MAX_PAST = 200;
 /** Attributes a visitor sees the state of something by (not disabled, expanded, open: those belong to every press). */
 const SHOWS = ["class", "fill", "src", "href", "hidden", "checked", "title", "data-state", "aria-pressed", "aria-checked", "aria-selected", "aria-current", "aria-label"];
 const WATCH = { ...ALL, attributeFilter: SHOWS };
+/** And these: whether a press has shown anything at all (`still`). */
+const MORE = { subtree: true, attributes: true, attributeFilter: ["style", "value", "disabled", "open", "max", "transform", "viewBox", "d", "width", "height", "aria-busy", "aria-expanded", "aria-disabled", "aria-valuenow", "aria-hidden", "inert"] };
 const INERT = /^(SCRIPT|STYLE|LINK|TEMPLATE|NOSCRIPT)$/i;
 /** Opening and closing one of these claims nothing. */
 const POPUP = "dialog,[popover],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=tooltip]";
@@ -261,6 +263,10 @@ interface Hit {
   eye?: Watcher | undefined;
   /** Nothing had changed when the first look ended: what has since. */
   next?: Watcher | undefined;
+  /** Whether anything else that shows was touched since the press (`MORE`), and what stood in the fields the visitor had filled in. */
+  more?: Watcher | undefined;
+  touched?: boolean;
+  typed?: [HTMLInputElement, string][];
   /** Records there were when the write left. */
   mark?: number;
   timer?: unknown;
@@ -318,7 +324,7 @@ export class Press implements Sense {
     this.dead = true;
     this.stop();
     this.release();
-    for (const p of this.hits) p.eye?.end(), p.next?.end();
+    for (const p of this.hits) p.eye?.end(), this.blind(p);
     for (const e of this.eyes) e.end();
     this.eyes.clear();
     this.hits = [];
@@ -352,10 +358,15 @@ export class Press implements Sense {
   private open(name: string, t: number): Hit {
     const last = this.hits[0] as Hit | undefined;
     if (last && t - last.t <= GESTURE_MS) return last;
-    if (last) this.close(last), last.next?.end();
+    if (last) this.close(last), this.blind(last);
     const p: Hit = { t, name, ids: new Set(), el: null, roots: [], list: [], saved: 0, asked: 0 };
     this.hits = [p, ...this.hits.slice(0, 7)];
-    if (!this.heavy.has(name) && debt(this.host) < 20) p.eye = this.eye();
+    if (!this.heavy.has(name) && debt(this.host) < 20) {
+      p.eye = this.eye();
+      p.typed = [...this.fields.keys()].map((f) => [f, f.value]);
+      const more = (p.more = new Watcher(this.host, () => ((p.touched = true), more.end())));
+      more.watch(MORE, (this.host.global.document as Document).body);
+    }
     p.timer = this.after(IDLE_MS, () => this.close(p));
     this.after(30_000, () => (this.hits = this.hits.filter((x) => x !== p)));
     return p;
@@ -416,20 +427,35 @@ export class Press implements Sense {
       p.list = seen.list;
       p.el &&= follow(p.el, seen.to) ?? p.el;
       if (p.state !== undefined && stateOf(p.el!) === p.state) p.list.push({ k: "state", n: p.el!, on: p.el!, a: null, b: p.state, early: true });
-      if (p.mark === undefined || compare(eye.recs, 0, true).list.length) return;
-      const next = (p.next = this.eye(p.roots));
-      this.after(STILL_MS, () => next.end());
+      if (p.mark === undefined || compare(eye.recs, 0, true).list.length) return this.blind(p);
+      p.next = this.eye(p.roots);
+      this.after(STILL_MS, () => this.blind(p));
     });
   }
 
-  /** Nothing the visitor could see has changed since the press that made the app send this. (False too where nobody knows.) */
+  /** Nobody asks any more whether this press showed anything. */
+  private blind(p: Hit): void {
+    p.next?.end();
+    p.more?.end();
+    p.next = undefined;
+  }
+
+  /**
+   * Nothing the visitor could see has changed since the press that made the app send this. False too where nobody knows: too
+   * much changed, or the page has a canvas or a component of its own (an open shadow root) that is not watched.
+   */
   still(op: OpRec): boolean {
     const p = this.dead ? undefined : this.hitOf(op);
     if (!p) return false;
     this.close(p);
     if (!p.next || p.list.length) return false;
     p.next.take();
-    return !p.next.over && !paid(this.host, () => compare(p.next!.recs, 0, true).list.length);
+    p.more!.take();
+    if (p.next.over || p.touched || p.typed!.some(([f, v]) => f.value !== v)) return false;
+    return paid(this.host, () => {
+      const { body } = this.host.global.document as Document;
+      return !compare(p.next!.recs, 0, true).list.length && !body.querySelector("canvas") && !Array.from(body.querySelectorAll("*")).some((e) => e.shadowRoot && !p.roots.includes(e.shadowRoot));
+    });
   }
 
   private hitOf(op: OpRec): Hit | undefined {
