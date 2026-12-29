@@ -257,7 +257,8 @@ export class Writes implements Sense {
   private vain = new Map<string | undefined, number>();
   private unhear: () => void;
 
-  constructor(readonly host: SenseHost) {
+  /** `rt`: what GenClass itself sends goes out in its `runAsGenClass`: recorded as its own, and never asked about. */
+  constructor(readonly host: SenseHost, private readonly rt?: { runAsGenClass<T>(name: string, f: () => T): T }) {
     const g = host.global as unknown as EventTarget;
     for (const t of DOM) g.addEventListener?.(t, this.heard, /down/.test(t));
     this.unhear = host.env.events.onEvent((e) => {
@@ -465,7 +466,7 @@ export class Writes implements Sense {
     if (req.headers?.some((h) => h.startsWith("if-"))) return "it holds only for the version it was made for";
     if (this.keyOf(r) !== undefined || asks(r)) return null;
     if (fieldsOf(r).some(([k]) => RELATIVE.test(k))) return "it says by how much, not to what";
-    return (r.refused || (r.unsure && this.host.quiet)) && (req.method === "DELETE" ? this.gives(r) : this.absolute(r)) ? null : `a ${req.method} may have been done already`;
+    return (r.refused || (r.unsure && this.rt)) && (req.method === "DELETE" ? this.gives(r) : this.absolute(r)) ? null : `a ${req.method} may have been done already`;
   }
 
   /** Whether a write says by how much (`by`), and whether it says what it is to be (`sets`, as far as its endpoint showed). */
@@ -531,7 +532,7 @@ export class Writes implements Sense {
     // (with the login the write had; what says something about a body or a version is the write's own)
     const headers = [...r.headers()].filter(([k]) => !/^(content-|if-)/i.test(k));
     const ask = async (): Promise<string | undefined> => {
-      const x = await this.host.quiet!("look", () => (this.host.global.fetch as typeof fetch)(r.from!, { headers, cache: "reload" }));
+      const x = await this.rt!.runAsGenClass("look", () => (this.host.global.fetch as typeof fetch)(r.from!, { headers, cache: "reload" }));
       return x.status === 200 ? x.text() : undefined;
     };
     const b = r.from && was ? await Promise.race([ask().catch(() => undefined), this.nap(l, ms)]) : undefined;

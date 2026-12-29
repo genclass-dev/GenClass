@@ -59,10 +59,6 @@ export interface SenseHost extends LateHost {
   /** The app sends a request, or gets a good answer to a read; a request of its own failed, and it is about to hear so (src/visit/index.ts). */
   sent?(s: Sent | Read): void;
   failed?(op: OpRec, answer: Response): void;
-  /** Do something of GenClass's own: what it sends is recorded as that, and never asked about. */
-  quiet?<T>(name: string, f: () => T): T;
-  /** Nothing the visitor could see has changed since the press that made the app send this (src/reflex/press.ts). */
-  still?(op: OpRec): boolean;
   /** A request of the app's waited so long for something other than its decision (`rt.summary().heldMs`). */
   held?(ms: number): void;
 }

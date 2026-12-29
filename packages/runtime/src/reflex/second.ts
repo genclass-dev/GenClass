@@ -201,7 +201,8 @@ export class Second implements Sense {
   private all = 0;
   private twice = 0;
 
-  constructor(readonly host: SenseHost) {
+  /** `press`: knows whether the visitor saw anything change since a press. */
+  constructor(readonly host: SenseHost, private readonly press?: { still(op: OpRec): boolean }) {
     const g = host.global as unknown as EventTarget;
     if (g.addEventListener) for (const t of HEARS) g.addEventListener(t, this.pointer, { capture: true, passive: true });
     this.offOps = host.env.events.onEvent((e) => {
@@ -472,7 +473,7 @@ export class Second implements Sense {
     const same = this.where(h, n);
     if (!same) return;
     const sent = (h.sent = this.sentBy(h));
-    if (slow && !(sent.some(isWrite) && sent.some((o) => o.end === undefined) && !sent.some(bad) && this.host.still?.(sent.find(isWrite)!))) return;
+    if (slow && !(sent.some(isWrite) && sent.some((o) => o.end === undefined) && !sent.some(bad) && this.press?.still(sent.find(isWrite)!))) return;
     const open = !!h.op.chainWrites && [...env.ops.inFlight].some((o) => h.ids.has(o.root!));
     if (!sent.length && !open) return;
     n.prev = sent;

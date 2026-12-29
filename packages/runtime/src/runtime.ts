@@ -2848,8 +2848,8 @@ export class RuntimeImpl implements Runtime {
     this.useLate(s.Late);
     const h = this.senseHost();
     this.press ??= new s.Press(h);
-    this.writes ??= new s.Writes(h);
-    this.second ??= new s.Second(h);
+    this.writes ??= new s.Writes(h, this);
+    this.second ??= new s.Second(h, this.press);
     if (this.vis && !this.visit) {
       const v = (this.visit = new s.Visit(h, this, this.vis.o));
       this.addTeardown(() => v.off());
@@ -2869,8 +2869,6 @@ export class RuntimeImpl implements Runtime {
       resync: (stores) => this.resync(stores),
       user: () => this.ctx.user,
       held: (ms) => this.sum.held(ms),
-      quiet: (name, f) => this.runAsGenClass(name, f),
-      still: (op) => !!this.press?.still(op),
       sent: (x) => this.visit?.sent(x),
       failed: (op, answer) => this.visit?.failed(op, answer),
       says: (op) => this.writes?.says(op),
