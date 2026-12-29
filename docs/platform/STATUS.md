@@ -7,7 +7,7 @@ genclass-dev/GenClass#348) and in genclass-site (genclass-dev/genclass-site#169)
 `feat/platform-parity-refresh` brought this repository's half up to date with `main` (runtime 1.0.0, GenClass 1; last
 merged at `6ed28a1a`) and was pushed to the pull request.
 
-Nothing here is merged, deployed or published, and none of its migrations (0052 to 0060) has been applied anywhere.
+Nothing here is merged, deployed or published, and none of its migrations (0052 to 0061) has been applied anywhere.
 
 ## In short (2026-12-29)
 
@@ -53,7 +53,7 @@ Last updated 2026-12-29. What is left, in order:
 1. The owner reads this file, the diff of both branches and the decisions below, and decides each one.
 2. Run what this Mac could not (see "Tested, and not tested"): the pull request's CI does most of it once the branch is
    pushed.
-3. Then, in this order, nothing before the step above it: merge this branch; apply migrations 0052 to 0060; deploy the
+3. Then, in this order, nothing before the step above it: merge this branch; apply migrations 0052 to 0061; deploy the
    collector (set `CLI_PLATFORM_FROM` in `telemetry-worker/src/cli.ts` to that deploy's time first: it still says
    2026-12-06); release `@genclass/runtime` (the monitor), `@genclass/node` (first release, needs its npm trusted
    publishing set up like `@genclass/mcp`'s), the Python package (under a name that is free on PyPI), and only then the
@@ -290,9 +290,17 @@ The main ones, in plain words:
 
 The details, and the smaller ones:
 
-- Workers Paid: one ingest request can make more D1 queries than Workers Free's 50 per invocation (an OTLP request
-  with several resources is several batches, each running every store); Paid allows 1,000. On Free,
-  `TRACES_PER_REQUEST` (traces.ts) goes from 50 to 45 and the other per-request limits need the same look.
+- D1 queries: Cloudflare allows 1,000 per invocation on Workers Free and 10,000 on Paid, and a batch counts as one
+  (its limits page, read 2026-12-29). No ingest request comes near either.
+- The day's budget (`src/platform/usage.ts`): 5,000,000 rows and 150 MB per app and UTC day, the same on every plan, and
+  one such budget for every app with no account together. At D1's price per row written an app that uses all of it
+  costs about US$5 that day. A number per plan is the owner's to set.
+- A database of its own for the platform (`env.PLATFORM_DB`): the only thing that keeps the platform's queries from
+  making sign-in and billing wait, since D1 runs one query at a time. It is a binding and a migrations folder before the
+  first deploy, and a move of live data after it. Three statements join tables of both sides and would be split:
+  `alert-rows.ts` (`platform_alerts` with `projects`), `alerts.ts` (`perf_releases` with `projects` and `integrations`)
+  and `upstream.ts` (`platform_settings` with `projects`); three batches mix them (`api.ts` `daily`, `upstream.ts` and
+  `issues.ts` `errors`), and `usage.ts` reads `projects` to tell whose budget it is.
 - Uptime checks: `PROBES_MAX` is 20 requests a minute for all apps together; past that, checks run late. Raise it, or
   limit uptime checks per plan. Also: the hosts an app may check are those its runtime batches named, which anyone
   with the app's public key can send, so an account can point up to 10 checks per app at a site that is not its own
