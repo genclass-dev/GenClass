@@ -194,11 +194,24 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     expect(planLeftovers(dir, { runGit: noGit }).changes.map((c) => c.file)).toEqual(["vite.config.js", "config/vite.prod.js"]);
   });
 
-  it("a config made from one next to it that has the setting asks for nothing", () => {
-    const dir = app("^7.0.0", { "vite.config.js": 'import { mergeConfig } from "vite";\nimport base from "./base.js";\nexport default mergeConfig(base, {});\n', "base.js": 'export default { worker: { format: "es" } };\n' });
-    expect(plan(dir)).toBeNull();
-    write(dir, { "base.js": "export default {};\n" });
-    expect(plan(dir)!.why).toContain("was left alone");
+  it("in a config it does not edit, the setting counts when it is there, not in a comment", () => {
+    const merged = (inside: string) => `import { mergeConfig } from "vite";\nimport base from "./base.js";\nexport default mergeConfig(base, { ${inside} });\n`;
+    expect(plan(app("^7.0.0", { "vite.config.js": merged('worker: { format: "es" }'), "base.js": "export default {};\n" }))).toBeNull();
+    expect(plan(app("^7.0.0", { "vite.config.js": merged('/* worker: { format: "es" } */'), "base.js": "export default {};\n" }))!.why).toContain("was left alone");
+    // what the file next to it holds may be set again here: it is shown, not taken as done
+    expect(plan(app("^7.0.0", { "vite.config.js": merged(""), "base.js": 'export default { worker: { format: "es" } };\n' }))!.why).toContain("was left alone");
+  });
+
+  it.each([
+    ["npm-run-all build:*", { "build:app": "vite build -c vite.prod.js" }, "vite.prod.js"],
+    ["concurrently \"npm:build:*\"", { "build:app": "vite build -c vite.prod.js" }, "vite.prod.js"],
+    ["concurrently \"tsc -w\" \"vite build -c vite.prod.js\"", {}, "vite.prod.js"],
+    ["node build.mjs && cp README.md docs", { docs: "vite build -c vite.prod.js" }, "vite.config.js"],
+    ["npm run again", { again: "npm run build" }, "vite.config.js"],
+  ])("which config the build reads: %s", (build, more, file) => {
+    const dir = app("^7.0.0", { "vite.config.js": MULTI, "vite.prod.js": MULTI });
+    write(dir, { "package.json": JSON.stringify({ name: "a", scripts: { build, ...more }, devDependencies: { vite: "^7.0.0" } }) });
+    expect(plan(dir)!.change!.file).toBe(file);
   });
 
   it.each([

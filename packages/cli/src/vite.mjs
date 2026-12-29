@@ -253,8 +253,12 @@ function namedConfigs(cwd) {
   const seen = new Set(["build"]);
   for (const name of seen) {
     for (const cmd of String(scripts[name] ?? "").split(/&&|\|\|?|;/)) {
-      if (/(?:^|[\s/])vite\s+build\b/.test(cmd)) names.push(/\s(?:--config|-c)(?:=|\s+)["']?([^\s"']+)/.exec(cmd)?.[1] ?? null);
-      else for (const word of cmd.split(/[\s"']+/)) if (typeof scripts[word] === "string") seen.add(word);
+      for (const m of cmd.matchAll(/(?:^|[\s/"'])vite\s+build\b((?:(?!\bvite\s+build\b).)*)/g)) names.push(/\s(?:--config|-c)(?:=|\s+)["']?([^\s"']+)/.exec(m[1])?.[1] ?? null);
+      // only what a script runner is given is a script's name: `npm run a`, `run-s a b`, `npm-run-all build:*`
+      if (!/(?:^|[\s/])(?:npm|pnpm|yarn|bun|run-s|run-p|npm-run-all2?|concurrently)\s/.test(cmd)) continue;
+      for (const word of cmd.split(/[\s"']+/).map((x) => x.replace(/^(?:npm|pnpm|yarn|bun):/, "")).filter(Boolean)) {
+        for (const key of Object.keys(scripts)) if (key === word || (/[^*]\*+$/.test(word) && key.startsWith(word.replace(/\*+$/, "")))) seen.add(key);
+      }
     }
   }
   return names.includes(null) ? [] : [...new Set(names.map((n) => n.replace(/^\.\//, "")))];
@@ -305,10 +309,9 @@ export function planViteSettings(cwd, project) {
   const r = editConfig(before, home.key, path);
   if (r.why) {
     // the settings may be there in a shape that is not followed: found as text, nothing is asked for
-    const there = new RegExp(`\\bworker\\s*:\\s*\\{[^}]*${loose(FORMAT)}`);
-    // (in the file itself, or in one next to it that it is made from: mergeConfig(base, ...))
-    const from = [...before.matchAll(/\bfrom\s*["'](\.[^"']*)["']/g)].map((m) => neighbour(path, m[1])).filter(Boolean);
-    return [before, ...from.map((f) => read(f) ?? "")].some((t) => there.test(t)) ? null : byHand(`${file} was left alone: ${r.why}`);
+    const code = blank(before);
+    const there = [...before.matchAll(new RegExp(`\\bworker\\s*:\\s*\\{[^}]*${loose(FORMAT)}`, "g"))].some((m) => code[m.index] === "w");
+    return there ? null : byHand(`${file} was left alone: ${r.why}`);
   }
   if (r.after === null) return null;
   if (classicWorkers(cwd, path)) return byHand(`this app has workers of its own that are not module workers, and the first setting changes how they are bundled too`);

@@ -271,6 +271,16 @@ describe("connect: the app in this folder and an app of the account", () => {
     expect(snapshot(dir)).toEqual(before);
   });
 
+  it("--yes: an app with the name a starter gives every project is another one, unless nothing has come from it yet", () => {
+    const connect = (last_event: string | null) => {
+      const dir = join(viteApp({ "workspace/package.json": JSON.stringify({ name: "my-app", dependencies: { vite: "^7" } }), "workspace/index.html": VITE_HTML, "workspace/src/main.ts": "console.log(1);\n" }), "workspace");
+      const env = { GENCLASS_TEST_PROJECTS: JSON.stringify([{ ...SHOP, name: "my-app", last_event }]) };
+      return run(["connect", "--yes", "--no-install", "--dry-run", "--cwd", dir], { config: signedIn(), env }).out;
+    };
+    expect(connect("2026-10-13T14:02:00.000Z")).toContain("a new app in");
+    expect(connect(null)).toContain(`in your account; project key ${SHOP.token}`);
+  });
+
   it("asks which app, then shows the diff and asks; declining sends and writes nothing; a new app is created only once applied", () => {
     const dir = viteApp();
     const before = snapshot(dir);
