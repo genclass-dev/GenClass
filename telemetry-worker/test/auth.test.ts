@@ -1900,6 +1900,19 @@ describe("accounts: deleting an account", () => {
     ]);
   });
 
+  it("an app that leaves through its private link loses its uptime checks, which nobody could remove any more; its jobs stay", async () => {
+    const { env, sql } = setup();
+    const { cookie } = await signedIn(env);
+    const anon = (await (await call(env, "POST", "/api/projects", { body: { name: "Old app" }, origin: null })).json()) as any;
+    expect((await call(env, "POST", "/api/account/projects/claim", { body: { dashboard_url: anon.dashboardUrl }, cookie })).status).toBe(200);
+    const at = T0.toISOString();
+    for (const [slug, kind] of [["home", "uptime"], ["nightly", "cron"]] as const) {
+      sql.db.prepare("INSERT INTO monitors (token, slug, kind, created, updated, state, was, since) VALUES (?1, ?2, ?3, ?4, ?4, 'ok', 'ok', ?4)").run(anon.token, slug, kind, at);
+    }
+    expect((await call(env, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie })).status).toBe(204);
+    expect(sql.rows("SELECT slug FROM monitors WHERE token = ?", anon.token)).toEqual([{ slug: "nightly" }]);
+  });
+
   it("a database without the platform's settings table (migration 0058 not applied) still deletes the account", async () => {
     const { env, sql } = setup();
     const { cookie, account } = await signedIn(env);

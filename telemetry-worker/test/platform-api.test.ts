@@ -702,6 +702,26 @@ describe("platform API: the app's own Sentry DSN (upstream.ts, migration 0058)",
     expect(after.calls.filter((c) => c.url.includes("sentry.io"))).toEqual([]);
   });
 
+  it("so can an uptime check and a source map: what GenClass goes on doing or keeping for a locked app, its owner can stop", async () => {
+    const w = await world();
+    w.sql.db.prepare("INSERT INTO monitors (token, slug, kind, created, updated, url, interval_min, state, was, since) VALUES (?1, 'home', 'uptime', ?2, ?2, 'https://shop.test/', 1, 'ok', 'ok', ?2)").run(w.app.token, "2026-12-01T00:00:00Z");
+    setNow(new Date(T - 86_400_000));
+    for (const name of ["A", "B", "C"]) await createApp(w.env, w.s.cookie, name);
+    setNow(NOW);
+    const del = (sub: string, over: Record<string, unknown> = {}) => call(w.env, "DELETE", `${w.base}/${sub}`, { cookie: w.s.cookie, ...over });
+    expect((await w.get("monitors")).status).toBe(402);
+    expect((await call(w.env, "POST", `${w.base}/monitors`, { cookie: w.s.cookie, body: { url: "https://shop.test/", intervalMin: 5 } })).status).toBe(402);
+    // still only from GenClass's own pages and only the owner
+    expect((await del("monitors/home", { origin: null })).status).toBe(403);
+    const eve = await signedIn(w.env, "eve@example.com");
+    expect((await call(w.env, "DELETE", `${w.base}/monitors/home`, { cookie: eve.cookie })).status).toBe(404);
+    expect(w.sql.rows("SELECT slug FROM monitors WHERE kind = 'uptime'")).toHaveLength(1);
+    expect((await del("monitors/home")).status).toBe(200);
+    expect(w.sql.rows("SELECT slug FROM monitors WHERE kind = 'uptime'")).toEqual([]);
+    // a map that is not there is "not found", no longer "your plan has no dashboard"
+    expect((await del(`sourcemaps/${"0".repeat(32)}`)).status).toBe(404);
+  });
+
   it("goes with the app: deleting the app deletes its settings row (the sealed DSN) and its alert rows", async () => {
     const w = await world({ INTEGRATIONS_KEY: KEY });
     const other = await createApp(w.env, w.s.cookie, "Other");

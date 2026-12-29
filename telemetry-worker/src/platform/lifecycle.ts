@@ -113,6 +113,18 @@ export async function platformRetention(db: D1Like, bucket: BucketLike | undefin
   ]);
 }
 
+/** Stop asking for the addresses these apps have uptime checks for: nobody is left who could remove one. Never throws. */
+export async function stopUptime(db: D1Like, tokens: string[]): Promise<void> {
+  for (const token of tokens) {
+    await quiet(
+      db.batch([
+        db.prepare("DELETE FROM monitor_runs WHERE token = ?1 AND slug IN (SELECT slug FROM monitors WHERE token = ?1 AND kind = 'uptime')").bind(token),
+        db.prepare("DELETE FROM monitors WHERE token = ?1 AND kind = 'uptime'").bind(token),
+      ]),
+    );
+  }
+}
+
 /** Delete everything the platform keeps for these apps (their canonical keys): the app was deleted. Never throws. */
 export async function forgetPlatform(db: D1Like, bucket: BucketLike | undefined, tokens: string[]): Promise<void> {
   for (const token of tokens) {

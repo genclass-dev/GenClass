@@ -47,7 +47,7 @@
 // Routes: see telemetry-worker/README.md ("Accounts").
 
 import { publicHost } from "./cyber-detect.js";
-import { forgetPlatform } from "./platform/lifecycle.js";
+import { forgetPlatform, stopUptime } from "./platform/lifecycle.js";
 import { removeUpstream } from "./platform/upstream.js";
 import { forgetAccountVisits, forgetRecordings, pairRecording, REC_RE, watchApi } from "./watch.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
@@ -2042,6 +2042,8 @@ async function deleteAccount(c: C): Promise<Response> {
   // the Sentry DSN this account saved for an app that leaves is not kept (platform_settings, migration 0058; as a
   // move does, src/move.ts): each on its own, so a database without the table still deletes the account
   for (const p of leaving.results ?? []) await removeUpstream(c.db, p.token).catch(() => undefined);
+  // nor its uptime checks: only an app's owner can add or remove one, and nobody owns this app now
+  await stopUptime(c.db, (leaving.results ?? []).map((p) => p.token));
   await forgetExports(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);
   // their recordings (src/watch.ts)
   await forgetRecordings(c.db, c.env.BUCKET, (gone.results ?? []).map((p) => p.token)).catch(() => undefined);

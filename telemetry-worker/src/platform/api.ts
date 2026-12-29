@@ -173,6 +173,14 @@ async function change(w: Way, act: (access: Access | null) => Promise<Response>)
   return act(access);
 }
 
+/**
+ * A delete: allowed for this request, on any plan. What GenClass goes on doing (an uptime check asks the app's site for
+ * as long as it exists) or keeping for an app whose plan has no dashboard can always be stopped by its owner.
+ */
+async function remove(w: Way, act: () => Promise<Response>): Promise<Response> {
+  return w.deny ?? act();
+}
+
 /** What an issue list or issue says on a plan without the `problems` entitlement: which plan has them. */
 const problemsLocked = (w: Way) => problemsLock(w.planUrl, countryOf(w.req));
 
@@ -383,7 +391,7 @@ async function uptimeSave(w: Way): Promise<Response> {
 
 async function monitorDelete(w: Way, slug: string): Promise<Response> {
   if (!SLUG_RE.test(slug)) return notFound();
-  return change(w, async () => {
+  return remove(w, async () => {
     if (!(await deleteMonitor(w.db, w.p.token, slug))) return notFound();
     // its alert rows go with it, apart from the monitor's batch: a database without platform_alerts (migration 0059)
     // still deletes the monitor
@@ -430,7 +438,7 @@ async function mapUpload(w: Way): Promise<Response> {
 
 async function mapDelete(w: Way, id: string): Promise<Response> {
   if (!MAP_ID_RE.test(id)) return notFound();
-  return change(w, async () => ((await deleteSourceMap(w.db, w.env.BUCKET, w.p.token, id)) ? json(200, { ok: true }) : notFound()));
+  return remove(w, async () => ((await deleteSourceMap(w.db, w.env.BUCKET, w.p.token, id)) ? json(200, { ok: true }) : notFound()));
 }
 
 // --------------------------------------------------------------------------------------------- the upstream DSN
