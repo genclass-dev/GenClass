@@ -43,7 +43,7 @@ import { suggestionLimits, usedToday } from "./suggest.js";
 import { liveFixUsage, monthOf } from "./usage.js";
 import type { Env, HandleOptions, RateLimiterLike } from "./collector.js";
 import { randomBase62, sha256Hex, type D1Like, type Project } from "./dashboard.js";
-import { decodeCursor, exportResponse, PAGE_MAX, parseTime } from "./export.js";
+import { appExtraKeys, decodeCursor, exportResponse, PAGE_MAX, parseTime } from "./export.js";
 import { checkConfig, claimTestSend, deliver, integrationRows, integrationsKey, isKind, maskConfig, openConfig, sealConfig, testRecord, type Kind } from "./forward.js";
 import { json, readCapped } from "./http.js";
 import { forgetOwner } from "./paid.js";
@@ -1022,6 +1022,7 @@ export async function exportFor(c: C, accountId: string, projectId: string): Pro
   base.searchParams.delete("cursor");
   return exportResponse(c.db, c.env.BUCKET, {
     token: p.token,
+    keys: await appExtraKeys(c.db, p.token),
     from,
     to,
     cursor,

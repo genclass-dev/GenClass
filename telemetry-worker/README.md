@@ -1362,7 +1362,7 @@ Every batch from an app whose account's plan includes export (every plan since v
 known only by a private link) gets an object under `export/<token>/t=<time received>/`: a copy, `<uuid>.jsonl.gz`, when
 the plan keeps more than 90 days, else an empty one, `ref/<the rest of the batch's name>`, which says which object under
 `events/` it is. An export lists that prefix, in order of time, and streams the lines of those batches (each line is
-checked against the app's token), so it covers the batches received while the account's plan included export: for an
+checked against the app's token and its extra keys, `app_keys`), so it covers the batches received while the account's plan included export: for an
 account on Free before version 10, from the day version 10 was deployed. That is one more R2 write per batch than for an
 app without export. D1 has one `event_batches` row an app and day (key `export/<token>/t=<day>`), never one per batch, so
 the table does not grow with the number of batches
