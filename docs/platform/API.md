@@ -32,8 +32,9 @@ sample dashboard's secret, `sample`, answers `{ "sample": true }` for every reso
 reads. A `link` or `trace` field in an answer read this way holds the secret.
 
 **The `genclass` command.** The command's own session (a bearer token), never the browser's (403 "this is for the
-genclass command"). The session must have been approved on or after `CLI_PLATFORM_FROM` (2026-12-06T00:00:00.000Z),
-when the approval page began to list these reads and changes; an older one gets 403 with `"reauth": true` and is asked
+genclass command"). The session must have been approved on or after `CLI_PLATFORM_FROM` (a setting in
+`wrangler.toml`, the time the approval page began to list these reads and changes; while it is empty no terminal gets
+in, 403); an older one gets 403 with `"reauth": true` and is asked
 to sign in again (AGENTS.md rule 12). The app is `?app=<id>` (`?id=<id>` works too). An app the session cannot read
 (missing, deleted or another account's, never told apart) is 404 with `"code": "app_not_found"`. It runs the browser
 route's own code, so the app check, the plan's rules and the limits are the same; changes are the owner's here too

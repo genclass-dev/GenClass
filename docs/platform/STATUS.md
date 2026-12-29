@@ -54,8 +54,8 @@ Last updated 2026-12-29. What is left, in order:
 2. Run what this Mac could not (see "Tested, and not tested"): the pull request's CI does most of it once the branch is
    pushed.
 3. Then, in this order, nothing before the step above it: merge this branch; apply migrations 0052 to 0061; deploy the
-   collector (set `CLI_PLATFORM_FROM` in `telemetry-worker/src/cli.ts` to that deploy's time first: it still says
-   2026-12-06); release `@genclass/runtime` (the monitor), `@genclass/node` (first release, needs its npm trusted
+   collector (step by step, with checks and the way back: `ROLLOUT.md`), then set `CLI_PLATFORM_FROM` in
+   `telemetry-worker/wrangler.toml` and deploy again; release `@genclass/runtime` (the monitor), `@genclass/node` (first release, needs its npm trusted
    publishing set up like `@genclass/mcp`'s), the Python package (under a name that is free on PyPI), and only then the
    `genclass` CLI and `@genclass/mcp` (they name those packages; the MCP server's platform tools answer "not found" until
    the collector is deployed); bring
@@ -315,8 +315,8 @@ The details, and the smaller ones:
   events. Each envelope is sent once with no retry.
 - A team member sees whether the Sentry copy is on and to which host and project (masked); only the owner sets,
   changes or removes it. Say if team members should see nothing.
-- `CLI_PLATFORM_FROM`: set to the deploy date so that only CLI sessions approved after the approval page lists the
-  platform routes can read them (rule 12). `INTEGRATIONS_KEY` must be set (it seals the DSN).
+- `CLI_PLATFORM_FROM` (`wrangler.toml`) is empty, so no terminal reads the platform: it is set after the deploy, to a
+  time from which the approval page lists the platform's routes (rule 12). `INTEGRATIONS_KEY` must be set (it seals the DSN).
 - The monitor stays opt-in (`monitor: true`), so no existing app sends anything new until its developer asks.
 - One meaning for a page with an uncaught error: the monitor counts that session crashed, while a Sentry SDK's
   `unhandled` session is stored as errored, so the same page gets two crash-free rates depending on the SDK. Either

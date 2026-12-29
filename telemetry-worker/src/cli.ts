@@ -553,10 +553,14 @@ async function watch(c: C, sub: "" | "/heat" | "/story"): Promise<Response> {
 
 /**
  * CLI sessions created from this time on were approved on a page that lists the platform's reads and changes (the
- * scope list's line about errors, traces and monitors in src/account-pages.ts). Set the way CLI_WATCH_FROM was: deploy
- * the page first, then a time that is not before that deploy; a terminal approved earlier is asked to sign in again.
+ * scope list's line about errors, traces and monitors in src/account-pages.ts). A setting (CLI_PLATFORM_FROM in
+ * wrangler.toml), because it can only be known once that page is live: deploy it first, then set a time that is not
+ * before that deploy (docs/platform/ROLLOUT.md). null while it is not set or is not a time: no terminal gets in.
  */
-export const CLI_PLATFORM_FROM = "2026-12-06T00:00:00.000Z";
+export function platformFrom(env: Pick<Env, "CLI_PLATFORM_FROM">): string | null {
+  const t = Date.parse((env.CLI_PLATFORM_FROM ?? "").trim());
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
 
 /**
  * /api/cli/platform/<sub>?app=<id>: the platform's resources for a terminal (src/platform/api.ts cliPlatform runs the
@@ -566,8 +570,10 @@ async function platform(c: C, sub: string): Promise<Response> {
   const a = await authenticate(c);
   if (!a) return fail(401, "not signed in");
   if (a.via !== "bearer") return fail(403, "this is for the genclass command");
+  const from = platformFrom(c.env);
+  if (!from) return fail(403, "errors, traces and monitors are not open to the genclass command yet; the app's dashboard shows them");
   const s = await c.db.prepare("SELECT created FROM auth_sessions WHERE id = ?").bind(a.sessionId).first<{ created: string }>();
-  if (!s || s.created < CLI_PLATFORM_FROM) return json(403, { ok: false, error: "this sign-in was approved before the command could show errors, traces and monitors; sign in again: genclass login", reauth: true });
+  if (!s || s.created < from) return json(403, { ok: false, error: "this sign-in was approved before the command could show errors, traces and monitors; sign in again: genclass login", reauth: true });
   return cliPlatform(c, a, sub);
 }
 

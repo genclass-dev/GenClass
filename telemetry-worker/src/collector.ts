@@ -199,6 +199,8 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   EMAIL?: EmailBinding;
   /** Where a short notice goes when someone unsubscribes on /unsubscribe (src/unsubscribe.ts); none when unset. */
   UNSUBSCRIBE_NOTIFY?: string;
+  /** The ISO time from which a terminal's approval covers the platform's routes (src/cli.ts platformFrom). Unset: none does. */
+  CLI_PLATFORM_FROM?: string;
   /** The emails from Karan (src/founder.ts): the ISO date since when a new account gets them. Unset: none are sent. */
   FOUNDER_EMAILS_FROM?: string;
   /** The inbox mail to karan@genclass.dev goes on to (a secret; an address Email Routing has verified). */

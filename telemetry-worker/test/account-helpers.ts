@@ -44,10 +44,13 @@ export function bucket() {
   };
 }
 
+/** The approval date the platform's CLI routes have in the tests (a setting, wrangler.toml; empty until the rollout sets it). */
+export const CLI_PLATFORM_FROM = "2026-12-06T00:00:00.000Z";
+
 export function setup(over: Partial<Env> = {}) {
   const sql = d1();
   const r2 = bucket();
-  const env: Env = { BUCKET: r2, DB: sql.api, ...over };
+  const env: Env = { BUCKET: r2, DB: sql.api, CLI_PLATFORM_FROM, ...over };
   return { env, sql, r2 };
 }
 

@@ -5,13 +5,12 @@
 // each envelope), and the round trips the overview waits for.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handle, type Env } from "../src/collector.js";
-import { CLI_PLATFORM_FROM } from "../src/cli.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { INGEST_SCHEMA } from "../src/platform/model.js";
 import { clearSourceMapCache } from "../src/platform/sourcemaps.js";
 import { TEE_HEADER } from "../src/platform/sentry-tee.js";
 import { clearUpstreamCache, forgetPlatformSettings } from "../src/platform/upstream.js";
-import { advance, call, cliToken, createApp, now, ORIGIN, resetClock, sendBatch, setNow, setup, signedIn, type Fetch } from "./account-helpers.js";
+import { advance, call, CLI_PLATFORM_FROM, cliToken, createApp, now, ORIGIN, resetClock, sendBatch, setNow, setup, signedIn, type Fetch } from "./account-helpers.js";
 
 const NOW = new Date("2026-12-06T12:00:00Z");
 const T = NOW.getTime();
@@ -590,6 +589,18 @@ describe("platform API: the genclass command (/api/cli/platform, CLI_PLATFORM_FR
     const r = await call(t.env, "GET", `/api/cli/platform/issues?app=${app.id}`, { bearer: cli, origin: null });
     expect(r.status).toBe(403);
     expect(await body(r)).toMatchObject({ reauth: true });
+  });
+
+  it("no terminal gets in until the setting holds the time the approval page went live", async () => {
+    for (const from of [undefined, "", " ", "soon"]) {
+      const t = setup({ CLI_PLATFORM_FROM: from });
+      const s = await signedIn(t.env);
+      const app = await createApp(t.env, s.cookie);
+      const r = await call(t.env, "GET", `/api/cli/platform/issues?app=${app.id}`, { bearer: await cliToken(t.env, s.cookie), origin: null });
+      expect(r.status, String(from)).toBe(403);
+      // signing in again would not help, so it does not say so
+      expect(await body(r)).toEqual({ ok: false, error: "errors, traces and monitors are not open to the genclass command yet; the app's dashboard shows them" });
+    }
   });
 
   it("the approval page lists what a terminal can do here", async () => {
