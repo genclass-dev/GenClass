@@ -137,6 +137,21 @@ struct PlanLine: View {
     }
 }
 
+/** What only the app's recordings show, in no list here: how many, and the way to the dashboard, which has them. */
+struct RecordedLine: View {
+    var stats: AppStats
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Format.plural(stats.recorded, "problem", "problems") + (stats.problems > 0 ? " more in recordings." : " in recordings.")).font(.subheadline).foregroundStyle(Theme.ink2)
+            if let url = stats.dashboardURL {
+                Link("Open the dashboard", destination: url).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.green)
+            }
+        }
+        .panel()
+    }
+}
+
 /** A screen that has nothing to show yet, or cannot: a line, and what to do. */
 struct Notice: View {
     var title: String

@@ -1,7 +1,7 @@
-// What each kind of problem is called, what it means and how it is usually fixed: the dashboard's own words.
-// assets/kinds.json is the iPhone app's Resources/kinds.json, written from packages/cli/src/kinds.mjs (TYPES, CHECKS,
-// ACTION_NAMES), which a test keeps word for word equal to the dashboard page; regenerate it with
-// apps/ios/dev/kinds.mjs and copy it here when those change. The port of apps/ios/GenClass/Core/Kinds.swift.
+// What each kind of problem is called, what it means, how it is usually fixed and what it does to a visitor: the
+// dashboard's own words and order. assets/kinds.json is the iPhone app's Resources/kinds.json, both written by
+// apps/ios/dev/kinds.mjs from packages/cli/src/kinds.mjs, which a test keeps equal to the dashboard page; run it when
+// that changes. The port of apps/ios/GenClass/Core/Kinds.swift.
 //
 // Invariants:
 // - Read once (Kinds.init at launch, or Kinds.load in a test), then pure. A kind the table does not have keeps its own
@@ -13,10 +13,33 @@ import android.content.Context
 
 data class KindInfo(val name: String, val what: String, val fix: String)
 
-object Kinds {
-    private class Table(val types: Map<String, KindInfo>, val checks: Map<String, KindInfo>, val actions: Map<String, String>)
+/** What a kind does to a visitor (telemetry-worker/src/impact.ts), in the order the kinds are shown. */
+enum class Impact(val raw: String) {
+    /** the visitor cannot do what they came for, or gets a wrong result */
+    Breaks("breaks"),
 
-    @Volatile private var table = Table(emptyMap(), emptyMap(), emptyMap())
+    /** they can, with a wait, a second try or something hard to read */
+    Slows("slows"),
+
+    /** it only looks wrong */
+    Cosmetic("cosmetic"),
+}
+
+object Kinds {
+    /** @param urgentPage pages where a kind can cost money; with `urgentKinds` and `urgentChecks`, what comes first (impact.ts URGENT) */
+    private class Table(
+        val types: Map<String, KindInfo> = emptyMap(),
+        val checks: Map<String, KindInfo> = emptyMap(),
+        val actions: Map<String, String> = emptyMap(),
+        val impacts: Map<String, Impact> = emptyMap(),
+        val urgentPage: Regex? = null,
+        val urgentKinds: List<String> = emptyList(),
+        val urgentChecks: List<String> = emptyList(),
+        val few: Int = 3,
+        val rageFew: Int = 5,
+    )
+
+    @Volatile private var table = Table()
     @Volatile private var loaded = false
 
     /** Reads assets/kinds.json once; later calls do nothing. A missing or broken file leaves every kind its own name. */
@@ -37,8 +60,38 @@ object Kinds {
             v.fields.mapValues { (_, x) -> KindInfo(x["name"].string ?: "", x["what"].string ?: "", x["fix"].string ?: "") }
         val actions = LinkedHashMap<String, String>()
         for ((k, v) in j["actions"].fields) v.string?.let { actions[k] = it }
-        table = Table(infos(j["types"]), infos(j["checks"]), actions)
+        val impacts = HashMap<String, Impact>()
+        for ((k, v) in j["types"].fields + j["checks"].fields) Impact.entries.find { it.raw == v["impact"].string }?.let { impacts[k] = it }
+        val u = j["urgent"]
+        table = Table(
+            infos(j["types"]), infos(j["checks"]), actions, impacts,
+            urgentPage = u["page"].string?.let { Regex(it, RegexOption.IGNORE_CASE) },
+            urgentKinds = u["kinds"].items.mapNotNull { it.string },
+            urgentChecks = u["checks"].items.mapNotNull { it.string },
+            few = u["few"].count.takeIf { it > 0 } ?: 3,
+            rageFew = j["rage_few"].count.takeIf { it > 0 } ?: 5,
+        )
         loaded = true
+    }
+
+    /** A kind's group. One the table does not have (a newer runtime) is Slows: never folded away, never first. */
+    fun impact(key: String): Impact = table.impacts[key] ?: Impact.Slows
+
+    /** How many rage clicks in a period are one thing to fix. */
+    val rageFew: Int get() = table.rageFew
+
+    /**
+     * Whether a kind comes before the others of its group (impact.ts urgent): on its three most frequent pages it can
+     * cost money, it keeps failing, or it leaves the page unusable.
+     */
+    fun urgent(k: IssueKind): Boolean {
+        val t = table
+        if (k.source == Issue.Source.Check) return k.kind in t.urgentChecks && (k.kind == "page-blank" || k.count >= t.few)
+        if (k.kind == "failing" && k.count >= t.few) return true
+        val page = t.urgentPage ?: return false
+        if (k.kind !in t.urgentKinds) return false
+        val (pages, other) = k.pages.map { it.route }.partition { it.startsWith("/") }
+        return (pages + other).take(3).any { page.containsMatchIn(it) }
     }
 
     private fun titled(key: String): String {

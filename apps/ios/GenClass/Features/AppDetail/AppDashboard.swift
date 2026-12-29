@@ -7,7 +7,7 @@
 // Invariants:
 // - Every number is the server's, made the way the dashboard page makes it (telemetry-worker/src/pages.ts, through
 //   AppStats): Problems found is the model's and the measured checks' (problemsOf), Fixed live has the dashboard's line
-//   under it, "Needs attention" and Problems are the dashboard's kinds (problemList), the chart has the measured checks'
+//   under it, "To fix" and Problems are the dashboard's kinds (problemList), the chart has the measured checks'
 //   slot (trend), the visit numbers come from the visits table (visits()). Nothing is added up across apps.
 // - "No problems" is said from the totals, never from an empty list: problems the lists do not name (no page, the
 //   plan's limit, a plan with the totals only) are said in words.
@@ -262,13 +262,22 @@ private struct OverviewPart: View {
                 .panel()
             }
 
-            // the dashboard's "Needs attention": its three most frequent kinds (pages.ts advisor)
+            // the dashboard's "To fix": the first three kinds that are not cosmetic (pages.ts advisor)
             let kinds = stats.issueKinds
-            let first = Array(kinds.prefix(3))
-            if !first.isEmpty {
+            let first = Array(kinds.filter { $0.impact != .cosmetic }.prefix(3))
+            if first.isEmpty, !kinds.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Only cosmetic issues").sectionLabel()
+                        Button("All \(kinds.count)", action: showAll).font(.footnote.weight(.semibold)).foregroundStyle(Theme.green)
+                    }
+                    Text("Everything found is cosmetic: it changes how pages look, not what visitors can do.").font(.subheadline).foregroundStyle(Theme.ink2)
+                }
+                .panel()
+            } else if !first.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Needs attention").sectionLabel()
+                        Text("To fix").sectionLabel()
                         if kinds.count > first.count {
                             Button("All \(kinds.count)", action: showAll).font(.footnote.weight(.semibold)).foregroundStyle(Theme.green)
                         }
@@ -284,6 +293,7 @@ private struct OverviewPart: View {
             } else if stats.problems > 0 {
                 UnlistedProblems(stats: stats)
             }
+            if stats.recorded > 0 { RecordedLine(stats: stats) }
 
             let did = stats.didOnPage
             if !did.isEmpty {
@@ -484,7 +494,7 @@ struct IssueKindRow: View {
     var kind: IssueKind
     var open: () -> Void
 
-    /** the first two pages, as the dashboard's "Needs attention" names them (pages.ts advisor) */
+    /** the first two pages, as the dashboard's "To fix" names them (pages.ts advisor) */
     private var pages: String {
         kind.pages.map(\.route).filter { !$0.isEmpty }.prefix(2).joined(separator: ", ")
     }

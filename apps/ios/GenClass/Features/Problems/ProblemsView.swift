@@ -86,7 +86,7 @@ private struct AppProblems: View {
         let kinds = stats.issueKinds
         if v.waiting {
             Notice(title: v.title, text: "Its problems show here once the app sends its first page load.")
-        } else if stats.problems == 0, stats.errors == 0 {
+        } else if v.level == .ok {
             Notice(title: "No problems " + stats.range.inWords, text: watched)
             if stats.demo { simulated }
             possible
@@ -107,8 +107,20 @@ private struct AppProblems: View {
                     PlanLine(text: "How to fix each one, with a prompt for your coding agent, comes with " + (lock.plan ?? "a paid plan") + ".", url: lock.upgradeURL)
                 }
                 if !kinds.isEmpty {
-                    Text("Problems found").sectionLabel().padding(.top, 6)
-                    ForEach(kinds) { k in KindCard(kind: k, advice: true, fix: promptsLock == nil) }
+                    // what looks wrong but stops nobody comes last, under its own name
+                    let cosmetic = kinds.filter { $0.impact == .cosmetic }
+                    if cosmetic.count < kinds.count {
+                        Text("Problems found").sectionLabel().padding(.top, 6)
+                        ForEach(kinds.filter { $0.impact != .cosmetic }) { k in KindCard(kind: k, advice: true, fix: promptsLock == nil) }
+                    }
+                    if !cosmetic.isEmpty {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Cosmetic issues").sectionLabel()
+                            Text("How pages look").font(.footnote).foregroundStyle(Theme.ink3)
+                        }
+                        .padding(.top, 6)
+                        ForEach(cosmetic) { k in KindCard(kind: k, advice: true, fix: promptsLock == nil) }
+                    }
                     if let note = stats.withoutPageNote {
                         Text(note).font(.footnote).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -119,7 +131,7 @@ private struct AppProblems: View {
                         Text(unlisted).font(.subheadline).foregroundStyle(Theme.ink2)
                     }
                     .panel()
-                } else {
+                } else if stats.errors > 0 {
                     // only errors the app reported: GenClass itself found nothing
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Problems found").sectionLabel()
@@ -127,6 +139,7 @@ private struct AppProblems: View {
                     }
                     .panel()
                 }
+                if stats.recorded > 0 { RecordedLine(stats: stats) }
                 possible
             }
 

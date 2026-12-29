@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.genclass.app.core.Impact
 import dev.genclass.app.core.ApiError
 import dev.genclass.app.core.AppStats
 import dev.genclass.app.core.Format
@@ -60,6 +61,7 @@ import dev.genclass.app.core.Kinds
 import dev.genclass.app.core.PlanLock
 import dev.genclass.app.core.ProblemsLimit
 import dev.genclass.app.core.Verdict
+import dev.genclass.app.ui.RecordedLine
 import dev.genclass.app.ui.AppSwitcher
 import dev.genclass.app.ui.AppUnavailable
 import dev.genclass.app.ui.DateWords
@@ -183,7 +185,7 @@ private fun LazyListScope.appProblems(stats: AppStats, promptsLock: PlanLock?) {
         item(key = "waiting") { Notice(v.title, text = "Its problems show here once the app sends its first page load.") }
         return
     }
-    if (stats.problems == 0 && stats.errors == 0) {
+    if (v.level == Verdict.Level.Ok) {
         item(key = "no-problems") { Notice("No problems " + stats.range.inWords, text = watched(stats)) }
         if (stats.demo) item(key = "simulated") { Simulated() }
         possible(stats)
@@ -210,18 +212,32 @@ private fun LazyListScope.appProblems(stats: AppStats, promptsLock: PlanLock?) {
             }
         }
         if (kinds.isNotEmpty()) {
-            item(key = "found") { SectionLabel("Problems found", Modifier.padding(top = 6.dp)) }
-            items(kinds) { k -> KindCard(k, advice = true, fix = promptsLock == null) }
+            // what looks wrong but stops nobody comes last, under its own name
+            val (cosmetic, useful) = kinds.partition { it.impact == Impact.Cosmetic }
+            if (useful.isNotEmpty()) {
+                item(key = "found") { SectionLabel("Problems found", Modifier.padding(top = 6.dp)) }
+                items(useful) { k -> KindCard(k, advice = true, fix = promptsLock == null) }
+            }
+            if (cosmetic.isNotEmpty()) {
+                item(key = "cosmetic") {
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        SectionLabel("Cosmetic issues", Modifier.weight(1f).alignByBaseline())
+                        Text("How pages look", Modifier.alignByBaseline(), style = Theme.type.footnote, color = Theme.ink3)
+                    }
+                }
+                items(cosmetic) { k -> KindCard(k, advice = true, fix = promptsLock == null) }
+            }
             stats.withoutPageNote?.let { note ->
                 item(key = "without-page") { Text(note, Modifier.fillMaxWidth(), style = Theme.type.footnote, color = Theme.ink3) }
             }
         } else if (stats.problems > 0) {
             // counted in the totals, listed nowhere: say how many and why, never "No problems"
             item(key = "unlisted") { FoundPanel(unlisted(stats)) }
-        } else {
+        } else if (stats.errors > 0) {
             // only errors the app reported: GenClass itself found nothing
             item(key = "found-none") { FoundPanel("None " + stats.range.inWords + ".") }
         }
+        if (stats.recorded > 0) item(key = "recorded") { RecordedLine(stats) }
         possible(stats)
     }
     if (stats.errors > 0) {

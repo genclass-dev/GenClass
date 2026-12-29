@@ -141,7 +141,7 @@ data class Issue(val kind: String, val route: String, val count: Int, val source
 }
 
 /**
- * One kind of problem in the period, all its pages together: a card of the dashboard's "Needs attention" and Problems
+ * One kind of problem in the period, all its pages together: a card of the dashboard's "To fix" and Problems
  * (pages.ts problemList). Its count is the kind's whole count in the period, from the server's per-kind list
  * (detect_diagnosis, check_kind), so it includes the times that came without a page.
  */
@@ -154,6 +154,7 @@ data class IssueKind(
     val pages: List<Issue>,
 ) {
     val id: String get() = "${source.raw}|$kind"
+    val impact: Impact get() = Kinds.impact(kind)
 
     /** The kind as one Issue for the problem sheet: its whole count, on its page when it had only one, else "". */
     val issue: Issue get() = Issue(kind, if (pages.size == 1) pages[0].route else "", count, source)
@@ -296,6 +297,14 @@ data class AppStats(
     val dashboardURL: URI?,
     /** the server's sample app: simulated numbers, never a real site's */
     val demo: Boolean,
+    /**
+     * How many problems only the app's recordings show (JavaScript errors, clicks that do nothing), and whether rage
+     * clicks are among them (cli.ts recordedCount): in no total and no list here, the dashboard has them.
+     */
+    val recorded: Int,
+    val recordedRage: Boolean,
+    /** its page loads stopped before the period began (dashboard.ts silent): not known to be well */
+    val silent: Boolean,
     /** the answer these numbers were read from, without the app's key: what the disk copy keeps (Store.persist) */
     val source: Json,
 ) {
@@ -348,6 +357,9 @@ data class AppStats(
                 problemsLimit = ProblemsLimit.from(j["locked"]["limit"], api),
                 dashboardURL = api.link(j["dashboard_url"]),
                 demo = j["demo"].flag || (j["token"].string ?: "").startsWith("gc_SAMPLE"),
+                recorded = j["recorded"].count,
+                recordedRage = j["recorded_rage"].flag,
+                silent = j["silent"].flag,
                 source = j.without("token"),
             )
         }
@@ -386,6 +398,16 @@ data class AppStats(
     /** every problem of the period, the model's and the measured checks' (pages.ts problemsOf): from the totals, never the lists */
     val problems: Int get() = found + checks
     val pageViews: Int get() = total("ix_views")
+
+    /** rage clicks when there are enough to be one thing to fix and the recordings do not list them already, else 0 (pages.ts rageOf) */
+    val rageClicks: Int get() = total("ix_rage").let { if (it >= Kinds.rageFew && !recordedRage) it else 0 }
+
+    /** nothing arrived in the period from an app that sent page loads before (pages.ts nothingCame) */
+    val nothingArrived: Boolean get() = silent && recorded == 0
+
+    /** measured checks that do more than look wrong, by the per-kind list (pages.ts verdictOf), held at Json.MOST like a count */
+    val checksFelt: Int
+        get() = minOf(Json.MOST.toLong(), list("check_kind").filter { Kinds.impact(it.key) != Impact.Cosmetic }.sumOf { it.count.toLong() }).toInt()
 
     /**
      * The app has never sent anything: no last event and nothing counted (the dashboard shows "Waiting for the first
@@ -449,9 +471,10 @@ data class AppStats(
     // --------------------------------------------------------------------------------------------------- problems
 
     /**
-     * Every kind of problem in the period, the model's (without "expected") and the measured checks', the most
-     * frequent first, each with its pages: the dashboard's problemList() and whereFor(). Its first ones are the
-     * overview's "Needs attention"; its length is the number of kinds the dashboard counts.
+     * Every kind of problem in the period, the model's (without "expected") and the measured checks', each with its
+     * pages, in the command's order (packages/cli/src/kinds.mjs problemList): what stops visitors, what slows them,
+     * what only looks wrong; in each, what is urgent and then the most frequent first. Its first ones are the
+     * overview's "To fix"; its length is the number of kinds the dashboard counts.
      */
     val issueKinds: List<IssueKind>
         get() {
@@ -475,8 +498,8 @@ data class AppStats(
                 if (k.count <= 0) continue
                 out.add(IssueKind(k.key, Issue.Source.Check, k.count, mostFirst(checksByKind[k.key] ?: emptyList()) { it.count }))
             }
-            // a stable sort, as the page's: between kinds of the same count, the model's first, in the server's order
-            return mostFirst(out) { it.count }
+            // a stable sort, as the page's: between kinds of the same place, the model's first, in the server's order
+            return out.sortedWith(compareBy<IssueKind> { it.impact }.thenBy { !Kinds.urgent(it) }.thenByDescending { it.count })
         }
 
     /** Every problem on a page, the model's and the measured checks', the most frequent first: the Problems part's rows. */

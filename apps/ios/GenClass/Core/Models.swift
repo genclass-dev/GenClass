@@ -140,7 +140,7 @@ struct Issue: Sendable, Equatable, Identifiable {
 }
 
 /**
- * One kind of problem in the period, all its pages together: a card of the dashboard's "Needs attention" and Problems
+ * One kind of problem in the period, all its pages together: a card of the dashboard's "To fix" and Problems
  * (pages.ts problemList). Its count is the kind's whole count in the period, from the server's per-kind list
  * (detect_diagnosis, check_kind), so it includes the times that came without a page.
  */
@@ -152,6 +152,7 @@ struct IssueKind: Sendable, Equatable, Identifiable {
     /** the pages it happened on, the most first (pages.ts whereFor); may be empty when none came with a page */
     var pages: [Issue]
     var id: String { "\(source)|\(kind)" }
+    var impact: Impact { Kinds.impact(kind) }
 
     /** The kind as one Issue for the problem sheet: its whole count, on its page when it had only one, else "". */
     var issue: Issue { Issue(kind: kind, route: pages.count == 1 ? pages[0].route : "", count: count, source: source) }
@@ -291,6 +292,14 @@ struct AppStats: Sendable, Equatable {
     var dashboardURL: URL?
     /** the server's sample app: simulated numbers, never a real site's */
     var demo: Bool
+    /**
+     * How many problems only the app's recordings show (JavaScript errors, clicks that do nothing), and whether rage
+     * clicks are among them (cli.ts recordedCount): in no total and no list here, the dashboard has them.
+     */
+    var recorded: Int
+    var recordedRage: Bool
+    /** its page loads stopped before the period began (dashboard.ts silent): not known to be well */
+    var silent: Bool
     /** the answer these numbers were read from, without the app's key: what the disk copy keeps (Store.persist) */
     var source: JSON
 
@@ -335,6 +344,9 @@ struct AppStats: Sendable, Equatable {
         problemsLimit = ProblemsLimit(json: j["locked"]["limit"], api: api)
         dashboardURL = api.link(j["dashboard_url"])
         demo = j["demo"].flag || (j["token"].string ?? "").hasPrefix("gc_SAMPLE")
+        recorded = j["recorded"].count
+        recordedRage = j["recorded_rage"].flag
+        silent = j["silent"].flag
     }
 
     private static func numbers(_ j: JSON) -> [String: Double] {
@@ -362,6 +374,17 @@ struct AppStats: Sendable, Equatable {
     /** every problem of the period, the model's and the measured checks' (pages.ts problemsOf): from the totals, never the lists */
     var problems: Int { found + checks }
     var pageViews: Int { total("ix_views") }
+    /** rage clicks when there are enough to be one thing to fix and the recordings do not list them already, else 0 (pages.ts rageOf) */
+    var rageClicks: Int {
+        let n = total("ix_rage")
+        return n >= Kinds.rageFew && !recordedRage ? n : 0
+    }
+    /** nothing arrived in the period from an app that sent page loads before (pages.ts nothingCame) */
+    var nothingArrived: Bool { silent && recorded == 0 }
+    /** measured checks that do more than look wrong, by the per-kind list (pages.ts verdictOf) */
+    var checksFelt: Int {
+        list("check_kind").reduce(0) { $0 + (Kinds.impact($1.key) == .cosmetic ? 0 : $1.count) }
+    }
 
     /**
      * The app has never sent anything: no last event and nothing counted (the dashboard shows "Waiting for the first
@@ -422,9 +445,10 @@ struct AppStats: Sendable, Equatable {
     // --------------------------------------------------------------------------------------------------- problems
 
     /**
-     * Every kind of problem in the period, the model's (without "expected") and the measured checks', the most
-     * frequent first, each with its pages: the dashboard's problemList() and whereFor(). Its first ones are the
-     * overview's "Needs attention"; its length is the number of kinds the dashboard counts.
+     * Every kind of problem in the period, the model's (without "expected") and the measured checks', each with its
+     * pages, in the command's order (packages/cli/src/kinds.mjs problemList): what stops visitors, what slows them,
+     * what only looks wrong; in each, what is urgent and then the most frequent first. Its first ones are the
+     * overview's "To fix"; its length is the number of kinds the dashboard counts.
      */
     var issueKinds: [IssueKind] {
         let byKind = Dictionary(grouping: Issue.list(list("detect_issue").filter { $0.key.contains("\t") }, source: .found), by: \.kind)
@@ -450,8 +474,9 @@ struct AppStats: Sendable, Equatable {
         for k in list("check_kind") where k.count > 0 {
             out.append(IssueKind(kind: k.key, source: .check, count: k.count, pages: most(checksByKind[k.key] ?? [])))
         }
-        // a stable sort, as the page's: between kinds of the same count, the model's first, in the server's order
-        return out.enumerated().sorted { $0.element.count == $1.element.count ? $0.offset < $1.offset : $0.element.count > $1.element.count }.map(\.element)
+        // a stable sort, as the page's: between kinds of the same place, the model's first, in the server's order
+        return out.enumerated().map { i, k in (k: k, at: [k.impact.rank, Kinds.urgent(k) ? 0 : 1, -k.count, i]) }
+            .sorted { $0.at.lexicographicallyPrecedes($1.at) }.map(\.k)
     }
 
     /** Every problem on a page, the model's and the measured checks', the most frequent first: the Problems part's rows. */

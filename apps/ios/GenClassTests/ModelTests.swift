@@ -125,19 +125,19 @@ struct StatsTests {
 struct ProblemKindTests {
     private let seen: JSON = .string("2026-12-01T10:00:00Z")
 
-    /** "Needs attention" is per kind, sorted by each kind's total, as the dashboard's problemList(). */
-    @Test func needsAttentionIsPerKindLikeTheDashboard() throws {
+    /** "To fix" is per kind, what stops visitors first: the order packages/cli/src/kinds.mjs problemList gives this sample. */
+    @Test func toFixIsPerKindLikeTheDashboard() throws {
         let s = AppStats(json: try fixture("sample-7d"), api: api)
         let kinds = s.issueKinds
-        #expect(kinds.map(\.kind) == ["stale", "scroll-lock-stuck", "duplicate", "failing", "text-invisible", "slow", "image-broken", "conflict", "click-blocked"])
-        #expect(kinds.map(\.count) == [12, 12, 9, 8, 7, 5, 5, 3, 2])
-        #expect(kinds[1].source == .check)
-        let dup = kinds[2]
+        #expect(kinds.map(\.kind) == ["scroll-lock-stuck", "duplicate", "failing", "conflict", "stale", "click-blocked", "text-invisible", "slow", "image-broken"])
+        #expect(kinds.map(\.count) == [12, 9, 8, 3, 12, 2, 7, 5, 5])
+        #expect(kinds[0].source == .check)
+        let dup = kinds[1]
         #expect(dup.pages.map(\.route) == ["/checkout", "/cart", "/products/:id"])
         #expect(dup.pages.map(\.count) == [5, 3, 1])
         #expect(dup.issue.count == 9)
         #expect(dup.issue.route == "")
-        #expect(Kinds.info(kinds[0]).name == "Stale responses")
+        #expect(Kinds.info(kinds[4]).name == "Stale responses")
         #expect(s.problems == 63)
         #expect(s.withoutPageNote == nil)
         // the per-page rows stay for the Problems part
@@ -145,7 +145,7 @@ struct ProblemKindTests {
     }
 
     @Test func aKindSpreadOverManyPagesRanksByItsTotal() {
-        var perPage: [JSON] = (0 ..< 20).map { .object(["key": .string("slow\t/p\($0)"), "count": .number(2)]) }
+        var perPage: [JSON] = (0 ..< 20).map { .object(["key": .string("inconsistent\t/p\($0)"), "count": .number(2)]) }
         perPage.append(.object(["key": .string("stale\t/search"), "count": .number(30)]))
         let s = AppStats(json: .object([
             "lastEvent": seen,
@@ -153,7 +153,7 @@ struct ProblemKindTests {
             "breakdowns": .object([
                 "detect_diagnosis": .array([
                     .object(["key": .string("stale"), "count": .number(30)]),
-                    .object(["key": .string("slow"), "count": .number(40)]),
+                    .object(["key": .string("inconsistent"), "count": .number(40)]),
                     .object(["key": .string("expected"), "count": .number(99)]),
                     .object(["key": .string("failing"), "count": .number(10)]),
                 ]),
@@ -166,10 +166,10 @@ struct ProblemKindTests {
                 .object(["kind": .string("possible"), "diagnosis": .string("failing"), "route": .string("/")]),
             ]),
         ]), api: api)
-        #expect(s.issueKinds.map(\.kind) == ["slow", "stale", "failing"])
-        #expect(s.issueKinds[0].pages.count == 20)
-        #expect(s.issueKinds[2].pages.map(\.route) == ["/cart"])
-        #expect(s.issueKinds[2].pages.first?.count == 2)
+        #expect(s.issueKinds.map(\.kind) == ["failing", "inconsistent", "stale"])
+        #expect(s.issueKinds[1].pages.count == 20)
+        #expect(s.issueKinds[0].pages.map(\.route) == ["/cart"])
+        #expect(s.issueKinds[0].pages.first?.count == 2)
         #expect(s.issues.first?.kind == "stale")
         #expect(s.foundWithoutPage == 10)
         #expect(s.withoutPageNote == "10 problems arrived without a page.")
@@ -251,8 +251,15 @@ struct ProblemKindTests {
 }
 
 struct VerdictTests {
-    private func stats(loads: Int, found: Int = 0, fixed: Int = 0, checks: Int = 0, errors: Int = 0) -> AppStats {
-        AppStats(json: .object(["range": .string("7d"), "lastEvent": .string("2026-12-01T10:00:00Z"), "totals": .object(["sessions": .number(Double(loads)), "detections": .number(Double(found)), "interventions": .number(Double(fixed)), "checks": .number(Double(checks)), "errors": .number(Double(errors))])]), api: api)
+    /** `kind`: which measured check the `checks` are */
+    private func stats(loads: Int, found: Int = 0, fixed: Int = 0, checks: Int = 0, kind: String = "image-broken", errors: Int = 0, rage: Int = 0, more: [String: JSON] = [:]) -> AppStats {
+        var j: [String: JSON] = [
+            "range": .string("7d"), "lastEvent": .string("2026-12-01T10:00:00Z"),
+            "totals": .object(["sessions": .number(Double(loads)), "detections": .number(Double(found)), "interventions": .number(Double(fixed)), "checks": .number(Double(checks)), "errors": .number(Double(errors)), "ix_rage": .number(Double(rage))]),
+            "breakdowns": .object(["check_kind": .array(checks > 0 ? [.object(["key": .string(kind), "count": .number(Double(checks))])] : [])]),
+        ]
+        j.merge(more) { _, new in new }
+        return AppStats(json: .object(j), api: api)
     }
 
     /** An app that never sent anything is waiting for its first page load: no status word, no colour, never Healthy. */
@@ -287,6 +294,29 @@ struct VerdictTests {
         #expect(Verdict(stats(loads: 0, found: 10)).title == "Needs attention")
         #expect(Verdict(stats(loads: 0, found: 100)).title == "Serious")
         #expect(Verdict(stats(loads: 0, found: 1000)).title == "Critical")
+    }
+
+    /** How a page looks never makes an app need attention, however often it is seen. */
+    @Test func cosmeticIssuesStayMinor() {
+        let v = Verdict(stats(loads: 1000, checks: 900, kind: "layout-shift"))
+        #expect(v.title == "Minor issues")
+        #expect(v.detail == "900 cosmetic issues, on 90% of page loads")
+        #expect(Verdict(stats(loads: 0, checks: 5000, kind: "ad-heavy")).title == "Minor issues")
+        // a check the app does not know (a newer runtime) is not called cosmetic
+        #expect(Verdict(stats(loads: 1000, checks: 100, kind: "something-new")).title == "Needs attention")
+    }
+
+    /** Problems only the recordings show, rage clicks and a site that went quiet are never "Healthy". */
+    @Test func whatTheTotalsDoNotCount() {
+        let seen = Verdict(stats(loads: 1000, more: ["recorded": .number(3)]))
+        #expect(seen.title == "Minor issues")
+        #expect(seen.detail == "3 problems in recordings")
+        #expect(Verdict(stats(loads: 1000, rage: 5)).detail == "5 rage clicks in the last 7 days")
+        #expect(Verdict(stats(loads: 1000, rage: 4)).title == "Healthy")
+        #expect(Verdict(stats(loads: 1000, rage: 9, more: ["recorded_rage": .bool(true)])).title == "Healthy")
+        #expect(Verdict(stats(loads: 0, more: ["silent": .bool(true)])).title == "Nothing arrived")
+        // a share is only said when it is one
+        #expect(Verdict(stats(loads: 2, found: 7)).detail == "7 problems not fixed live")
     }
 
     @Test func theSampleNeedsAttention() throws {

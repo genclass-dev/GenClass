@@ -180,19 +180,19 @@ class ProblemKindTests {
 
     private fun breakdown(vararg pairs: Pair<String, Int>): List<Json> = pairs.map { Json.obj("key" to it.first, "count" to it.second) }
 
-    /** "Needs attention" is per kind, sorted by each kind's total, as the dashboard's problemList(). */
-    @Test fun needsAttentionIsPerKindLikeTheDashboard() {
+    /** "To fix" is per kind, what stops visitors first: the order packages/cli/src/kinds.mjs problemList gives this sample. */
+    @Test fun toFixIsPerKindLikeTheDashboard() {
         val s = AppStats(fixture("sample-7d"), api)
         val kinds = s.issueKinds
-        assertEquals(listOf("stale", "scroll-lock-stuck", "duplicate", "failing", "text-invisible", "slow", "image-broken", "conflict", "click-blocked"), kinds.map { it.kind })
-        assertEquals(listOf(12, 12, 9, 8, 7, 5, 5, 3, 2), kinds.map { it.count })
-        assertEquals(Issue.Source.Check, kinds[1].source)
-        val dup = kinds[2]
+        assertEquals(listOf("scroll-lock-stuck", "duplicate", "failing", "conflict", "stale", "click-blocked", "text-invisible", "slow", "image-broken"), kinds.map { it.kind })
+        assertEquals(listOf(12, 9, 8, 3, 12, 2, 7, 5, 5), kinds.map { it.count })
+        assertEquals(Issue.Source.Check, kinds[0].source)
+        val dup = kinds[1]
         assertEquals(listOf("/checkout", "/cart", "/products/:id"), dup.pages.map { it.route })
         assertEquals(listOf(5, 3, 1), dup.pages.map { it.count })
         assertEquals(9, dup.issue.count)
         assertEquals("", dup.issue.route)
-        assertEquals("Stale responses", Kinds.info(kinds[0]).name)
+        assertEquals("Stale responses", Kinds.info(kinds[4]).name)
         assertEquals(63, s.problems)
         assertNull(s.withoutPageNote)
         // the per-page rows stay for the Problems part
@@ -200,13 +200,13 @@ class ProblemKindTests {
     }
 
     @Test fun aKindSpreadOverManyPagesRanksByItsTotal() {
-        val perPage = (0 until 20).map { Json.obj("key" to "slow\t/p$it", "count" to 2) } + Json.obj("key" to "stale\t/search", "count" to 30)
+        val perPage = (0 until 20).map { Json.obj("key" to "inconsistent\t/p$it", "count" to 2) } + Json.obj("key" to "stale\t/search", "count" to 30)
         val s = AppStats(
             Json.obj(
                 "lastEvent" to seen,
                 "totals" to Json.obj("detections" to 80, "detectionsWithPage" to 70),
                 "breakdowns" to Json.obj(
-                    "detect_diagnosis" to breakdown("stale" to 30, "slow" to 40, "expected" to 99, "failing" to 10),
+                    "detect_diagnosis" to breakdown("stale" to 30, "inconsistent" to 40, "expected" to 99, "failing" to 10),
                     "detect_issue" to perPage,
                 ),
                 // a kind with no page in the per-page list takes its pages from the latest detections (pages.ts whereOf)
@@ -218,10 +218,10 @@ class ProblemKindTests {
             ),
             api,
         )
-        assertEquals(listOf("slow", "stale", "failing"), s.issueKinds.map { it.kind })
-        assertEquals(20, s.issueKinds[0].pages.size)
-        assertEquals(listOf("/cart"), s.issueKinds[2].pages.map { it.route })
-        assertEquals(2, s.issueKinds[2].pages.first().count)
+        assertEquals(listOf("failing", "inconsistent", "stale"), s.issueKinds.map { it.kind })
+        assertEquals(20, s.issueKinds[1].pages.size)
+        assertEquals(listOf("/cart"), s.issueKinds[0].pages.map { it.route })
+        assertEquals(2, s.issueKinds[0].pages.first().count)
         assertEquals("stale", s.issues.first().kind)
         assertEquals(10, s.foundWithoutPage)
         assertEquals("10 problems arrived without a page.", s.withoutPageNote)
@@ -345,10 +345,13 @@ class ProblemKindTests {
 }
 
 class VerdictTests {
-    private fun stats(loads: Int, found: Int = 0, fixed: Int = 0, checks: Int = 0, errors: Int = 0): AppStats = AppStats(
+    /** `kind`: which measured check the `checks` are */
+    private fun stats(loads: Int, found: Int = 0, fixed: Int = 0, checks: Int = 0, kind: String = "image-broken", errors: Int = 0, rage: Int = 0, vararg more: Pair<String, Any>): AppStats = AppStats(
         Json.obj(
             "range" to "7d", "lastEvent" to "2026-12-01T10:00:00Z",
-            "totals" to Json.obj("sessions" to loads, "detections" to found, "interventions" to fixed, "checks" to checks, "errors" to errors),
+            "totals" to Json.obj("sessions" to loads, "detections" to found, "interventions" to fixed, "checks" to checks, "errors" to errors, "ix_rage" to rage),
+            "breakdowns" to Json.obj("check_kind" to if (checks > 0) listOf(Json.obj("key" to kind, "count" to checks)) else emptyList<Json>()),
+            *more,
         ),
         api,
     )
@@ -394,12 +397,36 @@ class VerdictTests {
         try {
             val v = Verdict(stats(loads = 1, found = Json.MOST, checks = Json.MOST))
             assertEquals("Critical", v.title)
-            assertEquals("1,000,000,000 problems not fixed live, on 100000000000% of page loads", v.detail)
+            // more problems than page loads is no share of them
+            assertEquals("1,000,000,000 problems not fixed live", v.detail)
             // a half rounds away from zero, as Swift's .rounded(): 1 in 8 is 13%, as on the iPhone
             assertEquals("1 problem not fixed live, on 13% of page loads", Verdict(stats(loads = 8, found = 1)).detail)
         } finally {
             Locale.setDefault(was)
         }
+    }
+
+    /** How a page looks never makes an app need attention, however often it is seen. */
+    @Test fun cosmeticIssuesStayMinor() {
+        val v = Verdict(stats(loads = 1000, checks = 900, kind = "layout-shift"))
+        assertEquals("Minor issues", v.title)
+        assertEquals("900 cosmetic issues, on 90% of page loads", v.detail)
+        assertEquals("Minor issues", Verdict(stats(loads = 0, checks = 5000, kind = "ad-heavy")).title)
+        // a check the app does not know (a newer runtime) is not called cosmetic
+        assertEquals("Needs attention", Verdict(stats(loads = 1000, checks = 100, kind = "something-new")).title)
+    }
+
+    /** Problems only the recordings show, rage clicks and a site that went quiet are never "Healthy". */
+    @Test fun whatTheTotalsDoNotCount() {
+        val seen = Verdict(stats(loads = 1000, more = arrayOf("recorded" to 3)))
+        assertEquals("Minor issues", seen.title)
+        assertEquals("3 problems in recordings", seen.detail)
+        assertEquals("5 rage clicks in the last 7 days", Verdict(stats(loads = 1000, rage = 5)).detail)
+        assertEquals("Healthy", Verdict(stats(loads = 1000, rage = 4)).title)
+        assertEquals("Healthy", Verdict(stats(loads = 1000, rage = 9, more = arrayOf("recorded_rage" to true))).title)
+        assertEquals("Nothing arrived", Verdict(stats(loads = 0, more = arrayOf("silent" to true))).title)
+        // a share is only said when it is one
+        assertEquals("7 problems not fixed live", Verdict(stats(loads = 2, found = 7)).detail)
     }
 
     @Test fun theSampleNeedsAttention() {

@@ -117,7 +117,7 @@ internal fun IssueRow(issue: Issue, modifier: Modifier = Modifier, onClick: () -
 
 /**
  * One kind of problem (IssueKind): its name ("Measured check" beside a check's), the first two pages it happened on,
- * as the dashboard's "Needs attention" names them (pages.ts advisor), and how many times in the period. The whole row
+ * as the dashboard's "To fix" names them (pages.ts advisor), and how many times in the period. The whole row
  * opens it.
  */
 @Composable

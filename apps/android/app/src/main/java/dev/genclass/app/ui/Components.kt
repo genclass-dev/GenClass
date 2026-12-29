@@ -85,6 +85,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.genclass.app.core.AppStats
 import dev.genclass.app.core.Format
 import dev.genclass.app.core.Verdict
 import kotlinx.coroutines.delay
@@ -295,6 +296,22 @@ fun PlanLine(text: String, url: URI?, modifier: Modifier = Modifier) {
         Text(text, style = Theme.type.subheadline, color = Theme.ink2)
         if (url != null) {
             TextLink("See plans", style = Theme.type.subheadline.weight(FontWeight.SemiBold)) { open(url) }
+        }
+    }
+}
+
+/** What only the app's recordings show, in no list here: how many, and the way to the dashboard, which has them. */
+@Composable
+fun RecordedLine(stats: AppStats, modifier: Modifier = Modifier) {
+    val open = rememberOpenLink()
+    Column(modifier.panel(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            Format.plural(stats.recorded, "problem", "problems") + (if (stats.problems > 0) " more in recordings." else " in recordings."),
+            style = Theme.type.subheadline,
+            color = Theme.ink2,
+        )
+        stats.dashboardURL?.let { url ->
+            TextLink("Open the dashboard", style = Theme.type.subheadline.weight(FontWeight.SemiBold)) { open(url) }
         }
     }
 }

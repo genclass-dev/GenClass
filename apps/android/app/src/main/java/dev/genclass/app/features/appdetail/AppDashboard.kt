@@ -7,7 +7,7 @@
 // Invariants:
 // - Every number is the server's, made the way the dashboard page makes it (telemetry-worker/src/pages.ts, through
 //   AppStats): Problems found is the model's and the measured checks' (problemsOf), Fixed live has the dashboard's line
-//   under it, "Needs attention" and Problems are the dashboard's kinds (problemList), the chart has the measured checks'
+//   under it, "To fix" and Problems are the dashboard's kinds (problemList), the chart has the measured checks'
 //   slot (trend), the visit numbers come from the visits table (visits()). Nothing is added up across apps.
 // - "No problems" is said from the totals, never from an empty list: problems the lists do not name (no page, the
 //   plan's limit, a plan with the totals only) are said in words.
@@ -81,6 +81,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.genclass.app.core.Impact
 import dev.genclass.app.core.AppStats
 import dev.genclass.app.core.Format
 import dev.genclass.app.core.Funnel
@@ -96,6 +97,7 @@ import dev.genclass.app.core.RecentEvent
 import dev.genclass.app.core.StatsRange
 import dev.genclass.app.core.Store
 import dev.genclass.app.core.Verdict
+import dev.genclass.app.ui.RecordedLine
 import dev.genclass.app.ui.AppUnavailable
 import dev.genclass.app.ui.BarList
 import dev.genclass.app.ui.BarRow
@@ -401,17 +403,18 @@ private fun PageList.overviewPart(appId: String, stats: AppStats, open: (IssueKi
         }
     }
 
-    // the dashboard's "Needs attention": its three most frequent kinds (pages.ts advisor)
+    // the dashboard's "To fix": the first three kinds that are not cosmetic (pages.ts advisor)
     val kinds = stats.issueKinds
-    val first = kinds.take(3)
-    if (first.isNotEmpty()) {
-        block("ov-attention") { NeedsAttention(kinds.size, first, open, showAll) }
+    val first = kinds.filter { it.impact != Impact.Cosmetic }.take(3)
+    if (kinds.isNotEmpty()) {
+        block("ov-fix") { ToFix(kinds.size, first, open, showAll) }
         // the lists stopped at the plan's problems a month: the dashboard's banner says so on its overview too
         val limit = stats.problemsLimit
         if (limit != null) block("ov-limit") { LimitLine(limit) }
     } else if (stats.problems > 0) {
         block("ov-unlisted") { UnlistedProblems(stats) }
     }
+    if (stats.recorded > 0) block("ov-recorded") { RecordedLine(stats) }
 
     val did = stats.didOnPage
     if (did.isNotEmpty()) {
@@ -503,15 +506,18 @@ private fun OverviewTiles(stats: AppStats) {
     }
 }
 
-/** The first kinds of problem, the most frequent first, with "All N" to the Problems part when there are more. */
+/** The first kinds to fix, with "All N" to the Problems part when there are more; one line when all are cosmetic (`first` is empty). */
 @Composable
-private fun NeedsAttention(all: Int, first: List<IssueKind>, open: (IssueKind) -> Unit, showAll: () -> Unit) {
+private fun ToFix(all: Int, first: List<IssueKind>, open: (IssueKind) -> Unit, showAll: () -> Unit) {
     Column(Modifier.panel(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            SectionLabel("Needs attention", Modifier.weight(1f))
+            SectionLabel(if (first.isEmpty()) "Only cosmetic issues" else "To fix", Modifier.weight(1f))
             if (all > first.size) {
                 PlainButton("All $all", style = Theme.type.footnote.weight(FontWeight.SemiBold), onClick = showAll)
             }
+        }
+        if (first.isEmpty()) {
+            Text("Everything found is cosmetic: it changes how pages look, not what visitors can do.", style = Theme.type.subheadline, color = Theme.ink2)
         }
         first.forEachIndexed { i, k ->
             if (i > 0) HorizontalDivider(color = Theme.rule)
