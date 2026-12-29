@@ -12,6 +12,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.net.URL
+import java.time.LocalDate
+import java.util.UUID
 
 class Booking(val id: Int, val name: String, val time: String, val photo: ByteArray? = null)
 
@@ -65,7 +69,26 @@ class Clinic {
             "native" -> Os.kill(Os.getpid(), OsConstants.SIGSEGV)
             "freeze" -> export(120.0)
             "early" -> throw IllegalStateException("crashed while it opened")
+            "typed" -> typed()
         }
+    }
+
+    /** What a person typed, in the words of the system's own exceptions. None of it may leave the phone. */
+    private fun typed() {
+        val name = "Mara Lindqvist"
+        for (work in listOf<() -> Any?>(
+            { name.toInt() },
+            { "$name 12".toDouble() },
+            { JSONObject("{\"patient\": \"$name\" oops}") },
+            { JSONObject("<p>$name</p>") },
+            { JSONObject().put("patient", name).getInt("patient") },
+            { URL("$name://x") },
+            { LocalDate.parse(name) },
+            { UUID.fromString(name) },
+            { Request.Builder().url("$name.example/a b") },
+        )) runCatching { work() }.exceptionOrNull()?.let { GenClass.report(it) }
+        GenClass.log("the note was saved")
+        Thread { runCatching { http.newCall(Request.Builder().url("http://127.0.0.1:8798/harbor/search?q=Mara+Lindqvist").build()).execute().close() } }.start()
     }
 
     private fun again(n: Int): Int = if (n == 0) 0 else again(n + 1) + 1

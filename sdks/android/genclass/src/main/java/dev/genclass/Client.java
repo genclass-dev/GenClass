@@ -243,6 +243,7 @@ final class Client {
   // ---- a crash
 
   private boolean crashing;
+  private final CountDownLatch written = new CountDownLatch(1);
   /** Let go of when the app crashes, so that a crash for want of memory can still be written down. */
   private volatile byte[] spare = new byte[128 * 1024];
 
@@ -261,10 +262,15 @@ final class Client {
   }
 
   private void crash(Thread thread, Throwable e) throws Exception {
-    synchronized (this) {
-      // a second thread that crashes while the first is being written has nothing to add
-      if (crashing) return;
+    boolean second;
+    synchronized (written) {
+      second = crashing;
       crashing = true;
+    }
+    if (second) {
+      // it has nothing to add, but what comes after us ends the process: not before the first one is written
+      written.await(2, TimeUnit.SECONDS);
+      return;
     }
     spare = null;
     StrictMode.ThreadPolicy was = StrictMode.allowThreadDiskWrites();
@@ -285,6 +291,7 @@ final class Client {
       run.save();
       if (ts - run.started < 10_000) early.createNewFile();
     } finally {
+      written.countDown();
       StrictMode.setThreadPolicy(was);
     }
   }
@@ -511,9 +518,10 @@ final class Client {
             run.save();
             waiting.session("ok", System.currentTimeMillis());
           }
-          flushWithin(1000);
         }
         leftAt = 0;
+        transport.opened();
+        flushWithin(1000);
       } catch (Throwable t) {
         lost("active", t);
       }
@@ -565,7 +573,8 @@ final class Client {
       JSONObject b = waiting.take();
       if (b != null) transport.keep(b);
       long again = transport.send();
-      if (again > 0) flushWithin(Math.max(1000, again - System.currentTimeMillis()));
+      // while nobody uses the app, what could not be sent waits in its file: trying costs the phone's battery
+      if (again > 0 && run.active) flushWithin(Math.max(1000, again));
     } catch (Throwable t) {
       lost("send", t);
     }

@@ -31,7 +31,10 @@ final class Transport {
 
   private final String url, key;
   private final File dir;
-  private long notBefore;
+  /** When to try again, on a clock that nobody sets; how often it failed in a row; nobody answered at all. */
+  private long notBefore = now();
+  private int failures;
+  private boolean unreachable;
 
   Transport(String endpoint, String key, File dir) {
     url = endpoint.replaceAll("/+$", "") + "/v1/ingest";
@@ -77,12 +80,22 @@ final class Transport {
     return keep;
   }
 
-  /** Sends every file there is. Returns the time to come back at, 0 when nothing is left. */
+  private static long now() {
+    return System.nanoTime() / 1_000_000;
+  }
+
+  /** The app was opened: a phone that had no network may have one now. What a server asked for still holds. */
+  void opened() {
+    if (unreachable) notBefore = now();
+  }
+
+  /** Sends every file there is. Returns how long to wait before the next try, 0 when nothing is left. */
   long send() {
-    if (System.currentTimeMillis() < notBefore) return files().isEmpty() ? 0 : notBefore;
+    if (now() < notBefore) return files().isEmpty() ? 0 : notBefore - now();
     for (File f : files()) {
       int status = 0;
-      long wait = 30;
+      // half a minute, then twice as long each time, up to an hour
+      long wait = 30L << Math.min(failures, 7);
       try {
         byte[] body = read(f);
         // apps can ask Android to complain about traffic nobody claims
@@ -115,9 +128,13 @@ final class Transport {
       }
       if ((status >= 200 && status < 300) || (status >= 400 && status < 500 && status != 429 && status != 408)) {
         f.delete();
+        failures = 0;
       } else {
-        notBefore = System.currentTimeMillis() + Math.min(Math.max(wait, 5), 3600) * 1000;
-        return notBefore;
+        failures++;
+        unreachable = status == 0;
+        wait = Math.min(Math.max(wait, 5), 3600) * 1000;
+        notBefore = now() + wait;
+        return wait;
       }
     }
     return 0;

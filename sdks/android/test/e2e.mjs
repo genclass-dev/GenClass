@@ -99,6 +99,76 @@ const press = async (text) => {
   adb("shell", "input", "tap", String((x1 + x2) >> 1), String((y1 + y2) >> 1));
 };
 const only = process.argv.slice(2);
+const reached = (yes) => (yes ? adb("reverse", "tcp:8798", `tcp:${PORT}`) : adb("reverse", "--remove", "tcp:8798"));
+const events = async (type) => (await (await get("state")).json()).events.filter((e) => type.test(e.type)).length;
+const NPE = /^NullPointerException$/;
+const crash = async () => {
+  start("null");
+  check("the app ended", !!(await first(() => !alive(), 25_000)), true);
+};
+// what must hold whatever happens to the phone, the network and the process
+const lives = {
+  /** Nobody can be reached for two starts: the crash is kept, and arrives once. */
+  offline: async () => {
+    reached(false);
+    await crash();
+    start();
+    await wait(4000);
+    adb("shell", "am", "force-stop", APP);
+    check("nothing arrived", await events(NPE), 0);
+    reached(true);
+    start();
+    check("the crash arrived", !!(await first(issue(NPE), 40_000)), true);
+    await wait(3000);
+    check("once", await events(NPE), 1);
+  },
+  /** The server is there and cannot take anything: the kit waits as long as it was told to. */
+  refused: async () => {
+    await get("refuse?503");
+    await crash();
+    start();
+    await wait(8000);
+    const tries = (await (await get("raw")).json()).filter((r) => r.refused).length;
+    check("asked again, not in a loop", tries >= 1 && tries <= 4, true);
+    await get("refuse?0");
+    check("the crash arrived", !!(await first(issue(NPE), 40_000)), true);
+    await wait(3000);
+    check("once", await events(NPE), 1);
+  },
+  /** Android ends an app nobody looks at, or the person swipes it away: no crash, and nothing to report. */
+  killed: async () => {
+    start();
+    await wait(3000);
+    adb("shell", "input", "keyevent", "KEYCODE_HOME");
+    await wait(2000);
+    adb("shell", "am", "kill", APP);
+    check("the app ended", !!(await first(() => !alive(), 10_000)), true);
+    start();
+    await wait(3000);
+    adb("shell", "am", "force-stop", APP);
+    start();
+    await wait(7000);
+    check("nothing to report", await events(/./), 0);
+    const said = (await (await get("raw")).json()).flatMap((r) => JSON.parse(r.body).sessions ?? []).map((s) => s.status);
+    check("no visit ended badly", said.every((s) => s === "ok" || s === "exited"), true);
+  },
+  /** The app is updated between the crash and the next start. */
+  updated: async () => {
+    await crash();
+    adb("install", "-r", join(KIT, `harbor/build/outputs/apk/${BUILD}/harbor-${BUILD}.apk`));
+    start();
+    check("the crash arrived", !!(await first(issue(NPE), 20_000)), true);
+  },
+  /** Exceptions of the system quote what they were given. The bytes that left the phone are searched, not the dashboard. */
+  typed: async () => {
+    start("typed");
+    check("errors arrived", !!(await first(async () => (await events(/./)) >= 8, 20_000)), true);
+    await wait(2000);
+    const sent = (await (await get("raw")).json()).map((r) => r.body).join("\n");
+    for (const m of new Set(sent.match(/"message":"(?:[^"\\]|\\.)*"/g) ?? [])) say(`       ${m}`);
+    check("what was typed stayed on the phone", /mara|lindqvist/i.test(sent), false);
+  },
+};
 /** The issue is what it should be, at the line it should be. */
 const look = (got, message, text) => {
   check("words", got.i.message, message);
@@ -150,6 +220,19 @@ try {
     check("name", got?.e.type, type);
     if (got) look(got, message, text);
     check("the app goes on", alive(), true);
+  }
+  for (const [what, run] of Object.entries(lives)) {
+    if (only.length && !only.includes(what)) continue;
+    say(what);
+    adb("shell", "am", "force-stop", APP);
+    adb("shell", "pm", "clear", APP);
+    await get("forget");
+    try {
+      await run();
+    } finally {
+      reached(true);
+      await get("refuse?0");
+    }
   }
 } finally {
   if (quiet === "null") adb("shell", "settings", "delete", "global", "hide_error_dialogs");

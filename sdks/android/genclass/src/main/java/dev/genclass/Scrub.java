@@ -10,6 +10,32 @@ import java.util.regex.Pattern;
 final class Scrub {
   private Scrub() {}
 
+  /**
+   * What the system's own exceptions were given, which is often what a person typed: everything in quotes, but for the
+   * method or field Android names, and what the messages below repeat without quotes.
+   */
+  private static final Object[][] SAID = {
+    // numbers and dates that are none; all of it, because what was typed may have quotes of its own
+    {re("(\\b(?:for input string|unparseable date|invalid (?:int|long|float|double|URL host|URL port)): ).*"), "$1[text]"},
+    {re("\\bText '.*' could not be parsed"), "Text [text] could not be parsed"},
+    // org.json, with the whole text it was reading
+    {re("(\\bat character \\d+ of ).*"), "$1[text]"},
+    {re("\\bValue .* of type (\\S+) cannot be converted to "), "Value [text] of type $1 cannot be converted to "},
+    {re("(\\bJSON input: ).*"), "$1[text]"},
+    // UUID, URL, URI and OkHttp's addresses, enums
+    {re("(\\binvalid UUID string: ).*"), "$1[text]"},
+    {re("(\\b(?:no|unknown) protocol: ).*"), "$1[text]"},
+    {re("(\\bat index \\d+: ).*"), "$1[text]"},
+    {re("(\\bno scheme was found for ).*"), "$1[text]"},
+    {re("(\\bNo enum constant [\\w.$]{1,300}\\.).*"), "$1[text]"},
+    // SQLite, with the statement and what is in it
+    {re("(\\bwhile (?:compiling|executing): ).*"), "$1[statement]"},
+    {re("(\\bdat=)\\S+"), "$1[address]"},
+    {re("(?<!method )(?<!field )(?:\"[^\"]*\"|\u201c[^\u201d]*\u201d|`[^`]*`|(?<![\\p{L}\\p{N}])'[^']*'(?![\\p{L}\\p{N}]))"), "[text]"},
+    // a quote that is never closed: the rest of it
+    {re("(?<!method )(?<!field )(?:[\"\u201c]|(?<=: )').*"), "[text]"},
+  };
+
   private static final Object[][] STEPS = {
     {re("\\beyJ[A-Z0-9_-]{8,2000}\\.eyJ[A-Z0-9_-]{8,2000}(?:\\.[A-Z0-9_-]{0,2000})?"), "[token]"},
     {re("((?:password|passwd|pwd|secret|token|api[_-]?key|(?:private|access|signing|encryption)[_-]?key|authorization|signature|credentials?|cookie|session[_-]?id)[a-z0-9_-]{0,24}[\"'`]?\\s{0,3}[=:]\\s{0,3}[\"'`]?)(?:(?:bearer|basic)\\s{1,3})?[^\\s'\"`<>&,;]{1,2000}"), "$1[hidden]"},
@@ -29,6 +55,7 @@ final class Scrub {
     if (s == null) return "";
     String t = (s.length() > 2000 ? s.substring(0, 2000) : s).replace('\n', ' ').replace('\r', ' ');
     for (Object[] step : STEPS) t = ((Pattern) step[0]).matcher(t).replaceAll((String) step[1]);
+    for (Object[] step : SAID) t = ((Pattern) step[0]).matcher(t).replaceAll((String) step[1]);
     return cut(t.trim(), max);
   }
 

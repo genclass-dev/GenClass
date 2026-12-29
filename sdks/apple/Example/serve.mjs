@@ -6,6 +6,7 @@
 //   [PORT=8798] node sdks/apple/Example/serve.mjs [minutes]
 
 import { createServer, request } from "node:http";
+import { gunzipSync } from "node:zlib";
 import { startLocalCollector } from "../../../telemetry-worker/scripts/local-collector.mjs";
 
 const PORT = Number(process.env.PORT ?? 8798);
@@ -13,8 +14,21 @@ const PORT = Number(process.env.PORT ?? 8798);
 const KEY = "gc_HarborExampleKey000000";
 const c = await startLocalCollector({ name: "Harbor" });
 c.sql("UPDATE projects SET token = ? WHERE token = ?", KEY, c.key);
+/** For the end-to-end checks: what the kits sent, as it came, and an answer to give instead of the collector's. */
+let raw = [];
+let refuse = 0;
 createServer((req, res) => {
+  if (req.url.startsWith("/harbor/refuse")) {
+    refuse = Number(req.url.split("?")[1] ?? 0);
+    res.writeHead(204).end();
+    return;
+  }
+  if (req.url.startsWith("/harbor/raw")) {
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(raw));
+    return;
+  }
   if (req.url.startsWith("/harbor/forget")) {
+    raw = [];
     for (const t of ["issues", "issue_events", "sourcemaps"]) if (t !== "sourcemaps" || req.url.endsWith("?names")) c.sql(`DELETE FROM ${t}`);
     res.writeHead(204).end();
     return;
@@ -27,6 +41,19 @@ createServer((req, res) => {
   if (req.url.startsWith("/harbor/")) {
     res.writeHead(500, { "content-type": "application/json", "server-timing": `traceparent;desc="00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"` }).end('{"error":"no slot"}');
     return;
+  }
+  const ingest = req.url.endsWith("/v1/ingest");
+  if (ingest) {
+    const parts = [];
+    req.on("data", (d) => parts.push(d));
+    req.on("end", () => {
+      const all = Buffer.concat(parts);
+      raw.push({ refused: refuse, body: String(req.headers["content-encoding"] === "gzip" ? gunzipSync(all) : all) });
+    });
+    if (refuse) {
+      req.on("end", () => res.writeHead(refuse, { "retry-after": "5" }).end());
+      return;
+    }
   }
   const up = request({ host: "127.0.0.1", port: c.port, path: req.url, method: req.method, headers: req.headers }, (r) => {
     res.writeHead(r.statusCode, r.headers);

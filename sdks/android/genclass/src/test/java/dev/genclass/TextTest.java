@@ -31,6 +31,34 @@ public class TextTest {
   }
 
   @Test
+  public void leavesOutWhatThePersonTyped() {
+    String[][] said = {
+      {"For input string: \"Mara \"M\" Lind\"", "For input string: [text]"},
+      {"Invalid int: \"Mara\"", "Invalid int: [text]"},
+      {"Unterminated object at character 27 of {\"patient\": \"Mara\" oops}", "Unterminated object at character 27 of [text]"},
+      {"Value <p>Mara</p> of type java.lang.String cannot be converted to JSONObject", "Value [text] of type java.lang.String cannot be converted to JSONObject"},
+      {"Value Mara at patient of type java.lang.String cannot be converted to int", "Value [text] of type java.lang.String cannot be converted to int"},
+      {"Unexpected JSON token at offset 3: Expected quotation mark\nJSON input: Mara", "Unexpected JSON token at offset 3: Expected quotation mark JSON input: [text]"},
+      {"no protocol: Mara Lind", "no protocol: [text]"},
+      {"Illegal character in path at index 4: Mara Lind", "Illegal character in path at index 4: [text]"},
+      {"Expected URL scheme 'http' or 'https' but no scheme was found for Mara L...", "Expected URL scheme [text] or [text] but no scheme was found for [text]"},
+      {"Text 'Mara's' could not be parsed at index 0", "Text [text] could not be parsed at index 0"},
+      {"Invalid UUID string: Mara", "Invalid UUID string: [text]"},
+      {"No enum constant dev.harbor.Kind.Mara Lind", "No enum constant dev.harbor.Kind.[text]"},
+      {"near \"Mara\": syntax error (code 1): , while compiling: SELECT * FROM p WHERE name = Mara", "near [text]: syntax error (code 1): , while compiling: [statement]"},
+      {"No Activity found to handle Intent { act=android.intent.action.VIEW dat=Mara }", "No Activity found to handle Intent { act=android.intent.action.VIEW dat=[address] }"},
+      {"could not save \u201cMara\u201d, 'Mara' or \"Mara", "could not save [text], [text] or [text]"},
+    };
+    for (String[] s : said) assertEquals(s[1], Scrub.text(s[0]));
+    // the app's own code in quotes, and a word with an apostrophe, stay
+    for (String s : new String[] {
+      "Attempt to invoke virtual method 'int java.lang.String.length()' on a null object reference",
+      "Attempt to read from field 'java.lang.String dev.harbor.Booking.name' on a null object reference",
+      "the clinic can't open and won't close", "Index 4 out of bounds for length 3",
+    }) assertEquals(s, Scrub.text(s));
+  }
+
+  @Test
   public void namesAPathByItsShape() {
     assertEquals("/v2/clinics/:id/bookings", Scrub.route("/v2/clinics/8812/bookings?day=mon"));
     assertEquals("/p/:id", Scrub.route("/p/0b1f7a52-6d1e-4c7a-9b51-2f0c9d3f7a11"));

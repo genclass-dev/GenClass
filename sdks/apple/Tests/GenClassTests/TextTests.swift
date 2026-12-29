@@ -24,6 +24,14 @@ final class TextTests: XCTestCase {
     XCTAssertEqual(Scrub.text(String(repeating: "a", count: 5000)).count, 300)
   }
 
+  func testWhatThePersonTypedStaysOnTheDevice() {
+    XCTAssertEqual(Scrub.text("The file \u{201c}Mara\u{2019}s notes\u{201d} couldn\u{2019}t be opened"), "The file [text] couldn\u{2019}t be opened")
+    XCTAssertEqual(Scrub.text("Unable to parse the format string \"name == Mara\""), "Unable to parse the format string [text]")
+    XCTAssertEqual(Scrub.text("near \"Mara\": syntax error, while compiling: SELECT * FROM p WHERE name = Mara"), "near [text]: syntax error, while compiling: [statement]")
+    XCTAssertEqual(Scrub.text("could not save 'Mara' or \"Mara"), "could not save [text] or [text]")
+    for s in ["Unexpectedly found nil while unwrapping an Optional value", "-[__NSCFString foo]: unrecognized selector sent to instance", "the clinic can't open and won't close"] { XCTAssertEqual(Scrub.text(s), s) }
+  }
+
   func testAPathKeepsItsShapeAndLosesItsIds() {
     XCTAssertEqual(Scrub.route("/bookings/1234/notes"), "/bookings/:id/notes")
     XCTAssertEqual(Scrub.route("/v2/patients/3f2504e0-4f89-11d3-9a0c-0305e82c3301"), "/v2/patients/:id")

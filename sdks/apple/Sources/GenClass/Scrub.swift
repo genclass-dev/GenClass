@@ -15,9 +15,20 @@ enum Scrub {
     (re(#"\b\d{9,}\b"#), "[number]"),
   ]
 
+  /// What the system's own errors were given, which is often what a person typed: everything in quotes, but for the
+  /// method or field a message names, and what the messages below repeat without quotes.
+  private static let said: [(NSRegularExpression?, String)] = [
+    (re(#"(\bJSON input: ).*"#), "$1[text]"),
+    (re(#"(\bat index \d+: ).*"#), "$1[text]"),
+    (re(#"(\bwhile (?:compiling|executing): ).*"#), "$1[statement]"),
+    (re(#"(?<!method )(?<!field )(?:"[^"]*"|\u201c[^\u201d]*\u201d|`[^`]*`|(?<![\p{L}\p{N}])'[^']*'(?![\p{L}\p{N}]))"#), "[text]"),
+    // a quote that is never closed: the rest of it
+    (re(#"(?<!method )(?<!field )(?:["\u201c]|(?<=: )').*"#), "[text]"),
+  ]
+
   static func text(_ s: String, max: Int = 300) -> String {
     var t = String(s.prefix(2000)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-    for (r, with) in steps {
+    for (r, with) in steps + said {
       guard let r else { continue }
       t = r.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: with)
     }
