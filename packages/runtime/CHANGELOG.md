@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+The command line:
+
+- `init` puts the script tag after a `<head>` tag that is wrapped over several lines, not above the doctype.
+- `init` does not edit an entry file outside the project, or behind a link that leads out of it. It asks you to add the line.
+- `remove` keeps the package while another GenClass package, such as `@genclass/playwright`, needs it.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the
