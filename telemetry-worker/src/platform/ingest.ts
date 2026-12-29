@@ -260,7 +260,7 @@ export async function ingestRoute(request: Request, url: URL, env: Env, opts: In
     if (status === 202) return answer(202, { ok: true, ...t });
     if (status === 429) return answer(429, { ok: false, error: TOO_MANY }, { "retry-after": "60" });
     return answer(503, { ok: false, error: "storage unavailable" }, { "retry-after": "30" });
-  }, { bytes: body.length, asked: named !== null });
+  }, named !== null);
 }
 
 /** POST /v1/traces, /v1/logs, /v1/metrics: OTLP/HTTP, protobuf or JSON. */
@@ -299,13 +299,10 @@ export async function otlpRoute(request: Request, url: URL, kind: "traces" | "lo
     const rejected = otlpRejected(kind, batches) + (stored?.dropped[own] ?? 0);
     const r = otlpResponse(kind, ct, rejected);
     return new Response(r.body as BodyInit, { status: 200, headers: { ...INGEST_CORS, "content-type": r.contentType } });
-  }, { bytes: body.length, asked: true });
+  }, true);
 }
 
-/**
- * Limit, store, answer: the part every ingest route shares. `sent`: the decoded body's length, and whether the limiter
- * was asked for this app and address already (admit).
- */
+/** Limit, store, answer: the part every ingest route shares. `asked`: the limiter was, for this app and address (admit). */
 export async function finish(
   request: Request,
   env: Env,
@@ -313,13 +310,16 @@ export async function finish(
   batches: PBatch[],
   opts: IngestOptions,
   respond: (status: 202 | 429 | 503, t: { accepted: Record<string, number>; dropped: Record<string, number> }, stored: Stored | null) => Response,
-  sent: { bytes: number; asked?: boolean },
+  asked = false,
 ): Promise<Response> {
-  if (!sent.asked && (await limited(opts.limiter, await askKey("ing", token, request)))) return respond(429, tally(batches), null);
+  if (!asked && (await limited(opts.limiter, await askKey("ing", token, request)))) return respond(429, tally(batches), null);
   if (!batches.some((b) => batchSize(b) > 0)) return respond(202, tally(batches), null);
   const ctx: StoreContext = { db: env.DB!, bucket: env.BUCKET, token, now: opts.now, env };
-  const room = await takeRoom(ctx.db, token, batches, sent.bytes, opts.now);
+  const room = await takeRoom(ctx.db, token, batches, opts.now);
   const r = room.batches.length ? await store(ctx, room.batches, opts.stores) : { ran: 0, failed: 0, dropped: {}, changes: [] };
+  const back = room.giveBack(r.dropped);
+  if (opts.waitUntil) opts.waitUntil(back);
+  else await back;
   for (const [k, n] of Object.entries(room.dropped)) r.dropped[k] = (r.dropped[k] ?? 0) + n;
   if (r.changes.length && opts.onChanges) {
     const task = opts.onChanges(ctx, r.changes).catch(() => undefined);

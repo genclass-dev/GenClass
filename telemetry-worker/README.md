@@ -1983,7 +1983,7 @@ dashboard's views of it all: `ui.ts`. Alerts: `alerts.ts`.
 | `0058_platform_settings.sql` | `platform_settings`: the app's Sentry DSN, sealed with `INTEGRATIONS_KEY`, and the one-time copy of `errors` | `upstream.ts` |
 | `0059_platform_alerts.sql` | `platform_alerts`: each alert's quiet period | `alerts.ts` |
 | `0060_session_state.sql` | `session_state`: a Sentry session id's digest, 3 days | `releases.ts` |
-| `0061_platform_usage.sql` | `platform_usage`: what each app wrote today (a day and four numbers), 3 days | `usage.ts` |
+| `0061_platform_usage.sql` | `platform_usage`: what each app wrote today (a day and five numbers), 3 days | `usage.ts` |
 
 **Crons** (`wrangler.toml` `crons`, `src/index.ts`):
 

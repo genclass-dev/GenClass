@@ -599,7 +599,7 @@ async function sentryIngest(request: Request, url: URL, store: boolean, env: Env
         return reply(429, { ok: false, error: "too many events; slow down" }, { "retry-after": "60", ...limits, ...(header ? { "x-sentry-rate-limits": header } : {}) });
       }
       return reply(200, { id }, limits);
-    }, { bytes: body.length });
+    });
     // an error event was counted above: a limiter's refusal here is the platform's, and the SDK keeps sending errors
     if (answered.status === 429 && read.events.length) return reply(200, { id }, limits);
     return answered;

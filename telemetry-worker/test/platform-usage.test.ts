@@ -6,7 +6,7 @@ import { createProject, resetTokenCache, type D1Like } from "../src/dashboard.js
 import { emptyBatch, INGEST_SCHEMA, readIngest, type PBatch } from "../src/platform/model.js";
 import { clearStrangers, MAX_VALUES } from "../src/platform/ingest.js";
 import { platformRetention } from "../src/platform/lifecycle.js";
-import { addUsage, clearUsageCache, DAY_BYTES, DAY_WRITES, forgetUsage, NO_ACCOUNT, SIZE_AGAIN_MS, SIZE_STOP, SIZE_WARN, sizeNotice, SPARE, sweepUsage, takeRoom, usedToday } from "../src/platform/usage.js";
+import { addUsage, AGAIN_MS, CHECKINS_UNTIL, clearUsageCache, DAY_BYTES, DAY_WRITES, ERRORS_UNTIL, forgetUsage, NO_ACCOUNT, SIZE_STOP, SIZE_WARN, sizeNotice, sweepUsage, takeRoom, usedToday } from "../src/platform/usage.js";
 import { d1 as empty } from "./d1.js";
 
 const NOW = new Date("2026-12-05T12:00:00Z");
@@ -60,94 +60,128 @@ function sized(size: () => number | undefined) {
   return { sql, db: { prepare: (q: string) => wrap(sql.api.prepare(q)), batch: (s) => sql.api.batch(s) } as D1Like, ran: () => ran };
 }
 
-const row = (sql: ReturnType<typeof d1>) => sql.rows("SELECT writes, bytes FROM platform_usage WHERE token = ?", TOK)[0];
+type Sql = ReturnType<typeof d1>;
+const row = (sql: Sql, token = TOK) => sql.rows("SELECT writes, bytes FROM platform_usage WHERE token = ?", token)[0] as { writes: number; bytes: number } | undefined;
+/** Say that an app (or the apps with no account) used this much of its bytes today. */
+const used = (sql: Sql, times: number, token = TOK) =>
+  sql.db.prepare("INSERT INTO platform_usage (token, day, bytes) VALUES (?, '2026-12-05', ?) ON CONFLICT (token, day) DO UPDATE SET bytes = excluded.bytes").run(token, Math.ceil(DAY_BYTES * times));
+const LATER = new Date(T + AGAIN_MS);
 
 describe("takeRoom: one app's budget of the day", () => {
   it("counts a request once, in one row, and keeps everything under the budget", async () => {
     const sql = d1();
     for (let i = 1; i <= 3; i++) {
-      const r = await takeRoom(sql.api, TOK, [all()], 1_000, NOW);
+      const r = await takeRoom(sql.api, TOK, [all()], NOW);
       expect(r).toMatchObject({ room: "all", dropped: {} });
       expect(r.batches[0]!.spans).toHaveLength(1);
     }
     expect(sql.rows("SELECT COUNT(*) AS n FROM platform_usage")).toEqual([{ n: 1 }]);
-    expect(Number(row(sql)!.bytes)).toBeGreaterThan(3_000);
+    // errors 7, spans 3, logs 2, metrics 4, check-ins 4, sessions 3
+    expect(row(sql)!.writes).toBe(3 * 23);
   });
 
-  it("past the budget keeps errors and check-ins, and says how many of the others it left out", async () => {
+  it("past the budget keeps errors and check-ins, then check-ins alone, then nothing, and says what it left out", async () => {
     const sql = d1();
-    await takeRoom(sql.api, TOK, [all()], DAY_BYTES, NOW);
-    for (const known of [false, true]) {
-      if (!known) clearUsageCache();
-      const r = await takeRoom(sql.api, TOK, [all()], 1_000, NOW);
-      expect(r.room).toBe("last");
-      expect(r.dropped).toEqual({ spans: 1, logs: 1, metrics: 1, sessions: 1 });
-      expect(r.batches[0]!.errors).toHaveLength(1);
-      expect(r.batches[0]!.checkins).toHaveLength(1);
-      expect(r.batches[0]!.spans).toEqual([]);
+    const want = [
+      [1, "errors", ["errors", "checkins"]],
+      [ERRORS_UNTIL, "checkins", ["checkins"]],
+      [CHECKINS_UNTIL, "none", []],
+    ] as const;
+    for (const [times, room, kept] of want) {
+      used(sql, times);
+      clearUsageCache();
+      const r = await takeRoom(sql.api, TOK, [all()], NOW);
+      expect(r.room).toBe(room);
+      const kinds = ["errors", "spans", "logs", "metrics", "checkins", "sessions"] as const;
+      expect(r.dropped).toEqual(Object.fromEntries(kinds.filter((k) => !(kept as readonly string[]).includes(k)).map((k) => [k, 1])));
+      for (const k of kinds) expect(r.batches[0]?.[k].length ?? 0, `${room} ${k}`).toBe((kept as readonly string[]).includes(k) ? 1 : 0);
     }
   });
 
-  it("past the last limit keeps nothing, writes nothing, and then asks the database no more that day", async () => {
-    const { sql, db, ran } = sized(() => undefined);
-    await takeRoom(db, TOK, [all()], DAY_BYTES * SPARE, NOW);
+  it("what is dropped does not use up the room kept for errors and check-ins: only what is kept is counted", async () => {
+    const sql = d1();
+    used(sql, 1);
+    const flood = emptyBatch("node", {});
+    flood.logs = Array.from({ length: 500 }, () => ({ ...all().logs[0]!, body: "x".repeat(1_000) }));
+    const before = row(sql)!.bytes;
+    for (let i = 0; i < 100; i++) {
+      clearUsageCache(); // each from an isolate that does not know this app yet
+      expect((await takeRoom(sql.api, TOK, [flood], NOW)).room).toBe("errors");
+    }
+    expect(row(sql)!.bytes).toBe(before);
     clearUsageCache();
-    const before = row(sql);
-    const r = await takeRoom(db, TOK, [all()], 1_000, NOW);
-    expect(r).toMatchObject({ room: "none", batches: [], dropped: { errors: 1, spans: 1, logs: 1, metrics: 1, checkins: 1, sessions: 1 } });
-    expect(row(sql)).toEqual(before);
-    const n = ran();
-    for (let i = 0; i < 50; i++) expect((await takeRoom(db, TOK, [all()], 1_000, NOW)).room).toBe("none");
-    expect(ran()).toBe(n);
-    // the next UTC day starts again
-    expect((await takeRoom(db, TOK, [all()], 1_000, new Date(T + DAY))).room).toBe("all");
+    expect((await takeRoom(sql.api, TOK, [all()], NOW)).batches[0]!.checkins).toHaveLength(1);
   });
 
-  it("small records count by the rows they write, whatever their bytes", async () => {
+  it("past the last limit writes nothing, and asks the database once a minute at most", async () => {
+    const { sql, db, ran } = sized(() => undefined);
+    used(sql, CHECKINS_UNTIL);
+    const before = row(sql);
+    for (let i = 0; i < 50; i++) expect(await takeRoom(db, TOK, [all()], NOW)).toMatchObject({ room: "none", batches: [] });
+    expect(ran()).toBe(1);
+    expect(row(sql)).toEqual(before);
+    // the next UTC day starts again
+    expect((await takeRoom(db, TOK, [all()], new Date(T + DAY))).room).toBe("all");
+  });
+
+  it("gives back the spans and log lines the stores refused: an app is charged for what is kept", async () => {
+    const sql = d1();
+    const b = all();
+    b.spans = Array.from({ length: 10 }, () => b.spans[0]!);
+    const r = await takeRoom(sql.api, TOK, [b], NOW);
+    const before = row(sql)!;
+    await r.giveBack({ spans: 5, errors: 1 });
+    expect(row(sql)!.writes).toBe(before.writes - 15);
+    expect(row(sql)!.bytes).toBeLessThan(before.bytes);
+    await r.giveBack({});
+    expect(row(sql)!.writes).toBe(before.writes - 15);
+  });
+
+  it("small records count by the rows they write, whatever their bytes; another app has its own budget", async () => {
     const sql = d1();
     const b = emptyBatch("node", {});
     b.metrics = Array.from({ length: 500 }, () => all().metrics[0]!);
-    let requests = 0;
-    while ((await takeRoom(sql.api, TOK, [b], 10, NOW)).room === "all") requests++;
-    expect(requests).toBeLessThanOrEqual(DAY_WRITES / (500 * 4) + 1);
-    // another app has its own budget
-    expect((await takeRoom(sql.api, OTHER, [b], 10, NOW)).room).toBe("all");
+    await takeRoom(sql.api, TOK, [b], NOW);
+    expect(row(sql)!.writes).toBe(2_000);
+    sql.db.prepare("UPDATE platform_usage SET writes = ?").run(DAY_WRITES);
+    expect((await takeRoom(sql.api, TOK, [b], NOW)).room).toBe("errors");
+    expect((await takeRoom(sql.api, OTHER, [b], NOW)).room).toBe("all");
   });
 
-  it("apps with no account share one budget: anyone can make those, as many as they like", async () => {
+  it("apps with no account share one budget, anyone can make those; an app with a plan of its own has its own", async () => {
     const sql = d1();
-    expect((await takeRoom(sql.api, FREE[0], [all()], DAY_BYTES * SPARE, NOW)).room).toBe("all");
-    expect((await takeRoom(sql.api, FREE[1], [all()], 1_000, NOW)).room).toBe("none");
-    expect(sql.rows("SELECT token FROM platform_usage").map((r) => r.token)).toEqual([NO_ACCOUNT]);
-    // an app of an account is not in it, and one that is claimed has its own from then on
-    expect((await takeRoom(sql.api, TOK, [all()], 1_000, NOW)).room).toBe("all");
-    sql.db.exec(`UPDATE projects SET account_id = 'a_1' WHERE token = '${FREE[1]}'`);
-    clearUsageCache();
-    expect((await takeRoom(sql.api, FREE[1], [all()], 1_000, NOW)).room).toBe("all");
+    used(sql, CHECKINS_UNTIL, NO_ACCOUNT);
+    for (const t of FREE) expect((await takeRoom(sql.api, t, [all()], NOW)).room, t).toBe("none");
+    expect((await takeRoom(sql.api, TOK, [all()], NOW)).room).toBe("all");
+    // claimed by an account, or paid for as a Shopify store is (projects.plan): within a minute it has its own
+    sql.db.exec(`UPDATE projects SET account_id = 'a_1' WHERE token = '${FREE[0]}'; UPDATE projects SET plan = 'team' WHERE token = '${FREE[1]}'`);
+    for (const t of FREE) expect((await takeRoom(sql.api, t, [all()], LATER)).room, t).toBe("all");
   });
 
   it("lets everything through when the counter cannot be used (before migration 0061)", async () => {
     const sql = d1();
     sql.db.exec("DROP TABLE platform_usage");
-    expect(await takeRoom(sql.api, TOK, [all()], 1_000, NOW)).toMatchObject({ room: "all", dropped: {} });
+    expect(await takeRoom(sql.api, TOK, [all()], NOW)).toMatchObject({ room: "all", dropped: {} });
     expect(await usedToday(sql.api, TOK, NOW, "session_ids")).toBe(0);
   });
 
-  it("keeps nothing for any app while the database is over SIZE_STOP, says so once, and starts again when it is smaller", async () => {
+  it("over SIZE_STOP keeps check-ins only, for any app (a dropped one would be told as a missed job), and starts again when there is room", async () => {
     let size = SIZE_STOP - 1;
-    const { db, ran } = sized(() => size);
+    const { db } = sized(() => size);
     const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    expect((await takeRoom(db, TOK, [all()], 1_000, NOW)).room).toBe("all");
+    expect((await takeRoom(db, TOK, [all()], NOW)).room).toBe("all");
     size = SIZE_STOP;
-    expect((await takeRoom(db, TOK, [all()], 1_000, NOW)).room).toBe("none");
-    const n = ran();
-    for (const t of [TOK, OTHER]) expect(await takeRoom(db, t, [all()], 1_000, new Date(T + 1_000))).toMatchObject({ room: "none", batches: [] });
-    expect(ran()).toBe(n);
+    for (const t of [TOK, OTHER, FREE[0]]) {
+      const r = await takeRoom(db, t, [all()], new Date(T + 1_000));
+      expect(r.room, t).toBe("checkins");
+      expect(r.batches[0]!.checkins, t).toHaveLength(1);
+      expect(r.batches[0]!.errors, t).toEqual([]);
+    }
     expect(said).toHaveBeenCalledTimes(1);
-    expect(String(said.mock.calls[0]![0])).not.toContain(TOK);
+    expect(String(said.mock.calls[0]![0])).not.toContain("gc_");
     said.mockRestore();
     size = SIZE_STOP - 1;
-    expect((await takeRoom(db, TOK, [all()], 1_000, new Date(T + SIZE_AGAIN_MS))).room).toBe("all");
+    expect((await takeRoom(db, TOK, [all()], new Date(T + 2_000 + AGAIN_MS))).room).toBe("all");
   });
 
   it("the other counters are apart from the budget; the sweep keeps three days; an app's row goes with it", async () => {
@@ -155,7 +189,7 @@ describe("takeRoom: one app's budget of the day", () => {
     await sql.api.batch([addUsage(sql.api, TOK, NOW, { session_ids: 5 }), addUsage(sql.api, TOK, NOW, { session_ids: 2, releases: 1 })]);
     expect(await usedToday(sql.api, TOK, NOW, "session_ids")).toBe(7);
     expect(await usedToday(sql.api, TOK, NOW, "releases")).toBe(1);
-    expect((await takeRoom(sql.api, TOK, [all()], 1_000, NOW)).room).toBe("all");
+    expect((await takeRoom(sql.api, TOK, [all()], NOW)).room).toBe("all");
     for (const d of [1, 2, 3, 4]) await sql.api.batch([addUsage(sql.api, TOK, new Date(T - d * DAY), { releases: 1 })]);
     await sweepUsage(sql.api, NOW);
     expect(sql.rows("SELECT day FROM platform_usage ORDER BY day").map((r) => r.day)).toEqual(["2026-12-03", "2026-12-04", "2026-12-05"]);
@@ -327,7 +361,7 @@ describe("the intake (ingest.ts): the limiter before the body, dropped records i
 
   it("past the budget the answer is still 202, with what was left out under dropped and never under accepted", async () => {
     const w = await world();
-    await takeRoom(w.sql.api, w.p.token, [all()], DAY_BYTES, NOW);
+    used(w.sql, 1, w.p.token);
     const { res } = await w.post("/v1/ingest", body(), { "content-type": "application/json", authorization: `Bearer ${w.p.token}` });
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ ok: true, accepted: { errors: 1 }, dropped: { logs: 1 } });
