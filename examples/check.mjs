@@ -12,14 +12,17 @@ if (!cdn.ok) {
   process.exit(0);
 }
 
+const browser = await chromium.launch({ args: ["--mute-audio"] });
 const server = spawn(process.execPath, [new URL("serve.mjs", import.meta.url).pathname], { env: { ...process.env, PORT }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((up) => server.stdout.once("data", up));
-const browser = await chromium.launch({ args: ["--mute-audio"] });
 
-/** Opens a page in a fresh context, does something, and gives back what the page says and what GenClass logged. */
+/** Opens a page as a first visit (empty cache) on a 4G line, does something, and gives back what the page says and what GenClass logged. */
 async function visit(path, mode, act = async () => {}, settle = 1500) {
   const context = await browser.newContext();
   const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Network.enable");
+  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 60, downloadThroughput: 9e6 / 8, uploadThroughput: 4e6 / 8 });
   const logs = [];
   page.on("console", (m) => /GenClass/.test(m.text()) && logs.push(m.text().replace(/%c|\s+/g, " ").trim().slice(0, 240)));
   page.on("pageerror", (e) => logs.push(`page error: ${e.message}`));
@@ -44,7 +47,7 @@ const doubleClick = (gap) => async (page) => {
 
 const RUNS = [
   ["/charged-twice", doubleClick(90), { off: /charged you 2 times/, observe: /charged you 2 times/, guard: /charged you once/ }],
-  ["/gave-up", (page) => page.waitForTimeout(2000), { off: /something went wrong/, observe: /something went wrong/, heal: /6 teas/ }],
+  ["/gave-up", (page) => page.waitForTimeout(3500), { off: /something went wrong/, observe: /something went wrong/, heal: /6 teas/ }],
 ];
 
 let failed = 0;

@@ -134,7 +134,8 @@ already set up, run `npx genclass analytics off` and `npx genclass live off`, th
   `requests: { protect: ["preset:payments", "preset:auth"] }`. It then won't stop a double press there either, so keep an
   idempotency key on your server.
 - **It decides on the device.** GenClass 1 is a small network that comes with the package, about 0.4 MB compressed, and it
-  answers in about 0.2 ms (the first answers on a page take a few milliseconds). Nothing is sent anywhere to make a decision. The script itself is about 110 KB with gzip.
+  answers in about 0.2 ms (the first answers on a page take a few milliseconds). Nothing is sent anywhere to make a decision.
+  It has to load first, so on someone's very first visit it can miss what goes wrong in the first second or so. The script itself is about 110 KB with gzip.
 - **Every fix is logged in plain English** with the evidence, and reversible actions can be undone.
 - **You can switch it off** on any page with `?genclass=off`.
 

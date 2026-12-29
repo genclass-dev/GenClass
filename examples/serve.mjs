@@ -24,11 +24,12 @@ const api = {
     console.log(`  the server charged $24${charges > 1 ? `, that is ${charges} times now` : ""}`);
     return { charges };
   },
-  // The first request of a visit fails, as when a server restarts. The next one works.
+  // The first request of a visit fails after 2 s, as when a server restarts. The next one works. GenClass has to load
+  // before it can help: on a first visit it would miss an answer that fails right away.
   "GET /api/menu": async () => {
     menuRequests += 1;
     const ok = menuRequests > 1;
-    await wait(150);
+    await wait(ok ? 150 : 2000);
     console.log(`  the server answered ${ok ? "200 with the menu" : "503"}`);
     return ok ? { teas: TEAS } : 503;
   },
