@@ -50,8 +50,8 @@ import { countryOf, hasDashboard, hasProblems, problemsLock, projectAccess, type
 import { SAMPLE_SECRET } from "../sample.js";
 import { forgetMonitorAlerts } from "./alert-rows.js";
 import { backfillFromErrors, countsFor, getIssue, ISSUE_STATUSES, LIST_MAX as ISSUES_LIST_MAX, listIssues, setIssueStatus, type IssueStatus, type IssueSummary } from "./issues.js";
-import { LOG_LIST_MAX, logCounts, queryLogs } from "./logs.js";
-import { listMetrics, queryMetric } from "./metrics.js";
+import { LOG_LIST_MAX, LOG_QUOTA, logCounts, logUsage, queryLogs } from "./logs.js";
+import { listMetrics, METRIC_SERIES_CAP, metricUsage, queryMetric } from "./metrics.js";
 import { deleteMonitor, getMonitor, listMonitors, upsertUptime, type MonitorView } from "./monitors.js";
 import { DAYS_MAX, pageSpeed, regressions, slowRoutes, type PerfRegression } from "./perf.js";
 import { listReleases, markDeploy } from "./releases.js";
@@ -340,7 +340,8 @@ async function logs(w: Way): Promise<Response> {
     ...(q.get("search") ? { search: q.get("search")! } : {}),
     ...(q.get("cursor") ? { before: q.get("cursor")! } : {}),
   };
-  return read(w, () => queryLogs(w.db, w.p.token, query), (page) => json(200, page));
+  // what today's quota left out: an app must be told, or it reads a quiet hour where its lines were dropped
+  return read(w, () => Promise.all([queryLogs(w.db, w.p.token, query), logUsage(w.db, w.p.token, w.now)]), ([page, usage]) => json(200, { ...page, usage: { ...usage, quota: LOG_QUOTA } }));
 }
 
 async function logHours(w: Way): Promise<Response> {
@@ -352,7 +353,7 @@ async function logHours(w: Way): Promise<Response> {
 
 async function metrics(w: Way): Promise<Response> {
   const since = timeParam(w.url.searchParams.get("since")) ?? w.now.getTime() - 7 * DAY_MS;
-  return read(w, () => listMetrics(w.db, w.p.token, { since }), (list) => json(200, { metrics: list }));
+  return read(w, () => Promise.all([listMetrics(w.db, w.p.token, { since }), metricUsage(w.db, w.p.token, w.now)]), ([list, usage]) => json(200, { metrics: list, usage: { ...usage, seriesMax: METRIC_SERIES_CAP } }));
 }
 
 async function metricOne(w: Way, name: string): Promise<Response> {

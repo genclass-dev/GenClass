@@ -332,7 +332,8 @@ The details, and the smaller ones:
 - The dashboard's platform views add about 23 KB gzipped inline to every dashboard page, in the menu or not; they can be split and loaded
   later like Live Watch's chunks.
 - Sweeps: 25 runs a day delete up to 12.5 million log lines and 5 million traces and metric points. About 62 apps
-  writing `LOG_QUOTA` every day, or 69 at `TRACE_BUDGET` all day, would outrun that. Following ingest instead means a
+  writing `LOG_QUOTA` every day (56 when what is past it is all errors), or 69 at `TRACE_BUDGET` all day, would
+  outrun that. Following ingest instead means a
   time budget in place of the fixed `SWEEP_ROUNDS`.
 - The private-name filter errs toward privacy: it also drops ordinary names such as `user_count`, `os.version`,
   `device.type`, `token_count` and `auth.method` from log attributes and metric tags, from every source. Narrowing it

@@ -11,10 +11,10 @@
 //   lines 7, metrics 30, page speed, request timings, releases and the runs of jobs and uptime checks 90; a source map
 //   90 days after it was last used.
 // - Bounded work per run: a sweep that says it has more is called again at most SWEEP_ROUNDS times; the rest waits
-//   for the next run. The sweeps with a cap per call across every app (traces, log lines, metric points, session ids, source maps:
-//   platformSweeps) run every hour as well as daily (src/index.ts): 25 runs a day can delete 12.5 million log lines,
-//   5 million traces and 5 million metric point rows, what about 60 apps write at their own caps all day (logs.ts
-//   LOG_QUOTA, traces.ts TRACE_BUDGET). Past that the oldest rows wait for the next run.
+//   for the next run. The sweeps with a cap per call across every app (traces, log lines, metric points, session ids,
+//   page speed, source maps: platformSweeps) run every hour as well as daily (src/index.ts): 25 runs a day can delete
+//   12.5 million log lines, 5 million traces and 5 million metric point rows, what about 60 apps write at their own
+//   caps all day (logs.ts LOG_QUOTA, traces.ts TRACE_BUDGET). Past that the oldest rows wait for the next run.
 
 import type { BucketLike } from "../collector.js";
 import type { D1Like } from "../dashboard.js";

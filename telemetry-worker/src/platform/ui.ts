@@ -1883,6 +1883,7 @@ function platformClient(plainText: (v: unknown, max?: number) => string): void {
         put(ch, hourChart(hrs));
       }
       var sec = put(f, block("Lines", "Newest first"));
+      if (b.usage && b.usage.dropped > 0) put(sec, quiet(n(b.usage.dropped) + (b.usage.dropped === 1 ? " line" : " lines") + " of today (UTC) were not kept: an app keeps " + n(b.usage.quota) + " a day, and a tenth more at error and fatal."));
       v.more = null;
       v.none = null;
       if (!b.lines.length && !b.next) {
@@ -1932,10 +1933,23 @@ function platformClient(plainText: (v: unknown, max?: number) => string): void {
       if (!b.periods.length) return put(box, quiet("No points in this period."));
       var label = m.type === "counter" ? "Total per " : m.type === "distribution" ? "p75 per " : "Average per ";
       var unit = m.unit ? " " + m.unit : "";
-      var vals = b.periods.map(function (p: any) { return metricValue(m.type, p); });
-      var titles = b.periods.map(function (p: any, k: number) { return stamp(p.t) + ": " + num(vals[k]) + unit; });
-      var max = Math.max.apply(null, vals);
-      var min = Math.min.apply(null, vals);
+      // a period without points has a place of its own: nothing counted for a counter, no value for the others
+      var size = st.step === "day" ? 86400000 : 3600000;
+      var end = b.periods[b.periods.length - 1].t;
+      var at: any = {};
+      b.periods.forEach(function (p: any) { at[p.t] = p; });
+      var vals: number[] = [];
+      var real: number[] = [];
+      var titles: string[] = [];
+      for (var t = b.periods[0].t; t <= end && vals.length < 1000; t += size) {
+        var has = at[t] || m.type === "counter";
+        var val = at[t] ? metricValue(m.type, at[t]) : 0;
+        vals.push(val);
+        if (has) real.push(val);
+        titles.push(stamp(t) + ": " + (has ? num(val) + unit : "no points"));
+      }
+      var max = Math.max.apply(null, real);
+      var min = Math.min.apply(null, real);
       var top = put(box, el("div", "pf-axis"));
       put(top, el("span", null, label + (st.step === "day" ? "day" : "hour") + unit));
       put(top, el("span", null, "Highest " + num(max) + unit + (min < 0 ? ", lowest " + num(min) + unit : "")));
@@ -1966,6 +1980,7 @@ function platformClient(plainText: (v: unknown, max?: number) => string): void {
         metricChart(v, box, chosen);
       }
       var sec = put(f, block("Metrics", "Last 7 days"));
+      if (b.usage && b.usage.dropped > 0) put(sec, quiet(n(b.usage.dropped) + (b.usage.dropped === 1 ? " point" : " points") + " of today (UTC) were not kept: an app keeps " + n(b.usage.seriesMax) + " series a day, one for each name with its tags."));
       if (!list.length) {
         put(sec, quiet("No metrics in the last 7 days."));
         put(sec, howTo("Metrics come from @genclass/node on a Node.js server, or GenClass's Python package."));

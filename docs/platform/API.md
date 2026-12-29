@@ -158,8 +158,9 @@ makes (4 standard errors); the largest change first, at most 100. A measured che
 nothing), `&service`, `&search` (a plain substring, its first 80 characters), `&cursor` (the `next` of the page
 before), `&limit` (1 to 500, default 100).
 
-`{ "lines": [ { "ts", "seq", "level", "body", "attrs"?, "traceId"?, "spanId"?, "service"?, "release"?, "environment"? } ], "next" }`,
-newest first. `next` is `null` on the last page. A filter on the lines themselves reads a bounded number of lines per
+`{ "lines": [ { "ts", "seq", "level", "body", "attrs"?, "traceId"?, "spanId"?, "service"?, "release"?, "environment"? } ], "next", "usage" }`,
+newest first. `next` is `null` on the last page. `usage`: `{ "day", "used", "dropped", "quota" }`, today's lines (UTC) kept
+and left out by the daily quota. A filter on the lines themselves reads a bounded number of lines per
 call, so a page can hold fewer than `limit` and still have a `next`.
 
 ### logs/counts
@@ -173,7 +174,8 @@ oldest first, every hour listed, at most 744.
 
 `?since` (default 7 days ago).
 
-`{ "metrics": [ { "name", "type", "unit", "tagKeys", "series", "last", "lastTs" } ] }`, by name, at most 500.
+`{ "metrics": [ { "name", "type", "unit", "tagKeys", "series", "last", "lastTs" } ], "usage" }`, by name, at most 500.
+`usage`: `{ "day", "series", "kept", "dropped", "seriesMax" }`, today's points (UTC) kept and left out by the series limit.
 
 ### metrics/&lt;name&gt;
 

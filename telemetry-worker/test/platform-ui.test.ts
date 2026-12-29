@@ -1139,6 +1139,39 @@ describe("platform views: what the review found", () => {
     await p.close();
   });
 
+  it("a period without points keeps its place in a metric's chart: 0 for a counter, no points for the others", async () => {
+    const T = Date.now();
+    const H = 3_600_000;
+    const p = await mount({
+      route: (path) => {
+        if (path === "metrics") return { body: { metrics: ["orders", "queue"].map((name) => ({ name, type: name === "orders" ? "counter" : "gauge", unit: null, tagKeys: [], series: 1, last: 4, lastTs: T })), usage: { day: "2026-12-05", series: 500, kept: 10, dropped: 1234, seriesMax: 500 } } };
+        // points at 1 and 4 hours, none in between
+        return path.startsWith("metrics/") ? { body: { name: path, step: "hour", periods: [6, 4].map((x, k) => ({ t: T - (4 - 3 * k) * H, sum: x, avg: x, count: 1 })) } } : undefined;
+      },
+    });
+    await p.open("metrics", (t) => t.includes("queue"));
+    expect(p.text("metrics")).toContain("1,234 points of today (UTC) were not kept: an app keeps 500 series a day");
+    const seen: Record<string, unknown> = {};
+    for (const name of ["orders", "queue"]) {
+      p.click(p.el("metrics").querySelector(`tbody a[data-pf="metrics/${name}"]`));
+      await until(() => p.el("metrics").querySelector(".blk-h h2")?.textContent === name && p.el("metrics").querySelector("svg.pf-chart"), name);
+      seen[name] = [p.el("metrics").querySelectorAll(".pf-axis span")[1]!.textContent, [...p.el("metrics").querySelectorAll("svg.pf-chart title")].map((t) => t.textContent!.split(": ")[1])];
+    }
+    expect(seen).toEqual({ orders: ["Highest 6", ["6", "0", "0", "4"]], queue: ["Highest 6", ["6", "no points", "no points", "4"]] });
+    await p.close();
+  });
+
+  it("the log view says what today's quota left out", async () => {
+    for (const dropped of [0, 1500]) {
+      const usage = { day: "2026-12-05", used: 200_000, dropped, quota: 200_000 };
+      const p = await mount({ route: (path) => (path === "logs" ? { body: { lines: [{ ts: Date.now(), seq: 1, level: "info", body: "a line" }], next: null, usage } } : undefined) });
+      await p.open("logs", (t) => t.includes("a line"));
+      if (dropped) expect(p.text("logs")).toContain("1,500 lines of today (UTC) were not kept: an app keeps 200,000 a day, and a tenth more at error and fatal.");
+      else expect(p.text("logs")).not.toContain("were not kept");
+      await p.close();
+    }
+  });
+
   it("a small metric is never shown as 0, and a negative one has a bar down from zero", async () => {
     const T = Date.now();
     const series: Record<string, number[]> = { "error.rate": [0.004, 0.002, 0.0031], "freezer.temp": [-5, -3, -8], balance: [-5, 0, 10], tiny: [0.00000002, 0, 0], orders: [1234.567, 3, 0] };

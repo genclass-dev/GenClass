@@ -62,7 +62,7 @@ more than 7 days behind or 5 minutes ahead of the collector's clock is replaced 
 | `traceId`, `spanId` | hex | the trace the error happened in |
 | `rec`, `recAt` | string, number | browser only: the Live Watch recording id and the milliseconds into it |
 | `first` | `true` | the first error of its kind in this page load or request: counts one affected session |
-| `crumbs` | list | what happened before, at most 30: `{ ago, kind, label, status?, ms? }` with kind `nav` `click` `input` `request` `log` `error` `other` |
+| `crumbs` | list | what happened before, at most 30: `{ ago, kind, label, status?, ms? }` with kind `nav` `click` `input` `request` `log` `error` `other`. The `label` of a `click` or `input` is a short selector (`button#pay`, `button[data-testid="pay"]`), never the element's text: words behind a space are dropped |
 | `debugIds` | object | a frame's file to its source-map debug id |
 | `fingerprint` | list of strings | grouping set by the app, in place of the default |
 
@@ -105,7 +105,9 @@ short values; the same names are dropped as from a log line's `attrs`), `ts`.
 - With `sid` (the SDK's own random session id, 32 hex characters; never a user's), each record is one session and
   `count` is ignored. The collector keeps only a one-way digest of the id, for 3 days, so that the session is counted
   once, on the release and day of its first record, and a later record can only move it to a worse outcome
-  (`ok` < `errored` < `abnormal`, `crashed`). A Sentry SDK's sessions are read this way.
+  (`ok` < `errored` < `abnormal`, `crashed`). A Sentry SDK's sessions are read this way. At most 20,000 new ids are kept
+  per app and UTC day; past that a session is counted and a later record of it counts again.
+- An app's sessions may name at most 30 releases it never named before in a UTC day; past that they count without one.
 
 ### 2.7 `vitals`
 
@@ -147,7 +149,7 @@ The collector cuts every record down before it stores anything, whatever the SDK
   identity, and span attributes outside the list in 2.2.
 - A log line's `attrs` and a metric's `tags` lose, on a best effort, the names that say they hold a person's identity,
   the client, a header, a cookie, a body, an address, the machine or a secret, from every SDK and format
-  (`src/platform/model.ts` `PRIVATE_KEY`, a pattern on the name): for example `client.address`, `enduser.id`,
+  (`src/platform/model.ts` `privateName`, a pattern on the name; `accessToken` counts as `access_token`): for example `client.address`, `enduser.id`,
   `user.name`, `userId`, `user_agent.original`, `session.id`, `host.name`, `remoteAddress`, `x-forwarded-for`,
   `http.request.header.cookie`, `http.request.header.authorization` and any name with a part such as `ip`, `email`,
   `token`, `password` or `api_key`. A name that does not say what it holds is kept, and its value is scrubbed as text.
@@ -192,7 +194,11 @@ A server SDK that receives a `traceparent` request header continues that trace (
   ```sh
   OTEL_EXPORTER_OTLP_ENDPOINT=https://genclass.dev/api/v1/otlp
   OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20gc_your_project_key"
+  OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta
   ```
+
+  The last line makes counters send what was added since the last export. Without it most exporters send a running
+  total since the process started, which can only be kept as a gauge: its chart shows the total's average, not a rate.
 
   The exporter adds `/v1/traces`, `/v1/logs` and `/v1/metrics` to that address. The collector also takes those three
   paths at its root and under `/api/`, `/otlp/` and `/api/otlp/` (`OTLP_PATH` in `src/platform/ingest.ts`), but on
