@@ -403,7 +403,7 @@ function writeChange(ch) {
  */
 export function writeChanges(changes) {
   let at = null;
-  const saved = changes.find((ch) => !ch.edit && (ch.kind === "create" ? existsSync(ch.file) : typeof ch.before === "string" && readText(ch.file) !== ch.before));
+  const saved = changes.find((ch) => !ch.edit && (ch.kind === "create" ? isFile(ch.file) : typeof ch.before === "string" && readText(ch.file) !== ch.before));
   if (saved) return `${saved.rel} was changed after the preview was made, so nothing was written`;
   const putBack = [];
   try {
