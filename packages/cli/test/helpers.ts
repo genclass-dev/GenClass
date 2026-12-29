@@ -12,6 +12,17 @@ export const SESSION = "gcs_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG";
 
 const made: string[] = [];
 
+/** Requests the running test tried to send past this machine (isolate() refuses them). */
+export const refused: string[] = [];
+const realFetch = globalThis.fetch;
+/** `fetch` for a test that brings no stand-in: this machine answers, any other address fails as it does offline. */
+const localFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return realFetch(input, init);
+  refused.push(url.href);
+  throw new TypeError("fetch failed");
+}) as typeof fetch;
+
 /** A new empty folder, removed after the test. */
 export function tempDir(prefix = "genclass-cli-"): string {
   const d = mkdtempSync(join(tmpdir(), prefix));
@@ -38,7 +49,8 @@ export function viteApp(dir: string, pkg: Record<string, unknown> = {}): void {
 
 /**
  * Before each test: a fresh config home (the CLI's session and notes go there, never to the real one) and the
- * default host. After each: every temp folder is removed.
+ * default host, and no request leaves this machine: `init` reports an install to genclass.dev and asks npm for a
+ * version, and a test run is neither. After each: every temp folder is removed.
  */
 export function isolate(): void {
   const saved: Record<string, string | undefined> = {};
@@ -49,6 +61,8 @@ export function isolate(): void {
     delete process.env.GENCLASS_HOST;
     process.env.CI = "1"; // no browser is opened by a test
     process.env.GENCLASS_NO_INSTALL = "1"; // and nothing is installed (repo.test.ts turns it on, with its own installer)
+    refused.length = 0;
+    vi.stubGlobal("fetch", localFetch);
   });
   afterEach(() => {
     for (const [k, v] of Object.entries(saved)) {
