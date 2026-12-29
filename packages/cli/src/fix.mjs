@@ -56,10 +56,11 @@ export const SESSION_MCP = new Set(["claude", "codex"]);
 /**
  * GenClass's MCP server for an agent's session in `cwd` ({ command, args }, this build's pinned version), or null when
  * the folder already has it configured (a second entry of the same name would only compete with the person's own).
+ * Grok Build's project file does not count: neither of the agents that take a server for one session reads it.
  */
 export function sessionMcp(cwd, setup = agentSetup) {
   try {
-    if (setup(cwd).files.length) return null;
+    if (setup(cwd).files.some((f) => f !== ".grok/config.toml")) return null;
   } catch {
     /* unreadable: attach it */
   }

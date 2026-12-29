@@ -9,7 +9,8 @@
   them starts the same one. It gets no MCP server for the session, since its docs list no flag for one; it reads the
   project's `.mcp.json` and `.cursor/mcp.json`, which the Coding agent step writes. `cursor-agent` stays: those docs
   call it the legacy CLI and still name it. A project whose `.grok/config.toml` names GenClass's server (`grok mcp add
-  --scope project`) counts as connected in `status` and the Coding agent step.
+  --scope project`) counts as connected in `status` and the Coding agent step; Claude Code and Codex, which do not
+  read that file, still start with the server for the session.
 
 ## 0.3.32
 

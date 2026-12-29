@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { saveCredentials } from "../../runtime/bin/lib/account.mjs";
 import { AGENTS, copyText, findAgents, fix, onPath, pickProblem, SESSION_MCP, sessionMcp, startAgent } from "../src/fix.mjs";
 import { problemList } from "../src/kinds.mjs";
+import { agentSetup } from "../src/views.mjs";
 import { run as runInit } from "../../runtime/bin/lib/init.mjs";
 import { ACCOUNT, fakeServer, HOST, isolate, overview, printed, project, SESSION, tempDir, TOKEN, viteApp, write } from "./helpers.js";
 import { NOW, plainLines, STATS, tooWide } from "./stats.js";
@@ -100,6 +101,12 @@ describe("genclass fix: which problem, which agent (src/fix.mjs)", () => {
     // this build's pinned server; none when the folder already has it (the person's own entry wins)
     expect(sessionMcp("/x", () => ({ files: [] }))).toEqual({ command: "npx", args: ["-y", expect.stringMatching(/^@genclass\/mcp@\d+\.\d+\.\d+/)] });
     expect(sessionMcp("/x", () => ({ files: [".mcp.json"] }))).toBeNull();
+    // Grok Build's own project file is not read by Claude Code or Codex: they still get the server
+    const grok = tempDir();
+    write(grok, { ".grok/config.toml": '[mcp_servers.genclass]\ncommand = "npx"\nargs = ["-y", "@genclass/mcp@0.2.8"]\n' });
+    expect(sessionMcp(grok, (d: string) => agentSetup(d, tempDir()))).toMatchObject({ command: "npx" });
+    write(grok, { ".mcp.json": '{"mcpServers":{"genclass":{"command":"npx","args":["-y","@genclass/mcp"]}}}' });
+    expect(sessionMcp(grok, (d: string) => agentSetup(d, tempDir()))).toBeNull();
     // startAgent passes it to the agents that take it, never to the others
     const seen: [string, string[]][] = [];
     const run = ((cmd: string, args: string[]) => {
