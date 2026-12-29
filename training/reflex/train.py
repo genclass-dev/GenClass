@@ -155,7 +155,8 @@ def main():
                 k = Tm[b]; w = (k > 0).any(1).float(); tl = F.log_softmax(torch.cat([z0, low(s, k)], 1), 1); tq = torch.softmax(torch.cat([z0, low(Tr[b], k)], 1), 1)
                 loss = loss - a.tce * ((tq * tl.clamp(min=-60)).sum(1) * w).sum() / w.sum().clamp(min=1) - a.tw * ((Tt[b] * ld).sum(1) * Tw[b]).sum() / Nw[b].sum().clamp(min=1)
             opt.zero_grad(); loss.backward(); torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0); opt.step(); sch.step(); n += 1; r = min(.999, (1 + n) / (10 + n))
-            with torch.no_grad(): torch._foreach_lerp_(list(ema.parameters()), list(m.parameters()), 1 - r)
+            with torch.no_grad():  # (one by one: torch 2.3 has no _foreach_lerp_ on Apple's GPUs)
+                for e_, p_ in zip(ema.parameters(), m.parameters()): e_.lerp_(p_, 1 - r)
     if a.fold: P, Q = pred(out_ix); np.savez(a.out + ".oof.npz", ids=D["ids"][out_ix], P=P, Q=Q, pairs=["/".join(q) for q in PAIRS]); full = np.full((N, len(PAIRS)), np.nan, np.float32); full[out_ix] = P; ok = dg[out_ix] >= 0; print("apps left out: best cut", *best_cut(D, out_ix, full), f"right name {100 * (Q.argmax(1) == dg[out_ix])[ok].mean():.1f}%", flush=True)
     torch.save({"state": {k_: v.cpu() for k_, v in ema.state_dict().items()}, "sd": sd, "mid": enc.mid, "scale": enc.scale, "keep": enc.keep, "edges": enc.edges, "h": a.h, "din": din, "cols": cols, "pairs": ["/".join(q) for q in PAIRS], "triggers": TRIG, "alive": alive, "rows": rows, "args": vars(a)}, a.out); print(f"done after {time.time() - t0:.0f} s", flush=True)
 
