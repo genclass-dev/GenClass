@@ -3,6 +3,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, vi } from "vitest";
 
 export const HOST = "https://genclass.dev";
@@ -72,6 +73,37 @@ export async function printed(fn: () => unknown): Promise<string> {
     spy.mockRestore();
   }
   return text;
+}
+
+/**
+ * Runs `fn` with someone at a terminal who does something else first: when `question` is printed `change` happens, and
+ * only then is `answer` typed. Inside printed(), which holds stdout.
+ */
+export async function whileAsked<T>(question: string, change: () => void, answer: string, fn: () => Promise<T>): Promise<T> {
+  const input = new PassThrough();
+  (input as unknown as { isTTY: boolean }).isTTY = true;
+  const stdin = Object.getOwnPropertyDescriptor(process, "stdin")!;
+  Object.defineProperty(process, "stdin", { value: input, configurable: true });
+  const write = process.stdout.write;
+  let text = "";
+  let asked = false;
+  process.stdout.write = ((chunk: unknown) => {
+    text += String(chunk);
+    if (!asked && text.includes(question)) {
+      asked = true;
+      setTimeout(() => {
+        change();
+        input.write(`${answer}\n`);
+      }, 20);
+    }
+    return write.call(process.stdout, chunk as string);
+  }) as never;
+  try {
+    return await fn();
+  } finally {
+    process.stdout.write = write;
+    Object.defineProperty(process, "stdin", stdin);
+  }
 }
 
 type Answer = { status?: number; json?: unknown } | ((url: URL, init?: RequestInit) => { status?: number; json?: unknown });

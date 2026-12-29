@@ -295,7 +295,8 @@ npx genclass sourcemaps        # uploaded source maps (upload <dir>, delete <id>
   none of those match and older lines remain, it says so and points you to the browser, which searches the rest.
   `--all` lists up to 500 lines.
 - `speed --range 24h|7d|30d|90d|1y` (7 days by default) and `--device phone|tablet|desktop`; `releases --range
-  24h|7d|30d|90d` (30 days by default). A release's crash-free rate is shown from 20 sessions on.
+  24h|7d|30d|90d` (30 days by default). Both count whole days in UTC, so `24h` is today since 00:00 UTC. A release's
+  crash-free rate is shown from 20 sessions on.
 - `monitors add https://shop.example.com/health --every 5` adds an uptime check (every 1 to 60 minutes, 5 by default)
   of a page on a host your app has reported from; it is down after 3 failed requests in a row.
   `monitors remove <name>` removes a job's monitor or an uptime check, with its runs. A scheduled job shows up once

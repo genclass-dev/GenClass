@@ -1,6 +1,6 @@
 // `genclass remove` (src/remove.mjs): after the runtime is out, what this command's other steps wrote goes too, and
 // nothing a person made their own.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import { skillText, SKILL_PATH, workflowFor, writeSkill } from "../src/actions.m
 import { migrate, SENTRY_END, SENTRY_START } from "../src/migrate.mjs";
 import { planLeftovers, remove } from "../src/remove.mjs";
 import { WORKFLOW_PATH } from "../src/state.mjs";
-import { ACCOUNT, fakeServer, HOST, isolate, overview, printed, project, SESSION, tempDir, TOKEN, viteApp, write } from "./helpers.js";
+import { ACCOUNT, fakeServer, HOST, isolate, overview, printed, project, SESSION, tempDir, TOKEN, viteApp, whileAsked, write } from "./helpers.js";
 
 isolate();
 
@@ -96,6 +96,26 @@ describe("genclass remove: what this command set up (src/remove.mjs)", () => {
     expect(planLeftovers(dir, { runGit: atRoot(dir) }).changes).toEqual([]);
   });
 
+  it("what changed while the question waited stays, and only what was shown is done", async () => {
+    const dir = tempDir();
+    viteApp(dir);
+    const servers = (o: object) => `${JSON.stringify({ mcpServers: o }, null, 2)}\n`;
+    const other = { command: "node", args: ["x.js"] };
+    write(dir, { ".mcp.json": servers({ genclass: MCP, other }), ".cursor/mcp.json": servers({ genclass: MCP }), [WORKFLOW_PATH]: workflowFor("")! });
+    const added = { command: "node", args: ["added-while-it-waited.js"] };
+    const change = () => write(dir, { ".mcp.json": servers({ genclass: MCP, other, added }), ".cursor/mcp.json": servers({ genclass: MCP, added }), [WORKFLOW_PATH]: `${workflowFor("")!}# my own step\n` });
+    let code = -1;
+    const said = await printed(() => whileAsked("Remove these too?", change, "y", async () => (code = await remove(["--cwd", dir], { runtime: ok, runGit: atRoot(dir) }))));
+    expect(JSON.parse(readFileSync(join(dir, ".mcp.json"), "utf8"))).toEqual({ mcpServers: { other, added } });
+    // both were shown as files to delete: they hold something of the person's now
+    expect(JSON.parse(readFileSync(join(dir, ".cursor/mcp.json"), "utf8"))).toEqual({ mcpServers: { genclass: MCP, added } });
+    expect(readFileSync(join(dir, WORKFLOW_PATH), "utf8")).toContain("# my own step");
+    expect(flat(said)).toContain(".cursor/mcp.json changed while this waited, so it was left as it is. Run this again.");
+    expect(flat(said)).toContain(`${WORKFLOW_PATH} changed while this waited`);
+    expect(flat(said)).toContain("Removed. (.mcp.json)");
+    expect(code).toBe(1);
+  });
+
   it("an app below the repository's root: its workflow is the one written for that folder, at the root", async () => {
     const root = tempDir();
     const app = join(root, "apps", "web");
@@ -151,6 +171,18 @@ describe("genclass remove after genclass migrate sentry (src/remove.mjs, src/mig
     expect(flat(out)).toContain("Where your host or CI sets it, set it back to Sentry's there too.");
     for (const f of ENVS) expect(readFileSync(join(dir, f), "utf8"), f).toBe(FILES[f]);
     expect(planLeftovers(dir, { runGit: atRoot(dir) })).toEqual({ changes: [], kept: [] });
+  });
+
+  it("a secret rotated while remove's question waited stays; only the block goes", async () => {
+    const dir = tempDir();
+    const block = `${SENTRY_START} (npx genclass remove takes this block out)\nSENTRY_DSN=https://${TOKEN}@genclass.dev/1\n${SENTRY_END}\n`;
+    // a byte that is not UTF-8 beside it goes back as it was
+    const bytes = (key: string) => Buffer.from(`NAME=caf\xe9\nSENTRY_DSN=${SENTRY}\nSTRIPE_KEY=${key}\n`, "latin1");
+    write(dir, { "package.json": FILES["package.json"] });
+    const put = (key: string) => writeFileSync(join(dir, ".env"), Buffer.concat([bytes(key), Buffer.from(block)]));
+    put("old");
+    await printed(() => whileAsked("Remove these too?", () => put("rotated"), "y", async () => expect(await remove(["--cwd", dir], { runtime: ok, runGit: atRoot(dir) })).toBe(0)));
+    expect(readFileSync(join(dir, ".env"))).toEqual(bytes("rotated"));
   });
 
   it("a block someone edited stays, and is named; the files beside it still go back", async () => {

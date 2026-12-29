@@ -36,7 +36,7 @@ import { BUILD } from "./assets.mjs";
 import { copyText, findAgents, SESSION_MCP, sessionMcp, startAgent } from "./fix.mjs";
 import { asking, refused } from "./session.mjs";
 import { planName } from "./state.mjs";
-import { ago, bad, clean, good, header, linkLine, note, proBox, PROMPT, typed, visible, warn, width, wrap } from "./tui.mjs";
+import { ago, bad, clean, good, header, linkLine, note, proBox, PROMPT, seen, typed, visible, warn, width, wrap } from "./tui.mjs";
 
 const room = () => width() - 2;
 const unicode = process.platform !== "win32" || !!process.env.WT_SESSION || !!process.env.TERM_PROGRAM;
@@ -58,7 +58,12 @@ const MAPS_MAX = 2000;
 const RATING = { good: ["Good", c.green], "needs-improvement": ["Needs work", c.yellow], poor: ["Poor", c.red] };
 /** `--range` as days; releases are counted 90 days at most. */
 const RANGE_DAYS = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365 };
-const PERIOD = (days) => (days === 1 ? "last 24 hours" : days === 365 ? "last year" : `last ${days} days`);
+/**
+ * The period in words. Page speed and releases are counted per UTC day, today included (perf.ts, releases.ts), so one
+ * day is today since 00:00 UTC and never the last 24 hours; page speed is kept 90 days, so a year is those.
+ */
+const PERIOD = (days) => (days === 1 ? "today (UTC)" : `last ${Math.min(90, days)} days`);
+const IN_PERIOD = (days) => (days === 1 ? PERIOD(days) : `in the ${PERIOD(days)}`);
 const DEVICE = { phone: "mobile", mobile: "mobile", tablet: "tablet", desktop: "desktop" };
 const DEVICE_WORD = { mobile: "phone", tablet: "tablet", desktop: "desktop" };
 
@@ -110,16 +115,17 @@ const ESC = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001
 const CODE_BAD = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
 /**
- * One line of an app's source as it can be printed: escape sequences, control and direction characters out, a tab
- * as two spaces, the indent kept, at most `max` characters.
+ * One line of an app's source as it can be printed: escape sequences, control, direction and invisible characters
+ * out, a tab as two spaces, the indent kept, at most `max` characters.
  */
 export function codeLine(text, max = 200) {
-  const s = String(text ?? "")
-    .replace(ESC, "")
-    .replace(/\r?\n/g, " ")
-    .replace(/\t/g, "  ")
-    .replace(CODE_BAD, " ")
-    .trimEnd();
+  const s = seen(
+    String(text ?? "")
+      .replace(ESC, "")
+      .replace(/\r?\n/g, " ")
+      .replace(/\t/g, "  ")
+      .replace(CODE_BAD, " "),
+  ).trimEnd();
   return s.length > max ? `${s.slice(0, Math.max(1, max - 1))}…` : s;
 }
 
@@ -543,7 +549,9 @@ function crumbRows(sample, o, allCmd) {
   }
 }
 
-const dataText = (s, max) => clean(s, max).replace(/\b(BEGIN|END) DATA\b/gi, "$1-DATA");
+/** Text that cannot write the prompt's fence lines, nor a look-alike with a joiner in it (clean() keeps those). */
+const unfenced = (s) => s.replace(/[\u200c\u200d\ufe0e\ufe0f]/g, "").replace(/\b(BEGIN|END)\s+DATA\b/gi, "$1-DATA");
+const dataText = (s, max) => unfenced(clean(s, max));
 
 /**
  * The prompt for a coding agent: the error, its stack with the source lines, what happened before it and the trace's
@@ -576,7 +584,7 @@ export function issuePrompt(d, frames, trace = null) {
       const rows = contexts < 3 ? contextRows(f.orig) : [];
       if (rows.length) contexts++;
       const w = rows.length ? String(Math.max(...rows.map(([no]) => no))).length : 0;
-      for (const [no, text, here] of rows) L.push(`    ${here ? ">" : " "} ${String(no).padStart(w)} | ${codeLine(text, 300).replace(/\b(BEGIN|END) DATA\b/gi, "$1-DATA")}`.trimEnd());
+      for (const [no, text, here] of rows) L.push(`    ${here ? ">" : " "} ${String(no).padStart(w)} | ${unfenced(codeLine(text, 300))}`.trimEnd());
     }
   }
   const crumbs = crumbsOf(s).slice(-15);
@@ -1049,7 +1057,7 @@ export async function speed(o = {}, deps = {}) {
   title("Page speed", `${PERIOD(days)} · 75th percentile${device ? ` · ${DEVICE_WORD[device]}` : ""}`);
   if (!routes.length && !slowServer.length && !slowBrowser.length && !regressions.length) {
     out();
-    block(`Nothing measured in the ${PERIOD(days)}.`, "  ", "  ", c.gray);
+    block(`Nothing measured ${IN_PERIOD(days)}.`, "  ", "  ", c.gray);
     block("Page speed comes from the runtime in the page, with monitor: true; server route timings from @genclass/node or GenClass's Python package. A page is listed once it has 20 measurements of one kind.", "  ", "  ", c.gray);
     out();
     return 0;
@@ -1138,7 +1146,7 @@ export async function logs(o = {}, deps = {}) {
     out(JSON.stringify({ ok: true, app: target.name, search, level, lines, next, hours }, null, 2));
     return 0;
   }
-  title("Logs", `newest first${level ? ` · ${level} and above` : ""}`);
+  title("Logs", `newest first, times in UTC${level ? ` · ${level} and above` : ""}`);
   if (search) block(`Lines with "${clean(search, 60)}"`, "  ", "  ", c.gray);
   const perHour = hours.map((h) => LEVELS.reduce((s, k) => s + num(h[k]), 0));
   const line = spark(perHour);
@@ -1320,7 +1328,7 @@ export async function releases(o = {}, deps = {}) {
   title("Releases", PERIOD(days));
   if (!list.length) {
     out();
-    block(`No release in the ${PERIOD(days)}. A release shows here once the app names its release to GenClass's package: the runtime with monitor: true, @genclass/node or the Python package.`, "  ", "  ", c.gray);
+    block(`No release ${IN_PERIOD(days)}. A release shows here once the app names its release to GenClass's package: the runtime with monitor: true, @genclass/node or the Python package.`, "  ", "  ", c.gray);
     out();
     return 0;
   }
