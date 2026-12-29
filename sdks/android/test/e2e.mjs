@@ -30,7 +30,8 @@ say(`building for ${BUILD}`);
 execFileSync("./gradlew", [`:harbor:assemble${BUILD === "debug" ? "Debug" : "Release"}`, "-q"], { cwd: KIT, stdio: ["ignore", "ignore", "inherit"] });
 const server = spawn("node", [at("../../apple/Example/serve.mjs"), "20"], { env: { ...process.env, PORT: String(PORT), NODE_NO_WARNINGS: "1" }, stdio: ["ignore", "pipe", "inherit"] });
 const { secret } = JSON.parse(await new Promise((ok, no) => (server.stdout.once("data", (d) => ok(String(d))), server.once("exit", () => no(new Error("the server did not start"))))));
-const get = (p) => fetch(`http://127.0.0.1:${PORT}/harbor/${p}`);
+// a connection the server closed in the meantime is asked again, once
+const get = (p) => [0, 1].reduce((before) => before.catch(() => fetch(`http://127.0.0.1:${PORT}/harbor/${p}`, { headers: { connection: "close" } })), Promise.reject());
 // the example talks to port 8798 of the phone itself
 adb("reverse", "tcp:8798", `tcp:${PORT}`);
 adb("install", "-r", join(KIT, `harbor/build/outputs/apk/${BUILD}/harbor-${BUILD}.apk`));
