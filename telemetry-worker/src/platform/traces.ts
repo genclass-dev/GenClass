@@ -535,11 +535,12 @@ RETURNING trace_id, took`;
 /**
  * The hour's counter, after UPSERT. ?1 token, ?2 the same JSON, ?3 the hour, ?4 traces past TRACES_PER_REQUEST that
  * the JSON does not hold (none for a batch model.ts made). A row with `seen` 1 was made by this request; a trace with
- * no row was a new trace refused. Writes nothing when both counts are 0.
+ * no row was a new trace refused. Writes nothing when both counts are 0. CROSS JOIN, which SQLite never turns round:
+ * with a plain JOIN it read every trace the app keeps, once per trace of the request (test/platform-plans.test.ts).
  */
 const COUNT = `INSERT INTO trace_hours (token, hour, kept, dropped)
 SELECT c.token, c.hour, c.kept, c.dropped FROM (SELECT ?1 AS token, ?3 AS hour,
-  (SELECT COUNT(*) FROM json_each(?2) AS j JOIN traces AS t ON t.token = ?1 AND t.trace_id = ${J("id")} WHERE t.seen = 1) AS kept,
+  (SELECT COUNT(*) FROM json_each(?2) AS j CROSS JOIN traces AS t ON t.token = ?1 AND t.trace_id = ${J("id")} WHERE t.seen = 1) AS kept,
   ?4 + (SELECT COUNT(*) FROM json_each(?2) AS j WHERE NOT EXISTS (SELECT 1 FROM traces AS t WHERE t.token = ?1 AND t.trace_id = ${J("id")})) AS dropped) AS c
 WHERE c.kept > 0 OR c.dropped > 0
 ON CONFLICT (token, hour) DO UPDATE SET kept = trace_hours.kept + excluded.kept, dropped = trace_hours.dropped + excluded.dropped`;

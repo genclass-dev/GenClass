@@ -972,7 +972,8 @@ export async function backfillFromErrors(db: D1Like, token: string, now: Date): 
   }
 
   // only a row this call wrote gets the count and the sample: an issue a request created meanwhile keeps its own
-  const mine = `JOIN issues i ON i.token = ?1 AND i.id = ${J("id")} WHERE i.events = 1 AND i.first_seen = ${J("first")} AND i.last_seen = ${J("last")}`;
+  // CROSS JOIN: the list first, then each issue by its key (SQLite may turn a plain JOIN round and walk every issue)
+  const mine = `CROSS JOIN issues i ON i.token = ?1 AND i.id = ${J("id")} WHERE i.events = 1 AND i.first_seen = ${J("first")} AND i.last_seen = ${J("last")}`;
   // the count of its last day, and of its last hour when that is still one of the hours kept (else the last 24
   // hours of an issue seen an hour ago would show no event)
   const hours = hourKey(nowMs - (COUNT_HOURS - 1) * HOUR_MS);
