@@ -1,8 +1,8 @@
 # Listing `@genclass/astro` on astro.build/integrations
 
-Research and steps, written 2026-10-24. Nothing is submitted from this repository. State on 2026-12-08:
+Research and steps, written 2026-10-24. Nothing is submitted from this repository. State on 2026-12-29:
 `@genclass/astro` is 0.1.0 in `packages/astro` and not on npm (`npm view @genclass/astro` answers 404); its peer range
-is `@genclass/runtime` `>=0.3.0`, the stable release (npm's `latest` since 2026-12-05); the install lines are
+is `@genclass/runtime` `^1.0.0` (npm's `latest` is 1.0.0); the install lines are
 `npx astro add @genclass/astro`, or `npm install @genclass/astro @genclass/runtime` by hand; the repository is
 https://github.com/genclass-dev/GenClass. The Astro pages below were read on 2026-10-24 and not read again. Sources:
 [astro.build/integrations](https://astro.build/integrations/) (its "Submit integration" button links to the

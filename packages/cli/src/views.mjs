@@ -139,12 +139,13 @@ export function renderAnalytics(app, o = {}) {
     const known = (b.ix_returning ?? []).reduce((a, r) => a + r.count, 0);
     out();
     out(`  ${cell("Visits", n(v.visits))}  ${cell("Page views", n(views))}`.trimEnd());
-    out(`  ${cell("Pages a visit", v.visits ? (views / v.visits).toFixed(1) : "0")}  ${cell("Left at once", pct(v.bounces, v.visits) || "0%")}`.trimEnd());
+    out(`  ${cell("Pages a visit", v.visits ? (views / v.visits).toFixed(1) : "0")}  ${cell("Left at once", pct(v.bounces, v.kept || v.visits) || "0%")}`.trimEnd());
     out(`  ${cell("Time on a page", views && t.ix_engaged_ms ? time(t.ix_engaged_ms / views) : "-")}  ${cell("New visitors", known ? pct(fresh, known) : "-")}`.trimEnd());
     const line = spark(fit(m.series.map((x) => x.visits), Math.max(8, room() - 2 - 15 - 17)));
     if (line) out(`  ${c.gray("Visits".padEnd(15))}${c.green(line)}  ${c.gray("over the period")}`);
     const delta = change(views, m.previous.ix_views);
     if (delta) out(`  ${c.gray(`Page views are ${delta}.`)}`);
+    if (v.kept) note(`Left at once, entry and exit pages and funnels cover ${n(v.kept)} of these visits, the first ones of each day.`);
   }
   if (want("pages")) {
     // each page: its views, the time people spent on it, and how many read to the end
@@ -167,8 +168,8 @@ export function renderAnalytics(app, o = {}) {
       if (pages.length > shown) out(`    ${c.gray(`and ${n(pages.length - shown)} more: ${more("pages")}`)}`);
     }
     if (!brief) {
-      bars("Came in on", v.entry, { all, whole: v.visits, more: more("pages") });
-      bars("Left from", m.exit, { all, whole: v.visits, more: more("pages") });
+      bars("Came in on", v.entry, { all, whole: v.kept || v.visits, more: more("pages") });
+      bars("Left from", m.exit, { all, whole: v.kept || v.visits, more: more("pages") });
     }
   }
   if (want("sources")) {

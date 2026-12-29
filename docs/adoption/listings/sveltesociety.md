@@ -30,7 +30,7 @@ Testing; getting there means being noticed, not applying.
 ## What the entry needs
 
 Since this was written the SvelteKit path has its own package, `@genclass/sv` (`packages/sv`, 0.1.0, not on npm on
-2026-12-08): `npx sv add @genclass` through the Svelte CLI. Once it is on npm, the entry to submit is the one for the
+2026-12-29): `npx sv add @genclass` through the Svelte CLI. Once it is on npm, the entry to submit is the one for the
 add-on in [svelte.md](svelte.md), not the draft below; submit one entry, not both. The draft below is for the case
 where the entry goes in before the add-on is published.
 

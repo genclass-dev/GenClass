@@ -10,7 +10,7 @@ import { configureStore, createAsyncThunk, createSlice } from "@reduxjs/toolkit"
 import { Provider, useDispatch, useSelector } from "react-redux";
 import axios from "axios";
 import { genclassEnhancer } from "@genclass/runtime/redux";
-import { rt, flag } from "../_shared/genclass";
+import { devtools, flag, rt } from "../_shared/genclass";
 
 type Sheet = { id: number; period: string; name: string; team: string; rate: number; hours: number; status: string; version: number };
 const PERIOD_GUARD = flag("periodGuard", "requestId");
@@ -82,17 +82,17 @@ const slice = createSlice({
   },
 });
 
-const store = configureStore({ reducer: { payroll: slice.reducer }, enhancers: (g) => g().concat(genclassEnhancer(rt, { name: "payroll" })) });
+const store = configureStore({ reducer: slice.reducer, devTools: devtools, enhancers: (g) => g().concat(genclassEnhancer(rt, { name: "payroll" })) });
 type Root = ReturnType<typeof store.getState>;
 type Dispatch = typeof store.dispatch;
 const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
 
 function App() {
-  const s = useSelector((r: Root) => r.payroll);
+  const s = useSelector((r: Root) => r);
   const dispatch = useDispatch<Dispatch>();
   useEffect(() => {
     void dispatch(loadPeriod({ period: s.period }));
-    const iv = setInterval(() => void dispatch(loadPeriod({ period: store.getState().payroll.period, background: true })), POLL_MS);
+    const iv = setInterval(() => void dispatch(loadPeriod({ period: store.getState().period, background: true })), POLL_MS);
     return () => clearInterval(iv);
   }, []);
   const act = (sheet: Sheet, status: string) => {

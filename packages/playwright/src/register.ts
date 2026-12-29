@@ -1,7 +1,8 @@
 // `@genclass/playwright/register`: GenClass on an existing Playwright suite, with no change to its tests or its
 // config. Importing this module is all there is to it:
 //
-//   npx genclass-playwright-run            the command: it runs your own Playwright with a generated config that
+//   npx -p @genclass/playwright genclass-playwright-run
+//                                          the command: it runs your own Playwright with a generated config that
 //                                          imports this module, then your playwright.config, unchanged
 //   NODE_OPTIONS="--import /abs/path/to/@genclass/playwright/dist/register.js" npx playwright test
 //                                          the same without the command, for a suite started by a script of its own

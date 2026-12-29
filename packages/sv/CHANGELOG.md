@@ -4,9 +4,8 @@
 
 - First version: a community add-on for the Svelte CLI, `npx sv add @genclass` and `npx sv create --add @genclass`.
   SvelteKit only (`unsupported("Requires SvelteKit")` elsewhere).
-- Adds `@genclass/runtime` `^0.3.0` to `dependencies`, what `npm install @genclass/runtime` writes since 0.3.0
-  became npm's `latest` on 2026-12-05 (a project that lists it under `devDependencies` keeps it there; a stricter
-  existing range stays).
+- Adds `@genclass/runtime` `^1.0.0` to `dependencies`, what `npm install @genclass/runtime` writes (a project that lists
+  it under `devDependencies` keeps it there; a stricter existing range stays).
 - `src/hooks.client.(ts|js)`: `import "@genclass/runtime/auto"` (`/auto/guard` with `mode: guard`) as the first
   statement, and nothing else: the add-on never adds the devtools overlay (owner, 2026-11-16: nothing GenClass sets
   up is drawn on a page). A missing file is created as one marked block; an existing file keeps its code. An existing

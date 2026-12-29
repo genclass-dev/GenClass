@@ -2,13 +2,25 @@
 // turn it into a working exploit in hours; Cyber Safe starts that clock for every package and product the project
 // runs. Sources are public: OSV (open-source advisories, exact version matching) and CISA's Known Exploited
 // Vulnerabilities catalog (exploitation confirmed). The stack is what the developer gives us (package.json,
-// package-lock.json, a CycloneDX SBOM or one product per line); nothing is read from their site or their visitors.
+// package-lock.json, a CycloneDX SBOM or one product per line) and what src/cyber-detect.ts finds in their linked
+// repository's lockfiles and on their public site's home page and scripts; nothing is read from their visitors.
 // Invariants: a pure core (parseStack, analyze) with fetch injected; never throws into the caller (feeds that fail
 // give fewer findings and a `sources` note, never an error); no promise is kept between requests.
+// A site is read within src/cyber-detect.ts's limits (docs/runtime/SCANNING.md): never a government site (the public
+// check answers 400 with GOV_MESSAGE), each check's own request budget, pace and strain stop (the reply's `note` says
+// so), and at most CYBER_LIMIT's reads of one site a minute across all users (keyed by a hash of the host without a
+// leading "www."; a missing or failing binding lets the read through, as the other limiters do). A read that was cut
+// short (CYBER_LIMIT used up, the site's strain, the request budget: `note` set) is answered but never saved over the
+// project's report: only the stack is kept, so the saved report and its time stay, and the next read tries again.
 import { authenticate, fail, readJson, type C } from "./auth.js";
 import { browserWrite } from "./billing.js";
-import { PROJECT_ID_RE, type D1Like } from "./dashboard.js";
+import { dayKey, PROJECT_ID_RE, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
+import { countKeys } from "./rows.js";
+import { cyberLimits, publicHost, scanRepo, siteScan, skippedWords, toComponents, type CyberLimitVars, type Found, type SiteScan } from "./cyber-detect.js";
+import { GOV_MESSAGE, isGovernmentHost } from "../../packages/runtime/bin/lib/safeguards.mjs";
+import { installationClient, repoPath, type Fetch as GhFetch } from "./github/api.js";
+import { githubApp } from "./github/config.js";
 
 export const KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
 export const OSV_BATCH = "https://api.osv.dev/v1/querybatch";
@@ -26,6 +38,8 @@ export interface Component {
   eco: string | null;
   name: string;
   version: string;
+  /** Found on a public site without an exact version check: only exploits added in the last 180 days are shown. */
+  recentOnly?: boolean;
 }
 
 export interface Finding {
@@ -158,8 +172,10 @@ export function matchesKev(c: Component, k: KevEntry): boolean {
   const vendor = tokens(k.vendorProject);
   const product = tokens(k.product);
   const rest = new Set([...all].filter((w) => !vendor.has(w)));
-  const vendorOk = [...vendor].some((w) => all.has(w));
-  return vendorOk && product.size > 0 && (subset(product, rest) || subset(rest, product));
+  const vendorOk = [...vendor].some((w) => all.has(w)) || subset(product, all);
+  if (!vendorOk || product.size === 0) return false;
+  if (rest.size === 0) return subset(product, all) && subset(all, new Set([...vendor, ...product]));
+  return subset(product, rest) || subset(rest, product);
 }
 
 export interface OsvVuln {
@@ -219,6 +235,7 @@ export function analyze(components: Component[], osv: Map<number, OsvVuln[]>, ke
     for (const k of kev) {
       if (!matchesKev(c, k)) continue;
       const added = k.dateAdded ? Date.parse(`${k.dateAdded}T00:00:00Z`) : nowMs;
+      if (c.recentOnly && nowMs - added > 180 * 864e5) continue;
       const hours = Math.max(0, (nowMs - added) / 3.6e6);
       const ransomware = k.knownRansomwareCampaignUse === "Known";
       // a product line without a version cannot be matched to a fixed release: recent entries rank higher, old ones are kept to check
@@ -298,35 +315,149 @@ export async function check(f: Fetch, components: Component[], now: Date): Promi
 // ------------------------------------------------------------------------------------------------------- routes
 
 const STACK_CAP = 256 * 1024;
-const PUBLIC_CAP = 60;
+const PUBLIC_CAP = 80;
+const FRESH_MS = 6 * 3.6e6;
+const KEEP_FINDINGS = 300;
 
-async function savedStack(db: D1Like, projectId: string): Promise<string | null> {
+interface Row {
+  stack: string;
+  updated?: string | null;
+  report: string | null;
+  report_at: string | null;
+}
+
+async function savedRow(db: D1Like, projectId: string): Promise<Row | null> {
   try {
-    const row = await db.prepare("SELECT stack FROM cyber_stacks WHERE project_id = ?").bind(projectId).first<{ stack: string }>();
-    return row?.stack ?? null;
+    return await db.prepare("SELECT stack, updated, report, report_at FROM cyber_stacks WHERE project_id = ?").bind(projectId).first<Row>();
   } catch {
-    return null; // before migration 0032: nothing saved yet
+    try {
+      const r = await db.prepare("SELECT stack FROM cyber_stacks WHERE project_id = ?").bind(projectId).first<{ stack: string }>();
+      return r ? { stack: r.stack, report: null, report_at: null } : null; // before migration 0033
+    } catch {
+      return null; // before migration 0032
+    }
   }
 }
 
+/** The host most of the project's visits come from, when it is a public name and not a government's. */
+async function siteOf(db: D1Like, token: string, now: Date): Promise<string | null> {
+  try {
+    // a year of days, each read by the primary key (src/rows.ts): never every counter the app has
+    const days = Array.from({ length: 366 }, (_, i) => dayKey(new Date(now.getTime() - i * 86_400_000)));
+    const rows = await countKeys(db, "daily", token, days, ["host"]);
+    for (const r of (rows.top.host ?? []).sort((a, b) => b.count - a.count).slice(0, 8)) {
+      const h = publicHost(r.key);
+      if (h && !isGovernmentHost(h)) return h;
+    }
+  } catch {
+    // no counters yet
+  }
+  return null;
+}
+
+/** The repository linked to the project through the GitHub App, read with that installation's token. */
+async function repoFound(c: C, projectId: string, f: Fetch): Promise<{ repo: string | null; found: Found[] }> {
+  try {
+    const cfg = githubApp(c.env);
+    const row = await c.db.prepare("SELECT repo_id, installation_id, full_name FROM github_repos WHERE project_id = ? ORDER BY linked DESC LIMIT 1").bind(projectId).first<{ repo_id: number; installation_id: number; full_name: string }>();
+    const path = row ? repoPath(row.full_name) : null;
+    if (!row || !path) return { repo: null, found: [] };
+    if (!cfg) return { repo: row.full_name, found: [] };
+    const gh = installationClient(cfg, f as GhFetch, () => c.now, row.installation_id, row.repo_id, 8);
+    return { repo: row.full_name, found: await scanRepo(gh, path, row.full_name) };
+  } catch {
+    return { repo: null, found: [] };
+  }
+}
+
+/** What the routes need beyond the request: the Worker's vars and binding, and the pause between requests (tests). */
+export interface CyberEnv extends CyberLimitVars {
+  /** Workers Rate Limiting binding: reads of one site a minute, across all users (wrangler.toml CYBER_LIMIT). */
+  CYBER_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> };
+}
+export interface CyberDeps {
+  env?: CyberEnv;
+  wait?: (ms: number) => Promise<unknown>;
+}
+
+const BUSY_SITE = "This site was checked many times in the last minute. Try again in a minute.";
+
+/** CYBER_LIMIT's key for a host: the host without a leading "www.", so www.shop.example and shop.example count as one. */
+export async function cyberLimitKey(host: string): Promise<string> {
+  return (await sha256Hex(`cyber:site:${host.toLowerCase().replace(/^www\./, "")}`)).slice(0, 32);
+}
+
+/** Whether one more read of `host` fits CYBER_LIMIT. A missing or failing binding lets it through (best effort). */
+async function siteAllowed(env: CyberEnv | undefined, host: string): Promise<boolean> {
+  const lim = env?.CYBER_LIMIT;
+  if (!lim) return true;
+  try {
+    return (await lim.limit({ key: await cyberLimitKey(host) })).success;
+  } catch {
+    return true;
+  }
+}
+
+/** Reads a site within its limits, or says why it was not read (another user's reads of it, or a government site). */
+async function readSite(f: Fetch, host: string, d: CyberDeps): Promise<SiteScan & { busy?: boolean }> {
+  if (isGovernmentHost(host)) return { found: [], government: true, note: GOV_MESSAGE, requests: 0, skipped: { government: 0 } };
+  if (!(await siteAllowed(d.env, host))) return { found: [], government: false, note: BUSY_SITE, requests: 0, busy: true, skipped: { government: 0 } };
+  return siteScan(f as GhFetch, host, { limits: cyberLimits(d.env), wait: d.wait });
+}
+
+/** Everything Cyber Safe finds for a project, checked: the linked repository, the public site, and what the owner added. */
+async function projectReport(c: C, p: { id: string; token: string }, manual: string, f: Fetch, d: CyberDeps) {
+  const [repo, host] = await Promise.all([repoFound(c, p.id, f), siteOf(c.db, p.token, c.now)]);
+  const read = host ? await readSite(f, host, d) : null;
+  // a site whose home page ends on a government site is not named as the project's
+  const site = read?.government ? null : host;
+  const found = [...repo.found, ...(read?.found ?? [])];
+  const comps = [...toComponents(found), ...parseStack(manual)];
+  const report = await check(f, dedupe(comps), c.now);
+  const skipped = skippedWords(read?.skipped);
+  // a read cut short (CYBER_LIMIT, the site's strain, the budget) is not one to keep; a government site is a full answer
+  const degraded = !!read && !read.government && !!read.note;
+  return { report: { auto: { repo: repo.repo, site }, found: found.slice(0, 2000), ...report, findings: report.findings.slice(0, KEEP_FINDINGS), ...(read?.note ? { note: read.note } : {}), ...(skipped ? { skipped } : {}) }, degraded };
+}
+
+function dedupe(comps: Component[]): Component[] {
+  const seen = new Set<string>();
+  return comps.filter((x) => {
+    const k = `${x.eco}|${x.name.toLowerCase()}|${x.version}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).slice(0, MAX_COMPONENTS);
+}
+
 /**
- * /api/account/projects/<id>/cyber: GET checks the saved stack, PUT {stack} saves and checks it (the browser with
- * its origin check, or the `genclass` command's token). /api/cyber/check: POST {stack}, no account, nothing stored,
- * at most 60 components (the public page at /cyber-safe).
+ * /api/account/projects/<id>/cyber: GET gives the last check (at most 6 hours old) or runs a new one, `?refresh=1`
+ * always runs one; PUT {stack} saves what the owner added and checks again. The browser with its origin check, or the
+ * `genclass` command's token. /api/cyber/check: POST {site} or {stack}, no account, nothing stored (/cyber-safe).
  */
-export async function routeCyber(c: C | null, request: Request, path: string, f: Fetch): Promise<Response | null> {
+export async function routeCyber(c: C | null, request: Request, path: string, f: Fetch, d: CyberDeps = {}): Promise<Response | null> {
   if (path === "/api/cyber/check") {
     if (request.method !== "POST") return json(405, { ok: false, error: "method not allowed" });
-    let body: { stack?: unknown };
+    let body: { stack?: unknown; site?: unknown };
     try {
-      body = (await request.json()) as { stack?: unknown };
+      body = (await request.json()) as { stack?: unknown; site?: unknown };
     } catch {
-      return json(400, { ok: false, error: "send JSON: {\"stack\": \"...\"}" });
+      return json(400, { ok: false, error: "send JSON: {\"site\": \"example.com\"} or {\"stack\": \"...\"}" });
     }
-    const text = String(body.stack ?? "").slice(0, STACK_CAP);
-    const comps = parseStack(text).slice(0, PUBLIC_CAP);
-    if (!comps.length) return json(400, { ok: false, error: "nothing to check: paste a package.json, a lockfile, an SBOM or one product per line" });
-    return json(200, { ok: true, ...(await check(f, comps, new Date())) });
+    const now = new Date();
+    if (typeof body.site === "string" && body.site.trim()) {
+      const host = publicHost(body.site);
+      if (!host) return json(400, { ok: false, error: "enter a public website address, like shop.example.com" });
+      const read = await readSite(f, host, d);
+      if (read.government) return json(400, { ok: false, error: GOV_MESSAGE });
+      if (read.busy) return json(429, { ok: false, error: BUSY_SITE }, { "retry-after": "60" });
+      const report = await check(f, dedupe(toComponents(read.found)).slice(0, PUBLIC_CAP), now);
+      const skipped = skippedWords(read.skipped);
+      return json(200, { ok: true, auto: { repo: null, site: host }, found: read.found, ...report, ...(read.note ? { note: read.note } : {}), ...(skipped ? { skipped } : {}) });
+    }
+    const comps = parseStack(String(body.stack ?? "").slice(0, STACK_CAP)).slice(0, PUBLIC_CAP);
+    if (!comps.length) return json(400, { ok: false, error: "enter a website address, or paste a package.json, a lockfile or an SBOM" });
+    return json(200, { ok: true, ...(await check(f, comps, now)) });
   }
   const m = /^\/api\/account\/projects\/([^/]+)\/cyber$/.exec(path);
   if (!m || !c) return null;
@@ -334,12 +465,20 @@ export async function routeCyber(c: C | null, request: Request, path: string, f:
   const a = await authenticate(c);
   if (!a) return fail(401, "not signed in");
   if (!PROJECT_ID_RE.test(id)) return fail(404, "not found");
-  const p = await c.db.prepare("SELECT id, account_id FROM projects WHERE id = ?").bind(id).first<{ id: string; account_id: string | null }>();
+  const p = await c.db.prepare("SELECT id, token, account_id FROM projects WHERE id = ?").bind(id).first<{ id: string; token: string; account_id: string | null }>();
   if (!p || p.account_id !== a.account.id) return fail(404, "not found");
-  let stack: string | null;
+  const row = await savedRow(c.db, id);
+  let manual = row?.stack ?? "";
   if (request.method === "GET" || request.method === "HEAD") {
-    stack = await savedStack(c.db, id);
-    if (!stack) return json(200, { ok: true, stack: "", components: 0, findings: [], bands: {}, sources: null });
+    // fresh: checked in the last FRESH_MS, and not before the stack it should cover was last changed
+    const fresh = row?.report && row.report_at && c.now.getTime() - Date.parse(row.report_at) < FRESH_MS && !(row.updated && row.updated > row.report_at) && c.url.searchParams.get("refresh") !== "1";
+    if (fresh) {
+      try {
+        return json(200, { ok: true, stack: manual, cached: true, ...(JSON.parse(row!.report!) as object) });
+      } catch {
+        // a damaged copy: check again
+      }
+    }
   } else if (request.method === "PUT" || request.method === "POST") {
     if (a.via === "cookie") {
       const w = await browserWrite(c, "Cyber Safe can be changed");
@@ -347,13 +486,26 @@ export async function routeCyber(c: C | null, request: Request, path: string, f:
     }
     const body = await readJson(c, STACK_CAP + 1024);
     if (body instanceof Response) return body;
-    stack = String(body.stack ?? "").slice(0, STACK_CAP);
-    try {
-      await c.db.prepare("INSERT INTO cyber_stacks (project_id, stack, updated) VALUES (?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET stack = excluded.stack, updated = excluded.updated").bind(id, stack, c.now.toISOString()).run();
-    } catch {
-      // before migration 0032 the stack is checked but not kept
-    }
+    manual = String(body.stack ?? "").slice(0, STACK_CAP);
   } else return fail(405, "method not allowed");
-  const comps = parseStack(stack);
-  return json(200, { ok: true, stack, ...(await check(f, comps, c.now)) });
+  const { report, degraded } = await projectReport(c, p, manual, f, d);
+  const at = c.now.toISOString();
+  const saveStack = async () => {
+    try {
+      await c.db.prepare("INSERT INTO cyber_stacks (project_id, stack, updated) VALUES (?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET stack = excluded.stack, updated = excluded.updated").bind(id, manual, at).run();
+    } catch {
+      // before migration 0032: checked, not kept
+    }
+  };
+  // a read cut short keeps the saved report and its time (its site items stay): only the stack is merged in, and the
+  // report is no longer fresh for it (`updated` after `report_at`), so the next read checks again
+  if (degraded) await saveStack();
+  else {
+    try {
+      await c.db.prepare("INSERT INTO cyber_stacks (project_id, stack, updated, report, report_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET stack = excluded.stack, updated = excluded.updated, report = excluded.report, report_at = excluded.report_at").bind(id, manual, at, JSON.stringify(report), at).run();
+    } catch {
+      await saveStack(); // before migration 0033
+    }
+  }
+  return json(200, { ok: true, stack: manual, cached: false, ...report });
 }

@@ -190,7 +190,7 @@ describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
     const a = await wrun();
     await started(a);
     const [, , meta, nodes] = snap(a.sent);
-    expect(meta).toMatchObject({ url: "http://localhost:3000/", route: "/", dev: "desktop", load: 1 });
+    expect(meta).toMatchObject({ url: "http://localhost:3000/", route: "/", dev: "desktop", load: 1, g: 1 });
     expect(byTag(nodes, "html")[0]![1]).toBe(0);
     expect(byTag(nodes, "script")).toEqual([]);
     expect(byTag(nodes, "link").map((n) => (n[4] as Record<string, string>).href)).toEqual(["/s.css"]);
@@ -243,6 +243,47 @@ describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
     expect(byTag(nodes, "div")[1]![4]).toMatchObject({ "data-genclass-block": "", ":block": [0, 0] });
     expect(maskTextValue("Hello there", true)).toBe(dots("Hello there"));
     expect(maskTyped("abc", true)).toBe("");
+  });
+
+  it("a phone number with its area code in brackets is dots, as is one in pairs", async () => {
+    const hidden = [
+      "(416) 555-1234", "(416) 555 1234", "(416)555-1234", "(416) 555.1234", "(416) 5551234", "(416)\u00a0555-1234", "(416) - 555-1234",
+      "+1 (416) 555-1234", "1 (416) 555-1234", "+1(416)555-1234", "1-(416)-555-1234", "+44 (0)20 7946 0958", "(01234) 567 890",
+      "(02) 9876 5432", "+64 (9) 123 4567", "8 (495) 123-45-67", "(11) 91234-5678", "+33 (0)1 23 45 67 89", "01 23 45 67 89",
+      // masked before too
+      "416-555-1234", "416 555 1234", "416.555.1234", "4165551234", "4242 4242 4242 4242",
+    ];
+    for (const s of hidden) expect(maskTextValue(s, false), s).toBe(dots(s));
+    expect(maskTextValue("Call (416) 555-1234 or (905) 555-0199 now", false)).toBe(`Call ${dots("(416) 555-1234")} or ${dots("(905) 555-0199")} now`);
+
+    document.body.innerHTML = `<p title="(416) 555-1234">Call +1 (416) 555-1234</p>`;
+    const a = await wrun();
+    await started(a);
+    expect(JSON.stringify(a.sent.map((s) => s.events))).not.toMatch(/416|555|1234/); // the random id may hold them
+  });
+
+  it("prices, dates, times, counts and short numbers stay readable next to brackets", () => {
+    for (const s of [
+      "$1,299.99", "$1299.99 (2024)", "Shirts (120) 1299.99", "iPhone 15 (128) 1299.99", "(120) 250 000 kr", "(120) 1.250.000 \u20ac",
+      "2026-12-22", "(12) 2026-12-22", "Inbox (120) 22.12.2026", "(12) 12-22-2026", "14:30", "(24) 14:30", "22-12-26 14:30",
+      "4.8 (1,234)", "4.8 (1234) 120 sold", "Nature 521 (2015) 436-444", "(416)", "(416) 555", "555-1234", "order 12", "1 2 3 4 5 6 7 8 9",
+      "(1) 2 (3) 4 (5) 6 (7) 8 (9) 10",
+    ]) expect(maskTextValue(s, false), s).toBe(s);
+  });
+
+  it("masking stays linear in the text, whatever it holds", () => {
+    const n = 200_000;
+    const worst: Record<string, string> = {
+      digits: "1".repeat(n), letters: "a1b2c3".repeat(n / 6) + "123", address: "a1.".repeat(n / 3) + "@", domain: "a@" + "a.".repeat(n / 2) + "123",
+      plus: "+123".repeat(n / 4), brackets: "(12345".repeat(n / 5), near: "(416) 555-".repeat(n / 10), counts: "(120) 1299.99 ".repeat(n / 14),
+      run: "(120) " + "123 ".repeat(n / 4) + ".999x", at: "a@".repeat(n / 2),
+    };
+    // reading each text again from every character took 20 s and more; a pass takes a few ms (generous for a busy machine)
+    for (const [name, text] of Object.entries(worst)) {
+      const t = performance.now();
+      maskTextValue(text, false);
+      expect(performance.now() - t, name).toBeLessThan(1_500);
+    }
   });
 
   it("a blocked element stays a box when content is added to it later (a page rendered after it mounted, as an admin page)", async () => {
@@ -369,6 +410,22 @@ describe("Live Watch: changes, input and chunks (LIVE-WATCH.md section 3)", () =
     expect(recs[1]![3]).toBe("Rim");
     expect(m).toContainEqual(["a", ul, "data-count", "2"]);
     expect(m.some((op) => op[0] === "t" && op[2] === "2")).toBe(true);
+  });
+
+  it("a live fix that ran is one event with the problem's name and the action's name, no flag and no page text", async () => {
+    document.body.innerHTML = `<p>Shop</p>`;
+    const a = await wrun();
+    await started(a);
+    const real = a.rt.explain.bind(a.rt);
+    a.rt.explain = ((id: string) => (id === "a1" ? { decision: { diagnosis: "stale" } } : real(id))) as never;
+    const fire = (v: unknown) => (a.rt as unknown as { fire(t: string, v: unknown): void }).fire("act", v);
+    fire({ id: "a1", decisionId: "d1", action: "discard", ok: true, changed: "GET /api/search?q=winter was dropped" });
+    fire({ id: "a2", decisionId: "d2", action: "retry", ok: false });
+    await sentKind(a, "G");
+    const fixes = all(a.sent).filter((e) => e[0] === "G");
+    expect(fixes).toHaveLength(1);
+    expect(fixes[0]![2]).toEqual({ a: "discard", d: "stale" });
+    expect(all(a.sent).filter((e) => e[0] === "F")).toHaveLength(0);
   });
 
   it("an error and a finding say what they were: the error's name, message and place, the finding's diagnosis and subject, masked like page text", async () => {

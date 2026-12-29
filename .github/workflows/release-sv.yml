@@ -12,7 +12,8 @@ name: Release Svelte CLI add-on
 #   trusted publisher. Publish that exact tarball once from your own npm login
 #   (`npm publish genclass-sv-<version>.tgz --access public`), then on npmjs.com: @genclass/sv → Settings → Trusted
 #   publishing → GitHub Actions: organization genclass-dev, repository GenClass, workflow filename release-sv.yml,
-#   environment npm-publish. Later versions publish from here.
+#   environment npm-publish. Later versions publish from here. Do that right before the next
+#   release: npm cancels a new setting after 48 hours unless a version was published through it.
 # - The npm-publish GitHub environment (shared with the other release workflows) asks its reviewers to approve each
 #   run, and has to allow the tag rule `sv-v*`.
 #

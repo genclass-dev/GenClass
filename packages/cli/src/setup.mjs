@@ -32,8 +32,12 @@ import { addRuntime, addWorkflow, chooseAppPlan, choosePlan, connectAgent, conne
 import { reportOnboard } from "./api.mjs";
 import { brand, canDraw } from "./art.mjs";
 import { BUILD } from "./assets.mjs";
+import { lookAtSite, siteOf, siteWords } from "./live-site.mjs";
+import { newer } from "./name.mjs";
+import { offerCommand, packageManager, repoCommand, runScript, updateLine } from "./repo.mjs";
 import { appsBelow, planName, readState, stateJson } from "./state.mjs";
-import { bad, barPara, card, checklist, header, homeOpen, nextBlock, note, pick, PROMPT, rule, spinner, summary, typed, warn } from "./tui.mjs";
+import { saveNotes } from "./store.mjs";
+import { bad, barPara, card, checklist, header, hint, homeOpen, nextBlock, note, pick, PROMPT, rule, spinner, summary, typed, warn } from "./tui.mjs";
 
 /**
  * Prints the header and the steps for a state: the short view, or with `details` every part and what is known
@@ -143,11 +147,30 @@ export function closing(state) {
   out();
 }
 
+/** Whether the project keeps the command (repo.mjs), as the lines `status` prints: [] when there is nothing to say. */
+export function commandLines(state) {
+  const k = state.command;
+  if (!state.app.isApp || !k) return [];
+  if (k.version !== null) {
+    const lines = [`genclass is in this project${k.script === "genclass" ? `: ${runScript(packageManager(state.cwd))}` : ""}. Everyone who installs the project has it.`];
+    // npx genclass runs the project's copy, whatever newer one npm or this terminal has: said with the one line to run
+    if (k.installed && newer(BUILD.version, k.installed)) lines.push(`Its copy is ${k.installed}, this one is ${BUILD.version}. To update it: ${updateLine(state.cwd, k)}`);
+    return lines;
+  }
+  if (k.offer) return [`The genclass command is not in this project yet. ${c.cyan("npx genclass setup")} adds it.`];
+  return !k.possible && state.app.token ? ["No package.json here, so the genclass command is not kept in the project."] : [];
+}
+
 /** `genclass status`: the steps (--all: every part), and the next one as a command. Exit code 0. */
 export async function status(o = {}) {
   const state = await readState({ cwd: o.cwd });
+  // installed and nothing ever arrived: the live site says why, when its address is known (live-site.mjs)
+  const waits = state.steps.find((s) => s.id === "dashboard")?.state === "waiting" && !!state.app.token;
+  const site = waits ? siteOf(state, o.url) : null;
+  if (site && o.url) saveNotes(state.cwd, { site: site.href });
+  const look = site ? await lookAtSite(site, state.app.token) : null;
   if (o.json) {
-    out(JSON.stringify(stateJson(state), null, 2));
+    out(JSON.stringify({ ...stateJson(state), ...(look ? { live_site: { address: site.href, genclass: look.found, scripts_read: look.scripts, says: siteWords(look) } } : {}) }, null, 2));
     return 0;
   }
   show(state, !!o.all, true);
@@ -159,17 +182,30 @@ export async function status(o = {}) {
     const typedHere = homeOpen() && cmd.startsWith("npx genclass ");
     barPara(`${c.gray(typedHere ? "Type" : "Run")} ${c.cyan(typedHere ? cmd.slice("npx genclass ".length) : cmd)}${step.human ? c.gray(`  (then: ${step.human})`) : ""}`, (l) => l);
     out();
+    if (look) (look.found === "here" ? note : warn)(siteWords(look));
+    else if (waits) note(`Published it already? ${hint("status --url <address>")} and I read the live site and say why nothing has arrived.`);
+    for (const l of commandLines(state)) note(l);
+    if (live(state)) out(`  ${c.gray("Bugs to fix, with their code:")} ${c.cyan(homeOpen() ? "brief" : "npx genclass brief")}`);
     if (!o.all) out(`  ${c.gray("Every part:")} ${c.cyan(homeOpen() ? "status --all" : "npx genclass status --all")}`);
     out();
-  } else closing(state);
+  } else {
+    const lines = commandLines(state);
+    if (lines.length) out();
+    for (const l of lines) note(l);
+    if (live(state)) out(`  ${c.gray("Bugs to fix, with their code:")} ${c.cyan(homeOpen() ? "brief" : "npx genclass brief")}`);
+    closing(state);
+  }
   return 0;
 }
+
+/** Whether this folder's app has sent something: only then is there anything to brief on. */
+const live = (state) => !!state.app.token && state.steps.find((s) => s.id === "dashboard")?.state === "done";
 
 /**
  * `genclass setup` (and `genclass` on a terminal): walks the steps. `runSuggest` runs the suggestions step (passed in
  * by cli.mjs, so this module does not load the checks until they are needed). Exit code 0, or 1 when a step failed.
- * @param {{ cwd?: string, yes?: boolean, noBrowser?: boolean, json?: boolean, all?: boolean, noAnalytics?: boolean }} o
- *   noAnalytics: the runtime step adds GenClass without visitor analytics (they are on by default)
+ * @param {{ cwd?: string, yes?: boolean, noBrowser?: boolean, json?: boolean, all?: boolean, noAnalytics?: boolean, noWatch?: boolean }} o
+ *   noAnalytics, noWatch: the runtime step adds GenClass without visitor analytics, without Live Watch (both are on by default)
  * @param {{ runSuggest?: (o: object) => Promise<number> }} [deps]
  */
 export async function setup(o = {}, deps = {}) {
@@ -204,7 +240,7 @@ const ONBOARD_CODE_RE = /^[A-Za-z0-9_-]{43}$/;
  *   short words, nothing from the code. Get started draws them as they come. A report that fails changes nothing here.
  * Exit code: the walk's (0, or 1 when a step failed); 1 when the code did not sign in; 2 for a code that is not one.
  * @param {string | null} code
- * @param {{ cwd?: string, noBrowser?: boolean, noAnalytics?: boolean }} o
+ * @param {{ cwd?: string, noBrowser?: boolean, noAnalytics?: boolean, noWatch?: boolean }} o
  * @param {{ fetchFn?: typeof fetch }} [deps]
  */
 export async function onboard(code, o = {}, deps = {}) {
@@ -244,7 +280,7 @@ export async function onboard(code, o = {}, deps = {}) {
   note(`Your dashboard shows each step as it runs: ${apiHost().replace(/^https?:\/\//, "")}/account/get-started`);
   out();
   const exit = await walk({ ...o, yes: true, report }, {}, true);
-  await report({ type: "state", state: await readState({ cwd: o.cwd, noAnalytics: o.noAnalytics }) });
+  await report({ type: "state", state: await readState({ cwd: o.cwd, noAnalytics: o.noAnalytics, noWatch: o.noWatch }) });
   await send({ end: true, exit });
   return exit;
 }
@@ -257,12 +293,27 @@ async function walk(o, deps, auto) {
   if (!auto) o = { ...o, cwd: await whichApp(o.cwd) };
   let welcomed = false;
   let signInTries = 0;
+  let offered = false;
   for (let turn = 0; turn < 14; turn++) {
-    const state = await readState({ cwd: o.cwd, skip, noAnalytics: o.noAnalytics });
+    const state = await readState({ cwd: o.cwd, skip, noAnalytics: o.noAnalytics, noWatch: o.noWatch });
     const step = state.next;
     // genclass onboard: where the setup stands, for genclass.dev to show (a report that fails changes nothing here)
     if (o.report) await o.report({ type: "state", state });
     let go = auto;
+    // an app set up before the command was kept in projects gets it here, asked once per run: no step of the list, so
+    // a finished app still reads as finished
+    const rt = state.steps.find((s) => s.id === "runtime");
+    if (!offered && state.command.offer && (rt.state === "done" || skip.includes("runtime"))) {
+      offered = true;
+      if (!auto && !welcomed) {
+        show(state, details, true);
+        welcomed = true;
+      }
+      await offerCommand(state.cwd, { yes: auto }, o.deps);
+      state.command = { ...repoCommand(state.cwd), offer: false };
+      out();
+      rule();
+    }
     // the view, and (on a terminal) the keys: Enter starts the step, d unfolds or folds every part, s skips, q stops
     for (;;) {
       // the welcome card once, on the first screen of a walk someone is watching
@@ -340,7 +391,11 @@ async function walk(o, deps, auto) {
         return auto ? 1 : 0;
       }
     }
-    else if (step.id === "runtime") result = await addRuntime(state, so);
+    else if (step.id === "runtime") {
+      // a fresh app gets the command with this step: a failed install is not asked about again in the same run
+      if (!state.command.offer) offered = true;
+      result = await addRuntime(state, so);
+    }
     else if (step.id === "dashboard") result = await watchFirstPage(state, so);
     else if (step.id === "workflow") result = await addWorkflow(state, so);
     else if (step.id === "github-app") result = await connectGithubApp(state, so);

@@ -1,0 +1,12 @@
+{
+  "name": "genclass-shopify-app",
+  "private": true,
+  "description": "GenClass for Shopify: the app configuration and theme app embed (the app itself runs on the collector, telemetry-worker/src/shopify).",
+  "scripts": {
+    "deploy": "npx --yes @shopify/cli@latest app deploy",
+    "link": "npx --yes @shopify/cli@latest app config link",
+    "info": "npx --yes @shopify/cli@latest app info",
+    "check": "npx --yes @shopify/cli@latest theme check --path extensions/genclass"
+  },
+  "license": "Apache-2.0"
+}

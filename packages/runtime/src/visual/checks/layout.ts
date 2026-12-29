@@ -3,7 +3,7 @@
 
 import type { Ctx, Draft } from "../draft.js";
 import { named, px } from "../draft.js";
-import { distortion, isDistorted, overflowsX, shiftWindows } from "../math.js";
+import { distortion, isDistorted, isPlaceholderFile, overflowsX, shiftWindows } from "../math.js";
 import type { Reader } from "../measure.js";
 
 // ---------------------------------------------------------------------------------------------- image-distorted
@@ -24,6 +24,10 @@ function distortedDraft(ctx: Ctx, r: Reader, img: HTMLImageElement): Draft | nul
   if (s.objectFit !== "fill" || /pixelated|crisp-edges/.test(s.imageRendering)) return null;
   const { w, h } = contentBox(r, img);
   if (!isDistorted(w, h, img.naturalWidth, img.naturalHeight)) return null;
+  if (isPlaceholderFile(w, h, img.naturalWidth, img.naturalHeight)) {
+    ctx.abstain("image-distorted:placeholder");
+    return null;
+  }
   const d = distortion(w, h, img.naturalWidth, img.naturalHeight);
   const sel = ctx.sel(img);
   return {
@@ -301,9 +305,16 @@ export function layoutShifts(ctx: Ctx, entries: ShiftEntry[], fontSwaps: number[
 const MEDIA = new Set(["SVG", "CANVAS", "VIDEO", "IFRAME", "EMBED", "OBJECT"]);
 const CONTROLS = new Set(["INPUT", "TEXTAREA", "SELECT", "BUTTON"]);
 
+/** Parts of a page that show on a blank page too: they do not make it content. */
+const FRAME_SEL =
+  'header, nav, footer, aside, dialog, [role="banner"], [role="navigation"], [role="contentinfo"], [role="complementary"], [role="dialog"], [role="alertdialog"], [aria-modal="true"], genclass-devtools, [data-genclass-ignore]';
+/** What counts as content shown over the main region from outside it: this many characters, or media this share of the viewport. */
+export const BLANK_OUTSIDE_CHARS = 20;
+export const BLANK_OUTSIDE_MEDIA = 0.1;
+
 export interface BlankRead {
   region: Element;
-  /** Visible text or media was found (or the walk hit its limit). */
+  /** Visible text or media was found in the region, or painted over it (or the walk hit its limit). */
   content: boolean;
   elements: number;
   /** When the region holds text that is hidden: the property hiding it, for example "opacity: 0 on main". */
@@ -314,7 +325,7 @@ export interface BlankRead {
  * VISUAL.md 3.17: the main region (or body) shows no visible text and no visible media. A generator (the engine runs
  * it in idle slices, 250 nodes a step); the result is set on `out.res`. A custom element or a shadow host with a box
  * of at least 16 x 16 counts as content: web-component apps (Lit, Stencil) render inside shadow roots the walk does
- * not enter.
+ * not enter. An empty main region is not blank while the page paints content over it from elsewhere (contentOver).
  */
 export function* blankScan(r: Reader, sel: (el: Element) => string, out: { res: BlankRead | null }): Generator<void> {
   out.res = null;
@@ -363,6 +374,15 @@ export function* blankScan(r: Reader, sel: (el: Element) => string, out: { res: 
       return;
     }
   }
+  if (region !== doc.body) {
+    const over = { n, content: false };
+    yield* contentOver(r, region, over);
+    n = over.n;
+    if (over.content) {
+      out.res = { region, content: true, elements: n };
+      return;
+    }
+  }
   let hiddenBy: string | undefined;
   if (firstText) {
     for (let p: Element | null = firstText.parentElement; p; p = p.parentElement) {
@@ -376,6 +396,54 @@ export function* blankScan(r: Reader, sel: (el: Element) => string, out: { res: 
     }
   }
   out.res = { region, content: false, elements: n, ...(hiddenBy ? { hiddenBy } : {}) };
+}
+
+/**
+ * Whether the page paints content over the visible part of `region` from outside it: at least BLANK_OUTSIDE_CHARS
+ * characters of text, or one image, video, canvas, SVG or frame over BLANK_OUTSIDE_MEDIA of the viewport. Headers,
+ * menus, footers, dialogs and fixed layers do not count: a page that shows only those is blank to a visitor. The walk
+ * continues blankScan's count and its limit.
+ */
+function* contentOver(r: Reader, region: Element, out: { n: number; content: boolean }): Generator<void> {
+  const area = r.rect(region);
+  const top = Math.max(0, area.top);
+  const bottom = Math.min(r.win.innerHeight, area.bottom);
+  const over = (rc: DOMRect) => rc.width >= 2 && rc.height >= 2 && rc.right > area.left && rc.left < area.right && rc.bottom > top && rc.top < bottom;
+  const fixed = (el: Element) => {
+    for (let x: Element | null = el; x && !x.contains(region); x = x.parentElement) if (r.cs(x).position === "fixed") return true;
+    return false;
+  };
+  const range = r.doc.createRange();
+  const tw = r.doc.createTreeWalker(r.doc.body, 0x1 | 0x4, {
+    acceptNode: (x: Node) => (x.nodeType === 1 && (x === region || (x as Element).matches(`${FRAME_SEL}, script, style, noscript, template`)) ? 2 : 1), // REJECT, ACCEPT
+  });
+  let chars = 0;
+  for (let x = tw.nextNode(); x; x = tw.nextNode()) {
+    if (++out.n > 5000) {
+      out.content = true;
+      return;
+    }
+    if (out.n % 250 === 0) yield;
+    if (x.nodeType === 3) {
+      const t = x as Text;
+      const p = t.parentElement;
+      if (!t.data.trim() || !p || !r.visible(p)) continue;
+      range.selectNodeContents(t);
+      r.reads++;
+      if (over(range.getBoundingClientRect()) && !fixed(p)) chars += t.data.trim().length;
+      if (chars < BLANK_OUTSIDE_CHARS) continue;
+      out.content = true;
+      return;
+    }
+    const el = x as Element;
+    const tag = el.tagName.toUpperCase();
+    if (tag === "IMG" ? !((el as HTMLImageElement).naturalWidth > 0) : !MEDIA.has(tag)) continue;
+    const rc = r.rect(el);
+    if (over(rc) && rc.width * rc.height >= r.win.innerWidth * r.win.innerHeight * BLANK_OUTSIDE_MEDIA && r.visible(el) && !fixed(el)) {
+      out.content = true;
+      return;
+    }
+  }
 }
 
 /** blankScan in one go (tools and tests). */
@@ -395,8 +463,8 @@ export function blankDraft(ctx: Ctx, b: BlankRead, errors: number): Draft {
     key: `page-blank|${regionSel}`,
     severity: "high",
     measured: { region: regionSel, elements: b.elements, errors, ...(b.hiddenBy ? { hiddenBy: b.hiddenBy } : {}) },
-    threshold: { value: 0, unit: "visible text characters or media", source: "3 s after the page settled and again 2 s later, nothing in flight" },
-    text: `${regionSel} shows no text and no media 3 s after the page settled (and again 2 s later, with nothing in flight)${b.hiddenBy ? `; its text is hidden by ${b.hiddenBy}` : ""}${errors ? `; ${errors} error${errors === 1 ? " was" : "s were"} reported in this session` : ""}.`,
+    threshold: { value: 0, unit: "visible text characters or media", source: "3, 5 and 7 s after the page settled, nothing in flight" },
+    text: `${regionSel} shows no text and no media 3, 5 and 7 s after the page settled (with nothing in flight)${b.hiddenBy ? `; its text is hidden by ${b.hiddenBy}` : ""}${errors ? `; ${errors} error${errors === 1 ? " was" : "s were"} reported in this session` : ""}.`,
     ...(b.hiddenBy && undo[prop]
       ? { suggestion: { selector: b.hiddenBy.split(" on ")[1], css: undo[prop], note: "Make the visible state the default and animate from there." } }
       : { fixText: "render a fallback in an error boundary, and fix the hydration or chunk-load error the console shows" }),

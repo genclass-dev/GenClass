@@ -2,9 +2,12 @@
 // with randomised knobs that choose correct guards or injected defects. Programs compose 1-3 features.
 
 import type { Rng } from "../rng.js";
+import type { Outage } from "../net/network.js";
 import type { ApiStyle, Db, VirtualServer } from "../net/server.js";
+import { doubleClick, type AgainHow } from "./again.js";
 import type { AppEnv } from "./env.js";
 import type { Kit } from "./kit.js";
+import type { View } from "../run/page.js";
 import type { Naming } from "./naming.js";
 import type { Domain, Entity } from "./vocab.js";
 
@@ -24,8 +27,13 @@ export interface UserStep {
   ui: { kind: UiKind; target: string; value?: string };
   args?: Record<string, unknown>;
   intent: StepIntent;
-  /** Condition (feature-defined) checked at step time; the step is skipped when false. */
+  /** Condition (feature-defined) checked at step time; the step is skipped when false. "failed" is the runner's: nothing
+   * came of the press before (never in the ideal run). */
   when?: string;
+  /** Pressed again on purpose (again.ts). */
+  again?: AgainHow;
+  /** The key was not let go: the browser repeats it. */
+  held?: boolean;
   /** Index (within the session) of the step this one repeats. */
   repeatOf?: number;
 }
@@ -85,6 +93,8 @@ export interface FeatureClient {
   /** Handle a user step; `intent` is the intent id the runner recorded for it. */
   handle(step: UserStep, intent: number): void;
   cond?(name: string): boolean;
+  /** How this feature draws its stores (store name -> view); others are drawn as run/page.ts sees fit. */
+  views?: Record<string, View>;
 }
 
 export interface FeatureDef<S> {
@@ -99,10 +109,10 @@ export interface FeatureDef<S> {
   external?(spec: S, rng: Rng, win: { t0: number; t1: number }, steps: UserStep[]): ExternalEvent[];
   relations?(spec: S): Relation[];
   /**
-   * Environment conditions this feature brings (merged into the scenario): device offline windows, server socket
-   * drops, client clock skew. Times are virtual ms within the session window.
+   * Environment conditions this feature brings (merged into the scenario): device offline windows, outages, server
+   * socket drops, client clock skew. Times are virtual ms within the session window.
    */
-  env?(spec: S, rng: Rng, win: { t0: number; t1: number }): { offline?: { start: number; end: number }[]; socketDrops?: { start: number; end: number }[]; skewMs?: number };
+  env?(spec: S, rng: Rng, win: { t0: number; t1: number }): { offline?: { start: number; end: number }[]; outages?: Outage[]; socketDrops?: { start: number; end: number }[]; skewMs?: number };
 }
 
 // ------------------------------------------------------------------------------------------------ user model
@@ -221,7 +231,8 @@ export class UserModel {
     // A persona without accidental clicks (clean runs) never double-clicks, whatever the feature asks for.
     const dp = this.p.doubleClickP === 0 ? 0 : opts.doubleP ?? this.p.doubleClickP;
     if (this.rng.next() < dp) {
-      const d: UserStep = { ...base, t: t + this.rng.float(45, 190), intent: { ...base.intent, accidental: true }, repeatOf: -1 };
+      const gap = doubleClick(this.rng, this.p.keyMs > 140);
+      const d: UserStep = { ...base, t: t + gap, intent: { ...base.intent, accidental: true }, repeatOf: -1 };
       steps.push(d);
     }
     if (opts.pendingCond && this.rng.next() < this.p.impatientP) {

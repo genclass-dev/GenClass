@@ -47,7 +47,7 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@genclass/runtime": ">=0.3.0",
+    "@genclass/runtime": "^1.0.0",
     "astro": ">=4.0.0"
   },
   "devDependencies": {

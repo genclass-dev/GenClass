@@ -2,6 +2,8 @@
 // their purpose), store writes (with the operation/intent that produced them) and error causes. Diagnosis labels
 // are computed from this knowledge, never from the runtime's text.
 
+import type { AgainHow } from "../app/again.js";
+
 export type Mode = "replace" | "accumulate";
 
 export interface Intent {
@@ -16,6 +18,10 @@ export interface Intent {
   /** A repeat with no new intent (double click, impatient re-click). */
   accidental: boolean;
   repeatOf?: number;
+  /** A repeat that is meant (app/again.ts). */
+  again?: AgainHow;
+  /** The step of the session it is. */
+  step?: number;
 }
 
 export interface SimOp {
@@ -66,6 +72,10 @@ export interface SimWrite {
   feature: string;
   role: string;
   op?: number;
+  /** Every operation whose answer went into this write, when there were several (Promise.all, a chain). */
+  ops?: number[];
+  /** The fields whose content really changed; only looked at when the verdict is not "expected". */
+  changed?: string[];
   intent?: number;
   key?: string;
   anomaly?: string;
@@ -128,6 +138,8 @@ export class Knowledge {
   intent(p: Omit<Intent, "id" | "t"> & { t?: number }): Intent {
     const it: Intent = { id: this.intents.length + 1, t: p.t ?? this.now(), feature: p.feature, kind: p.kind, key: p.key, mode: p.mode, accidental: p.accidental };
     if (p.repeatOf !== undefined) it.repeatOf = p.repeatOf;
+    if (p.again) it.again = p.again;
+    if (p.step !== undefined) it.step = p.step;
     this.intents.push(it);
     if (!it.accidental && it.mode === "replace") this.localChange.set(it.key, it.t);
     return it;
@@ -146,12 +158,15 @@ export class Knowledge {
     return undefined;
   }
 
-  /** True when a newer non-accidental replace-intent exists on the same key. */
-  superseded(intentId: number | undefined): boolean {
+  /** True when a newer non-accidental replace-intent exists on the same key (`by`: already at that time). */
+  superseded(intentId: number | undefined, by = Infinity): boolean {
     const it = this.getIntent(intentId);
     if (!it || it.mode !== "replace") return false;
-    const latest = this.latestIntent(it.key);
-    return !!latest && latest.id > it.id;
+    if (by === Infinity) {
+      const latest = this.latestIntent(it.key);
+      return !!latest && latest.id > it.id;
+    }
+    return this.intents.some((x) => x.id > it.id && x.key === it.key && !x.accidental && x.t <= by);
   }
 
   beginOp(p: Omit<SimOp, "id" | "t0" | "attempt"> & { attempt?: number }): SimOp {

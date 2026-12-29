@@ -161,3 +161,6 @@ export function installGlobally(version, run = spawn) {
     child.on("close", (code) => resolve({ ok: code === 0, text: text.trim().split("\n").slice(-4).join("\n") }));
   });
 }
+
+/** A name without what people write differently: capitals, spaces, dashes, the address's scheme. */
+export const nameKey = (s) => String(s).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/[^\p{L}\p{N}]+/gu, "");

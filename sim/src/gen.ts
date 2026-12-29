@@ -19,7 +19,16 @@ interface Args {
   workers: number;
   maxPoints: number;
   testKeep: number;
+  split: string;
   explore: number;
+  futures: number;
+  /** Share of the visits that had earlier ones in the same tab (the runtime kept its evidence). */
+  earlier: number;
+  triggers: string[];
+  repeats: boolean;
+  short: boolean;
+  /** Share of the visits with a later feature kind (record, booking, ...). */
+  extra: number;
   ask: boolean;
   fake: boolean;
   sample: boolean;
@@ -35,7 +44,7 @@ interface Args {
 }
 
 function parse(argv: string[]): Args {
-  const a: Args = { rows: 1000, out: "sim/out/run", seed: 1, workers: 4, maxPoints: 6, testKeep: 0.33, explore: 1, ask: true, fake: false, sample: false, parts: false, chunk: 100, mergeOnly: false, mode: "gold", modelDir: "", gate: "shipping" };
+  const a: Args = { rows: 1000, out: "sim/out/run", seed: 1, workers: 4, maxPoints: 6, testKeep: 0.33, split: "", explore: 1, futures: 0, earlier: 0, triggers: [], repeats: false, short: false, extra: 0, ask: true, fake: false, sample: false, parts: false, chunk: 100, mergeOnly: false, mode: "gold", modelDir: "", gate: "shipping" };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = argv[i + 1];
@@ -46,7 +55,14 @@ function parse(argv: string[]): Args {
       case "--workers": a.workers = Number(v); i++; break;
       case "--max-points": a.maxPoints = Number(v); i++; break;
       case "--test-keep": a.testKeep = Number(v); i++; break;
+      case "--split": a.split = String(v); if (v === "test") a.testKeep = 1; i++; break;
       case "--explore": a.explore = Number(v); i++; break;
+      case "--futures": a.futures = Number(v); i++; break;
+      case "--earlier": a.earlier = Number(v); i++; break;
+      case "--triggers": a.triggers = String(v).split(","); i++; break;
+      case "--repeats": a.repeats = true; break;
+      case "--short": a.short = true; break;
+      case "--extra": a.extra = Number(v); i++; break;
       case "--no-ask": a.ask = false; break;
       case "--allow-fake": a.fake = true; break;
       case "--sample": a.sample = true; break;
@@ -158,7 +174,7 @@ async function main(): Promise<void> {
     };
     for (let i = 0; i < a.workers; i++) {
       const w = new Worker(join(here, "worker.js"), {
-        workerData: { id: i, out, fake: a.fake, maxPoints: a.maxPoints, askRows: a.ask, testKeep: a.sample ? 1 : a.testKeep, exploreScale: a.explore, mode: a.mode, modelDir: a.modelDir, gate: a.gate },
+        workerData: { id: i, out, fake: a.fake, maxPoints: a.maxPoints, askRows: a.ask, testKeep: a.sample ? 1 : a.testKeep, split: a.split, exploreScale: a.explore, futures: a.futures, earlier: a.earlier, triggers: a.triggers, repeats: a.repeats, short: a.short, extra: a.extra, mode: a.mode, modelDir: a.modelDir, gate: a.gate },
       });
       live++;
       workers.push(w);

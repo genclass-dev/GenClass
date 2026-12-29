@@ -1,8 +1,8 @@
 # Listing GenClass in the Vue and Angular communities
 
 Research and draft entries, written 2026-10-24. Nothing is submitted from this repository. Two channels per framework
-were checked: the framework's own site, and the community "awesome" list. State on 2026-12-08: the runtime is
-`@genclass/runtime` 0.3.0, the stable release and npm's `latest` (`npx @genclass/runtime init`, or `npx genclass` for
+were checked: the framework's own site, and the community "awesome" list. State on 2026-12-29: the runtime is
+`@genclass/runtime` 1.0.0, npm's `latest` (`npx @genclass/runtime init`, or `npx genclass` for
 the whole setup); `@genclass/nuxt` 0.1.0 is not on npm yet; the repository is https://github.com/genclass-dev/GenClass.
 The lists' own rules below were read on 2026-10-24 and not read again.
 
@@ -104,8 +104,8 @@ discovered automatically; the description must not imply they are.
 
 ## Checklist for either PR
 
-1. The package versions the templates name are on npm. On 2026-12-08 the runtime is (0.3.0, `latest`; the templates
-   ask for `^0.3.0`); `@genclass/nuxt` and `@genclass/astro` 0.1.0 are not yet (`release-nuxt.yml`,
+1. The package versions the templates name are on npm. On 2026-12-29 the runtime is (1.0.0, `latest`; the templates
+   ask for `^1.0.0`); `@genclass/nuxt` and `@genclass/astro` 0.1.0 are not yet (`release-nuxt.yml`,
    `release-astro.yml`), so `templates/nuxt` and `templates/astro` cannot be installed from npm.
 2. The linked README has a screenshot or a short demo recording (awesome-vue asks for one).
 3. One PR per list, one entry per PR, appended at the end of its category, with the list's exact line format.
