@@ -215,8 +215,50 @@ describe("fingerprintOf and issueId", () => {
     expect(v1.culprit).toBe("(assets/index-*.js)");
     expect(v2.key).toBe(v1.key);
     expect(v3.key).toBe(v1.key);
-    // a name of 3 characters is kept
-    expect(release("DiwrgTda", "run", 1).culprit).toBe("run (assets/index-*.js)");
+    // a bundle of thousands of functions has names of 3 characters
+    expect(release("DiwrgTda", "D0n", 1).key).toBe(v1.key);
+    expect(release("DiwrgTda", "render", 1).culprit).toBe("render (assets/index-*.js)");
+  });
+
+  it("tells the bugs of a minified bundle apart, and finds each again in the next build", () => {
+    // one app of seven bugs, minified by esbuild twice with a small change between and run in V8: [function, message]
+    // per build, without and with 5,000 other functions in the bundle
+    const of = (prop: string, what = "undefined") => `Cannot read properties of ${what} (reading '${prop}')`;
+    const builds: [string, [string, string][]][] = [
+      ["DiwrgTda", [["o", of("toUpperCase")], ["u", of("length")], ["c", of("focus", "null")], ["a", of("city")], ["l", "e.lines.map is not a function"], ["n.addItem", of("push")], ["s.restore", of("name")]]],
+      ["BkZ3a9Xc", [["L", of("toUpperCase")], ["Q", of("length")], ["R", of("focus", "null")], ["X", of("city")], ["Y", "n.lines.map is not a function"], ["H.addItem", of("push")], ["K.restore", of("name")]]],
+      ["Cq7Lw2Pd", [["D0n", of("toUpperCase")], ["F0n", of("length")], ["G0n", of("focus", "null")], ["K0n", of("city")], ["L0n", "n.lines.map is not a function"], ["q0n.addItem", of("push")], ["z0n.restore", of("name")]]],
+      ["Vt5Nx8Rb", [["vmn", of("toUpperCase")], ["wmn", of("length")], ["Emn", of("focus", "null")], ["Mmn", of("city")], ["Amn", "n.lines.map is not a function"], ["Cmn.addItem", of("push")], ["Pmn.restore", of("name")]]],
+    ];
+    const keys = builds.map(([hash, bugs]) => bugs.map(([fn, message]) => fingerprintOf(pe({ type: "TypeError", message, frames: [{ fn, file: `https://shop.example.com/assets/index-${hash}.js`, line: 1, col: 9, app: true }] })).key));
+    expect(new Set(keys[0]).size).toBe(7);
+    for (const k of keys) expect(k).toEqual(keys[0]);
+  });
+
+  it("reads a built file's names and messages as minified, and no other file's", () => {
+    const f = (fn: string, message = "boom", file = "assets/index-DiwrgTda.js") => fingerprintOf(pe({ type: "TypeError", message, frames: [{ fn, file, line: 1, app: true }] }));
+    // names a minifier wrote: a class of up to 3 characters before a method, a constructor, an export, no name at all
+    expect(f("n.get").culprit).toBe("get (assets/index-*.js)");
+    expect(f("CartService.addItem").culprit).toBe("CartService.addItem (assets/index-*.js)");
+    for (const fn of ["D0n", "new n", "Object.a", "n.<anonymous>", "Object.<anonymous>", "?"]) expect(f(fn).culprit, fn).toBe("(assets/index-*.js)");
+    // the variable at the start is another one in each build; Firefox and Safari word it their own way
+    const same = (a: string, b: string) => f("a", a).key === f("b", b).key;
+    expect(same("n is not a function", "e is not a function")).toBe(true);
+    expect(same("e.total is undefined", "t.total is undefined")).toBe(true);
+    expect(same("e.total is undefined", "e.price is undefined")).toBe(false);
+    expect(same("undefined is not an object (evaluating 'e.total')", "undefined is not an object (evaluating 'n.total')")).toBe(true);
+    expect(same("undefined is not an object (evaluating 'e.total')", "undefined is not an object (evaluating 'e.price')")).toBe(false);
+    expect(same(`can't access property "total", e is undefined`, `can't access property "total", n is undefined`)).toBe(true);
+    expect(same(`can't access property "total", e.order is null`, `can't access property "price", e.order is null`)).toBe(false);
+    expect(same("Order 12 of 'bob' failed", "Order 7 of 'alice' failed")).toBe(true);
+    // the culprit shown is the place alone, and a function's name still keeps the message out
+    expect(f("a", "e.total is undefined").key).toBe("TypeError\n(assets/index-*.js)\n*.total is undefined");
+    expect(f("render", "one").key).toBe(f("render", "two").key);
+    // a file no hash was taken out of, whatever its functions are called, and a file that is no script: as before
+    expect(f("run", "one", "src/jobs.js").key).toBe("TypeError\nrun (src/jobs.js)");
+    expect(f("a", "one", "src/jobs.js").key).toBe("TypeError\n(src/jobs.js)");
+    expect(f("db.query", "one", "src/jobs.js").key).toBe("TypeError\ndb.query (src/jobs.js)");
+    expect(f("run", "one", "releases/4f3a2b1c9d/app.py").key).toBe("TypeError\nrun (releases/*/app.py)");
   });
 
   it("takes the hash out of the file names bundlers write, and leaves names that read as words", () => {
@@ -273,6 +315,22 @@ describe("fingerprintOf and issueId", () => {
     expect(m("User 42 not found")).not.toBe(m("Order 42 not found"));
     expect(fingerprintOf(pe({ type: "Boom" })).culprit).toBe("(unknown)");
     expect(fingerprintOf(pe({ type: "Boom", message: "x".repeat(300) })).culprit).toHaveLength(68);
+  });
+
+  it("with no frame and a template, keys on the text before its values were filled in, as the `errors` table does", async () => {
+    const said = (name: string): PError => pe({ type: "Message", message: `User ${name} not found in 7 of 9 shops`, template: "User %s not found in 7 of 9 shops" });
+    const f = fingerprintOf(said("alice"));
+    expect(f).toEqual({ key: "Message\nUser %s not found in 0 of 0 shops", title: "Message", culprit: "User %s not found in 0 of 0 shops" });
+    expect(fingerprintOf(said("bob")).key).toBe(f.key);
+    const row = errorEvent({ logentry: { message: "User %s not found in 7 of 9 shops", formatted: "User bob not found in 7 of 9 shops" } }, 0) as Raw;
+    expect(f.key).toBe(`${row.type}\n${row.place}`);
+    // a frame says more than the text does
+    expect(fingerprintOf({ ...said("alice"), frames: [APP] }).culprit).toBe("handleSubmit (src/checkout/Form.tsx)");
+    // it groups the event and is not kept with it
+    const sql = d1();
+    await recordErrors(sql.api, TOK, batchOf(["alice", "bob", "carol"].map((n) => ({ type: "Message", message: `User ${n} not found`, template: "User %s not found" }))), NOW);
+    expect(sql.rows("SELECT culprit, message, events FROM issues")).toEqual([{ culprit: "User %s not found", message: "User carol not found", events: 3 }]);
+    expect(sql.rows("SELECT data FROM issue_events").some((r) => String(r.data).includes("%s"))).toBe(false);
   });
 
   it("lets the app's fingerprint win, with {{ default }} standing for the default key", () => {
@@ -591,11 +649,49 @@ describe("recordErrors", () => {
     expect((await countsFor(sql.api, TOK, NOW)).overflow).toBe(17);
   });
 
+  it("at 400 issues, new kinds take the place of resolved ones, then of open ones quiet for a day", async () => {
+    const sql = counted();
+    const real = [{ type: "PaymentFailedError", message: "declined", frames: [APP] }];
+    const has = (title: string) => sql.rows("SELECT 1 AS n FROM issues WHERE token = ? AND title = ?", TOK, title).length === 1;
+    const total = () => sql.rows("SELECT COUNT(*) AS n FROM issues WHERE token = ?", TOK)[0]!.n;
+    // an app at its limit: none of its issues is resolved, and all were seen within the day
+    await seedKinds(sql.api, TOK, ISSUES_MAX, "Fake");
+    await seedKinds(sql.api, OTHER, 1, "Fake");
+    expect(await recordErrors(sql.api, TOK, batchOf(real), NOW)).toEqual([]);
+    // resolving one gives its place to the next new kind, in the same call
+    const one = String(sql.rows("SELECT id FROM issues WHERE token = ? AND title = 'Fake7Error'", TOK)[0]!.id);
+    await setIssueStatus(sql.api, TOK, one, "resolved", {}, NOW);
+    expect((await recordErrors(sql.api, TOK, batchOf(real), NOW)).map((c) => [c.title, c.isNew])).toEqual([["PaymentFailedError", true]]);
+    expect([has("Fake7Error"), has("PaymentFailedError"), total()]).toEqual([false, true, ISSUES_MAX]);
+    // no row of the one that left stays behind
+    for (const [table, col] of [["issue_counts", "id"], ["issue_events", "issue_id"]]) expect(sql.rows(`SELECT 1 FROM ${table} WHERE token = ? AND ${col} = ?`, TOK, one)).toEqual([]);
+
+    // a day later: one still happens, one is ignored and one happened twice; the quiet ones with one event go first
+    const later = new Date(NOW.getTime() + DAY + HOUR);
+    const kind = (n: number): Raw => ({ type: `Fake${n}Error`, message: "x", frames: [APP] });
+    await recordErrors(sql.api, TOK, batchOf([kind(1)]), NOW);
+    await recordErrors(sql.api, TOK, batchOf([kind(0)]), later);
+    await setIssueStatus(sql.api, TOK, String(sql.rows("SELECT id FROM issues WHERE token = ? AND title = 'Fake2Error'", TOK)[0]!.id), "ignored", {}, NOW);
+    for (let i = 0; i < 380; i += 20) await recordErrors(sql.api, TOK, batchOf(Array.from({ length: 20 }, (_, k) => ({ type: `Next${i + k}Error`, message: "x", frames: [APP] })), {}, later), later);
+    expect([has("Fake0Error"), has("Fake1Error"), has("Fake2Error"), total()]).toEqual([true, true, true, ISSUES_MAX]);
+    expect(sql.rows("SELECT COUNT(*) AS n FROM issues WHERE token = ? AND title LIKE 'Next%'", TOK)[0]!.n).toBe(380);
+    // an issue of the batch itself is never the one that leaves: a resolved one that comes back is set open again
+    const back = String(sql.rows("SELECT id FROM issues WHERE token = ? AND title = 'Fake1Error'", TOK)[0]!.id);
+    await setIssueStatus(sql.api, TOK, back, "resolved", { release: "api@2" }, later);
+    const c = await recordErrors(sql.api, TOK, batchOf([kind(1), { type: "OneMoreError", message: "x", frames: [APP] }], { release: "api@2" }, later), later);
+    expect(c.map((x) => [x.title, x.isNew, x.regressed])).toEqual([["Fake1Error", false, true], ["OneMoreError", true, false]]);
+    expect(total()).toBe(ISSUES_MAX);
+    // below the limit nothing leaves, resolved or quiet, and another app keeps its own
+    await setIssueStatus(sql.api, OTHER, String(sql.rows("SELECT id FROM issues WHERE token = ?", OTHER)[0]!.id), "resolved", {}, NOW);
+    await recordErrors(sql.api, OTHER, batchOf(real), later);
+    expect(sql.rows("SELECT COUNT(*) AS n FROM issues WHERE token = ?", OTHER)[0]!.n).toBe(2);
+  });
+
   it("stays within its statement and parameter bounds whatever the batch holds", async () => {
     const sql = counted();
     const twenty = Array.from({ length: 20 }, (_, i) => ({ type: `Bound${i}Error`, message: "x", frames: [APP], first: true, crumbs: [{ ago: 1, kind: "nav", label: "/a" }] }));
     await recordErrors(sql.api, TOK, batchOf(twenty), NOW);
-    expect(sql.log.batches).toEqual([28]);
+    expect(sql.log.batches).toEqual([31]);
     expect(sql.log.single).toBe(0);
     expect(sql.log.maxParams).toBeLessThanOrEqual(100);
     expect(sql.log.maxSql).toBeLessThan(100_000);
@@ -604,7 +700,7 @@ describe("recordErrors", () => {
     const hostile: PBatch = { ...emptyBatch("other"), errors: Array.from({ length: 500 }, (_, i) => pe({ type: `Many${i}Error`, message: "x" })) };
     const changes = await recordErrors(sql.api, OTHER, hostile, NOW);
     expect(changes).toHaveLength(20);
-    expect(sql.log.batches[0]).toBeLessThanOrEqual(28);
+    expect(sql.log.batches[0]).toBeLessThanOrEqual(31);
     expect(sql.log.maxParams).toBeLessThanOrEqual(100);
   });
 
@@ -1127,6 +1223,31 @@ describe("backfillFromErrors", () => {
     // and an exception with no stack ("(unknown)") has the id its message gives
     const [t] = await recordErrors(sql.api, TOK, batchOf([{ type: "TimeoutError", message: "timed out after 45 s" }]), NOW);
     expect(t!.isNew).toBe(false);
+  });
+
+  it("gives a row of a minified bundle, and of a log message with values, the id its next event gets", async () => {
+    const sql = d1();
+    const long = `Cannot read properties of undefined (reading 'total') of '${"x".repeat(240)}'`;
+    const build = (hash: string, fn: string, value: string) => sentryEvent("TypeError", value, [{ fn, file: `assets/index-${hash}.js`, line: 1, app: true }]);
+    const seed = (payload: Raw) => seedErrorRow(sql.db, TOK, payload, FIRST, LAST);
+    seed(build("DiwrgTda", "a", "e.lines.map is not a function"));
+    seed(build("DiwrgTda", "n.addItem", "Cannot read properties of undefined (reading 'push')"));
+    seed(build("DiwrgTda", "D0n", long));
+    seed({ logentry: { message: "User %s not found", formatted: "User alice not found" } });
+    expect(await backfillFromErrors(sql.api, TOK, NOW)).toBe(4);
+    const frame = (fn: string) => [{ fn, file: "assets/index-BkZ3a9Xc.js", line: 1, app: true }];
+    const next = await recordErrors(
+      sql.api,
+      TOK,
+      batchOf([
+        { type: "TypeError", message: "n.lines.map is not a function", frames: frame("Qe") },
+        { type: "TypeError", message: "Cannot read properties of undefined (reading 'push')", frames: frame("H.addItem") },
+        { type: "TypeError", message: long, frames: frame("vmn") },
+        { type: "Message", message: "User bob not found", template: "User %s not found" },
+      ]),
+      NOW,
+    );
+    expect(next.map((c) => c.isNew)).toEqual([false, false, false, false]);
   });
 
   it("merges rows of one place in two builds, keeps the earliest first_seen and the latest row's fields", async () => {

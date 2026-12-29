@@ -90,6 +90,8 @@ export interface PError {
   debugIds?: Record<string, string>;
   /** Grouping set by the app, in place of the default (type and place). */
   fingerprint?: string[];
+  /** A log message before its values were filled in: groups its events (issues.ts fingerprintOf), never stored with one. */
+  template?: string;
 }
 
 export const SPAN_KINDS = ["server", "client", "internal", "producer", "consumer", "browser"] as const;
@@ -475,6 +477,7 @@ export function cleanError(raw: unknown, now: number): PError | null {
     const file = filePath(k);
     if (file && typeof v === "string" && /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i.test(v)) ids[file] = v.toLowerCase();
   }
+  const template = cleanText(e.template, MESSAGE_MAX);
   const fingerprint = arr(e.fingerprint)
     .slice(0, 4)
     .map((p) => cleanName(p, 80))
@@ -495,6 +498,7 @@ export function cleanError(raw: unknown, now: number): PError | null {
     ...(crumbs.length ? { crumbs } : {}),
     ...(Object.keys(ids).length ? { debugIds: ids } : {}),
     ...(fingerprint.length ? { fingerprint } : {}),
+    ...(template ? { template } : {}),
   };
 }
 

@@ -353,6 +353,26 @@ describe("sentry items: errors and messages", () => {
     expect(text(batch)).not.toContain("SECRET");
   });
 
+  it("a log message keeps the text before its values were filled in, to group it by; nothing else has one", () => {
+    const { batch } = map(
+      pyEnvelope({}, [
+        [{ type: "event" }, { logentry: { message: "User %s not found", params: ["bob"], formatted: "User bob not found" } }],
+        [{ type: "event" }, { message: { message: "Disk %s of ops@example.com full", formatted: "Disk 3 full" } }],
+        // the same text twice, a text alone, and an exception that was logged with a message
+        [{ type: "event" }, { logentry: { message: "queue is full", formatted: "queue is full" } }],
+        [{ type: "event" }, { message: "plain message" }],
+        [{ type: "event" }, { logentry: { message: "job %s", formatted: "job 3" }, exception: { values: [{ type: "ValueError", value: "bad row" }] } }],
+      ]),
+    );
+    expect(batch.errors.map((e) => [e.message, e.template])).toEqual([
+      ["User bob not found", "User %s not found"],
+      ["Disk 3 full", "Disk %s of <email> full"],
+      ["queue is full", undefined],
+      ["plain message", undefined],
+      ["bad row", undefined],
+    ]);
+  });
+
   it("an event that names no level is an error, a message as much as an exception (Relay's default)", () => {
     const { batch } = map(
       jsEnvelope({}, [

@@ -362,6 +362,8 @@ function errorOf(e: Obj, now: number): Obj | null {
   const msg = obj(e.message);
   const formatted = str(entry.formatted) ?? str(msg.formatted) ?? str(entry.message) ?? str(msg.message) ?? str(e.message);
   if (!ex && !formatted) return null;
+  // the text before its values were filled in, when the SDK sent both: what tells one log message from another
+  const template = ex ? undefined : (str(entry.message) ?? str(msg.message));
   let sent = ex ? arr(obj(ex.stacktrace).frames) : [];
   if (!sent.length) sent = threadFrames(e);
   const kept = sent.slice(-FRAMES_MAX).map(obj);
@@ -404,6 +406,7 @@ function errorOf(e: Obj, now: number): Obj | null {
     crumbs,
     debugIds,
     ...(ownPrint ? { fingerprint } : {}),
+    ...(template && template !== formatted ? { template } : {}),
   };
 }
 
