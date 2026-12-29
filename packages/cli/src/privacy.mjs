@@ -6,14 +6,16 @@
 // - Every sentence is true of the runtime this command was built with (1.0.0) and genclass.dev's collector as packages/runtime/TELEMETRY.md and
 //   PRIVACY.md describe them; the field list is compared with TELEMETRY.md by test/privacy.test.ts. A change there
 //   that this file does not say is a bug here.
-// - What the files do not say for certain is "not read", with the file and line, and is never counted as off.
+// - What the files do not say for certain is "not read", with the file and line, and is never counted as off. "off" is
+//   said only of what cannot be on; analytics and recordings that code may still start are "off at the start".
 
 import { TOKEN_RE } from "../../runtime/bin/lib/token.mjs";
 import { inspectProject } from "../../runtime/bin/lib/init.mjs";
 import { compareVersions, installedVersion } from "../../runtime/bin/lib/version.mjs";
 import { c, err, out, sym } from "../../runtime/bin/lib/ui.mjs";
 import { BUILD } from "./assets.mjs";
-import { hostOf, pick, readOptions, UNREAD, webhookOf } from "./options.mjs";
+import { hostOf, pick, UNREAD, webhookOf } from "./options.mjs";
+import { readSetup } from "./shared.mjs";
 import { appsBelow } from "./state.mjs";
 import { clean, linkLine, para, rule } from "./tui.mjs";
 
@@ -67,10 +69,11 @@ const older = (v, than) => !!v && compareVersions(v, than) === -1;
 const STANDARD = { starts: [{ kind: "auto" }], sets: [], calls: {}, files: [], notRead: [], opts: { token: `gc_${"0".repeat(22)}`, analytics: true, watch: true } };
 
 /**
- * The report as data. `st`: the runtime CLI's inspectProject; `r`: options.mjs readOptions of it. Each `sends` row:
- * { id, label, state: "on" | "off" | "not read" | "when called", to, what, use, kept, stop }.
+ * The report as data. `st`: the runtime CLI's inspectProject; `r`: shared.mjs readSetup of it. Each `sends` row:
+ * { id, label, state: "on" | "off" | "off at the start" | "not read", to, what, use, kept, stop }, and with "off at the
+ * start" the call that would turn it on (`call`) and where the code may make it (`called`; absent when none was found).
  */
-export function privacyReport(st, r = readOptions(st)) {
+export function privacyReport(st, r = readSetup(st)) {
   const setUp = r.starts.length > 0;
   if (!setUp) r = { ...STANDARD, files: r.files };
   const o = r.opts;
@@ -78,7 +81,7 @@ export function privacyReport(st, r = readOptions(st)) {
   const versions = [r.starts.some((s) => s.kind !== "tag") ? installedVersion(st.cwd) : null, tag?.version && /^\d/.test(tag.version) ? tag.version : null].filter(Boolean);
   const runtime = setUp ? (versions.find((v) => older(v, DESCRIBES)) ?? versions[0] ?? null) : null;
   const marked = st.marked?.length > 0;
-  const mode = { on: "on", off: "off", unread: "not read" };
+  const mode = { on: "on", off: "off", unread: "not read", later: "off at the start" };
 
   // where the batches go: genclass.dev, or a collector of the app's own
   const tel = o.telemetry;
@@ -92,14 +95,15 @@ export function privacyReport(st, r = readOptions(st)) {
   const kept = (words) => (to === "genclass.dev" ? words : "as long as that server keeps it.");
   const key = o.token === UNREAD || (typeof o.token === "string" && TOKEN_RE.test(o.token));
 
-  // a part that needs diagnostics on, and the key or a collector of the app's own
+  // a part that needs diagnostics on, and the key or a collector of the app's own: without them its start() does nothing
   const part = (k) => {
     if (off) return mode.off;
     if (o[k] === UNREAD) return mode.unread;
-    if (!o[k]) return r.calls[k] ? "when called" : mode.off;
     if (!key && !own && endpoint !== UNREAD) return mode.off;
+    if (!o[k]) return mode.later;
     return telState === mode.unread || o.token === UNREAD ? mode.unread : mode.on;
   };
+  const later = (k) => (part(k) === mode.later ? { call: `runtime.${k}.start()`, ...(r.calls[k] ? { called: r.calls[k], stop: `Take runtime.${k}.start() out of your code.` } : {}) } : {});
   const stop = (command, option) => (marked || !setUp ? `npx genclass ${command}` : `${option} where you start GenClass.`);
   const text = off ? undefined : pick(pick(tel, "include"), "situation");
   const sends = [
@@ -134,7 +138,7 @@ export function privacyReport(st, r = readOptions(st)) {
     use: to === "genclass.dev" ? "For your dashboard, never for training." : null,
     kept: kept(DAYS_90),
     stop: stop("analytics off", "Take analytics: true out"),
-    ...(r.calls.analytics ? { called: r.calls.analytics } : {}),
+    ...later("analytics"),
   });
   const maskText = pick(o.watch, "maskText") === true;
   sends.push({
@@ -143,10 +147,10 @@ export function privacyReport(st, r = readOptions(st)) {
     state: part("watch"),
     to,
     what: `A recording of what the visitor's screen shows: ${maskText ? "the page's structure and styles (its text as dots, because maskText is on)" : "the page's text, structure and styles"}, page and image addresses, the pointer, clicks, scrolling and errors, with their country and city. What they type is dots, unless a field has data-genclass-unmask. Password, card and one-time-code fields are never read; e-mail addresses and long numbers are dots.${maskText ? "" : " Anything else a page shows, a name or an order for example, is in it: put data-genclass-mask on what should not be."}`,
-    use: to === "genclass.dev" ? "For your dashboard, never for training. The suggestions there are written by a language model (OpenAI's API), which gets a text summary of the recordings." : null,
+    use: to === "genclass.dev" ? "For your dashboard, never for training." : null,
     kept: kept("30 days, or until you delete it. Nothing is kept of visits from the EU, the EEA, the UK, Switzerland or Quebec."),
     stop: stop("live off", "Take watch: true out"),
-    ...(r.calls.watch ? { called: r.calls.watch } : {}),
+    ...later("watch"),
   });
   // webhook sinks: the app's own, and none of the switches above stops them
   const sinks = o.sinks === UNREAD ? [UNREAD] : Array.isArray(o.sinks) ? o.sinks : [];
@@ -160,7 +164,7 @@ export function privacyReport(st, r = readOptions(st)) {
       to: url ? (hostOf(url) ?? "your own site") : "an address that is not read",
       what: "Each finding, with what it rests on: request names, error messages and short pieces of what the page holds or a visitor typed into an ordinary field. Fields named like a secret are replaced.",
       kept: "as long as that server keeps it.",
-      where: "The ways out below do not stop it.",
+      where: "Of the ways out below, only ?genclass=off stops it.",
       stop: "Take it out of sinks.",
     });
   }
@@ -180,7 +184,7 @@ export function privacyReport(st, r = readOptions(st)) {
     });
 
   // what stays in the browser
-  const active = (id) => sends.some((s) => s.id === id && s.state !== mode.off);
+  const active = (id) => sends.some((s) => s.id === id && s.state !== mode.off && (s.state !== mode.later || s.called));
   const persist = pick(o.learn, "persist");
   const stores = [];
   if (active("analytics")) stores.push({ where: "localStorage", name: "genclass.analytics.<your key>", what: "a random visit id, the time of the last event, and that this browser came before" });
@@ -195,27 +199,36 @@ export function privacyReport(st, r = readOptions(st)) {
   if (o.sample === UNREAD || (typeof o.sample === "number" && o.sample > 0 && o.sample < 1)) stores.push({ where: "sessionStorage", name: "genclass:bucket", what: "whether this visit is in the share you chose" });
   if (textModel === true || textModel === UNREAD) stores.push({ where: "Cache Storage", name: "genclass-runtime-v1", what: "the text model's files" });
 
+  // who else handles it (PRIVACY.md): only what concerns visitors, and only on its way to genclass.dev
+  const others = [];
+  if (telState !== mode.off && to === "genclass.dev") {
+    others.push({ name: "Cloudflare", what: "genclass.dev runs there, and all of this is stored there." });
+    if (key) others.push({ name: "OpenAI", what: `Its API gets ${active("watch") ? "a text summary of the recordings, to write suggestions, and " : ""}numbers from your dashboard (pages, kinds of problem, counts${active("analytics") ? ", visits, sources, devices, countries, names of clicked elements" : ""}), for the summary in your e-mail reports and to answer what you ask Cluks or genclass ask.` });
+  }
+
+  // the switches below are telemetry's: a webhook or a sink of the app's own is not stopped by them (TELEMETRY.md)
+  const whom = own ? to : "GenClass";
   const optOuts = [
-    "A browser with Global Privacy Control on sends nothing, wherever the visitor is.",
-    "?genclass=no-telemetry in the address: nothing is sent for that page load. ?genclass=off turns GenClass off.",
-    'localStorage.setItem("genclass.telemetry", "off") in the console: nothing is sent from that browser again.',
+    `A browser with Global Privacy Control on sends nothing to ${whom}, wherever the visitor is.`,
+    `?genclass=no-telemetry in the address: nothing is sent to ${whom} for that page load. ?genclass=off turns GenClass off.`,
+    `localStorage.setItem("genclass.telemetry", "off") in the console: nothing is sent to ${whom} from that browser again.`,
   ];
 
   const notes = [];
   const sending = sends.filter((s) => s.state !== mode.off);
   if (sending.length) notes.push(`Say in your privacy page that you use GenClass, what it collects and why.${active("watch") ? " Say that visits are recorded." : ""}`);
-  if (active("analytics") && part("analytics") !== "when called") notes.push("Where consent must come first (the EU and the UK, for example), leave analytics off at the start and call runtime.analytics.start() once the visitor agrees.");
-  if (active("watch") && part("watch") !== "when called") notes.push("To ask before recording, leave watch off and call runtime.watch.start() once the visitor agrees.");
+  if (active("analytics") && part("analytics") !== mode.later) notes.push("Where consent must come first (the EU and the UK, for example), leave analytics off at the start and call runtime.analytics.start() once the visitor agrees.");
+  if (active("watch") && part("watch") !== mode.later) notes.push("To ask before recording, leave watch off and call runtime.watch.start() once the visitor agrees.");
   if (setUp && !runtime) notes.push(`Which version of GenClass your site runs is not read here. This describes ${DESCRIBES}.`);
   if (runtime && older(DESCRIBES, runtime)) notes.push(`This describes GenClass ${DESCRIBES} and yours is ${runtime}. For yours, run npx genclass@latest privacy.`);
   if (runtime && older(runtime, DESCRIBES)) notes.push(`This describes GenClass ${DESCRIBES}. Yours is ${runtime}, and older versions can send more. Run npx genclass doctor to see how to update.`);
   if (o.analytics === true && !key && !own && !off) notes.push("analytics: true is set, but no key is: nothing is counted until the key is there.");
   if (o.watch && o.watch !== UNREAD && !key && !own && !off) notes.push("watch is on, but no key is set: nothing is recorded until the key is there.");
   if (unlessSet) for (const s of sends) if (s.to === to) s.where = [s.where, unlessSet].filter(Boolean).join(" ");
-  return { setUp, app: st.project.name ?? null, runtime, describes: DESCRIBES, files: r.files, sends, loads, stores, optOuts, notes, notRead: r.notRead };
+  return { setUp, app: st.project.name ?? null, runtime, describes: DESCRIBES, files: r.files, sends, others, loads, stores, optOuts, notes, notRead: r.notRead };
 }
 
-const MARKS = { on: () => c.cyan(sym.dot), off: () => c.gray(sym.dot), "not read": () => c.yellow(sym.warn), "when called": () => c.cyan(sym.dot) };
+const MARKS = { on: () => c.cyan(sym.dot), off: () => c.gray(sym.dot), "not read": () => c.yellow(sym.warn), "off at the start": () => c.gray(sym.dot) };
 
 /** Prints the report. `all`: every field too. */
 function print(rep, all) {
@@ -226,21 +239,31 @@ function print(rep, all) {
   out();
   out(`  ${c.bold(c.magenta("GenClass"))}${rep.app ? ` ${c.gray(sym.dot)} ${c.bold(clean(rep.app, 40))}` : ""}`);
   rule();
-  para(rep.setUp ? "What your setup sends from your visitors' browsers, read from this folder's files." : "No file here starts GenClass yet. This is what the standard setup (npx genclass setup) would send from your visitors' browsers.");
-  para("A script added another way, by a tag manager for example, is not seen here.", "  ", c.gray);
+  para(rep.setUp ? "What your setup sends from your visitors' browsers, read from this folder's files" + (rep.files.some((f) => f.startsWith("../")) ? " and the packages of your repository it uses." : ".") : "No file here starts GenClass yet. This is what the standard setup (npx genclass setup) would send from your visitors' browsers.");
+  para("A script added another way, by a tag manager or a server's template for example, is not seen here.", "  ", c.gray);
 
   head("What is sent");
   for (const s of rep.sends) {
-    out(`  ${MARKS[s.state]()} ${c.bold(s.label)}  ${s.state === "off" ? c.gray("off") : s.state === "not read" ? c.yellow("not read: it may be on") : s.state}`);
+    out(`  ${MARKS[s.state]()} ${c.bold(s.label)}  ${/^off/.test(s.state) ? c.gray(s.state) : s.state === "not read" ? c.yellow("not read: it may be on") : s.state}`);
     if (s.state === "off") continue;
+    if (s.call && !s.called) {
+      para(`Only a call to ${s.call} would turn it on, and none was found here.`, "    ", c.gray);
+      continue;
+    }
     para(`To ${clean(s.to, 80)}${s.to === "genclass.dev" ? " (GenClass, Inc.)" : ""}. ${s.what}`, "    ");
-    if (s.called) para(`Your code can start it (${s.called}).`, "    ");
+    if (s.called) para(`Your code may start it (${s.called}).`, "    ");
     if (s.use) para(s.use, "    ");
     if (s.where) para(s.where, "    ");
     para(`Kept: ${s.kept}`, "    ");
     para(`Turn it off: ${s.stop}`, "    ", c.gray);
   }
   if (rep.sends.some((s) => s.to === "genclass.dev" && s.state !== "off")) para("GenClass stores no IP address, user agent or cookie with any of this. It is not sold and not used for ads.");
+
+  if (rep.others.length) {
+    head("Who else handles it");
+    for (const x of rep.others) para(`${x.name}: ${x.what}`, "    ");
+    para("GenClass's privacy page, linked below, has the rest.", "    ", c.gray);
+  }
 
   if (rep.loads.length) {
     head("What the page loads from elsewhere");

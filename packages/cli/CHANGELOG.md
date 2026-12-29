@@ -9,7 +9,8 @@
   lines right, shown first. No account needed; the exit code is 1 when something is broken.
 - **`genclass privacy`: what your setup sends from your visitors' browsers, to whom, what is kept and for how long.** For
   writing your privacy page: each part that is on, how to turn it off, what stays in the browser and how a visitor is left
-  out. What it cannot read in your code is said as not read, never as off. No account needed, nothing sent.
+  out. What it cannot read in your code is said as not read, never as off, and visitor analytics and recordings that your
+  code may start later are said to be off at the start, with the file and line. No account needed, nothing sent.
 
 ## 0.3.32
 

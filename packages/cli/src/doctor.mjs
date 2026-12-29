@@ -21,6 +21,7 @@ import { compareVersions, distTags, installedVersion } from "../../runtime/bin/l
 import { c, err, interactive, out, printChange, sym } from "../../runtime/bin/lib/ui.mjs";
 import { BUILD } from "./assets.mjs";
 import { generated, hostOf, optionsAfter, pick, readOptions, UNREAD, withoutComments } from "./options.mjs";
+import { readSetup } from "./shared.mjs";
 import { agentConfigs, appsBelow } from "./state.mjs";
 import { agree, clean, para, rule } from "./tui.mjs";
 import { planViteSettings } from "./vite.mjs";
@@ -187,9 +188,16 @@ export async function checkSetup(o = {}, deps = {}) {
   const installed = installedVersion(st.cwd);
   const tags = r.starts.filter((s) => s.kind === "tag");
   const tag = tags[0];
-  const npm = r.starts.filter((s) => s.kind !== "tag" && !s.script && (s.kind !== "init" || s.npm || !tag));
+  const npm = r.starts.filter((s) => s.kind !== "tag" && (s.kind === "auto" || s.kind === "module" || s.npm));
   const started = r.starts.length > 0;
-  const lostImport = !npm.length && !tag ? st.marked.find((f) => CONFIG_IMPORT.test(readText(f) ?? "")) : null;
+  const lostImport = started ? null : st.marked.find((f) => CONFIG_IMPORT.test(readText(f) ?? ""));
+  // a start that this command does not follow, or one outside this folder, is never "missing"
+  const other = started ? null : readSetup(st);
+  const elsewhere = other?.starts.length ? (other.elsewhere ?? `${other.starts[0].rel}:${other.starts[0].line}`) : null;
+  if (elsewhere) {
+    add("start", "Start", "warn", `This command cannot see GenClass start in this folder, but ${elsewhere} may start it. The other checks were left out.`, "Look there. If it does not start GenClass in this app: npx genclass setup");
+    return done();
+  }
   if (!started && !lostImport) {
     if (RUNTIME in deps_) add("start", "GenClass", "bad", `${RUNTIME} is in package.json, but no file starts it.`, "npx genclass setup");
     else add("start", "GenClass", "bad", "It is not in this app yet.", "npx genclass setup");
@@ -199,7 +207,9 @@ export async function checkSetup(o = {}, deps = {}) {
 
   // the package, and its version
   const pm = st.project.pm ?? "npm";
-  if (npm.length || lostImport) {
+  // (an import map in a page names the package's address: nothing to install)
+  const mapped = st.files.some((f) => /\.html?$/i.test(f) && /\btype\s*=\s*["']?importmap[\s\S]*@genclass\/runtime/i.test(readText(f) ?? ""));
+  if ((npm.length || lostImport) && !mapped) {
     if (!(RUNTIME in deps_) && !r.starts.some((s) => s.kind === "module"))
       add("package", "Package", installed ? "warn" : "bad", `Your code imports ${RUNTIME}, but package.json does not list it, so a build on another computer can fail.`, install(pm, RUNTIME));
     else if (!installed && plugAndPlay(st.cwd)) add("package", "Package", "ok", `${RUNTIME}, in Yarn's Plug'n'Play`);

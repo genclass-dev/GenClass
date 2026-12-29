@@ -142,6 +142,58 @@ describe("genclass doctor: what goes wrong", () => {
   });
 });
 
+describe("genclass doctor: a setup it cannot follow is something to look at, never broken", () => {
+  const NPM = 'import { GenClass } from "@genclass/runtime";\n';
+  const NONE = { "genclass.config.js": "" };
+
+  it("GenClass.init under another name is a start", async () => {
+    for (const main of [`${NPM}const { init } = GenClass;\ninit({ token: "${TOKEN}" });\n`, `import gc from "@genclass/runtime";\ngc.init({ token: "${TOKEN}" });\n`]) expect([main, await ids(app({ "src/main.jsx": main, ...NONE }))]).toEqual([main, []]);
+  });
+
+  it("GenClass handed to the app's own code, imported from an address, or in a file with a very long line", async () => {
+    for (const [f, body, at] of [
+      ["src/main.jsx", `${NPM}boot(GenClass);\n`, "src/main.jsx:1"],
+      ["src/main.jsx", 'import("https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0/dist/auto.js");\n', "src/main.jsx:1"],
+      ["src/main.jsx", `const img = "${"A".repeat(6000)}";\nGenClass.init({});\n`, "src/main.jsx"],
+    ] as const) {
+      const dir = app({ [f]: body, ...NONE });
+      expect(await rows(dir)).toMatchObject([{ id: "start", state: "warn", detail: expect.stringContaining(`but ${at} may start it`), fix: expect.stringContaining("npx genclass setup") }]);
+      expect(flat(await printed(async () => expect(await doctor({ cwd: dir }, deps)).toBe(0)))).toContain("Nothing here is broken. 1 thing to look at.");
+    }
+  });
+
+  it("GenClass started by a package of the repository, by its other code, or by an installed package", async () => {
+    const root = tempDir();
+    const shop = (deps_: object, main = 'import "@acme/ui";\n') => {
+      viteApp(join(root, "apps/shop"), { dependencies: { react: "^19.0.0", ...deps_ } });
+      write(root, { "apps/shop/src/main.jsx": main });
+      return join(root, "apps/shop");
+    };
+    write(root, {
+      "pnpm-workspace.yaml": "packages: [apps/*, packages/*]\n",
+      "packages/ui/package.json": '{"name":"@acme/ui","dependencies":{"@acme/monitor":"workspace:*"},"devDependencies":{"vite":"^8.0.0"}}',
+      "packages/monitor/package.json": '{"name":"@acme/monitor","dependencies":{"@genclass/runtime":"^1.0.0"}}',
+      "packages/monitor/src/index.js": `${NPM}\nGenClass.init({ token: "${TOKEN}" });\n`,
+    });
+    expect(await rows(shop({ "@acme/ui": "workspace:*" }))).toMatchObject([{ id: "start", state: "warn", detail: expect.stringContaining("../../packages/monitor/src/index.js:3") }]);
+    // not used by this app: GenClass is not here
+    expect(await rows(shop({}, ""))).toMatchObject([{ id: "start", state: "bad" }]);
+    write(root, { "shared/start.js": `${NPM}GenClass.init({ token: "${TOKEN}" });\n` });
+    expect(await rows(shop({}, 'import "../../../shared/start";\n'))).toMatchObject([{ id: "start", state: "warn", detail: expect.stringContaining("../../shared/start.js:2") }]);
+    const dir = app({ "src/main.jsx": 'import "@acme/monitor";\n', ...NONE, "node_modules/@acme/monitor/package.json": '{"name":"@acme/monitor","dependencies":{"@genclass/runtime":"^1.0.0"}}' }, { version: null, pkg: { dependencies: { react: "^19.0.0", "@acme/monitor": "^2.0.0" } } });
+    expect(await rows(dir)).toMatchObject([{ id: "start", state: "warn", detail: expect.stringContaining("the package @acme/monitor") }]);
+  });
+
+  it("a key that the build fills in, the package from an import map, GenClass.init() of a tag that is not in these files", async () => {
+    const tag = '<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0/dist/genclass.global.min.js" data-token="%VITE_KEY%"></script>';
+    expect(await ids(site(page(tag)))).toEqual(["key warn"]);
+    expect(await ids(app({ "genclass.config.js": 'globalThis.GENCLASS_CONFIG = { token: "__GENCLASS_KEY__" };\n' }))).toEqual(["key warn"]);
+    const map = '<script type="importmap">{ "imports": { "@genclass/runtime/auto": "https://esm.sh/@genclass/runtime@1.0.0/auto" } }</script>';
+    expect(await ids(site(page(map), { "src/main.js": CONFIG + AUTO, "genclass.config.js": OPTIONS }))).toEqual([]);
+    expect(await ids(site(page('<script src="app.js"></script>'), { "app.js": `GenClass.init({ token: "${TOKEN}" });\n` }))).toEqual([]);
+  });
+});
+
 describe("genclass doctor: a Content-Security-Policy", () => {
   const csp = async (file: string, body: string) => (await rows(app({ [file]: body })))[0] ?? null;
   const headers = (policy: string) => `/*\n  Content-Security-Policy: ${policy}\n`;

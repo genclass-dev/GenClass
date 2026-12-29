@@ -7,10 +7,12 @@
 // - A value counts only when it is a plain literal in a place that certainly applies. Whatever else may set an option
 //   (a variable, a spread, a condition, two places that disagree) makes it UNREAD, and `notRead` names the file and
 //   line. UNREAD never means "off": who reads it says "not read".
+// - An option one place sets and another place that starts GenClass leaves out is UNREAD too, unless it is the same
+//   either way: `if (dev) init({ telemetry: false }) else init({})` is not "off".
 // - Comments, tests and type declarations count for nothing.
 // - The keys and the meaning of the meta tag and the data-* attributes are the runtime's (src/cdn/config.ts fromPairs).
 
-import { relative, sep } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { bundleOutput, readText } from "../../runtime/bin/lib/detect.mjs";
 
 /** An option that something sets, in a way the text of the file does not say. */
@@ -19,11 +21,18 @@ export const UNREAD = Symbol("not read");
 const REST = Symbol("rest");
 
 /** The options doctor and privacy speak about. */
-const KEYS = ["enabled", "mode", "token", "telemetry", "analytics", "watch", "model", "vocabulary", "sinks", "learn", "sample"];
+export const KEYS = ["enabled", "mode", "token", "telemetry", "analytics", "watch", "model", "vocabulary", "sinks", "learn", "sample"];
 const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|__mocks__|e2e|spec|cypress|playwright|\.storybook)\/|\.(?:test|spec|stories|cy)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$|(?:vitest|jest|playwright|cypress)\.(?:config|setup)\./i;
 /** GenClass itself, copied into the project (a script tag served from the app's own host). */
 const OWN_COPY = /(?:^|\/)genclass[^/]*\.global(?:\.min)?\.js$/i;
 const MARKUP = /\.(?:html?|vue|svelte|astro)$/i;
+const PAGE = /\.html?$/i;
+/** What an option that nothing sets means. */
+const DEFAULTS = { enabled: true, telemetry: true, analytics: false, watch: false };
+/** Options that turn something off or change where it goes: a start without them does more, or something else. */
+const LIMITS = ["enabled", "telemetry", "model", "learn", "sample"];
+/** A key that the build or the server fills in ("__GENCLASS_KEY__", "$KEY"). */
+const FILLED_IN = /^(?:__\w+__|\$\w+|@\w+@)$/;
 
 /** A file nobody wrote: a copy of GenClass, or a build's output with GenClass inside. The runtime's own words in it say nothing of this setup. */
 export const generated = (rel, text) =>
@@ -169,8 +178,11 @@ function certain(t, from, at) {
   if (depth) return false;
   const before = t.slice(from, at).trimEnd();
   if (!before || /[;}]$/.test(before)) return true;
-  const line = before.slice(before.lastIndexOf("\n") + 1);
-  return t.slice(from + before.length, at).includes("\n") && !/[&|?:=,(<+-]$/.test(before) && !/^\s*(?:if|else|for|while|do)\b/.test(line);
+  if (!t.slice(from + before.length, at).includes("\n") || /[&|?:=,(<>+-]$|\b(?:else|do)$/.test(before)) return false;
+  // `if (...)` on the lines before, without braces
+  let open = before.length;
+  if (before.endsWith(")")) for (let n = 0; open-- > 0; ) if ((n += before[open] === ")" ? 1 : before[open] === "(" ? -1 : 0) === 0) break;
+  return !/\b(?:if|for|while)\s*$/.test(before.slice(0, Math.max(0, open)));
 }
 
 // ------------------------------------------------------------------------------------------------ one file
@@ -195,8 +207,8 @@ export function hostOf(url) {
   }
 }
 
-/** An attribute that code or a template fills in: data-token={token}, "{{ key }}", "<%= key %>", `${key}`. */
-const CODE = /^\{|\{\{|<%|\$\{/;
+/** An attribute that code or a template fills in: data-token={token}, "{{ key }}", "<%= key %>", `${key}`, "%VITE_KEY%". */
+const CODE = /^\{|\{\{|<%|\$\{|^%[\w.]+%$/;
 
 /** The key and value pairs of a meta tag or of data-* attributes as options (src/cdn/config.ts fromPairs). */
 function fromPairs(pairs, meta = false) {
@@ -225,6 +237,13 @@ function fromPairs(pairs, meta = false) {
   return o;
 }
 
+/** The key and value pairs of a meta tag's content. */
+const pairsOf = (content) =>
+  content
+    .split(/[,;\s]+/)
+    .filter(Boolean)
+    .map((p) => (p.includes("=") ? [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)] : [p, ""]));
+
 const AUTO = /(?:^|[\n;>])\s*import\s*(?:[\w$*{}\s,]+?\s*from\s*)?(["'])@genclass\/runtime\/auto(?:\/(observe|guard|heal))?\1/;
 const CONFIG_FROM = /["'][^"']*\bgenclass\.config(?:\.[cm]?[jt]s)?["']/;
 
@@ -245,12 +264,48 @@ function unitsOf(t, markup) {
 }
 
 /**
+ * Every call of GenClass.init in a text, also under another name (`import gc from "@genclass/runtime"`, `const g =
+ * window.GenClass`) or by a name of its own (`const { init } = GenClass`): [{ at, end, empty }], `end` where its
+ * options start.
+ */
+function initCalls(t) {
+  const names = ["GenClass"];
+  if (/["']@genclass\/runtime["']/.test(t)) names.push("default");
+  for (const m of t.matchAll(/\bGenClass\s+as\s+([\w$]+)|\bGenClass\s*:\s*([\w$]+)|\bimport\s+([\w$]+)\s*(?:,\s*\{[^}]*\}\s*)?from\s*["']@genclass\/runtime["']|([\w$]+)\s*=[^=;\n]*\bGenClass\b["'\]]*\s*(?=[;,\n)]|$)/g)) names.push(m[1] ?? m[2] ?? m[3] ?? m[4]);
+  const any = `(?<![\\w$])(?:${names.map(escaped).join("|")})["'\\]]*\\s*[?!]?\\s*`;
+  const own = [];
+  for (const m of t.matchAll(new RegExp(`\\{[^{}]*\\binit\\b(?:\\s*:\\s*([\\w$]+))?[^{}]*\\}\\s*=[^=;\\n]*?${any}|([\\w$]+)\\s*=\\s*[^=;\\n(]*?${any}\\.\\s*init\\b(?!\\s*(?:\\?\\.\\s*)?\\()`, "g"))) own.push(m[1] ?? m[2] ?? "init");
+  const call = `${any}(?:\\.\\s*init|(?:\\.\\s*)?\\[\\s*["']init["']\\s*\\])${own.length ? `|(?<![\\w$.])(?:${own.map(escaped).join("|")})` : ""}`;
+  return [...t.matchAll(new RegExp(`(?:${call})\\s*(?:\\?\\.\\s*)?\\(\\s*(\\))?`, "g"))].map((m) => ({ at: m.index, end: m.index + m[0].length, empty: !!m[1] }));
+}
+
+const escaped = (s) => s.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&");
+
+/** Where a text may start the runtime's consent switch `k` ("analytics" or "watch"), or -1. `ours`: it names GenClass. */
+function mayStart(t, k, ours) {
+  // rt.watch.start(), rt["watch"]?.start(), watch["start"]()
+  const direct = t.search(new RegExp(`\\b${k}\\b["'\`]?[\\s\\])?!.]*[.[]\\s*["'\`]?start\\b`));
+  if (direct >= 0) return direct;
+  // const { watch } = rt; const w = rt.watch; rt[name].start(): in a file that starts something, or GenClass's own
+  if (!ours && !/\.\s*start\b|\{[^{}]*\bstart\b[^{}]*\}\s*=(?![=>])/.test(t)) return -1;
+  const taken = t.search(new RegExp(`(?<!\\.\\.)\\.\\s*${k}\\b(?!\\s*(?:[(:]|=(?!=)|\\{|[?!]?\\.\\s*(?:stop|enabled|reason|recording)\\b))|\\[\\s*["'\`]${k}["'\`]\\s*\\](?!\\s*=(?!=))|\\{[^{}]*\\b${k}\\b[^{}]*\\}[\\s}]*(?:=(?![=>])|\\)\\s*(?:=>|\\{))`));
+  return taken >= 0 || !ours ? taken : t.search(/[^"'`\d\s\]]\s*\]\s*[?!]?\s*\.\s*start\b/);
+}
+
+/**
  * What one file's text says of GenClass: `starts` [{ kind: "auto" | "tag" | "module" | "init" | "code", at, ... }],
  * `sets` [{ kind, at, opts }] (`opts`: an object, or UNREAD for "may set any option") and `calls` (the consent
- * switches the app calls itself), with `at` an offset in the text.
+ * switches the app may start itself), with `at` an offset in the text; `named`: where it names GenClass's package or
+ * calls GenClass without a start that is read here, or -1.
  */
 export function readFileText(text, name = "") {
   const t = withoutComments(text);
+  const calls = {};
+  for (const k of ["analytics", "watch"]) {
+    const at = mayStart(t, k, /genclass/i.test(t));
+    if (at >= 0) calls[k] = at;
+  }
+  if (!/genclass/i.test(t)) return { starts: [], sets: [], calls, named: -1 };
   const units = unitsOf(t, MARKUP.test(name));
   const starts = [];
   const sets = [];
@@ -263,8 +318,12 @@ export function readFileText(text, name = "") {
   for (const m of t.matchAll(/<meta\b[^>]*>/gi)) {
     const a = attrsOf(m[0]);
     if (a.name?.toLowerCase() !== "genclass") continue;
-    const pairs = String(a.content ?? "").split(/[,;\s]+/).filter(Boolean).map((p) => (p.includes("=") ? [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)] : [p, ""]));
-    add("meta", m.index, /^\{/.test(a.content ?? "") ? UNREAD : fromPairs(pairs, true));
+    add("meta", m.index, /^\{/.test(a.content ?? "") ? UNREAD : fromPairs(pairsOf(a.content ?? ""), true));
+  }
+  // a framework writes the tag: { name: "genclass", content: "..." }, or Next's other: { genclass: "..." }
+  for (const m of t.matchAll(/\bname["']?\s*:\s*["'`]genclass["'`]|\bgenclass["']?\s*:\s*(?=["'`])/g)) {
+    const v = /^name/.test(m[0]) ? pick(objectAt(t, t.lastIndexOf("{", m.index))[0], "content") : valueAt(t, m.index + m[0].length)[0];
+    if (v !== undefined) add("meta", m.index, typeof v === "string" ? fromPairs(pairsOf(v), true) : UNREAD);
   }
   for (const m of t.matchAll(/<script\b[^>]*>/gi)) {
     const a = attrsOf(m[0]);
@@ -283,7 +342,7 @@ export function readFileText(text, name = "") {
     const ok = !!unit && isObject(v) && certain(t, unit[0], m.index);
     // the /auto import of the same module runs first, whatever line it is on: the options come too late to be read
     const late = ok && starts.some((s) => s.kind === "auto" && s.at >= unit[0] && s.at < unit[1]);
-    sets.push({ kind: "config", at: m.index, opts: ok ? v : UNREAD, ...(late ? { late } : {}) });
+    sets.push({ kind: "config", at: m.index, opts: ok ? v : UNREAD, whole: true, ...(late ? { late } : {}) });
   }
   for (const m of t.matchAll(/\bGENCLASS_CONFIG\b(?!\s*\?\s*:)(?:\s*!)?(?:\s*\.\s*([A-Za-z_$][\w$]*))?/g)) {
     if (!taken.some(([a, b]) => m.index >= a && m.index < b)) add("config", m.index, m[1] ? { [m[1]]: UNREAD } : UNREAD);
@@ -296,99 +355,165 @@ export function readFileText(text, name = "") {
     const opts = Object.create(null);
     for (const k of ["mode", "token", "telemetry"]) if (!known || k in v || v[REST]) opts[k] = known && k in v ? v[k] : UNREAD;
     starts.push({ kind: "module", at });
-    add("module", at, opts);
+    sets.push({ kind: "module", at, opts, whole: true });
   };
   const nuxt = /["']@genclass\/nuxt["']\s*(,\s*(?=\{))?/.exec(t);
   if (nuxt) {
-    const key = /\bgenclass\s*:\s*/.exec(t);
-    integration(nuxt.index, nuxt[1] ? nuxt.index + nuxt[0].length : key ? key.index + key[0].length : null);
+    const keys = [...t.matchAll(/\bgenclass["']?\s*:\s*/g)].map((m) => m.index + m[0].length);
+    // two of them, or Nuxt's $development and $production: which one the live site gets is not read
+    if (nuxt[1]) keys.unshift(nuxt.index + nuxt[0].length);
+    integration(nuxt.index, !keys.length ? null : keys.length > 1 || /\$(?:development|production|env)\b/.test(t) ? nuxt.index : keys[0]);
   }
   const astro = /\bimport\s+([\w$]+)\s+from\s+["']@genclass\/astro["']/.exec(t);
   if (astro) {
     const from = astro.index + astro[0].length;
-    const call = new RegExp(`(?<![\\w$.])${astro[1].replace(/\$/g, "\\$")}\\s*\\(\\s*(\\))?`).exec(t.slice(from));
-    if (call) integration(astro.index, call[1] ? null : from + call.index + call[0].length);
+    for (const call of t.slice(from).matchAll(new RegExp(`(?<![\\w$.])${escaped(astro[1])}\\s*\\(\\s*(\\))?`, "g"))) integration(from + call.index, call[1] ? null : from + call.index + call[0].length);
   }
 
-  for (const m of t.matchAll(/\bGenClass\s*\??\.\s*init\s*(?:\?\.\s*)?\(\s*(\))?/g)) {
-    const v = m[1] ? Object.create(null) : valueAt(t, m.index + m[0].length)[0];
-    // (without the import it is the script tag's global)
-    starts.push({ kind: "init", at: m.index, options: !m[1], npm: /["']@genclass\/runtime["']/.test(t) });
-    add("init", m.index, isObject(v) ? v : UNREAD);
+  // (`npm`: from the package. Without any import it is the script tag's global, whose init() takes the page's options too)
+  const npm = /["']@genclass\/runtime["']/.test(t);
+  const page = !npm && !/\bimport\b[^;"']*\bGenClass\b/.test(t);
+  for (const { at, end, empty } of initCalls(t)) {
+    const v = empty ? Object.create(null) : valueAt(t, end)[0];
+    starts.push({ kind: "init", at, options: !empty, npm, page });
+    sets.push({ kind: "init", at, opts: isObject(v) ? v : UNREAD, whole: true });
   }
-  // started some other way: createRuntime(...), GenClass under another name, an import() of /auto, a script made in code
-  if (!starts.length) {
-    const script = /["'`][^"'`\s]*genclass[^/"'`\s]*\.global(?:\.min)?\.js/.exec(t);
-    const other = /["']@genclass\/runtime\/auto(?:\/\w+)?["']/.exec(t) ?? (/\bcreateRuntime\s*\(|\bGenClass\s+as\b/.test(t) ? /["']@genclass\/runtime["']/.exec(t) : null) ?? script;
-    if (other) {
-      starts.push({ kind: "code", at: other.index, ...(other === script ? { script: true } : {}) });
-      add("code", other.index, UNREAD);
-    }
+  // started some other way: createRuntime(...), init passed on, an import() of /auto, a script made in code
+  const has = (kind) => starts.some((s) => s.kind === kind);
+  const code = t.replace(/\b(?:import|export)\s+type\b[^;"']*["'][^"'\n]*["']/g, (x) => " ".repeat(x.length));
+  const auto = has("auto") ? null : /["'`]@genclass\/runtime\/auto(?:\/\w+)?["'`](?!\s*:)/.exec(code);
+  const passed = /\bcreateRuntime\s*\(|(?<!\bif\s*)[(,]\s*(?:window\s*\.\s*)?GenClass\s*[?!]?\s*\.\s*init\s*[,)]|\bGenClass\s*[?!]?\s*\.\s*init\s*\.\s*(?:call|apply|bind)\b/.exec(code) ?? (has("init") ? null : /\bGenClass\s*[?!]?\s*(?:\.\s*init\b|\[)|\binit\b[^{}]*\}\s*=[^=;\n]*\bGenClass\b/.exec(code));
+  const script = starts.length ? null : /["'`][^"'`\s]*genclass[^/"'`\s]*\.global(?:\.min)?\.js/.exec(t);
+  const other = auto ?? passed ?? script;
+  if (other) {
+    starts.push({ kind: "code", at: other.index, npm: !!auto || (npm && !!passed), ...(other === script ? { script: true } : {}) });
+    add("code", other.index, UNREAD);
   }
-  const calls = {};
-  for (const k of ["analytics", "watch"]) {
-    const at = t.search(new RegExp(`\\.\\s*${k}\\s*[?!]?\\s*\\.\\s*start\\s*\\(`));
-    if (at >= 0) calls[k] = at;
-  }
-  return { starts, sets, calls };
+  const named = code.search(/["'`][^"'`\s]*@genclass\/(?:runtime|nuxt|astro)\b|\bGenClass\s*[?!]?\s*(?:\.\s*[a-z]|\[)/);
+  return { starts, sets, calls, named };
 }
 
 // ------------------------------------------------------------------------------------------------ the project
 
+const posix = (p) => p.split(sep).join("/");
+const bare = (p) => posix(p).replace(/\.(?:[cm]?[jt]sx?|vue|svelte|astro|html?)$/i, "").replace(/\/index$/, "");
+
+/** Whether the text of `from` loads `file`: a path in quotes that leads to it ("./x", "/src/x.js", "@/x"). */
+function loads(text, from, file) {
+  for (const [, spec] of (text ?? "").matchAll(/["'`]([^"'`\s]+)["'`]/g)) {
+    const p = spec.replace(/[?#].*/, "");
+    if (!/[./]/.test(p)) continue; // a word, not a path
+    if (p.startsWith(".") || (PAGE.test(from) && /^\w/.test(p)) ? bare(resolve(dirname(from), p)) === bare(file) : bare(file).endsWith(`/${bare(p.replace(/^(?:[@~$#][\w-]*)?\//, ""))}`)) return true;
+  }
+  return false;
+}
+
 /**
- * GenClass's setup in the files of a project (`st`: the runtime CLI's inspectProject): `files` (that hold GenClass),
- * `starts` and `sets` with `file`, `rel` and `line`, `opts` (each option's value; absent when nothing sets it, or
- * UNREAD), `notRead` [{ option, at: "file:line" }] and `calls` (where the app starts analytics or Live Watch itself).
+ * GenClass's setup in the files of a project (`st`: the runtime CLI's inspectProject) and in `more` files outside it:
+ * `files` (that hold GenClass), `starts` and `sets` with `file`, `rel` and `line`, `opts` (each option's value; absent
+ * when nothing sets it, or UNREAD), `notRead` [{ option, at: "file:line" }], `calls` (where the app may start analytics
+ * or Live Watch itself) and `named` (where a file names GenClass with no start that is read here, or null).
  * `late` on a set: GenClass starts without it. true: set in the file that imports GenClass; "file": that file imports
  * it after GenClass; "": no file here imports it.
  */
-export function readOptions(st) {
+export function readOptions(st, more = []) {
   const starts = [];
   const sets = [];
   const calls = {};
+  const texts = new Map();
   let key = null;
+  let named = null;
+  let built = null;
   let imported = false;
   let after = null;
-  for (const file of st.files ?? []) {
+  for (const file of new Set([...(st.files ?? []), ...more])) {
     const rel = relative(st.cwd, file).split(sep).join("/");
     const text = TEST_FILE.test(rel) ? null : readText(file);
-    if (!text || !/genclass/i.test(text) || generated(rel, text)) continue;
+    const ours = !!text && /genclass/i.test(text);
+    // a page counts without the word (it may load what starts GenClass), and so does code that starts something
+    if (!text || (!ours && !PAGE.test(rel) && !(/\b(?:analytics|watch)\b/.test(text) && /\bstart\b/.test(text)))) continue;
+    if (generated(rel, text)) {
+      if (!OWN_COPY.test(rel) && /\bGenClass\b/.test(text)) built ??= rel;
+      continue;
+    }
     const r = readFileText(text, rel);
-    imported ||= CONFIG_FROM.test(withoutComments(text));
-    if (!MARKUP.test(rel) && optionsAfter(text)) after ??= rel;
     const line = (at) => text.slice(0, at).split("\n").length;
-    const seen = withoutComments(text).search(/\bgc_[A-Za-z0-9]{22}\b/);
+    for (const [k, at] of Object.entries(r.calls)) calls[k] ??= `${rel}:${line(at)}`;
+    const code = withoutComments(text);
+    texts.set(file, code);
+    if (!ours) continue;
+    imported ||= CONFIG_FROM.test(code);
+    if (!MARKUP.test(rel) && optionsAfter(text)) after ??= rel;
+    if (r.named >= 0) named ??= `${rel}:${line(r.named)}`;
+    const seen = code.search(/\bgc_[A-Za-z0-9]{22}\b/);
     if (seen >= 0) key ??= `${rel}:${line(seen)}`;
     for (const s of r.starts) starts.push({ ...s, file, rel, line: line(s.at) });
     for (const s of r.sets) sets.push({ ...s, file, rel, line: line(s.at) });
-    for (const [k, at] of Object.entries(r.calls)) calls[k] ??= `${rel}:${line(at)}`;
   }
   if (after || !imported) for (const s of sets) if (s.kind === "config" && /(?:^|\/)genclass\.config\.[cm]?[jt]s$/.test(s.rel)) s.late ??= after ?? "";
-  const started = starts.some((s) => s.kind === "auto" || s.kind === "module" || (s.kind === "tag" && !s.manual));
-  const { opts, notRead } = merge(sets, started);
+  const { opts, notRead } = merge(starts, sets, texts);
   // a key that is written somewhere, in no place read above
   if (starts.length && key && opts.token === undefined) {
     opts.token = UNREAD;
     notRead.push({ option: "token", at: key });
   }
-  return { files: [...new Set([...starts, ...sets].map((s) => s.rel))], starts, sets, calls, opts, notRead };
+  return { files: [...new Set([...starts, ...sets].map((s) => s.rel))], starts, sets, calls, opts, notRead, named: named ?? built };
 }
 
-/** One value per option, from every place that sets it. `started`: GenClass starts by itself, so a GenClass.init(...) comes second and its options are ignored. */
-function merge(sets, started) {
+/** What a set says of an option: its value, UNREAD, or undefined when it leaves the option out. */
+function valueIn(s, k) {
+  const v = s.opts === UNREAD ? UNREAD : k in s.opts ? s.opts[k] : s.opts[REST] ? UNREAD : undefined;
+  return k === "token" && typeof v === "string" && (CODE.test(v.trim()) || FILLED_IN.test(v.trim())) ? UNREAD : v;
+}
+
+/** A value as text, to compare two: what is not read inside it counts. */
+const written = (v) => JSON.stringify(v, (_, x) => (x === UNREAD ? "(not read)" : isObject(x) && x[REST] ? { ...x, "(rest)": true } : x));
+
+/**
+ * One value per option, from every place that sets it and every place that starts GenClass. GenClass that starts by
+ * itself comes before a GenClass.init(...), whose options are then ignored on that page.
+ */
+function merge(starts, sets, texts) {
   const opts = {};
   const notRead = [];
+  const itself = starts.some((s) => s.kind === "auto" || s.kind === "module" || (s.kind === "tag" && !s.manual));
+  // the package's own GenClass.init() reads no page options (a meta tag, window.GENCLASS_CONFIG)
+  if (starts.length && starts.every((s) => s.kind === "init" && !s.page)) sets = sets.filter((s) => s.kind === "init");
+  const pages = [...texts.keys()].filter((f) => PAGE.test(f));
+  // window.GenClass.init() takes the options of a script tag, and no tag is in these files: it may set any
+  const unseen = itself || starts.some((s) => s.kind === "tag" || s.script) ? [] : starts.filter((s) => s.kind === "init" && s.page);
+
+  /** Whether one of `found` is among the options this start gets. */
+  const reached = (start, found) => {
+    if (found.some((s) => s.file === start.file && s.at === start.at)) return true;
+    if (start.kind === "init" && !start.page) return itself && starts.some((s) => s.kind === "auto" && s.file === start.file);
+    const page = found.filter((s) => s.kind === "meta" || s.kind === "config" || (s.kind === "tag" && start.kind !== "auto"));
+    const sees = (file) => page.some((s) => s.file === file || (!PAGE.test(s.file) && (loads(texts.get(file), file, s.file) || loads(texts.get(s.file), s.file, file))));
+    if (sees(start.file)) return true;
+    if (PAGE.test(start.file)) return false;
+    const from = pages.filter((p) => loads(texts.get(p), p, start.file));
+    return from.length ? from.every(sees) : pages.length === 1 && sees(pages[0]);
+  };
+
   for (const k of KEYS) {
-    const found = [];
-    for (const s of sets) {
-      const v = s.opts === UNREAD ? UNREAD : k in s.opts ? s.opts[k] : s.opts[REST] ? UNREAD : undefined;
-      if (v !== undefined) found.push({ v: s.late !== undefined || (s.kind === "init" && started) ? UNREAD : v, at: `${s.rel}:${s.line}` });
+    const found = sets.filter((s) => valueIn(s, k) !== undefined);
+    const blind = unseen.filter((s) => !found.some((f) => f.file === s.file && f.at === s.at));
+    if (blind.length) {
+      opts[k] = UNREAD;
+      notRead.push({ option: k, at: `${blind[0].rel}:${blind[0].line}` });
     }
-    if (!found.length) continue;
-    const unread = found.filter((f) => f.v === UNREAD);
-    const agree = !unread.length && found.every((f) => JSON.stringify(f.v) === JSON.stringify(found[0].v));
-    opts[k] = agree ? found[0].v : UNREAD;
-    if (!agree) for (const f of unread.length ? unread : found) notRead.push({ option: k, at: f.at });
+    if (!found.length || blind.length) continue;
+    const value = (s) => (s.late !== undefined || (s.kind === "init" && itself) ? UNREAD : valueIn(s, k));
+    const v = value(found[0]);
+    const unread = found.filter((s) => value(s) === UNREAD);
+    const differ = found.some((s) => written(value(s)) !== written(v));
+    // left out where GenClass starts too, or where its options are written a second time
+    const without = v === DEFAULTS[k] ? [] : [
+      ...(itself && !LIMITS.includes(k) ? [] : starts.filter((s) => !s.manual && !reached(s, found))),
+      ...sets.filter((s) => s.whole && !(s.kind === "init" && itself) && !found.includes(s) && found.some((f) => f.kind === s.kind)),
+    ];
+    opts[k] = unread.length || differ || without.length ? UNREAD : v;
+    if (opts[k] === UNREAD) for (const at of new Set((unread.length ? unread : [...found, ...without]).map((s) => `${s.rel}:${s.line}`))) notRead.push({ option: k, at });
   }
   return { opts, notRead };
 }

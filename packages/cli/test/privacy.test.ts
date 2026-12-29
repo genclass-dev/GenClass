@@ -150,12 +150,12 @@ describe("genclass privacy: what is on, and where it goes", () => {
     const dir = app();
     expect(states(dir)).toEqual({ diagnostics: "on", analytics: "on", watch: "on" });
     const text = flat(await printed(async () => expect(await privacy({ cwd: dir })).toBe(0)));
-    for (const s of ["No page text.", "page and image addresses", "Kept: 30 days", "Kept: 90 days", "npx genclass analytics off", "npx genclass live off", "npx genclass init --no-telemetry", "OpenAI's API", "Global Privacy Control", "Say that visits are recorded", "No cookies.", "not legal advice"]) expect(text).toContain(s);
+    for (const s of ["No page text.", "page and image addresses", "Kept: 30 days", "Kept: 90 days", "npx genclass analytics off", "npx genclass live off", "npx genclass init --no-telemetry", "OpenAI: Its API gets", "Cloudflare: ", "Global Privacy Control", "Say that visits are recorded", "No cookies.", "not legal advice"]) expect(text).toContain(s);
     expect(text).not.toContain("Not read");
   });
 
   it("only what is on is said to be on: no options, telemetry off, a key missing, GenClass switched off", () => {
-    expect(states(app(`globalThis.GENCLASS_CONFIG = { token: "${TOKEN}" };`))).toEqual({ diagnostics: "on", analytics: "off", watch: "off" });
+    expect(states(app(`globalThis.GENCLASS_CONFIG = { token: "${TOKEN}" };`))).toEqual({ diagnostics: "on", analytics: "off at the start", watch: "off at the start" });
     expect(states(app(`globalThis.GENCLASS_CONFIG = { token: "${TOKEN}", telemetry: false, analytics: true, watch: true };`))).toEqual({ diagnostics: "off", analytics: "off", watch: "off" });
     expect(states(app("globalThis.GENCLASS_CONFIG = { analytics: true };"))).toEqual({ diagnostics: "on", analytics: "off", watch: "off" });
     expect(states(app(`globalThis.GENCLASS_CONFIG = { token: "${TOKEN}", enabled: false, watch: true };`))).toEqual({ diagnostics: "off", analytics: "off", watch: "off" });
@@ -167,7 +167,7 @@ describe("genclass privacy: what is on, and where it goes", () => {
       ["diagnostics", "on", "logs.example.com"],
       ["page-text", "on", "logs.example.com"],
       ["analytics", "on", "logs.example.com"],
-      ["watch", "off", "logs.example.com"],
+      ["watch", "off at the start", "logs.example.com"],
       ["webhook", "on", "hooks.example.com"],
     ]);
     expect(r.sends[0].what).not.toContain("No page text");
@@ -183,8 +183,8 @@ describe("genclass privacy: what is on, and where it goes", () => {
       "app.js": "agreed.onclick = () => GenClass.runtime.analytics.start();\n",
     });
     const r = report(dir);
-    expect(states(dir)).toEqual({ diagnostics: "on", analytics: "when called", watch: "on" });
-    expect(r.sends[1].called).toBe("app.js:1");
+    expect(states(dir)).toEqual({ diagnostics: "on", analytics: "off at the start", watch: "on" });
+    expect(r.sends[1]).toMatchObject({ called: "app.js:1", stop: "Take runtime.analytics.start() out of your code." });
     expect(r.runtime).toBe("1.0.0");
     expect(r.loads[0]).toMatchObject({ from: "cdn.jsdelivr.net", what: expect.stringContaining("IP address") });
     expect(readFileText('<meta name="genclass" content="telemetry=off, sink=webhook:https://x.example.com/y">', "index.html").sets[0].opts).toEqual({ telemetry: false, sinks: [] });
@@ -253,7 +253,7 @@ describe("genclass privacy: what is not read is said, never counted as off", () 
   it("createRuntime, and options in GenClass.init() that come after GenClass started, are not read", async () => {
     const own = app(null, { "src/main.jsx": 'import { createRuntime } from "@genclass/runtime";\ncreateRuntime(options);\n' });
     expect(new Set(Object.values(states(own)))).toEqual(new Set(["not read"]));
-    expect(flat(await printed(() => privacy({ cwd: own })))).toContain("src/main.jsx:1: any option");
+    expect(flat(await printed(() => privacy({ cwd: own })))).toContain("src/main.jsx:2: any option");
     expect(opts("", `${AUTO}import { GenClass } from "@genclass/runtime";\nGenClass.init({ telemetry: false });\n`).telemetry).toBe(UNREAD);
     expect(opts("", 'import { GenClass } from "@genclass/runtime";\nGenClass.init({ telemetry: false });\n').telemetry).toBe(false);
   });
@@ -278,6 +278,145 @@ describe("genclass privacy: what is not read is said, never counted as off", () 
     expect(o).toEqual({ token: TOKEN, sinks: ["webhook:https://a.example.com/it's"], analytics: true });
     const dir = app(undefined, { "src/x.test.js": "globalThis.GENCLASS_CONFIG = { telemetry: false };", "src/env.d.ts": "declare var GENCLASS_CONFIG: object;" });
     expect(states(dir).diagnostics).toBe("on");
+  });
+});
+
+describe("genclass privacy: off is said only when nothing here can send", () => {
+  const T = `token: "${TOKEN}"`;
+  const NPM = 'import { GenClass } from "@genclass/runtime";\n';
+  const OFF = `globalThis.GENCLASS_CONFIG = { ${T}, telemetry: false };\n`;
+  const ENTRY = 'import "@genclass/runtime/auto";\n';
+  const page = (entry: string, head = "") => `<!doctype html>\n<html><head>${head}</head><body><script type="module" src="/src/${entry}"></script></body></html>\n`;
+  const META = '<meta name="genclass" content="telemetry=off">';
+  const nuxt = (config: string) => ({ "package.json": '{"name":"shop","dependencies":{"nuxt":"^4.0.0","@genclass/nuxt":"^1.0.0"}}', "src/main.jsx": "", "nuxt.config.ts": `export default defineNuxtConfig({ modules: ["@genclass/nuxt"], ${config} });\n` });
+
+  it("an option only one of two places sets is not read, with both places named", () => {
+    const dir = app(null, { "src/main.jsx": `${NPM}if (import.meta.env.DEV) GenClass.init({ telemetry: false });\nelse GenClass.init({ ${T}, watch: true });\n` });
+    expect(states(dir)).toMatchObject({ diagnostics: "not read", watch: "not read", analytics: "off at the start" });
+    expect(report(dir).notRead.filter((n: { option: string }) => n.option === "telemetry").map((n: { at: string }) => n.at)).toEqual(["src/main.jsx:2", "src/main.jsx:3"]);
+  });
+
+  it.each<[string, string | null, Record<string, string>]>([
+    ["the options written twice", `${OFF}globalThis.GENCLASS_CONFIG = { ${T} };\n`, {}],
+    ["a condition over several lines", `if (\n  dev\n)\n  ${OFF}`, {}],
+    ["an else without braces", `if (a) {\n  b();\n} else\n  ${OFF}`, {}],
+    ["a second entry without the options", OFF, { "admin.html": page("admin.jsx"), "src/admin.jsx": ENTRY }],
+    ["GenClass.init() in another entry", OFF, { "src/admin.jsx": `${NPM}GenClass.init({ ${T} });\n` }],
+    ["a meta tag that one page of two has", null, { "index.html": page("main.jsx", META), "admin.html": page("main.jsx"), "src/main.jsx": ENTRY }],
+    ["a script tag that says it on one page of two", null, { "src/main.jsx": "", "index.html": page("main.jsx", '<script src="/genclass.global.min.js" data-telemetry="off"></script>'), "b.html": page("main.jsx", '<script src="/genclass.global.min.js"></script>') }],
+    ["createRuntime() after GenClass.init()", null, { "src/main.jsx": 'import { GenClass, createRuntime } from "@genclass/runtime";\nGenClass.init({ telemetry: false });\nagreed(() => createRuntime({ telemetry: true }));\n' }],
+    ["an import() of /auto after GenClass.init()", null, { "src/main.jsx": `${NPM}if (dev) GenClass.init({ telemetry: false });\nelse import("@genclass/runtime/auto");\n` }],
+    ["GenClass.init passed on after a call of it", null, { "src/main.jsx": `${NPM}if (dev) GenClass.init({ telemetry: false });\nelse whenIdle(GenClass.init);\n` }],
+    ["options that end in a spread", null, { "src/main.jsx": `${NPM}GenClass.init({ telemetry: false, ...more });\n` }],
+    ["options from another file", null, { "src/main.jsx": `${NPM}import { options } from "./options";\nGenClass.init(options);\n`, "src/options.js": "export const options = { telemetry: false };\n" }],
+    ["Nuxt's options for development", null, nuxt("genclass: {}, $development: { genclass: { telemetry: false } }")],
+    ["two calls of the Astro integration", null, { "package.json": '{"name":"shop","dependencies":{"astro":"^6.0.0"}}', "src/main.jsx": "", "astro.config.mjs": 'import genclass from "@genclass/astro";\nexport default { integrations: [dev ? genclass({ telemetry: false }) : genclass()] };\n' }],
+  ])("telemetry: false in %s is not off", (_name, config, files) => {
+    expect(states(app(config, files)).diagnostics).toBe("not read");
+  });
+
+  it("and is off where every start has it", () => {
+    for (const [config, files] of [
+      [OFF, {}],
+      [`setup(a, (b))\n${OFF}`, {}],
+      [null, { "src/main.jsx": ENTRY, "index.html": page("main.jsx", `<script>${OFF}</script>`) }],
+      [null, { "src/main.jsx": ENTRY, "index.html": page("main.jsx", META), "admin.html": page("main.jsx", META) }],
+      [null, nuxt("genclass: { telemetry: false }")],
+    ] as [string | null, Record<string, string>][]) expect([config, files, states(app(config, files))]).toEqual([config, files, { diagnostics: "off", analytics: "off", watch: "off" }]);
+  });
+
+  it("the package's own GenClass.init() reads no window.GENCLASS_CONFIG: telemetry: false there turns nothing off", () => {
+    expect(states(app(OFF, { "src/main.jsx": `import "../genclass.config";\n${NPM}GenClass.init({ ${T} });\n` })).diagnostics).toBe("on");
+  });
+
+  it("GenClass.init under another name is read; passed on, it is not read", () => {
+    for (const main of [
+      `${NPM}const { init } = GenClass;\ninit({ ${T}, watch: true });\n`,
+      `import gc from "@genclass/runtime";\ngc.init({ ${T}, watch: true });\n`,
+      `import { GenClass as G } from "@genclass/runtime";\nG.init({ ${T}, watch: true });\n`,
+    ]) expect([main, states(app(null, { "src/main.jsx": main }))]).toEqual([main, { diagnostics: "on", analytics: "off at the start", watch: "on" }]);
+    // the script tag's own: what the tag sets counts too, and is not read when no page here has the tag
+    const own = { "src/main.jsx": `const g = window.GenClass;\ng?.init({ ${T}, watch: true });\n` };
+    const tag = (more: string) => ({ "index.html": page("main.jsx", `<script src="/genclass.global.min.js" data-manual${more}></script>`) });
+    expect(states(app(null, { ...own, ...tag("") }))).toEqual({ diagnostics: "on", analytics: "off at the start", watch: "on" });
+    expect(states(app(null, { ...own, ...tag(' data-telemetry="off"') })).diagnostics).toBe("off");
+    expect(states(app(null, own))).toMatchObject({ diagnostics: "not read", analytics: "not read", watch: "not read" });
+    for (const main of [`${NPM}whenIdle(GenClass.init);\n`, `${NPM}boot(GenClass, options);\n`]) expect([main, states(app(null, { "src/main.jsx": main }))]).toEqual([main, expect.objectContaining({ diagnostics: "not read", watch: "not read" })]);
+  });
+
+  it("a meta tag that a framework writes, and a key that the build fills in", () => {
+    expect(states(app(null, { "src/main.jsx": `${ENTRY}useHead({ meta: [{ name: "genclass", content: "watch=on, token=${TOKEN}" }] });\n` })).watch).toBe("on");
+    expect(states(app(null, { "src/main.jsx": `${ENTRY}export const metadata = { other: { genclass: "watch=on, token=${TOKEN}" } };\n` })).watch).toBe("on");
+    expect(states(app('globalThis.GENCLASS_CONFIG = { token: "__GENCLASS_KEY__", watch: true };\n')).watch).toBe("not read");
+    expect(states(app(null, { "src/main.jsx": "", "index.html": page("main.jsx", '<script src="/genclass.global.min.js" data-token="%VITE_KEY%" data-watch="on"></script>') })).watch).toBe("not read");
+  });
+
+  const start = `${NPM}export const rt = GenClass.init({ ${T} });\n`;
+  it.each<[string, Record<string, string>, string]>([
+    ["taken out of the runtime", { "src/main.jsx": `${start}const { watch } = rt;\nagree.onclick = () => watch.start();\n` }, "src/main.jsx:4"],
+    ["taken out of GenClass itself", { "src/main.jsx": `${start}const { runtime: { watch: w } } = GenClass;\nw.start();\n` }, "src/main.jsx:3"],
+    ["in brackets", { "src/main.jsx": `${start}rt["watch"].start();\n` }, "src/main.jsx:3"],
+    ["by a name that code makes", { "src/main.jsx": `${start}for (const part of parts) rt[part].start();\n` }, "src/main.jsx:3"],
+    ["in a banner that never says GenClass", { "src/main.jsx": start, "src/Banner.jsx": 'import { rt } from "./main";\nexport const Banner = () => <button onClick={() => rt.watch?.start()}>OK</button>;\n' }, "src/Banner.jsx:2"],
+    ["under another name", { "src/main.jsx": start, "src/ask.js": "export const ask = ({ watch: w }) => w.start();\n" }, "src/ask.js:1"],
+    ["passed to another file", { "src/main.jsx": `${start}export const recorder = rt.watch;\n`, "src/ask.js": 'import { recorder } from "./main";\nrecorder.start();\n' }, "src/main.jsx:3"],
+  ])("a recording that code may start, %s", async (_name, files, at) => {
+    const dir = app(null, files);
+    expect(report(dir).sends.find((s: { id: string }) => s.id === "watch")).toMatchObject({ state: "off at the start", called: at });
+    const text = flat(await printed(() => privacy({ cwd: dir })));
+    expect(text).toContain(`Your code may start it (${at}).`);
+    expect(text).toContain("Say that visits are recorded.");
+  });
+
+  it("with no such code it says that none was found, and form libraries, styles and stop() are not taken for one", async () => {
+    const dir = app(null, { "src/main.jsx": `${start}bye(() => rt.watch.stop());\n`, "src/Form.jsx": 'const { watch } = useForm();\nexport const F = () => <p align="start" className="items-start">{watch("name")}</p>;\n' });
+    const r = report(dir);
+    expect(r.sends.map((s: { state: string; called?: string }) => [s.state, s.called])).toEqual([["on", undefined], ["off at the start", undefined], ["off at the start", undefined]]);
+    expect(r.stores.some((s: { name: string }) => s.name.startsWith("genclass.watch"))).toBe(false);
+    const text = flat(await printed(() => privacy({ cwd: dir })));
+    expect(text).toContain("Only a call to runtime.watch.start() would turn it on, and none was found here.");
+    expect(text).not.toContain("visits are recorded");
+  });
+
+  it("a package of the same repository that starts GenClass, or a recording, is read too", () => {
+    const root = tempDir();
+    const shop = (main: string, deps: object) => {
+      viteApp(join(root, "apps/shop"), { dependencies: { react: "^19.0.0", ...deps } });
+      write(root, { "package.json": '{"workspaces":["apps/*","packages/*"]}', "apps/shop/src/main.jsx": main });
+      return join(root, "apps/shop");
+    };
+    write(root, { "packages/monitor/package.json": '{"name":"@acme/monitor"}', "packages/monitor/src/index.js": `${NPM}export const start = () => GenClass.init({ ${T}, watch: true });\n` });
+    const r = report(shop('import { start } from "@acme/monitor";\nstart();\n', { "@acme/monitor": "*" }));
+    expect(r).toMatchObject({ setUp: true, files: ["../../packages/monitor/src/index.js"] });
+    expect(r.sends.at(-1)).toMatchObject({ id: "watch", state: "on" });
+    // an app that does not use that package has no GenClass
+    expect(report(shop("", {})).setUp).toBe(false);
+    write(root, { "packages/monitor/src/index.js": "export const agreed = (rt) => rt.watch.start();\n" });
+    expect(report(shop(start, { "@acme/monitor": "*" })).sends.at(-1)).toMatchObject({ state: "off at the start", called: "../../packages/monitor/src/index.js:1" });
+  });
+});
+
+describe("genclass privacy: who gets it", () => {
+  it("Global Privacy Control and the other switches stop what goes to GenClass, not the app's own webhook", () => {
+    const cfg = (more: string) => report(app(`globalThis.GENCLASS_CONFIG = { token: "${TOKEN}", ${more} };`));
+    const r = cfg('sinks: ["webhook:https://hooks.example.com/x"]');
+    for (const l of r.optOuts) expect(l).toContain("to GenClass");
+    expect(r.sends.at(-1).where).toBe("Of the ways out below, only ?genclass=off stops it.");
+    expect(cfg('telemetry: { endpoint: "https://logs.example.com/x" }').optOuts[0]).toContain("sends nothing to logs.example.com");
+  });
+
+  it("names Cloudflare and OpenAI as PRIVACY.md does, and only where GenClass gets the data", () => {
+    const md = readFileSync(new URL("../../../PRIVACY.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+    for (const s of ["our collector on Cloudflare and stored in Cloudflare R2", "adds up the app's last 400 recordings", "language model (OpenAI's API)", "are sent to OpenAI's API, with the same key as `genclass ask`"]) expect(md).toContain(s);
+    const who = (config: string) => Object.fromEntries(report(app(`globalThis.GENCLASS_CONFIG = { ${config} };`)).others.map((x: { name: string; what: string }) => [x.name, x.what]));
+    const all = who(`token: "${TOKEN}", analytics: true, watch: true`);
+    expect(Object.keys(all)).toEqual(["Cloudflare", "OpenAI"]);
+    for (const s of ["recordings", "visits", "e-mail reports", "Cluks", "genclass ask"]) expect(all.OpenAI).toContain(s);
+    expect(who(`token: "${TOKEN}"`).OpenAI).not.toMatch(/recordings|visits/);
+    // no key, no dashboard: nothing of it reaches a language model
+    expect(Object.keys(who(""))).toEqual(["Cloudflare"]);
+    expect(who(`token: "${TOKEN}", telemetry: { endpoint: "https://logs.example.com/x" }`)).toEqual({});
+    expect(who("telemetry: false")).toEqual({});
   });
 });
 
