@@ -13,8 +13,8 @@
   the indentation of `package.json` and `.mcp.json`. Lines you or your agent wrote are named with their place, and it then says that GenClass is
   still in the app; the two Vite settings then stay too, because the build needs them. It also says that your live site keeps GenClass until you publish.
 - **An app is no longer called what its starter called it.** Lovable, v0, Bolt and the framework starters give every project the same
-  name, so two projects ended up as one app with one dashboard. Such an app takes the name of its repository or its folder, and that
-  is the name sent to genclass.dev when the app is made. With `--yes` an app is never joined to another one by a starter's name.
+  name, so two projects ended up as one app with one dashboard. Such an app, or one whose name only names a part
+  (`web`), takes the name of its repository or its folder, and that is the name sent to genclass.dev when the app is made. With `--yes` an app is never joined to another one by a starter's name.
 - Where the build names its own Vite config (`vite build --config config/vite.prod.js`), that file gets the settings.
 - On Free, "set this app up" is now the menu's first line and "start Solo Dev" the second.
 - **Shorter for a plain website.** A folder of pages without a repository is not asked about tests, pull requests and coding agents.

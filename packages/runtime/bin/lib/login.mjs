@@ -69,7 +69,8 @@ dashboard
   --no-connect     login: do not offer to connect the app in this folder
   --app <id|name>  use this app of your account
   --name <name>    create a new app with this name (default: package.json's name, or
-                   the repository's or folder's when a starter chose that one)
+                   the repository's or folder's when a starter chose that one
+                   or it only names a part, like "web")
   --dry-run        connect: show what would change; it reads your app list, and creates and writes nothing
   --no-install     do not run the package manager (when connect sets GenClass up)
   --no-watch       login, connect: leave Live Watch out (it comes on with the app's first key; init --help says what it

@@ -71,7 +71,7 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
   --token <gc_...> use this app token (no new app is made). By default, on a new setup and only once you
                    approve the changes (or pass --yes), init creates one at genclass.dev (sending
                    the app's name: package.json's, or the repository's or folder's when a starter
-                   chose that one), writes it into what it adds, and saves the token and your
+                   chose that one or it only names a part, like "web"), writes it into what it adds, and saves the token and your
                    private dashboard link in ${LOCAL_FILE} (the dashboard is free, and \`dashboard\`
                    prints the link again; what each plan shows: ${PRICING_URL}). Signed in
                    (\`login\`), init first asks whether the new app goes into your GenClass account

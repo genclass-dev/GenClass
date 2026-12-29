@@ -102,7 +102,7 @@ new app goes into your account instead of getting a private link (`--yes`: it do
 | `--no-browser` | login | print the link only, do not open a browser (it works from any device) |
 | `--no-connect` | login | do not offer to connect the app in this folder |
 | `--app <id\|name>` | login, connect | use this app of your account |
-| `--name <name>` | login, connect | create a new app with this name (default: `package.json`'s name, or the repository's or the folder's when a starter chose that one) |
+| `--name <name>` | login, connect | create a new app with this name (default: `package.json`'s name, or the repository's or the folder's when a starter chose that one or it only names a part, like `web`) |
 | `--dry-run` | connect | show what would change; it reads your app list, and creates and writes nothing |
 | `--no-install` | login, connect | do not run the package manager (when connect sets GenClass up) |
 | `--cwd <dir>` | all four | the project directory (default: the current directory) |
@@ -112,7 +112,7 @@ new app goes into your account instead of getting a private link (`--yes`: it do
 ## What does the CLI send to genclass.dev?
 
 Nothing until you run one of these commands (or approve `init`'s changes). `init` creates a dashboard only after you
-approve its diff (it sends the app's name (`package.json`'s, or the repository's or the folder's when a starter chose that one)). `login` asks genclass.dev for a sign-in code with
+approve its diff (it sends the app's name (`package.json`'s, or the repository's or the folder's when a starter chose that one or it only names a part, like `web`)). `login` asks genclass.dev for a sign-in code with
 `client_name: "genclass-runtime <version>"` (the approval page shows that name and your account page lists the
 session under it), and polls until you approve it, then reads your account's apps. `whoami`, `connect` and (signed
 in, without a private link here) `dashboard` read your account's apps; creating an app sends its name, and adding an existing dashboard sends its link from

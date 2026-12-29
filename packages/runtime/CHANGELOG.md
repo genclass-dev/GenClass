@@ -13,8 +13,8 @@ The command line only (`genclass-runtime`, and the setup of `genclass`); the lib
 - A file that cannot be written is found before anything is installed, sent or removed; when a write fails halfway (a full disk), every
   file gets its own bytes back, and one that could not is named with a copy.
 - A file you save between the preview and your yes, or during the install, is not written over: nothing is written, and it says which file.
-- `init`, `login` and `connect` send the repository's or the folder's name for a new app when a starter chose the one in `package.json`.
-- `init` edits only what `remove` finds again: nothing outside the folder, behind a link or in a package. Where the line has no safe
+- `init`, `login` and `connect` send the repository's or the folder's name for a new app when a starter chose the one in `package.json` or it only names a part (`web`).
+- `init` edits only what `remove` finds again: nothing outside the folder, behind a link that leads out of it or in a package. Where the line has no safe
   place (a first statement that goes on in the next line), it prints the tag to add instead.
 - `init` says why it leaves a project alone (React Native, a library, WordPress, a `package.json` that is not valid JSON), and prints the script
   tag with the app's key where a framework takes it in its own config.

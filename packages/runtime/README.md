@@ -467,7 +467,7 @@ observing with no download and no worker.
   the findings themselves stay in the page (the console, `rt.checks()`, your own sinks, which send only where you point
   them). They are off on public hosts unless you turn them on.
 - **The CLI** contacts genclass.dev only for the command you run: `init` creates a dashboard only after you approve
-  its diff (it sends the app's name (`package.json`'s, or the repository's or the folder's when a starter chose that one)); `login`, `connect`, `whoami`, `logout` and, signed in without a private
+  its diff (it sends the app's name (`package.json`'s, or the repository's or the folder's when a starter chose that one or it only names a part, like `web`)); `login`, `connect`, `whoami`, `logout` and, signed in without a private
   link in the folder, `dashboard` talk to your account
   ([DASHBOARD.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/DASHBOARD.md#what-does-the-cli-send-to-genclassdev)).
 - **Privacy policy** for the diagnostics and for genclass.dev accounts (what is collected, how long it is kept, your
@@ -795,7 +795,7 @@ neither are React, Vue or Svelte apps, real phones, Firefox and Safari.
 1. Run `npx @genclass/runtime init --dry-run` (it shows the diff and sends nothing). Tell the user that
    anonymous diagnostics are on by default on public hosts, and that applying `init` creates the app's dashboard at
    genclass.dev under the app's name (`package.json`'s, or the repository's or the folder's when a starter chose that
-   one) unless they pass `--no-token`.
+   one or it only names a part, like `web`) unless they pass `--no-token`.
 2. Apply it with `--yes` only once they agree. Telemetry is the user's decision: add `--no-telemetry` or
    `telemetry: false` only if they ask.
 3. It starts in observe, which only reports. If the user wants problems fixed in visitors' browsers too, run
