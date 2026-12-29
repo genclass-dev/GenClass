@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS monitors (
 -- the minute sweep reads due jobs and due uptime checks each on their own, so checks waiting for a request never hold
 -- up the jobs
 CREATE INDEX IF NOT EXISTS monitors_kind_due ON monitors (kind, due_at) WHERE due_at IS NOT NULL;
+-- the minute cron's read of what went wrong in the last hours, for a problem nobody was told of (alerts.ts resendAlerts)
+CREATE INDEX IF NOT EXISTS monitors_trouble ON monitors (since) WHERE state IN ('failing', 'missed', 'down');
 
 -- monitor_runs: the last 30 runs of a job and the last 30 requests of an uptime check, for the strip chart. A run that
 -- was expected and did not start is a row too (status 'missed'). Trimmed to 30 per monitor by the write that adds a

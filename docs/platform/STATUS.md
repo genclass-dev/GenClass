@@ -323,12 +323,14 @@ The details, and the smaller ones:
   `unhandled` session is stored as errored, so the same page gets two crash-free rates depending on the SDK. Either
   the monitor says errored (Sentry 11's reading: the page did not crash), or the model gains an `unhandled` outcome
   (a new value, rule 15) and both keep it.
-- Alerts to Slack and webhooks: 20 an hour each for an app's errors, its jobs and its uptime checks, apart from each
-  other and from detections (`forward.ts` `ALERTS_HOURLY`); more than 3 new errors in one request are one message; one
-  job or check sends at most 5 an hour, and the fifth says so. A job's or an uptime check's problem that arrived nowhere
-  is sent again after 1, 10 and 60 minutes. An e-mail's subject names nothing that comes with the app's public key.
-  Left: an app whose old errors have a `fingerprint` of their own or more than 30 frames can be told of them as new
-  on the first day; an owner who is signed out and opens an alert's link lands on the app, not on the error.
+- Alerts to Slack and webhooks: 20 an hour each for an app's errors, its jobs, the jobs it has not had for a day and
+  its uptime checks, apart from each other and from detections (`forward.ts` `ALERTS_HOURLY`); more than 3 new errors in
+  one request are one message; one job or check sends at most 5 an hour, and the fifth says so (a recovery after it is on
+  the dashboard only). A job's or an uptime check's problem that nobody was told of is sent again after 1, 10 and 60
+  minutes while it lasts. An e-mail's subject names nothing that comes with the app's public key.
+  Left: a made-up error or job can use up the day's one e-mail of its rule (rule 13), not the messages to Slack; an app
+  whose old errors have a `fingerprint` of their own or more than 30 frames can be told of them as new on the first day;
+  an owner who is signed out and opens an alert's link lands on the app, not on the error.
 - Alerts: warnings never alert (fatal and error only); recoveries and page-speed regressions go to Slack and webhooks,
   never by e-mail (an alert e-mail's subject says P0); one e-mail per app and rule a day, so a second new error that
   day is forwarded but not e-mailed. The daily page-speed check looks at the 100 apps with the newest samples, and its

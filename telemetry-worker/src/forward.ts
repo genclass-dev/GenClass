@@ -37,10 +37,11 @@ export const ALERTS_HOURLY = 20;
 /** The alerts one job or uptime check may forward in a UTC hour; the last of them says that it is the last. */
 export const SUBJECT_HOURLY = 5;
 /**
- * The shares: errors (and page speed), jobs, uptime checks. An app's key is public, so anyone can make errors and
- * check-ins up; what is counted apart cannot use up what an outage needs.
+ * The shares: errors (and page speed), jobs the app has had for a day, jobs it has not, uptime checks. An app's key is
+ * public, so anyone can make errors and check-ins up, names of jobs too; what is counted apart cannot use up what an
+ * outage or a job that has run for weeks needs.
  */
-export type AlertShare = "error" | "job" | "uptime";
+export type AlertShare = "error" | "job" | "newjob" | "uptime";
 /** Distinct records one batch may forward (bounds outgoing requests per batch). */
 const PER_BATCH = 20;
 const TIMEOUT_MS = 8000;
@@ -602,7 +603,7 @@ export async function claimAlertSend(db: D1Like, projectId: string, share: Alert
 
 /** Says on the app's Slack and webhook destinations that a share's hour is used up, where a failed send is said. Never throws. */
 export async function noteHeldBack(db: D1Like, projectId: string, share: AlertShare, now: Date): Promise<void> {
-  const what = { error: "error", job: "job", uptime: "uptime" }[share];
+  const what = { error: "error", job: "job", newjob: "new job", uptime: "uptime" }[share];
   await db
     .prepare("UPDATE integrations SET last_error = ?1 WHERE project_id = ?2 AND enabled = 1 AND kind IN ('slack', 'webhook')")
     .bind(`held back: an app's ${what} alerts are ${ALERTS_HOURLY} an hour at most (${now.toISOString().slice(0, 16).replace("T", " ")} UTC)`, projectId)

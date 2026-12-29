@@ -361,11 +361,12 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     const w = await world({ webhook: false });
     const many = (k: number) => ({ ...errors(), errors: Array.from({ length: 20 }, (_, i) => ({ ...errors().errors[0]!, type: `Kind${k}x${i}`.replace(/\d/g, (d) => "abcdefghij"[Number(d)]!) })) });
     await w.ingest(many(1));
-    expect(w.out.slack().map((s) => JSON.parse(s.body).text.split("*")[1])).toEqual([
+    // four requests at once: they may arrive in any order
+    expect(w.out.slack().map((s) => JSON.parse(s.body).text.split("*")[1]).sort()).toEqual([
+      "17 more new errors",
       "New error: Kindbxa in totalOf (srv/app/src/orders.ts)",
       "New error: Kindbxb in totalOf (srv/app/src/orders.ts)",
       "New error: Kindbxc in totalOf (srv/app/src/orders.ts)",
-      "17 more new errors",
     ]);
     for (let k = 2; k < 12; k++) await w.ingest(many(k), new Date(NOW.getTime() + k * 1000));
     expect(w.out.slack()).toHaveLength(ALERTS_HOURLY);
@@ -385,7 +386,7 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     expect(m.subject).toBe("[P0] Acme shop: New error");
     const all = [m.subject, m.html, m.text, ...w.out.sent.map((s) => s.body)];
     for (const s of all) for (const bad of ["declined", "genclass-billing", "\u202e", "call"]) expect(s, bad).not.toContain(bad);
-    expect(JSON.parse(w.out.hooks()[0]!.body)).toMatchObject({ title: "New error", detail: "First seen. The app did not catch it." });
+    expect(JSON.parse(w.out.hooks()[0]!.body)).toMatchObject({ title: "New error in (renew.ts)", detail: "First seen. The app did not catch it." });
   });
 
   it("an app that has just moved to another account: its old owner is not mailed", async () => {
@@ -598,6 +599,76 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
       expect(told()).toBe(broken.slack ? 2 : 1);
     });
   }
+
+  /** An app with a job of each name, known since `days` ago, and each failing at `at`; what the ingest told is thrown away. */
+  const failing = (w: Awaited<ReturnType<typeof world>>, slugs: string[], at: Date, token = w.app.token) => {
+    for (const slug of slugs)
+      w.sql.db
+        .prepare("INSERT INTO monitors (token, slug, kind, created, updated, state, was, since) VALUES (?, ?, 'cron', ?, ?, 'failing', 'ok', ?)")
+        .run(token, slug, new Date(at.getTime() - 9 * DAY).toISOString(), at.toISOString(), at.toISOString());
+  };
+
+  it("a problem whose alert never got as far as a row is told by a later minute, once; with nowhere to send it, the tries end too", async () => {
+    const w = await world({ webhook: false });
+    vi.stubGlobal("fetch", w.out.f);
+    failing(w, ["nightly"], NOW);
+    for (let i = 0; i <= 125; i++) await cron(w.env, MONITOR_CRON, new Date(NOW.getTime() + i * MIN));
+    expect(w.out.slack().map((s) => JSON.parse(s.body).text)).toEqual([expect.stringMatching(/^\*Job failed: nightly\* in Acme shop\. Failing since 2026-12-05 12:30 UTC\. No earlier message about it arrived\./)]);
+    const v = await world({ slack: false, webhook: false });
+    v.sql.db.prepare("UPDATE accounts SET report_alerts = 0").run();
+    failing(v, ["nightly"], NOW);
+    for (let i = 0; i <= 125; i++) await cron(v.env, MONITOR_CRON, new Date(NOW.getTime() + i * MIN));
+    expect(v.rows("SELECT via, tries FROM platform_alerts")).toEqual([{ via: 0, tries: 3 }]);
+  });
+
+  it("an app with 100 jobs in trouble does not hold up another app's", async () => {
+    const w = await world({ webhook: false });
+    w.sql.db.prepare("UPDATE accounts SET report_alerts = 0").run();
+    vi.stubGlobal("fetch", w.out.f);
+    const other = await createApp(w.env, w.cookie, "Noisy");
+    failing(w, Array.from({ length: 100 }, (_, i) => `a${i}`), NOW, other.token);
+    failing(w, ["zz-nightly"], new Date(NOW.getTime() + 1000));
+    await cron(w.env, MONITOR_CRON, new Date(NOW.getTime() + 2 * MIN));
+    expect(w.out.slack().map((s) => JSON.parse(s.body).text.split("*")[1])).toEqual(["Job failed: zz-nightly"]);
+  });
+
+  it("made-up job names do not silence a job the app has had for a day", async () => {
+    const w = await world({ webhook: false });
+    const at = (m: number) => new Date(NOW.getTime() + m * MIN);
+    await w.ingest(checkins("nightly", "ok", new Date(NOW.getTime() - 3 * DAY)), new Date(NOW.getTime() - 3 * DAY));
+    for (let i = 0; i < 30; i++) await w.ingest(checkins(`fake-${i}`, "error", NOW), NOW);
+    expect(w.out.slack()).toHaveLength(ALERTS_HOURLY);
+    expect(String(w.rows("SELECT last_error FROM integrations")[0]!.last_error)).toMatch(/^held back: an app's new job alerts are 20 an hour at most/);
+    await w.ingest(checkins("nightly", "error", at(5)), at(5));
+    expect(JSON.parse(w.out.slack().at(-1)!.body).text).toContain("*Job failed: nightly*");
+  });
+
+  it("a problem that is over by the time of its second try is not told, and a run that never ended is not called failed", async () => {
+    const w = await world({ webhook: false });
+    w.sql.db.prepare("UPDATE accounts SET report_alerts = 0").run();
+    let status = 503;
+    const glob = recorder(() => status);
+    vi.stubGlobal("fetch", glob.f);
+    const at = (m: number) => new Date(NOW.getTime() + m * MIN);
+    await w.ingest(checkins("nightly", "ok", NOW), NOW, glob.f);
+    const start = { ...checkins("nightly", "in_progress", at(1)) };
+    (start.checkins[0]!.config as Record<string, unknown>).maxRuntimeMin = 2;
+    await w.ingest(start, at(1), glob.f);
+    for (let i = 2; i <= 4 && !glob.slack().length; i++) await cron(w.env, MONITOR_CRON, at(i));
+    expect(JSON.parse(glob.slack()[0]!.body).text).toContain("*Job timed out: nightly*");
+    status = 200;
+    await cron(w.env, MONITOR_CRON, at(6));
+    expect(JSON.parse(glob.slack().at(-1)!.body).text).toContain("*Job timed out: nightly* in Acme shop. Failing since");
+    // the next failure reaches nobody, and the job recovers before the second try
+    await w.ingest(checkins("nightly", "ok", at(7)), at(7), glob.f);
+    status = 503;
+    await w.ingest(checkins("nightly", "error", at(8)), at(8), glob.f);
+    await w.ingest(checkins("nightly", "ok", at(9)), at(9), glob.f);
+    status = 200;
+    const told = glob.slack().length;
+    for (let i = 9; i <= 80; i++) await cron(w.env, MONITOR_CRON, at(i));
+    expect(glob.slack()).toHaveLength(told);
+  });
 
   it("a destination that never answers is tried three more times in an hour, then not again", async () => {
     const w = await world({ webhook: false });
@@ -889,18 +960,22 @@ describe("the rules' pure parts", () => {
   });
 
   it("wordOf, placeWords and nameOf: a name of a program, never a sentence or an address", () => {
-    expect(["TypeError", "django.db.utils.OperationalError", "Net::ReadTimeout", "evil.com", "Your card was declined", "a/b", "", null].map((v) => wordOf(v as string))).toEqual(["TypeError", "OperationalError", "ReadTimeout", "com", null, null, null, null]);
-    expect(["totalOf (srv/app/src/orders.ts)", "(app.js)", "Cart.pay (src/cart.tsx)", "pay (evil.com/renew.ts)", "(evil.com/renew.ts)", "main (renew.rs)", "renew at (src/a.ts)", "<anonymous> (src/a.ts)"].map(placeWords)).toEqual([
+    expect(["TypeError", "django.db.utils.OperationalError", "Net::ReadTimeout", "evil.com", "Your card was declined", "a/b", "Illuminate\\Database\\QueryException", "call_1_800_555_1234", "", null].map((v) => wordOf(v as string))).toEqual(["TypeError", "OperationalError", "ReadTimeout", "com", null, null, "QueryException", null, null, null]);
+    expect(["totalOf (srv/app/src/orders.ts)", "(app.js)", "Cart.pay (src/cart.tsx)", "pay (evil.com/renew.ts)", "(evil.com/renew.ts)", "main (renew.rs)", "renew at (src/a.ts)", "<anonymous> (src/a.ts)", "(x/evil.com)", "(evil.com~/a/b.ts)", "run (node_modules/lodash.debounce/index.js)", "(src/app.module/cart.service.ts)"].map(placeWords)).toEqual([
       "totalOf (srv/app/src/orders.ts)",
       "(app.js)",
       "pay (src/cart.tsx)",
-      "pay",
-      null,
+      "pay (renew.ts)",
+      "(renew.ts)",
       "main",
       null,
       "(src/a.ts)",
+      null,
+      "(a/b.ts)",
+      "run (index.js)",
+      "(cart.service.ts)",
     ]);
-    expect(["web@1.4.2", "1.4.2-beta.1", "0f3c2ab", "com.example.app@2.0.1+7", "production", "evil.com/renew", "renew at once", "evil.com", "x".repeat(80), null].map((v) => nameOf(v as string))).toEqual(["web@1.4.2", "1.4.2-beta.1", "0f3c2ab", "2.0.1+7", "production", null, null, null, null, null]);
+    expect(["web@1.4.2", "1.4.2-beta.1", "0f3c2ab", "com.example.app@2.0.1+7", "production", "evil.com/renew", "renew at once", "evil.com", "x".repeat(80), null, "2.1.0.RELEASE", "release/1.2", "2026.12.29", "v1.2.3-rc.1"].map((v) => nameOf(v as string))).toEqual(["web@1.4.2", "1.4.2-beta.1", "0f3c2ab", "2.0.1+7", "production", null, null, null, null, null, "2.1.0.RELEASE", "release/1.2", "2026.12.29", "v1.2.3-rc.1"]);
   });
 
   it("framePlaceOf: a frame's place only", () => {

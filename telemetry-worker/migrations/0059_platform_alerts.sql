@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS platform_alerts (
   sent    TEXT NOT NULL,              -- ISO time of the last alert (a job's or an uptime check's: of its last change)
   via     INTEGER NOT NULL DEFAULT 0, -- where that alert went: 1 the app's forwarding destinations, 2 e-mail (a recovery goes where it went)
   tries   INTEGER NOT NULL DEFAULT 0, -- a job's or an uptime check's alert that arrived nowhere: how often it was sent again (alerts.ts resendAlerts)
+  told    TEXT,                       -- a job's or an uptime check's: the rule of the alert ("job.timed-out"), for sending it again
   PRIMARY KEY (token, rule, subject)
 ) WITHOUT ROWID;
 -- the daily retention

@@ -79,9 +79,13 @@ export default {
     if (event?.cron === MONITOR_CRON) {
       // jobs whose check-in is late and uptime checks that are due (src/platform/monitors.ts), then their alerts
       const now = new Date();
-      ctx.waitUntil(platformMinute(db, now, async (changes) => void (await monitorAlerts(env, changes, now))).catch(() => undefined));
-      // and the alerts of the minutes before that arrived nowhere
-      ctx.waitUntil(resendAlerts(env, now).catch(() => undefined));
+      // and after it, so that what is over is known to be, the problems of the minutes before that nobody was told of
+      ctx.waitUntil(
+        platformMinute(db, now, async (changes) => void (await monitorAlerts(env, changes, now)))
+          .catch(() => undefined)
+          .then(() => resendAlerts(env, now))
+          .catch(() => undefined),
+      );
       return;
     }
     if (event?.cron === REPORT_CRON) {
