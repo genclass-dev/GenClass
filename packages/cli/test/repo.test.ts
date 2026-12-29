@@ -175,7 +175,7 @@ describe("genclass in the project: adding it (src/repo.mjs keepCommand)", () => 
     expect(said).toContain("genclass is in this project: pnpm genclass");
     expect(pkgOf(dir).scripts).toEqual({ genclass: "genclass" });
     // and taking it out is done when it is out
-    expect(flat(await printed(async () => expect(await remove(["--cwd", dir, "--yes"], { runtime: async () => 0, runGit: noGit, install })).toBe(0)))).toContain("Removed.");
+    expect(flat(await printed(async () => expect(await remove(["--cwd", dir, "--yes"], { runGit: noGit, install })).toBe(0)))).toContain("Removed.");
   });
 
   it("a workspace: the app's own folder gets it; a root that has it serves the app", async () => {
