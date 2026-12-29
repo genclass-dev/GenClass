@@ -476,7 +476,23 @@ export interface Access {
    * limits (apps, seats), never a subscription, a trial or a renewal. Every other grant is GenClass's by hand.
    */
   lifetime?: boolean;
+  /** A grant with its plan's own limits that ends (an event code, src/event-codes.ts); set with source "comp". */
+  capped?: boolean;
+  /** When a capped grant ends (ISO). */
+  until?: string;
+  /**
+   * The plan is a Shopify store's test charge (src/shopify/billing.ts): everything the plan has, and no money moves.
+   * Only what a plan's price pays for asks (pays).
+   */
+  test?: boolean;
 }
+
+/**
+ * Somebody pays for this plan, or GenClass gave it by hand or for life: not Free, not a Shopify store's test charge, and
+ * not an event code's days (capped), which hundreds of people can have on one weekend. It decides the part of the day's
+ * model calls an account draws on (src/model-budget.ts), so an event never uses up what is kept for customers.
+ */
+export const pays = (a: Access): boolean => a.source !== null && a.test !== true && a.capped !== true;
 
 /**
  * The end date of an AppSumo lifetime grant (src/appsumo.ts): a grant with exactly this comp_until is the plan for
@@ -486,7 +502,14 @@ export const LIFETIME_UNTIL = "2126-01-01T00:00:00.000Z";
 /** This account row holds an AppSumo lifetime grant. */
 export const isLifetime = (row: { comp_until?: string | null } | null | undefined): boolean => row?.comp_until === LIFETIME_UNTIL;
 
-/** The columns accountAccess reads (accounts, migrations 0004, 0006 and 0014). */
+/**
+ * This account row's grant has its plan's own limits (apps, seats, recordings): an AppSumo lifetime grant, or one from
+ * an event code (src/event-codes.ts), whose comp_own_limits is its comp_until. A grant given by hand has none.
+ */
+export const ownLimits = (row: { comp_until?: string | null; comp_own_limits?: string | null } | null | undefined): boolean =>
+  isLifetime(row) || (!!row?.comp_until && row.comp_own_limits === row.comp_until);
+
+/** The columns accountAccess reads (accounts, migrations 0004, 0006, 0014 and 0051). */
 export interface AccessRow {
   plan: string | null;
   stripe_mode: string | null;
@@ -495,9 +518,11 @@ export interface AccessRow {
   comp_plan?: string | null;
   /** The paid seats of a per_seat plan: the subscription's quantity (migration 0014, src/stripe.ts). */
   seats?: number | null;
+  /** The comp_until of a grant with its plan's own limits (migration 0051; ownLimits). */
+  comp_own_limits?: string | null;
 }
 
-export const ACCESS_COLUMNS = "plan, stripe_mode, comp_until, comp_plan, seats";
+export const ACCESS_COLUMNS = "plan, stripe_mode, comp_until, comp_plan, seats, comp_own_limits";
 export const NO_ACCESS: Access = { plan: FREE, source: null, seats: FREE.limits.seats ?? null };
 /**
  * What an app past the apps its account's plan covers gets (accessIn's lock): plans.json version 9's Free, kept here
@@ -560,10 +585,12 @@ export function accessOf(row: AccessRow | null | undefined, mode: StripeMode | n
   const grant = grantPlan(row.comp_plan);
   // an AppSumo lifetime grant has its plan's own limits, like a subscription to it (isLifetime)
   const life = comp && isLifetime(row);
+  const own = comp && ownLimits(row);
   // a paid plan wins a grant of the same plan (Manage billing, the subscription's state), with the grant's room: no
   // seat limit (the grant never had one); coverage gives it every app too
-  if (paid.id !== "free" && (!comp || rank(paid) >= rank(grant))) return { plan: paid, source: "paid", seats: comp && !life && rank(grant) === rank(paid) ? null : seatsOf(paid, "paid", row.seats) };
+  if (paid.id !== "free" && (!comp || rank(paid) >= rank(grant))) return { plan: paid, source: "paid", seats: comp && !own && rank(grant) === rank(paid) ? null : seatsOf(paid, "paid", row.seats) };
   if (life) return { plan: grant, source: "comp", seats: grant.limits.seats ?? null, lifetime: true };
+  if (own) return { plan: grant, source: "comp", seats: grant.limits.seats ?? null, capped: true, until: row.comp_until! };
   if (comp) return { plan: grant, source: "comp", seats: seatsOf(grant, "comp", null) };
   return NO_ACCESS;
 }
@@ -579,16 +606,27 @@ export function better(a: Access, b: Access): Access {
 }
 
 /** The columns a project's own plan is read from (migration 0016). */
-export const PROJECT_PLAN_COLUMNS = "id, token, created, plan, stripe_mode, comp_until, comp_plan";
+export const PROJECT_PLAN_COLUMNS = "id, token, created, plan, stripe_mode, subscription_status, comp_until, comp_plan";
 export interface ProjectPlanRow {
   id: string | null;
   token: string;
   created: string;
   plan: string | null;
   stripe_mode: string | null;
+  /** Read only to know a store's test charge (isTestCharge); left out where that does not matter. */
+  subscription_status?: string | null;
   comp_until: string | null;
   comp_plan: string | null;
 }
+
+/**
+ * What projects.subscription_status says of a store's plan on a test charge, and of one in its free days
+ * (src/shopify/billing.ts writePlan): neither is a status Stripe has, so nothing that asks whether a subscription
+ * bills takes it for one.
+ */
+export const TEST_CHARGE = "test";
+export const TEST_CHARGE_TRIAL = "test_trialing";
+const isTestCharge = (r: ProjectPlanRow): boolean => r.stripe_mode === "shopify" && (r.subscription_status === TEST_CHARGE || r.subscription_status === TEST_CHARGE_TRIAL);
 
 /**
  * What an account gives every one of its apps: a subscription of the whole account from before plans were per
@@ -602,13 +640,23 @@ export function accountWide(row: AccessRow | null | undefined, mode: StripeMode 
 }
 
 /**
+ * What an app with no account has of its own: a store's Shopify plan (stripe_mode 'shopify', src/shopify/billing.ts)
+ * and, for a Shopify store's app only, GenClass's grant (comp_until, comp_plan: a pilot set by hand on
+ * genclass.dev/admin). Any other app with no account has neither: Free.
+ */
+export function storeOwnRow(row: ProjectPlanRow, store: boolean): ProjectPlanRow {
+  const shopify = row.stripe_mode === "shopify";
+  return { ...row, plan: shopify ? row.plan : null, stripe_mode: shopify ? row.stripe_mode : null, comp_until: store ? row.comp_until : null, comp_plan: store ? row.comp_plan : null };
+}
+
+/**
  * A project's own access: its paid plan (as the current Stripe key sees it) or its grant (accessOf), else Free. A
  * subscription bought per project (version 4) included the whole team: no seat limit (seatsOf).
  */
 export const projectOwnAccess = (r: ProjectPlanRow, mode: StripeMode | null, now: Date): Access => {
   const a = accessOf({ plan: r.plan, stripe_mode: r.stripe_mode, comp_until: r.comp_until, comp_plan: r.comp_plan, seats: null }, mode, now);
   // version 7 made Pro one developer (limits.seats 1): an app's own subscription still holds the whole team
-  return a.source === "paid" ? { ...a, seats: null } : a;
+  return a.source === "paid" ? { ...a, seats: null, ...(isTestCharge(r) ? { test: true } : {}) } : a;
 };
 
 /**
@@ -620,9 +668,15 @@ export async function accountAccess(db: D1Like, accountId: string, env: Env, now
   const mode = stripeMode(env);
   const row = await db.prepare(`SELECT ${ACCESS_COLUMNS} FROM accounts WHERE id = ?`).bind(accountId).first<AccessRow>();
   let best = accessOf(row, mode, now);
+  let paying = pays(best);
   const r = await db.prepare(`SELECT ${PROJECT_PLAN_COLUMNS} FROM projects WHERE account_id = ?`).bind(accountId).all<ProjectPlanRow>();
-  for (const p of r.results ?? []) best = better(best, projectOwnAccess(p, mode, now));
-  return best;
+  for (const p of r.results ?? []) {
+    const a = projectOwnAccess(p, mode, now);
+    paying ||= pays(a);
+    best = better(best, a);
+  }
+  // a store's test charge can be the better plan of an account that pays for another one
+  return best.test && paying ? { ...best, test: false } : best;
 }
 
 /** The account's plan for its entitlements at `now`: the paid plan or the grant's, else Free. */
@@ -680,28 +734,31 @@ export interface Coverage {
  * when version 5 came while that same subscription lasts (accounts.apps_kept, migration 0021: what was bought before
  * 13 November 2026 keeps covering the apps it covered). An app with a subscription of its own is always covered and
  * not counted. A grant covers every app, a paid plan under a grant of the same plan too; Free covers its limits.apps.
- * An AppSumo lifetime grant (isLifetime) covers its plan's limits.apps, like a subscription to that plan.
+ * An AppSumo lifetime grant and an event code's (ownLimits) cover their plan's limits.apps, like a subscription to it.
  */
 export async function coverage(db: D1Like, accountId: string, mode: StripeMode | null, now: Date): Promise<Coverage> {
   const acct = await db.prepare(`SELECT ${ACCESS_COLUMNS}, apps_kept FROM accounts WHERE id = ?`).bind(accountId).first<AccessRow & { apps_kept: number | null }>();
   const rows = (await db.prepare(`SELECT ${PROJECT_PLAN_COLUMNS} FROM projects WHERE account_id = ? ORDER BY created, rowid`).bind(accountId).all<ProjectPlanRow>()).results ?? [];
   const own = accessOf(acct, mode, now);
   let best = own;
+  let paying = pays(own);
   // the best plan a grant gives here (the account's or one copied to an app), which covers every app
-  let granted: Plan | null = acct && future(acct.comp_until, now) && !isLifetime(acct) ? grantPlan(acct.comp_plan) : null;
+  let granted: Plan | null = acct && future(acct.comp_until, now) && !ownLimits(acct) ? grantPlan(acct.comp_plan) : null;
   const ownPaid = new Set<string>();
   for (const r of rows) {
     const a = projectOwnAccess(r, mode, now);
     if (a.source === "paid") ownPaid.add(r.token);
     if (a.source === "comp" && (!granted || rank(a.plan) > rank(granted))) granted = a.plan;
+    paying ||= pays(a);
     best = better(best, a);
   }
+  if (best.test && paying) best = { ...best, test: false };
   const limit = best.plan.limits.apps ?? null;
   const kept = own.source === "paid" ? Math.max(0, Math.floor(Number(acct?.apps_kept) || 0)) : 0;
   const cap =
-    (best.source === "comp" && !best.lifetime) || best.source === "open" || (granted && rank(granted) >= rank(best.plan))
+    (best.source === "comp" && !best.lifetime && !best.capped) || best.source === "open" || (granted && rank(granted) >= rank(best.plan))
       ? null
-      : best.source === "paid" || best.lifetime
+      : best.source === "paid" || best.lifetime || best.capped
         ? limit === null ? null : Math.max(limit, kept)
         : (FREE.limits.apps ?? null);
   return { access: { ...best, apps: cap }, cap, rows, ownPaid };
@@ -736,10 +793,22 @@ export async function accountProjectsAccess(db: D1Like, accountId: string, env: 
   return cov.rows.filter((row) => row.id).map((row) => ({ row, access: accessIn(cov, row) }));
 }
 
-/** The access behind an app: its account's plan when the plan covers it (coverage), Free's for an app with no account. */
+/**
+ * The access behind an app: its account's plan when the plan covers it (coverage); for an app with no account, the
+ * plan it pays for itself (only a store's Shopify plan does, src/shopify/billing.ts), else Free's.
+ */
 export async function projectAccess(db: D1Like, project: { account_id?: string | null; token?: string; id?: string | null }, env: Env, now: Date): Promise<Access> {
   if (planGatesOpen(env)) return OPEN_ACCESS;
-  if (!project.account_id) return NO_ACCESS;
+  // an app without an account: Free, or what a store's app has of its own (storeOwnRow)
+  if (!project.account_id) {
+    if (!project.token) return NO_ACCESS;
+    const row = await db
+      .prepare(`SELECT ${PROJECT_PLAN_COLUMNS}, (SELECT COUNT(*) FROM shopify_shops s WHERE s.token = projects.token) AS shop FROM projects WHERE token = ?`)
+      .bind(project.token)
+      .first<ProjectPlanRow & { shop: number }>();
+    const own = row ? storeOwnRow(row, !!row.shop) : null;
+    return own && (own.plan || own.comp_until) ? projectOwnAccess(own, stripeMode(env), now) : NO_ACCESS;
+  }
   return accessIn(await coverage(db, project.account_id, stripeMode(env), now), project);
 }
 

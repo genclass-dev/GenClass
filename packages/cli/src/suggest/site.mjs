@@ -6,13 +6,25 @@
 // - Only public sites: an address that is not http or https, or whose host is localhost, a loopback or private
 //   address, a single-label name, or ends in .local, .internal or .localhost, is refused before any request. The same
 //   test runs on every redirect hop, so a public address cannot send the reader to a private one.
+// - Never a government site (runtime/bin/lib/safeguards.mjs, docs/runtime/SCANNING.md): one is refused before any
+//   request with GOV_MESSAGE; a home page whose redirects end on one is dropped with every fact; any other request to
+//   one is skipped and counted (`skipped.government`).
 // - Only GET, with the user agent "genclass-cli (+https://genclass.dev)". Redirects are followed by hand (at most 5
 //   hops) so each hop is a fact. Every request has a timeout (default 8 s) and at most 1 MB of a body is read.
-// - Requests that do not depend on each other run in parallel; one address is requested once per run.
+// - Within SITE_LIMITS: at most `maxRequests` requests a run, `concurrency` at once, `gapMs` between two starts on one
+//   host (`genclass suggest --max-requests --concurrency --gap-ms`, within SITE_BOUNDS). When the site shows strain
+//   (HTTP 429 or 503, Retry-After, two timeouts in a row, an answer much slower than the home page's, timed to its
+//   headers) nothing more is asked; the facts gathered stay and `stopped` says why in plain words. A host on this
+//   machine or its network that the address test lets through (*.test) is the person's own: no gap and no strain stop,
+//   the same budget.
+// - The home page and its redirects come first; the other requests start once they are done, so a busy robots.txt or
+//   sitemap cannot stop the run before the home page is read. Requests that do not depend on each other then run in
+//   parallel, within those limits; one address is requested once per run.
 // - The address given is stored without its sign-in part (user:password@) and without its fragment. Error texts
 //   come from a short fixed list or are an error code, never a server's own words.
 
 import { resolveMx as nodeResolveMx, resolveTxt as nodeResolveTxt } from "node:dns/promises";
+import { boundedInt, GOV_MESSAGE, isGovernmentHost, isPrivateHost, limiter, pacer, SKIPPED_GOV, STOP_MESSAGE, strainWatch } from "../../../runtime/bin/lib/safeguards.mjs";
 
 /**
  * @typedef {Object} HomeFacts
@@ -62,10 +74,22 @@ import { resolveMx as nodeResolveMx, resolveTxt as nodeResolveTxt } from "node:d
  * @property {{ status: number | null }} notFound  the answer for a path that cannot exist; 200 is a "soft 404"
  * @property {{ mx: boolean | null, spf: boolean | null, dmarc: boolean | null }} dns
  *   on the host without a leading "www."; null when a lookup failed for a reason other than "no records"
+ * @property {number} requests  the requests this run sent to the site (DNS lookups not counted)
+ * @property {string | null} stopped  why the run asked nothing more, in plain words (the site's strain or the budget)
+ * @property {{ government: number }} skipped  addresses not requested because they are on a government site
  */
 
 const USER_AGENT = "genclass-cli (+https://genclass.dev)";
 const DEFAULT_TIMEOUT_MS = 8000;
+/**
+ * The run's own requests to the site (docs/runtime/SCANNING.md): at most `maxRequests` (a healthy site takes 10 to 16),
+ * `concurrency` at once, `gapMs` between two starts on one host. collectSiteFacts' `limits` option changes each.
+ */
+export const SITE_LIMITS = { maxRequests: 30, concurrency: 4, gapMs: 100 };
+/** Each limit's flag and the bounds a value is kept within: [flag, least, most]. */
+export const SITE_BOUNDS = { maxRequests: ["--max-requests", 1, 200], concurrency: ["--concurrency", 1, 16], gapMs: ["--gap-ms", 0, 60_000] };
+/** What a request the run did not send says, as `error` and in `stopped`. */
+const budgetWords = (n) => `Stopped at the limit of ${n} requests to the site.`;
 const MAX_BODY = 1024 * 1024;
 const MAX_HOPS = 5;
 const NOT_FOUND_PATH = "/genclass-check-404-b7f3k9q2x";
@@ -149,6 +173,7 @@ function normalise(input) {
   u.hash = "";
   if (u.protocol !== "http:" && u.protocol !== "https:") return { error: "not an http or https address", u };
   if (!isPublicHost(u.hostname)) return { error: "not a public address: the checks are for a site on the internet", u };
+  if (isGovernmentHost(u.hostname)) return { error: GOV_MESSAGE, u };
   return { u };
 }
 
@@ -226,7 +251,8 @@ async function readBody(res, max) {
 
 /**
  * One GET, never followed, never rejecting.
- * @returns {Promise<{ ok: true, status: number, header: (name: string) => string | null, text: string, bytes: number } | { ok: false, error: string }>}
+ * @returns {Promise<{ ok: true, status: number, header: (name: string) => string | null, text: string, bytes: number, ms: number } | { ok: false, error: string }>}
+ *   ms: the time to the answer's headers
  */
 async function getOnce(fetchFn, url, timeoutMs) {
   let u;
@@ -249,9 +275,12 @@ async function getOnce(fetchFn, url, timeoutMs) {
       done({ ok: false, error: "timeout" });
     }, timeoutMs);
   });
+  const t0 = Date.now();
   const work = (async () => {
     try {
       const res = await fetchFn(url, { method: "GET", redirect: "manual", signal: ctrl.signal, headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml,text/plain,application/xml;q=0.9,*/*;q=0.8" } });
+      // the strain watch times the answer to its headers, never its body (a large page on a slow link is not strain)
+      const ms = Date.now() - t0;
       const status = Number(res && res.status);
       if (!Number.isInteger(status) || status < 100 || status > 599) return { ok: false, error: "request failed" };
       const header = headerReader(res.headers);
@@ -261,10 +290,10 @@ async function getOnce(fetchFn, url, timeoutMs) {
         } catch {
           /* nothing to cancel */
         }
-        return { ok: true, status, header, text: "", bytes: 0 };
+        return { ok: true, status, header, text: "", bytes: 0, ms };
       }
       const body = await readBody(res, MAX_BODY);
-      return { ok: true, status, header, text: body.text, bytes: body.bytes };
+      return { ok: true, status, header, text: body.text, bytes: body.bytes, ms };
     } catch (e) {
       return { ok: false, error: errorName(e) };
     }
@@ -573,6 +602,9 @@ export function emptySiteFacts(url) {
     llms: { status: null, html: false },
     notFound: { status: null },
     dns: { mx: null, spf: null, dmarc: null },
+    requests: 0,
+    stopped: null,
+    skipped: { government: 0 },
   };
 }
 
@@ -580,7 +612,8 @@ export function emptySiteFacts(url) {
  * Measure a live site: its home page, its https and www redirects, robots.txt, the sitemap, llms.txt, the answer for
  * a missing page, and the mail records of its domain. Never rejects.
  * @param {string} url  the production address (https://example.com); a bare host is read as https://
- * @param {{ fetchFn?: typeof fetch, dns?: { resolveMx(host: string): Promise<any[]>, resolveTxt(host: string): Promise<string[][]> }, timeoutMs?: number, now?: () => number }} [opts]
+ * @param {{ fetchFn?: typeof fetch, dns?: { resolveMx(host: string): Promise<any[]>, resolveTxt(host: string): Promise<string[][]> }, timeoutMs?: number, now?: () => number, limits?: Partial<typeof SITE_LIMITS>, wait?: (ms: number) => Promise<unknown> }} [opts]
+ *   limits: SITE_LIMITS, each changed; wait: the pause between two starts on one host (a timer; tests pass their own)
  * @returns {Promise<SiteFacts>}
  */
 export async function collectSiteFacts(url, opts) {
@@ -616,12 +649,42 @@ async function measure(facts, u, o) {
     facts.error = "no fetch in this Node version";
     return;
   }
+  const lim = limitsOf(o.limits);
+  // a *.test name (the address test refuses the other private ones): the person's own, so no gap and no strain stop
+  const local = isPrivateHost(u.hostname);
+  const pace = pacer({ budget: lim.maxRequests, gapMs: local ? 0 : lim.gapMs, now: () => Date.now(), wait: typeof o.wait === "function" ? o.wait : (ms) => new Promise((done) => setTimeout(done, ms)) });
+  const slot = limiter(lim.concurrency);
+  const strain = strainWatch();
+  let spent = false;
+  // the home page's redirects ended on a government site: nothing more is asked and nothing read is kept
+  let govHome = false;
+  /** One request within the limits: never to a government host, nothing after strain or past the budget. `doc`: the home page's. */
+  const paced = (address, doc) => {
+    const target = hostOf(address);
+    if (isGovernmentHost(target)) {
+      facts.skipped.government++;
+      return Promise.resolve({ ok: false, error: SKIPPED_GOV });
+    }
+    return slot(async () => {
+      if (strain.stopped || govHome) return { ok: false, error: STOP_MESSAGE };
+      if (!pace.take()) {
+        spent = true;
+        return { ok: false, error: budgetWords(lim.maxRequests) };
+      }
+      await pace.turn(target);
+      if (strain.stopped || govHome) return { ok: false, error: STOP_MESSAGE };
+      const r = await getOnce(fetchFn, address, timeoutMs);
+      facts.requests = pace.used;
+      if (!local) strain.record(r.ok ? { status: r.status, retryAfter: r.header("retry-after"), ms: r.ms, doc } : { timedOut: r.error === "timeout" });
+      return r;
+    });
+  };
   const pending = new Map();
   /** One request per address per run. */
-  const get = (address) => {
+  const get = (address, doc = false) => {
     let p = pending.get(address);
     if (!p) {
-      p = getOnce(fetchFn, address, timeoutMs);
+      p = paced(address, doc);
       pending.set(address, p);
     }
     return p;
@@ -637,7 +700,11 @@ async function measure(facts, u, o) {
   const twinHost = isIp ? "" : host.startsWith("www.") ? host.slice(4) : `www.${host}`;
   facts.www.other = twinHost;
 
-  const home = follow(get, u.href);
+  const home = follow((address) => get(address, true), u.href);
+  // the home page and its redirects first: what else is asked starts once they are done, and not at all when they
+  // ended on a government site (set here, before any other request is made)
+  const first = await home;
+  govHome = (!first.ok || !first.res) && first.error === SKIPPED_GOV;
 
   const homeTask = home.then(async (r) => {
     if (!r.ok || !r.res) {
@@ -735,6 +802,23 @@ async function measure(facts, u, o) {
       });
 
   const settled = await Promise.allSettled([homeTask, httpsTask, httpTask, twinTask, robotsTask, llmsTask, missingTask, dnsTask]);
+  if (govHome) {
+    Object.assign(facts, emptySiteFacts(facts.url), { error: GOV_MESSAGE, requests: facts.requests, skipped: facts.skipped });
+    return;
+  }
   if (!facts.reachable && !facts.error) facts.error = settled.some((s) => s.status === "rejected") ? "request failed" : "no answer";
   if (facts.reachable) facts.error = null;
+  if (strain.stopped) facts.stopped = STOP_MESSAGE;
+  else if (spent) facts.stopped = budgetWords(lim.maxRequests);
+}
+
+/** SITE_LIMITS with the ones given, each kept within sane bounds. */
+function limitsOf(given) {
+  const g = given && typeof given === "object" ? given : {};
+  const b = SITE_BOUNDS;
+  return {
+    maxRequests: boundedInt(g.maxRequests, SITE_LIMITS.maxRequests, b.maxRequests[1], b.maxRequests[2]),
+    concurrency: boundedInt(g.concurrency, SITE_LIMITS.concurrency, b.concurrency[1], b.concurrency[2]),
+    gapMs: boundedInt(g.gapMs, SITE_LIMITS.gapMs, b.gapMs[1], b.gapMs[2]),
+  };
 }

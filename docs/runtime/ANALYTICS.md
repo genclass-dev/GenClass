@@ -5,7 +5,7 @@ clicks) per element, for an app's own dashboard on genclass.dev. They are off by
 app's token (or a custom telemetry endpoint), are turned off by every telemetry opt-out and Global Privacy Control,
 never record element text, and never reach the model or a decision. Status: merged into `main` on 2026-10-18 and
 shipped in `@genclass/runtime` 0.3.0-beta.1 (2026-10-22); visits, funnels, navigation paths and the version check
-(sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25). 0.3.0, npm's `latest` since 2026-12-05, has all
+(sections 1.2, 3.1, 11 and 4.1) followed in 0.3.0-beta.2 (2026-10-25). 0.3.0 (2026-12-05) and later have all
 of it; 0.2.x has no analytics (section 4.1).
 
 Design written 2026-10-17 and **approved by the owner the same day** with every recommendation in
@@ -131,7 +131,11 @@ without it.
   characters from `crypto.getRandomValues`), `t` the wall time of the visit's last page view or `interactions` event
   (`performance.timeOrigin` plus the runtime's Clock: only compared with the stored value, never sent), `r: 1` once
   the browser has had a visit. A view opens a new visit when `t` is more than 30 minutes away, or when its page load
-  came from another site or a utm link (a new campaign is a new visit). The entry is written with `rt.selfStorage`
+  came from another site or a utm link (a new campaign is a new visit). From 0.3.4, a page load from a
+  payment or sign-in page (`PASS_THROUGH`: a fixed list of hosts, and any whose first label is `auth`, `login`,
+  `checkout` or the like) goes on with the visit, also on a tagged address, and so does one from a site that is both a
+  sign-in and a place people come from (`ALSO_SIGN_IN`: GitHub, Discord, Facebook and the like) while a visit is fresh. A
+  reload, or a page reached with Back or Forward, keeps its referrer and its tags and opens no visit for them. The entry is written with `rt.selfStorage`
   set, so the runtime's storage observer does not record it (rule 1: nothing in the event log changes), and
   `runtime.analytics.stop()` removes it. Storage blocked: a visit lasts the page load, `returning` is not sent.
 - **Sent**, on the `interactions` event that starts a view: `visit`. On the view that opened the visit also `entry:
@@ -140,14 +144,14 @@ without it.
 | field | what it is |
 |---|---|
 | `ref` | `document.referrer`'s host, lower case, `www.` dropped, only when it is another host than the page's (`android-app://` package names count); at most 80 characters; `(other)` when it looks like data (telemetry's `DATA_LIKE`). Absent: direct, or this site |
-| `utm` | `{ source, medium, campaign }` from the page URL's `utm_source`, `utm_medium`, `utm_campaign`, each lower case, only letters, digits, `. _ + -` and spaces, words with 4+ digits, 8+ hex characters or 20+ characters dropped (ids), at most 40 characters, dropped when the rest still looks like data |
+| `utm` | `{ source, medium, campaign }` from the page URL's `utm_source`, `utm_medium`, `utm_campaign`, each lower case, only letters, digits, `. _ + -` and spaces, words with 4+ digits, 8+ hex characters or 20+ characters dropped (ids), at most 40 characters, dropped when the rest still looks like data; from 0.3.4 a value with an `@` is not sent at all |
 | `device` | `desktop`, `mobile` or `tablet`, from the user agent and `navigator.userAgentData.mobile` (iPadOS's desktop-mode string with touch points counts as a tablet) |
 | `browser` | `Chrome`, `Safari`, `Firefox`, `Edge`, `Opera`, `Samsung Internet` or `Other` (bots and headless browsers: `Other`) |
 | `os` | `Windows`, `macOS`, `iOS`, `Android`, `Linux`, `ChromeOS` or `Other` |
 | `returning` | whether the stored entry existed before this visit (absent with storage blocked) |
 
 - **Country** comes from the collector (`request.cf.country`, already stored with every batch), counted once per
-  visit. The runtime sends none.
+  visit and kept on its row (section 3.1). The runtime sends none.
 - **First load:** nothing; all of it is in the lazy chunk (`src/analytics/index.ts`), and the stub is unchanged.
 
 ## 2. How it is built in the runtime
@@ -183,7 +187,9 @@ adds counters for `interactions` events, in the existing `daily` and `hourly` ta
 | `ix_rage`, `ix_dead` | `''`, and route, tab, element key | rage / dead clicks |
 
 Interaction counters get their own per-batch budget (200 counters), so they never push out the diagnostics counters
-(`MAX_COUNTERS`). A batch that repeats one already counted is skipped as today. Retention is the dashboard's: 90 days
+(`MAX_COUNTERS`). An app has at most 1,000 different pages a day per metric, and of pairs 12,000 steps from page to
+page, 8,000 elements clicked and paths, 6,000 first elements, 4,000 scroll marks and 3,000 rage or dead clicks; what is
+past that counts under `(other)` and in the totals (telemetry-worker/README.md "What one key can add"). A batch that repeats one already counted is skipped as today. Retention is the dashboard's: 90 days
 (a year on a paid plan), hourly rows 48 hours.
 
 **Dashboard.** A "How visitors use this app" section on the app dashboard (`src/pages.ts`, every plan, the same range
@@ -217,15 +223,28 @@ from your pages, no IP addresses and no user agents are stored."
   host `(other)`, a bad utm value is not counted). `ix_sessions` is on the timeline and in `previous`.
 - **The `visits` table** (migration `0010_visits_funnels.sql`): one row per visit, keyed by
   `sha256(token + ":visit:" + id)` (never the id), with `started`, `updated`, `entry`, `exit`, `pages` and `routes`,
-  the routes of about its first 50 page views (`VISIT_ROUTES`; the batch that crosses 50 still goes in whole) as
-  `\t/a\t\t/b\t`. An upsert per visit per batch, in the same `db.batch` as the counters and skipped with them for a
-  repeated batch. At most 5 visits per batch. Deleted 90 days after `started`, on every plan, and with the account.
+  the routes of its first 50 page views (`VISIT_ROUTES`) in order, and after those each page it was not on yet, up to
+  8,000 characters (`VISIT_CHARS`), as `\t/a\t\t/b\t`. Since migration `0047_good_news.sql` also `source` (the
+  `utm_source` value, one with a dot only when it is a site GenClass knows, since it may be an e-mail address; else the
+  referring host, else `(direct)`), `country` and `again` (the browser had a visit before), which describe a visit that
+  reached a page the app's owner named as a win (`projects.wins`, `src/wins.ts`). A browser with no name of its own
+  outside an iPhone is a crawler or a script: its source is `(automated)`, and it is a visit that reaches no win. When the
+  view that opened the visit was a reload or a restored tab, `routes` starts with a line break: that page is where the
+  visit began, and no new purchase. From a runtime up to 0.3.3, a returning browser from GitHub and its like is taken for
+  one that comes back from signing in, and its visit is `(direct)`.
+  An upsert per visit per batch, in the same `db.batch` as the counters and skipped with them for a
+  repeated batch. At most 5 visits per batch, and 40,000 new ones a day per app (a visit counting once per 256 bytes of its
+  page names); one past that is counted without a row (`ix_unkept`). Deleted 90 days after `started`, on every plan, and
+  with the account.
 - **Stats:** `visits` (`sessions`, `pages`, `bounces` (one page view), top 25 `entry` and `exit` pages) over the
-  visits that started in the period; `funnels` with per-step counts.
+  visits that started in the period; `funnels` with per-step counts. `sessions` is every visit; when some have no row,
+  `kept` says how many have one, and the rest, funnels included, is of those.
 - **Funnels.** `projects.funnels` (JSON): up to 5 funnels of 2 to 6 steps, a step a route normalised like the
   runtime's (`/products/123` becomes `/products/:id`) or a prefix ending in `*` (`/docs/*`). Step k counts the visits
-  whose routes match `GLOB '*\t<step 1>\t*\t<step 2>\t* ... *'` for the first k steps: those steps in that order,
-  other pages allowed between them, case-sensitive. Counted at read time from the stored routes, so a funnel defined
+  whose routes hold the first k steps in that order, other pages allowed between them, case-sensitive (`funnelStmt`: each
+  step is looked for with `instr` in what follows the step before; not GLOB, whose patterns D1 refuses over 50 bytes).
+  A step with one of `' & ; $ | ^` counts the page in either spelling, as it is or percent-encoded as the page list
+  shows it (THREAT-MODEL.md T5, forged names). Counted at read time from the stored routes, so a funnel defined
   today counts the past 90 days. Saved with `PUT /api/projects/<secret>/funnels` (the private link) or
   `PUT /api/account/projects/<id>/funnels` (the owner's browser session with the site's Origin), body
   `{ "funnels": [{ "name", "steps" }] }`, the whole list at once, at most 4 KB; the sample dashboard answers 403.
@@ -248,9 +267,9 @@ GenClass.init({ token: "gc_…", analytics: true });
 
 ### 4.1 Which runtime: loud, never silent
 
-Interaction analytics first shipped in `@genclass/runtime` **0.3.0-beta.1** and are in 0.3.0, npm's `latest` since
-2026-12-05 (install it with `npm install @genclass/runtime`, `npx @genclass/runtime init`, or a script tag pinned to
-the exact version, `@0.3.0`). `0.2.x` and `0.3.0-beta.0` have no analytics: they ignore `analytics: true` without a word (reproduced on 0.2.2 in jsdom: no warning, no
+Interaction analytics first shipped in `@genclass/runtime` **0.3.0-beta.1** and are in 0.3.0
+(2026-12-05) and later (install npm's `latest` with `npm install @genclass/runtime` or `npx @genclass/runtime init`, or
+use a script tag pinned to an exact version). `0.2.x` and `0.3.0-beta.0` have no analytics: they ignore `analytics: true` without a word (reproduced on 0.2.2 in jsdom: no warning, no
 `runtime.analytics`, nothing sent; a TypeScript app gets a type error for the unknown option). Those releases cannot
 change, so every path that the newest line controls says it instead:
 
@@ -290,8 +309,8 @@ change, so every path that the newest line controls says it instead:
   stored), so the app's privacy policy must name GenClass as a recipient; data processing terms are not published yet.
 - **US.** No sale or sharing, and GPC is honoured for everyone. Apps still disclose it in their privacy policy.
 
-The maintainers use `interactions` events only for the app's dashboard and its export: they are not used for model
-training or evaluation.
+The maintainers use `interactions` events only to show the app's owner their own app (the dashboard, the email reports,
+the `genclass` command and the export): they are not used for model training or evaluation.
 
 ## 6. Disclosures to update when it ships
 

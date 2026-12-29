@@ -10,6 +10,7 @@
 //   process only waits for genclass.dev to say they happened.
 // - A question that gets no answer because input ended is a no (tui.mjs agree, pick): nothing is written, sent or
 //   opened on an empty answer unless someone could still have typed one.
+// - A fresh app keeps the command too (repo.mjs keepCommand): the step's sentence says so, and Enter is the yes.
 // - Nothing this command sets up is drawn on a page: the runtime is added without the developer overlay
 //   (runtimeArgs), so a site's visitors and its developer see their own layout and nothing of GenClass's.
 // - A browser is opened only for addresses on the host this CLI talks to, built here or checked against that host
@@ -28,7 +29,11 @@ import { fetchOverview, fetchRepoStatus } from "./api.mjs";
 import { BUILD, SKILL_FILE, WORKFLOW_FILE } from "./assets.mjs";
 import { planAgentLink } from "../../runtime/bin/lib/agent-link.mjs";
 import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, WORKFLOW_PATH } from "./state.mjs";
-import { agree, bad, clean, good, note, planCard, spinner, warn } from "./tui.mjs";
+import { agree, bad, clean, good, note, planCard, PROMPT, spinner, typed, warn } from "./tui.mjs";
+import { nameKey } from "./name.mjs";
+import { lookAtSite, publicUrl, siteOf, siteWords } from "./live-site.mjs";
+import { keepCommand } from "./repo.mjs";
+import { saveNotes } from "./store.mjs";
 import { planViteSettings } from "./vite.mjs";
 
 /** Resolves after `ms`, or at once when `signal` aborts. */
@@ -307,11 +312,13 @@ async function waitForPlan(offer, o = {}, deps = {}) {
  * to the browser console, the dashboard and `genclass dashboard`. It also gets --analytics (the owner's call,
  * 2026-11-20): an app set up by this command counts its visitors from the first deploy, so `genclass analytics` and
  * the dashboard's Visitors have something to show; the step's sentence and init's own lines say so before anything
- * is written, and `setup --no-analytics` (o.noAnalytics) leaves it out.
+ * is written, and `setup --no-analytics` (o.noAnalytics) leaves it out. Live Watch needs no flag: init turns it on with
+ * an app's first key (the owner's call, 2026-12-23), says so before it writes, and `setup --no-watch` (o.noWatch)
+ * leaves it out, for connect too (an app that gets its first key there).
  */
 export function runtimeArgs(state, o = {}) {
   const connect = state.steps.find((s) => s.id === "runtime")?.run === "npx genclass connect";
-  const args = ["--cwd", state.cwd, ...(o.yes ? ["--yes"] : [])];
+  const args = ["--cwd", state.cwd, ...(o.yes ? ["--yes"] : []), ...(o.noWatch ? ["--no-watch"] : [])];
   // connect takes only its own options (packages/runtime/bin/lib/login.mjs SPECS.connect): it asks which app of the
   // account this is, and the account is the one signed in. init gets --in-account (signed in one step earlier, so
   // the app goes into that account without asking again), --no-devtools and --brief (the walk has its own header,
@@ -336,6 +343,9 @@ export async function addRuntime(state, o = {}) {
     // init returns 0 when the person says no to its change: then there is no GenClass to add Vite settings for
     const after = inspectProject({ cwd: state.cwd });
     if (after.fresh) return "skipped";
+    // the command stays in the project (repo.mjs): the step's sentence said so. An app that had GenClass is asked by
+    // the walk (setup.mjs), whose step here is another one
+    if (cmd === "init" && !o.noInstall) await keepCommand(state.cwd, o.deps);
     // signed in, GenClass is in the code but the app never reached the account (genclass.dev did not answer): the
     // step did not finish, so the walk says so and ends with exit code 1 instead of "done"
     const optedOut = args.some((a) => a === "--no-telemetry" || a === "--no-token" || a === "--no-network" || a === "--dry-run");
@@ -352,6 +362,23 @@ export async function addRuntime(state, o = {}) {
 }
 
 /**
+ * The account's app that a fresh project is, or null: the one with its name; else the only one with that name written
+ * differently ("My Shop" on the website, "my-shop" in package.json); else (`made`) the app Get started on genclass.dev
+ * had them name today, when it is the only one that still waits for its install. Without this the setup makes a second
+ * app and the first one's page waits for ever.
+ * @returns {{ app: object | null, made: boolean }}
+ */
+export function appFor(name, projects, now) {
+  const own = (projects ?? []).filter((p) => !p.shared && p.token);
+  const one = (list) => (list.length === 1 ? list[0] : null);
+  const same = name ? (own.find((p) => p.name === name) ?? one(own.filter((p) => nameKey(name) && nameKey(p.name) === nameKey(name)))) : null;
+  if (same) return { app: same, made: false };
+  // `installed` false: genclass.dev says init never reported this app (a server that does not say leaves it out)
+  const fresh = one(own.filter((p) => p.installed === false && !p.last_event && now - Date.parse(p.created ?? "") < 86_400_000));
+  return { app: fresh, made: !!fresh };
+}
+
+/**
  * A fresh project (no GenClass in it) whose name is an app already in the account, as after `genclass remove`: on a
  * terminal it asks whether this is that app (yes by default), with --yes it is. Returns the init that writes that
  * app's key (no new app is made), or null when there is no such app or the person said no.
@@ -365,13 +392,13 @@ export async function sameApp(state, o = {}) {
     return null;
   }
   const name = String(st.project.pkg?.name || st.project.name || "").slice(0, 80);
-  const app = name ? (state.projects ?? []).find((p) => !p.shared && p.name === name && p.token) : null;
+  const { app, made } = appFor(name, state.projects, o.deps?.now ?? Date.now());
   if (!app) return null;
   if (!o.yes) {
     if (!interactive()) return null;
     out();
-    if (!(await agree(`Use your existing ${clean(app.name, 40)}? ${c.gray("(No makes a new app)")}`))) return null;
-  }
+    if (!(await agree(`${made ? `Is this ${clean(app.name, 60)}, the app you made on genclass.dev?` : `Use your existing ${clean(app.name, 40)}?`} ${c.gray("(No makes a new app)")}`))) return null;
+  } else if (app.name !== name) note(`Using ${clean(app.name, 60)}, the app ${made ? "you made on genclass.dev" : "already in your account"}, instead of making a second one. Another project? npx genclass apps new "Name"`);
   const { args } = runtimeArgs(state, o);
   const creds = readCredentials();
   return async () => {
@@ -380,12 +407,23 @@ export async function sameApp(state, o = {}) {
   };
 }
 
+/** The two options a command switches: init's flags, what inspectProject() calls it, its line of code and its words. */
+const SWITCHES = {
+  analytics: { flag: "analytics", key: "analytics", code: "analytics: true", name: "visitor analytics", are: "Visitor analytics are", when: "Visits are counted on the deployed site, never from localhost." },
+  watch: { flag: "watch", key: "watch", code: "watch: true", name: "Live Watch", are: "Live Watch is", when: "Visits show from the deployed site, never from localhost." },
+};
+
+/** `genclass analytics on` and `off`: visitor analytics in this folder's app (switchOption). */
+export const switchAnalytics = (on, o = {}) => switchOption(SWITCHES.analytics, on, o);
+/** `genclass live on` and `off`: Live Watch, with its recordings and heatmap, in this folder's app (switchOption). */
+export const switchWatch = (on, o = {}) => switchOption(SWITCHES.watch, on, o);
+
 /**
- * `genclass analytics on` and `off`: turns visitor analytics on or off in what the setup added to this folder's app,
- * with the runtime CLI's own init (it shows the one-line change and asks; --yes: no question). Nothing is sent. An
- * app without GenClass is pointed at the setup, one set up by hand at its own GenClass.init(). Returns the exit code.
+ * Turns one option on or off in what the setup added to this folder's app, with the runtime CLI's own init (it shows
+ * the one-line change and asks; --yes: no question). Nothing is sent. An app without GenClass is pointed at the setup,
+ * one set up by hand at its own GenClass.init(). Returns the exit code.
  */
-export async function switchAnalytics(on, o = {}) {
+async function switchOption(s, on, o) {
   let st = null;
   try {
     st = inspectProject({ cwd: o.cwd });
@@ -394,24 +432,24 @@ export async function switchAnalytics(on, o = {}) {
   }
   if (!st || st.fresh) {
     out();
-    note(`GenClass is not in this app yet. ${c.cyan("npx genclass setup")} adds it${on ? ", with visitor analytics on" : ""}.`);
+    note(`GenClass is not in this app yet. ${c.cyan("npx genclass setup")} adds it${on ? `, with ${s.name} on` : ""}.`);
     out();
     return 1;
   }
-  if (st.analytics === on) {
+  if (st[s.key] === on) {
     out();
-    good(`Visitor analytics are already ${on ? "on" : "off"} in this app.`);
-    if (on) note("Visits are counted on the deployed site, never from localhost.");
+    good(`${s.are} already ${on ? "on" : "off"} in this app.`);
+    if (on) note(s.when);
     out();
     return 0;
   }
   if (st.handWritten) {
     out();
-    note(`GenClass is set up by hand here, so this command leaves the code alone: ${on ? "add analytics: true to" : "take analytics: true out of"} your GenClass.init({ ... }) options.`);
+    note(`GenClass is set up by hand here, so this command leaves the code alone: ${on ? `add ${s.code} to` : `take ${s.code} out of`} your GenClass.init({ ... }) options.`);
     out();
     return 1;
   }
-  return runInit("init", ["--cwd", st.cwd, ...(o.yes ? ["--yes"] : []), on ? "--analytics" : "--no-analytics"]);
+  return runInit("init", ["--cwd", st.cwd, ...(o.yes ? ["--yes"] : []), on ? `--${s.flag}` : `--no-${s.flag}`]);
 }
 
 /** Shows the two Vite settings and writes them on a yes (--yes, or one question on a terminal). */
@@ -471,6 +509,16 @@ export async function watchFirstPage(state, o = {}) {
       return "skipped";
     }
   } else return "skipped";
+  // the site is looked at first: an older version without GenClass is why most apps stay empty (live-site.mjs)
+  let site = siteOf(state, o.url);
+  if (!site) site = publicUrl(await typed(`  ${PROMPT()} ${c.gray("your live site's address (Enter to go on without it)")}  `));
+  if (site) {
+    saveNotes(state.cwd, { site: site.href });
+    const look = await lookAtSite(site, state.app.token, o.deps);
+    (look.found === "here" ? note : warn)(siteWords(look));
+    // nothing can arrive from it as it is: waiting two minutes would only say so later
+    if (["blocked", "other", "nokey"].includes(look.found)) return "skipped";
+  }
   const stop = stopOnEnter();
   const sp = spinner("Open your live site in a browser now. Watching for its first page", { stoppable: interactive() });
   const until = Date.now() + (o.seconds ?? 120) * 1000;

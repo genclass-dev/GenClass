@@ -7,8 +7,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
-import { FREE, planById } from "../src/plans.js";
-import { chunkKey, cityOf, PAIRS_A_DAY, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
+import { WATCH_JS } from "../src/watch-ui.js";
+import { FREE, LIFETIME_UNTIL, planById } from "../src/plans.js";
+import { chunkKey, cityOf, PAIRS_A_DAY, READ_BATCH_BYTES, READ_PARALLEL, RECORDING_DAYS, recordingSweep, resetWatchCaches, SUMMARY_EVERY, WatchRoom, watchRetention, type RoomNamespace, type WebSocketLike } from "../src/watch.js";
 import { bucket, call, createApp, now, ORIGIN, resetClock, setNow, setPlan, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
@@ -124,6 +125,36 @@ describe("Live Watch: ingest (LIVE-WATCH.md section 4)", () => {
     expect((await chunk(e, p.token, { rec: REC(limit + 2) })).body).toMatchObject({ rec: true });
   });
 
+  it("an AppSumo lifetime account's apps count their recordings together; every other plan's count per app", async () => {
+    const { env: e, sql } = env();
+    const { cookie, account } = await signedIn(e);
+    const one = await createApp(e, cookie), two = await createApp(e, cookie, "Second");
+    const limit = planById("team").limits.recordings_per_month!;
+    const ins = sql.db.prepare("INSERT INTO watch_recordings (token, rec, month, started, last_at) VALUES (?, ?, '2026-10', ?, ?)");
+    sql.db.exec("BEGIN");
+    for (let i = 1; i <= limit; i++) ins.run(one.token, REC(i), now().toISOString(), now().toISOString());
+    sql.db.exec("COMMIT");
+    const fresh = () => (resetOwnerCache(), resetWatchCaches());
+    // a subscription or a hand grant of the same plan: the second app has its own month
+    setPlan(sql, account.id, "free", { comp_until: "2027-06-01T00:00:00.000Z", comp_plan: "team" });
+    fresh();
+    expect((await ok(e, two.token)).rec).toBe(true);
+    expect((await ok(e, one.token)).rec).toBe(false);
+    // the lifetime grant: one month for all of them
+    setPlan(sql, account.id, "free", { comp_until: LIFETIME_UNTIL, comp_plan: "team" });
+    fresh();
+    expect((await ok(e, two.token)).rec).toBe(false);
+    expect((await chunk(e, two.token, { rec: REC(1) })).body).toEqual({ ok: true, rec: false, reason: "limit" });
+    // another account's app is not in the total
+    const other = await createProject(e.DB!, "Other", now());
+    expect((await ok(e, other.token)).rec).toBe(true);
+    const list = await (await call(e, "GET", `/api/account/projects/${two.id}/watch`, { cookie })).json() as any;
+    // the total for the limit, and the app's own part: an app with none of its own still shows how to turn recording on
+    expect(list.plan).toMatchObject({ id: "team", limit, used: limit, used_here: 0 });
+    const first = await (await call(e, "GET", `/api/account/projects/${one.id}/watch`, { cookie })).json() as any;
+    expect(first.plan).toMatchObject({ used: limit, used_here: limit });
+  });
+
   it("the row follows the runtime's summary every few chunks; a chunk of an unknown recording at that point is refused", async () => {
     const { env: e } = env();
     const p = await createProject(e.DB!, "Shop", now());
@@ -202,6 +233,38 @@ describe("Live Watch: the dashboard's reads (LIVE-WATCH.md section 5)", () => {
     expect((await call(e, "DELETE", `/api/account/projects/${app.id}`, { body: { confirm: "delete" }, cookie })).status).toBe(204);
     expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([]);
     expect(keys()).toEqual([]);
+  });
+
+  it("a deleted recording takes no more chunks from a tab that is still open: none is stored without a row", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    const more = (s: number, q?: Record<string, string>) => chunk(e, app.token, { s, events: [["P", s, 1, 1]], q });
+    for (let s = 0; s < 4; s++) expect((s ? await more(s) : await chunk(e, app.token)).body.rec).toBe(true);
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie })).status).toBe(204);
+    for (let s = 4; s < 9; s++) expect(await more(s)).toEqual({ status: 200, body: { ok: true, rec: false, reason: "unknown recording" } });
+    expect([...b.objects.keys()].filter((k) => k.startsWith("watch/"))).toEqual([]);
+    // the first chunk carries the page and can be overtaken by a hidden tab's: that one is kept
+    expect((await chunk(e, app.token, { rec: REC(2), s: 1, events: [["H", 50, 1]] })).status).toBe(202);
+    expect((await chunk(e, app.token, { rec: REC(2) })).status).toBe(202);
+    expect([...b.objects.keys()].filter((k) => k.startsWith("watch/"))).toHaveLength(2);
+  });
+
+  it("a recording deleted while the storage does not answer: the tab cannot bring it back, and the next sweep finishes it", async () => {
+    const { env: e, sql, r2: b } = env();
+    const { cookie, app } = await proApp(e, sql);
+    for (let s = 0; s < 3; s++) await chunk(e, app.token, { s, ...(s ? { events: [["P", s, 1, 1]] } : {}), country: "CA", cf: { city: "Toronto" } });
+    const del = b.delete.bind(b);
+    b.delete = async () => {
+      throw new Error("internal error");
+    };
+    expect((await call(e, "DELETE", `/api/account/projects/${app.id}/watch/${REC(1)}`, { cookie })).status).toBe(503);
+    expect(sql.rows("SELECT country, city, entry FROM watch_recordings")).toEqual([{ country: null, city: null, entry: null }]);
+    // a summary, which moves a recording's row, and a plain chunk
+    for (const s of [3, 6]) expect((await chunk(e, app.token, { s, events: [["P", s, 1, 1]] })).body).toEqual({ ok: true, rec: false, reason: "unknown recording" });
+    b.delete = del;
+    expect(await recordingSweep(e.DB!, e.BUCKET, now())).toBe(1);
+    expect(sql.rows("SELECT rec FROM watch_recordings")).toEqual([]);
+    expect([...b.objects.keys()].filter((k) => k.startsWith("watch/"))).toEqual([]);
   });
 
   it("an account's app: the list with the plan's numbers, one recording's chunks in pages, Live Watch on Solo Dev", async () => {
@@ -485,6 +548,7 @@ describe("Recordings: a link to one recording (?rec=<id>#recordings)", () => {
     expect(await opened("")).toBe(false);
     expect(await opened("?rec=fedcba9876543210")).toBe(false);
     expect(await opened("?rec=../../x")).toBe(false);
+    expect(await opened(`?rec=${rec}&at=1200`)).toBe(true);
   });
 });
 
@@ -1028,7 +1092,8 @@ describe("Live Watch: turning it on from the dashboard (LIVE-WATCH.md section 7)
     new Function("window", "document", "location", "fetch", "requestAnimationFrame", "WebSocket", mod.WATCH_JS)(win, doc, win.location, fetchStub, (f: () => void) => setTimeout(() => f(), 16), undefined);
     await new Promise((r) => setTimeout(r, 60));
     const setup = doc.querySelector(".rc-setup")!;
-    expect(setup.textContent).toContain("Turn on recording");
+    expect(setup.textContent).toContain("No visits recorded yet");
+    expect(setup.textContent).toContain("Setup turns recording on, so visits show here once people open your live site (localhost is not recorded).");
     const prompt = setup.querySelector("[data-copy]")!.getAttribute("data-copy")!;
     expect(prompt).toContain("watch: true");
     expect(prompt).toContain("gc_abcdefghijklmnopqrstuv");
@@ -1051,6 +1116,16 @@ describe("Live Watch: the city on a recording", () => {
 });
 
 describe("Live Watch: no recording where it needs the visitor's consent (the owner, 2026-11-30)", () => {
+  it("the sample visitors live where visits are recorded, never in Quebec or Europe", () => {
+    const lists = WATCH_JS.match(/country: \[[^\]]+\]|city: \[[^\]]+\]|place: \[[^\]]+\]/g) ?? [];
+    expect(lists.length).toBe(3);
+    const said = lists.join(" ");
+    const codes = [...said.matchAll(/"(?:[^"]+, )?([A-Z]{2})"/g)].map((m) => m[1]);
+    expect(codes.length).toBe(11);
+    for (const c of codes) expect(["CA", "US"]).toContain(c);
+    expect(said).not.toMatch(/Montr|Qu\u00e9bec|Quebec|Laval|Gatineau/);
+  });
+
   it("Quebec, the EU, the EEA, the UK, Switzerland and an unknown place: the check says no and a chunk is not stored", async () => {
     const { env: e, sql, r2: b } = env();
     const p = await createProject(e.DB!, "Shop", now());

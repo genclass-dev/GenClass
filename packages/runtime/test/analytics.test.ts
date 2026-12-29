@@ -634,6 +634,67 @@ describe("interaction analytics: visits, where they come from, devices (ANALYTIC
     expect(f.entry).toBeUndefined();
   });
 
+  it("coming back from a payment or sign-in page goes on with the visit, so who paid keeps where they came from", async () => {
+    window.history.replaceState({}, "", "/?utm_source=chatgpt.com");
+    const [a] = await pageLoad();
+    expect(a).toMatchObject({ entry: true, utm: { source: "chatgpt.com" } });
+    for (const [host, path] of [["https://checkout.stripe.com/", "/thank-you"], ["https://accounts.google.com/", "/welcome"], ["https://auth.acme.example/", "/welcome"], ["https://checkout.paystack.com/", "/thank-you"], ["https://checkout.stripe.com/", "/thank-you?utm_source=chatgpt.com"], ["https://github.com/", "/welcome"], ["https://discord.com/oauth2/authorize", "/welcome"], ["https://www.linkedin.com/", "/welcome"]]) {
+      window.history.replaceState({}, "", path);
+      Object.defineProperty(document, "referrer", { value: host, configurable: true });
+      const [b] = await pageLoad();
+      expect(b.visit, host).toBe(a.visit);
+      expect(b.entry, host).toBeUndefined();
+    }
+    // a host that only looks like one is another site; a visit that ended is not brought back
+    Object.defineProperty(document, "referrer", { value: "https://notstripe.com/", configurable: true });
+    const [c] = await pageLoad();
+    expect(c).toMatchObject({ entry: true, ref: "notstripe.com" });
+    window.localStorage.setItem(VISIT_KEY + TOKEN, JSON.stringify({ ...stored()!, t: stored()!.t - VISIT_IDLE_MS - 1 }));
+    Object.defineProperty(document, "referrer", { value: "https://checkout.stripe.com/", configurable: true });
+    const [d] = await pageLoad();
+    expect(d).toMatchObject({ entry: true, ref: "checkout.stripe.com" });
+    expect(d.visit).not.toBe(c.visit);
+  });
+
+  it("a reload keeps its referrer and its tags, and is the same visit; a new click on the same link is not", async () => {
+    const real = window.performance.getEntriesByType;
+    const reached = (type: string) => { window.performance.getEntriesByType = (() => [{ type }]) as never; };
+    try {
+      window.history.replaceState({}, "", "/?utm_source=newsletter");
+      Object.defineProperty(document, "referrer", { value: "https://news.example/", configurable: true });
+      reached("navigate");
+      const [a] = await pageLoad();
+      expect(a).toMatchObject({ entry: true, ref: "news.example", utm: { source: "newsletter" } });
+      for (const type of ["reload", "back_forward"]) {
+        reached(type);
+        const [b] = await pageLoad();
+        expect(b.visit, type).toBe(a.visit);
+        expect(b.entry, type).toBeUndefined();
+      }
+      reached("navigate");
+      const [c] = await pageLoad();
+      expect(c.entry).toBe(true);
+      expect(c.visit).not.toBe(a.visit);
+    } finally {
+      window.performance.getEntriesByType = real;
+    }
+  });
+
+  it("GitHub, Discord and the like are also where people come from: with no fresh visit, or with a campaign link, one starts there", async () => {
+    Object.defineProperty(document, "referrer", { value: "https://github.com/", configurable: true });
+    const [a] = await pageLoad();
+    expect(a).toMatchObject({ entry: true, ref: "github.com" });
+    window.history.replaceState({}, "", "/?utm_source=github");
+    const [b] = await pageLoad();
+    expect(b).toMatchObject({ entry: true, ref: "github.com", utm: { source: "github" } });
+    expect(b.visit).not.toBe(a.visit);
+    window.history.replaceState({}, "", "/");
+    // fedex.com ends in "x.com" and is another site
+    Object.defineProperty(document, "referrer", { value: "https://www.fedex.com/", configurable: true });
+    const [c] = await pageLoad();
+    expect(c).toMatchObject({ entry: true, ref: "fedex.com" });
+  });
+
   it("utm values: three of them, lower case, ids stripped, capped; nothing else from the query string", async () => {
     window.history.replaceState({}, "", "/?utm_source=Newsletter&utm_medium=email&utm_campaign=spring_sale_2026_a1b2c3d4e5f6&utm_term=alice&email=alice@example.com&gclid=Cj0KCQ");
     const [e] = await pageLoad();
@@ -646,6 +707,8 @@ describe("interaction analytics: visits, where they come from, devices (ANALYTIC
     expect(utmValue("partner.example.com", DATA_LIKE)).toBe("partner.example.com");
     expect(utmValue("12345", DATA_LIKE)).toBeUndefined();
     expect(utmValue("", DATA_LIKE)).toBeUndefined();
+    // an e-mail address is nobody's campaign
+    expect([utmValue("jane.doe@gmail.com", DATA_LIKE), utmValue("Jane <jane@example.com>", DATA_LIKE)]).toEqual([undefined, undefined]);
   });
 
   it("device class, browser and OS families from the user agent; the referring host's buckets", () => {

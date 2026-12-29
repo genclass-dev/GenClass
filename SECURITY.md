@@ -136,16 +136,16 @@ opt in, changes how requests, responses and state writes proceed.
 
 genclass.dev is always the current version: we fix it in place, so there is nothing to upgrade. For the published
 packages, security fixes go into the newest release (and, for the runtime, the newest `0.2.x` release); upgrade to
-receive them. GenClass is pre-1.0.
+receive them.
 
 | package | supported |
 |---|---|
 | `genclass` (the `genclass` command), the newest release | yes |
 | `@genclass/mcp`, `@genclass/playwright`, the newest release of each | yes |
 | `@genclass/sv`, `@genclass/nuxt`, `@genclass/astro` (not yet released on npm) | the code on `main` |
-| `@genclass/runtime`, the newest published release (npm dist-tag `latest`: `0.3.0` from 2026-12-05) | yes |
+| `@genclass/runtime`, the newest published release (npm dist-tag `latest`) | yes |
 | `@genclass/runtime`, the newest published `0.2.x` release (`0.2.3`) | yes |
-| `@genclass/runtime`, the `0.3.0` prereleases (`0.3.0-beta.0` to `beta.11`) | no: upgrade to `0.3.0` |
+| `@genclass/runtime`, the `0.3.0` prereleases (`0.3.0-beta.0` to `beta.11`) | no: upgrade to the newest release |
 | `@genclass/runtime`, all `0.1.0` betas and alphas | no |
 | `genclass-runtime` (the former short name for the CLI, deprecated in this repository but not yet marked with `npm deprecate`; newest on npm 0.1.0-beta.3, which installs `@genclass/runtime` 0.1.0-beta.3 without a warning) | no: use `@genclass/runtime` |
 | `@genclass/runtime-model`, the version the supported runtime loads by default (`DEFAULT_MODEL_BASE_URL`) | yes |
@@ -161,6 +161,8 @@ receive them. GenClass is pre-1.0.
   each mode may change, the preconditions and undo of every action, and how `disable()` and `?genclass=off` restore
   the page. A unit test keeps it in sync with the code.
 - [packages/runtime/TELEMETRY.md](packages/runtime/TELEMETRY.md) and [PRIVACY.md](PRIVACY.md): what leaves the page.
+- [docs/runtime/SCANNING.md](docs/runtime/SCANNING.md): what Cyber Safe, `scan` and `genclass suggest` send to a site,
+  their limits, the government exclusion, what an active assessment needs, and who is responsible for what.
 - [docs/github-app/DESIGN.md](docs/github-app/DESIGN.md): the GitHub App's permissions (no repository contents), how
   it treats uploaded race files as untrusted, and what stops each threat it was built against.
 - [Verifying a published tarball](#verifying-a-published-tarball) (below): how to check that a published tarball was

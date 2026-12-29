@@ -26,6 +26,11 @@ routes = [
   { pattern = "genclass.dev/github*", zone_name = "genclass.dev" },
   # The unsubscribe page for email a person at GenClass writes by hand (src/unsubscribe.ts).
   { pattern = "genclass.dev/unsubscribe*", zone_name = "genclass.dev" },
+  # GenClass for Shopify (src/shopify/*, shopify-app/README.md): the embedded app, its API and webhooks, and the
+  # runtime's files for storefronts. "Add to my GenClass account" is under /account and /api above.
+  { pattern = "genclass.dev/shopify*", zone_name = "genclass.dev" },
+  # Shared clips (src/share.ts): the public page of one link.
+  { pattern = "genclass.dev/s/*", zone_name = "genclass.dev" },
 ]
 
 # Account settings. Production uses the defaults in src/auth.ts (AUTH_ORIGIN https://genclass.dev, AUTH_RP_ID
@@ -45,10 +50,23 @@ command = "node scripts/cluks-docs.mjs"
 # deploy) to every release once release.yml has published it and jsDelivr serves it: 0.3.0-beta.5 now, "0.3.0" at 0.3.0
 # (with RUNTIME_PKG).
 [vars]
-RUNTIME_ON_NPM = "0.3.0"
+RUNTIME_ON_NPM = "1.0.0"
+# The most model calls this server makes in a UTC day, for every account, store and background job together
+# (src/model-budget.ts; README "What the model can cost"). At 1000, on gpt-6.2-sol, a day costs at most about $263 in
+# ordinary English and never more than $432, whatever is asked. "0" asks no model. Unset or not a whole number: the default in the code, which is the same 1000.
+MODEL_CALLS_PER_DAY = "1000"
+# GenClass for Shopify (src/shopify/*, shopify-app/README.md "Setup"): the app's client id from the Dev Dashboard
+# (public; the same value as client_id in shopify-app/shopify.app.toml). The client secret is a Worker secret,
+# SHOPIFY_API_SECRET. Until both are set, genclass.dev/shopify says it is not set up and nothing else changes.
+SHOPIFY_API_KEY = "33fbfed0538e515ccf7751a37bacf3d2"
 # Where a one-line notice goes when someone unsubscribes on genclass.dev/unsubscribe (src/unsubscribe.ts): the inbox
 # of whoever writes that email, so they see it before they write again. Unset: the row is saved and no notice is sent.
-UNSUBSCRIBE_NOTIFY = "sarah@genclass.dev"
+UNSUBSCRIBE_NOTIFY = "mehar@genclass.dev"
+# The emails new accounts get from Karan (src/founder.ts; README "Emails from Karan"): the ISO time since when a new
+# account gets them. Take the line out to stop them all. Two secrets go with it, never lines in this public file: FOUNDER_INBOX,
+# where mail to karan@ goes on to once its routing rule names this worker, and FOUNDER_ADDRESS, the company's postal
+# address, in the emails' last lines. Both have been set since 2026-12-26.
+FOUNDER_EMAILS_FROM = "2026-12-26T05:00:00Z"
 # GenClass on GenClass (src/self.ts): the key of GenClass's own app, "GenClass" in the owner's account. With it set,
 # genclass.dev's dashboard and account pages load the runtime (heal mode, visual fixes, Live Watch) and report to that
 # app; the sign-in and billing pages and every private link stay as they are. Public, like every app key. Not in
@@ -77,6 +95,13 @@ GITHUB_APP_WORKFLOW_LINK = "on"
 # install or uninstall on one of them is counted in a row of its own in the daily counts (github_install_days,
 # migration 0016), so our test installs are never read as someone else's. It changes nothing else.
 GITHUB_APP_OWN_ACCOUNTS = "genclass-dev,Karanvir1729,MeharPro"
+# Cyber Safe's limits on one check of a website (src/cyber-detect.ts CYBER_LIMITS; docs/runtime/SCANNING.md): requests
+# to the site, redirect hops included; script reads at once; milliseconds between two starts; the site's own scripts
+# read. Unset, the defaults there apply (these are the same).
+CYBER_MAX_REQUESTS = "16"
+CYBER_CONCURRENCY = "3"
+CYBER_GAP_MS = "200"
+CYBER_MAX_SCRIPTS = "6"
 
 # Paid plans (README "Paid plans"), Worker secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
 # STRIPE_WEBHOOK_SECRET_TEST, STRIPE_PORTAL_CONFIGURATION and STRIPE_PORTAL_CONFIGURATION_TEST (GenClass's Billing
@@ -103,6 +128,7 @@ GITHUB_APP_OWN_ACCOUNTS = "genclass-dev,Karanvir1729,MeharPro"
 # Migration 0015 (suggest_usage) holds each account's runs per day; without it there is no model run either.
 # Cluks, the dashboard's helper (src/cluks.ts), uses the same key and model; without the key its panel says it is not
 # set up on this server.
+# MODEL_CALLS_PER_DAY (a var, in [vars] above) is the most calls that key pays for in a UTC day, everyone together.
 
 [observability]
 enabled = false
@@ -150,6 +176,14 @@ name = "EXPORT_LIMIT"
 namespace_id = "7303"
 simple = { limit = 120, period = 60 }
 
+# Cyber Safe (src/cyber.ts): reads of one website, by every user together: 10 per 60 s per site (the key is a hash of
+# the host). Each check also keeps its own limits (src/cyber-detect.ts CYBER_LIMITS; the CYBER_* vars below change
+# them): docs/runtime/SCANNING.md.
+[[ratelimits]]
+name = "CYBER_LIMIT"
+namespace_id = "7304"
+simple = { limit = 10, period = 60 }
+
 # Read-only use of the site worker: unknown genclass.dev/start* and /dashboard* paths are handed to it unchanged.
 [[services]]
 binding = "SITE"
@@ -157,18 +191,21 @@ service = "genclass-site"
 
 # Two triggers, told apart in `scheduled` (src/index.ts) by their expression.
 # "17 3 * * *": the daily retention sweep of dashboard rows (03:17 UTC), followed by the GitHub App's owed reviews.
-# "*/20 * * * *": every 20 minutes, the GitHub App's owed reviews only (src/github/handlers.ts SWEEP_CRON and
-# githubSweep: at most 20 pull requests a run). Without it an owed review waits for the daily run.
+# "*/20 * * * *": every 20 minutes, the GitHub App's owed reviews (src/github/handlers.ts SWEEP_CRON and githubSweep: at
+# most 20 pull requests a run), recordings past their 30 days (src/watch.ts recordingSweep: about 210 a run) and the
+# stories of new ones (src/watch-heat.ts). Without it an owed review waits for the daily run, which deletes at most
+# about 500 recordings.
 # "7 * * * *": GenClass reports by email that are due, and P0 alerts (src/report-sweep.ts REPORT_CRON).
 [triggers]
 crons = ["17 3 * * *", "*/20 * * * *", "7 * * * *"]
 
 # GenClass reports and alerts by email (src/report.ts), through Cloudflare Email Sending. genclass.dev is onboarded
-# for sending (wrangler email sending list); the binding may send only from report@genclass.dev. Without it (a
+# for sending (wrangler email sending list); the binding may send only from the two addresses below. Without it (a
 # self-hosted collector, wrangler.selfhost.toml) nothing is emailed. `wrangler dev` simulates it and sends nothing.
 [[send_email]]
 name = "EMAIL"
-allowed_sender_addresses = ["report@genclass.dev"]
+# karan@ is for the emails he sends new accounts (src/founder.ts).
+allowed_sender_addresses = ["report@genclass.dev", "karan@genclass.dev"]
 
 
 # Live Watch's rooms (src/watch.ts WatchRoom): one Durable Object per app while someone watches it; the dashboard's

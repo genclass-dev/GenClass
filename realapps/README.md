@@ -9,16 +9,24 @@ the same row format, cost terms and label rule as the sim.
 
 ```
 realapps/
-  apps/<name>/            158 apps (144 written for the corpus + 14 open-source): manifest.ts (Node side) + source;
+  apps/<name>/            193 apps (179 written for the corpus + 14 open-source): manifest.ts (Node side) + source;
                           apps/README.md = authoring guide
-  apps/_shared/           genclass.ts (the app's one-line integration), atom bridges (Vue, Svelte), Conduit manifest
+  apps/_shared/           genclass.ts (the app's one-line integration), way.ts (the two ways a page can have it) with the
+                          plain stores of the second (plain.ts, react.ts, redux.ts, zustand.ts), atom bridges (Vue, Svelte),
+                          Conduit manifest
+  runtime-alias.mjs       what "@genclass/runtime/..." means in a bundle of these apps
   corpus/                 open-source apps: oss.json (repo, commit, licence), patch_oss.py, prepare_oss.sh,
                           vite.oss.config.mjs, LICENSES.md
   src/world/              in-page world (one IIFE, injected before any page script): loop.ts (virtual time),
                           server.ts + ext/conduit.ts (mock backend), net.ts + netapi.ts (fetch/XHR/WebSocket + chaos),
                           user.ts (scripted user), probe.ts (recording decider, hooks, snapshots), diagnose.ts
+                          streams.ts (numbered messages, copies, late and lost ones, reconnects),
+                          own.ts (the app's own stores, read by the harness where GenClass gets none)
   src/harness/            Node side: scenario.ts, trajectory.ts, cost.ts, labels.ts, browser.ts, gen.ts (worker
-                          pool), worker.ts, debug.ts (inspection, determinism and interference sweeps)
+                          pool), worker.ts, debug.ts (inspection, determinism and interference sweeps),
+                          visits.ts + visitsum.ts (whole visits with and without the library, and their report),
+                          way.ts (which way a seed runs)
+  test/                   vitest, no browser: `npx vitest run`; types: `tsc --noEmit`
   scripts/                analyze.py (stats + sim comparison), evalset.py, examples.py (audit printer),
                           node_setup.sh, cluster.sh, chromium_probe.mjs (the event-loop facts below, measured)
   build.mjs               bundles the world, the harness and every app (esbuild; Vite apps via corpus/)
@@ -34,7 +42,7 @@ mixed with the correct guard. Every app reads feature flags (`flag(name, default
 bug. The **first option** of each flag is the correct default; clean runs use only first options. Apps are ordinary
 apps. None is written for a particular trigger rule.
 
-- **Written for the corpus** (144 apps in `apps/<name>`, five authoring waves; rules in `apps/README.md`):
+- **Written for the corpus** (179 apps in `apps/<name>`; rules in `apps/README.md`):
   - **React:** hooks, useGenClassState, useReducer, React 19 actions/`useOptimistic`, React Router 7 data APIs.
   - **State:** Redux Toolkit, RTK Query, redux-saga, Zustand, Jotai, Valtio, XState, effector, MobX, nanostores.
   - **Data:** TanStack Query (React, Vue, Svelte, Solid), SWR, axios, ky, ofetch, wretch, superagent, RxJS.
@@ -78,6 +86,49 @@ MobX). A few atom bridges cover Vue (`useAtom`), Svelte (a store backed by an at
 are **observe-only** (jQuery, and the Vue and Solid Conduits). They register no stores but still produce request,
 failure, stall and error rows. Their divergence is measured on the visible DOM.
 
+### As installed: one line, no store handed over
+
+Most customers do none of that. They add `import "@genclass/runtime/auto"` or the script tag, and GenClass has what
+automatic state discovery finds: React state and Zustand with devtools to watch, a Redux store with the devtools hook to
+write to, nothing of any other store. So every app runs in two ways, from one bundle; `RunConfig.sight` says which before
+the page's first script (`apps/_shared/way.ts`):
+
+| | wired | installed |
+|---|---|---|
+| GenClass starts | `GenClass.init(options)` in the app's integration module | `startAuto()`, the function behind `/auto` and the script tag, before the app's framework is evaluated; the harness's options are in `window.GENCLASS_CONFIG` |
+| `rt.atom`, `rt.guard`, the bridges over them | GenClass's | plain stores with the same semantics (`plain.ts`) |
+| `useGenClassState`, `useGenClassReducer`, `useAtom` | GenClass's | `useState`, `useReducer`, `useSyncExternalStore` over the plain store. The review of `actions-comments` is a store outside React: it is written in form actions, where React would show a `useState` update only when the action is over |
+| Redux | `genclassEnhancer` | no enhancer. The devtools hook is there for 7 of 10 seeds: Redux Toolkit has `devTools` on by default, in production builds too |
+| Zustand | `genclass()` | Zustand's own `devtools` with `enabled: true` for 3 of 10 seeds (its default is off in production), else nothing |
+
+`bare` is a third way, only for checks: the plain stores and no GenClass in the page. Two things a page has through
+GenClass it is given there: the session id's draw from the page's random numbers, and what the scripted visitor sees come
+of his presses (he learns from GenClass's trace which requests they started), taken from the run where GenClass only watched.
+
+An app is written once, in the wired form, and does not know about this. One that adds a store by a new road (another
+adapter, state beside `rt`) has to have its plain twin in `apps/_shared`.
+
+**The measure is the same in both ways.** The cost needs the app's stores. Wired, the harness reads them from the runtime;
+as installed the plain stores tell the harness of every write themselves (`src/world/own.ts`), under the names and
+fields the manifest knows, and what GenClass found counts for nothing.
+
+**The names are given by the same rules.** An answer is named by the first write to the app's stores that changes something,
+in both ways. A question about a write is about a store as GenClass found it, and there a hook can hold several stores in one
+array, one field to GenClass: Jotai's `[value, store, atom]`, Effector's `useUnit([$matches, $desk])`. The harness looks into it
+(`inside` in `src/world/probe.ts`), so an error text is not "stale" because a newer answer wrote the list beside it. Rows made as
+installed before that need `cache.py --unname <dir>:mutation`. An app that hands over nothing shows more as installed: there an
+answer can be named by the React state it wrote, where the wired page has only "expected" to say.
+
+**The app is the same in both ways.** `debug.js --ways` runs a visit wired, as installed and bare while nobody acts, and
+says where they part, at any moment: what the visitor reads, the app's stores, the requests, the server. For all 179 apps
+built from this repository, on seeds 44000001 to 44000003, all 1,611 runs (as installed without trouble and with it, and
+the bare one) were the same as the wired one all the way. The open-source apps go through the same aliases but were not checked: their sources
+were not there. `visits.js` says the same of the end of its visits whenever a file has both ways.
+
+What the harness cannot show of a real page: under virtual time no time passes inside a task, so discovery's budget of
+1 ms per React commit never runs out (on a big page it can, and that commit is then not seen); and the bundles are not
+minified, so found stores have the component's name where a production build mostly has a label from the page.
+
 The harness passes the init options through `window.__GENCLASS_INIT__`, the way a test setup configures an SDK. It
 uses exactly the sim's seams:
 - a recording `DecisionProvider` (`src/world/probe.ts`) that answers with probability 1 on the forced action;
@@ -90,7 +141,9 @@ The real observers stay on (fetch, XHR, DOM user events, errors, navigation, sto
 `untrustedEvents` (the scripted user's events are synthetic). The only exception is `perf`: long-task timing is real
 time, so it cannot be deterministic.
 
-**Runtime version.** Apps bundle the runtime from source. Builds pin that source to a frozen git tag:
+**Runtime version.** Apps bundle the runtime from source; `packages/runtime/dist` is not used here. The
+sim does run it, and git does not track it: in a clone it can be older than the source (`npm run build -w @genclass/runtime`;
+`sim/test/runtime-build.test.ts` says so). Builds pin that source to a frozen git tag:
 `RW_RUNTIME_SRC` is a `git archive <tag> packages/runtime/src` export and `RW_RUNTIME_TAG` is the tag. The tag is
 recorded as `meta.runtime` in every row, so CORE's work in progress never leaks into data. The harness is
 format-agnostic:
@@ -134,6 +187,7 @@ sim. Forcing an action at one decision therefore never shifts unrelated draws.
 
 The user (`src/world/user.ts`) acts like `@testing-library/user-event`:
 - pointer, mouse and focus sequences, then `el.click()`, so disabled buttons do nothing;
+- 1 visitor in 20 presses buttons, links and boxes with Enter or Space: keydown and a click without a pointer;
 - keydown, keypress, beforeinput, a native value setter, input and keyup, so React's value tracker sees the change;
 - `change` on blur, select changes, and Enter → `requestSubmit`.
 
@@ -146,7 +200,16 @@ reorders a list, the same index would hit a different item in the real run than 
 would then reward blocking a legitimate request. So the ideal run records the identity of the list item each step
 acted on: the words of its row, card or list item. Every other run clicks the visible element whose item matches
 best (score ≥ 0.6). If that item never appears, the step is skipped and charged as a blocked intent.
-- Accidental repeats (double clicks, impatient re-clicks) hit the same element again.
+- Nobody does the same thing anew within 400 ms: a step that had to wait for its element waits 400 to 800 ms after a press there.
+- A press that comes again lands where the pointer is: on the same element, or, when that is gone, on what stands in its
+  place now (the row below moved up). By accident: double clicks and impatient re-clicks. On purpose, so in the ideal run
+  too: a stepper, "next", a like taken back, one row after the other (`sim/src/app/again.ts`; about as many as slips), and
+  a press whose request failed (`when: "failed"`, never in the ideal run). They are drawn after
+  the session, from streams of their own. Who presses while there is no answer is impatient, however long he waited; when
+  another item stands there by then, he does not (`answered`).
+- Where a press lands goes by the time since the last one there, in both worlds, not by whether it was meant.
+- No key is held down here: the browser makes those repeats itself, and only from a real keyboard. The sim has them.
+- Every such press is in the run's `again`: why, how long after, on what, and whether the library let the app hear it.
 - Manifests can add runtime preconditions (`requires`) and chains (`then`). A follow-up is skipped at once when its
   chain head was skipped.
 Snapshots read text inside open shadow roots (web components).
@@ -157,7 +220,7 @@ Snapshots read text inside open shadow roots (web components).
 
 ## Labels (same semantics as the sim)
 
-- **Ideal run.** The same session, zero latency, no chaos, no accidental or impatient clicks. It is exactly-once: an
+- **Ideal run.** The same session, zero latency, no chaos, no accidental or impatient clicks and no second try. It is exactly-once: an
   identical non-idempotent request repeated within 1 s with no user step in between shares the first one's result.
   The runtime is installed but blind (observe mode, every observer off, no decider). It records client snapshots and
   the server timeline.
@@ -165,18 +228,24 @@ Snapshots read text inside open shadow roots (web components).
   ε/4 elsewhere. It records every decision.
 - **Counterfactuals.** For up to 6 decisions per trajectory (weighted toward rare triggers and problems), each
   applicable action is forced at `k`, with the base run's explored choices before `k` and passive after `k`. There
-  are up to K = 3 paired futures, run only when some action beats passive by more than 0.05 in future 0. Futures
+  are up to K = 3 paired futures, the later ones run only when it mattered in future 0 what was done (by more than 0.05, for
+  better or for worse); `meta.ends_wrong` says for each whether the visit ended wrong. In half of the base runs (70% with `--triggers press/skip`) presses that
+  nobody meant are kept from the app but for one in ten, and in the counterfactuals of a press all later ones are, as in
+  the sim (`sim/src/run/presses.ts`): two slips on one toggle would take each other back. Futures
   re-seed network, push and model-latency draws and other users' timing after `t_k`. Each run stops at `t_k + 15 s`.
   When nothing was explored from `k` on, the base run serves as the passive counterfactual of future 0.
 - **Cost** (`src/harness/cost.ts`) uses sim's weights `W`, term by term: ∫D dt over 10 s, final client divergence,
   server damage, app relations, user-visible error episodes, uncaught errors, wasted requests and pending user time.
-  The client state is the registered stores (per-field weights from the manifest: error text 0, loading 0.1,
+  The client state is the app's stores, whether GenClass has them or not (per-field weights from the manifest: error text 0, loading 0.1,
   inputs 0.3) **plus the visible DOM text** (multiset of `innerText` lines; weight 1, or 2 for observe-only apps).
   Server items compare by content, with timestamps ignored. Shown errors count differently by integration:
   - **store apps:** proposed writes that put an error message into a store, counted at proposal time, so a branch
     never wins by dropping the message (the sim's rule);
   - **observe-only apps:** appearances of the app's error UI (`[role=alert]` by default).
   Error UI text is excluded from the DOM term.
+
+  As in the sim, a press that was meant costs more when it is skipped (`swallowed`): 1.0, and whatever error, wait and
+  request it would have brought.
 
   One term is a realapps addition: **blocked intents**, at 1.0 per user step whose element never appeared (beyond
   the ideal run's). The sim's users act on intents directly; here a broken or stale UI that stops the user from
@@ -197,6 +266,14 @@ Snapshots read text inside open shadow roots (web components).
     flags (weight ≤ 0.1) are ignored.
   - **Retries.** A retry of a failed request is `duplicate` only if the earlier attempt committed a non-idempotent
     write without an `Idempotency-Key`.
+  - **Pushed messages with marks** (`streams` in a manifest). A copy of one the page got, or of an item its list had
+    already → `duplicate`; one that comes after a newer one about the same thing → `stale`.
+  - **Changes shown before they were saved.** The write failed and nothing like it was saved: `inconsistent`,
+    unless the page is back to what it was before the write. A write the server saved although its answer was lost:
+    `expected`. The ideal run uses the first option of every flag in `truth`: a page that tells the visitor what happened.
+  - **An older answer that took what a newer one had shown** (`again` is offered): `stale`, if the page differs from the
+    ideal run's at that moment.
+  - **A refusal of the business** (409, 422, 403 from `refusals`) is the same in every run: `expected`.
   - **The app's declared relations.** `inconsistent` only when a relation is broken and the flagged invariant names
     its derived field. A structural check that finds the same entity twice in a list gives `duplicate` (for writes,
     broken uniqueness and render errors such as Svelte's `each_key_duplicate`).
@@ -213,8 +290,13 @@ Snapshots read text inside open shadow roots (web components).
   SIM's batches.
 
 Rows are CONTRACT-D `{id, split, family, state, questions, labels, meta}`. They are exactly what the runtime handed
-the decider, so the format matches sim rows. Splits are per trajectory:
+the decider, so the format matches sim rows. Runtimes with the Reflex model add `features`, the numbers that model
+reads (`packages/runtime/src/reflex/features.ts`), and also ask about late answers of apps whose state they cannot see.
+
+Splits are per trajectory:
 - **test**:
+  - every app named `x2-...`: the exam. No generation draws them unless `--split test` or `--apps` asks, and `gen.js` stops
+    when a row of a held-out app is not a test row;
   - framework `lit`, and every app using the SWR library (`TEST_LIBS`);
   - the apps in `TEST_APPS` (one Alpine app and one raw-XHR app; Alpine itself is a train framework);
   - apps marked `heldOut` (`oss-rtk-conduit`);
@@ -232,6 +314,8 @@ scripts/vm.sh run real 'cd realapps && npm install --no-audit --no-fund --ignore
 # quality checks
 scripts/vm.sh exec real 'cd realapps && node dist/harness/debug.js --det 1-5 --app a,b'                  # base run twice: identical?
 scripts/vm.sh exec real 'cd realapps && node dist/harness/debug.js --interference 1-3 --clean'          # GenClass with a do-nothing model must not change the app
+scripts/vm.sh exec real 'cd realapps && node dist/harness/debug.js --ways --seed 1-2'                   # wired, as installed and bare: the same visit?
+scripts/vm.sh exec real 'cd realapps && node dist/harness/debug.js --app a --seed 3 --ways heal'          # ... and what GenClass is asked, offered and does in each
 scripts/vm.sh exec real 'cd realapps && node dist/harness/debug.js --app a --seed 3 --force 4:discard'  # DOM over time: ideal vs base vs forced
 # inspect one scenario (determinism, situations, labels)
 scripts/vm.sh exec real 'cd realapps && node dist/harness/debug.js --app react-search --seed 3 --twice --show 2'
@@ -245,14 +329,60 @@ TAG=situation-v2 realapps/scripts/cluster.sh setup c10 && realapps/scripts/clust
 realapps/scripts/cluster.sh status c10 && realapps/scripts/cluster.sh stop c10   # then deallocate the node
 ```
 
+### Whole visits
+
+Rows say how good single answers are. What a visitor ends up with is measured on whole visits: the same visit (app,
+flags, network, clicks, other users) without help, and with the library as an app has it, its own model deciding.
+
+```bash
+node dist/harness/visits.js --out v.jsonl --rounds 3 --workers 3        # every app that is not held out, three visits each
+node dist/harness/visits.js --sum v.jsonl                               # the report again
+node dist/harness/visits.js --out w.jsonl --like v.jsonl --build old=<other checkout>/realapps/dist --conds none,heal,heal@old
+node dist/harness/visits.js --sum w.jsonl --against heal@old
+node dist/harness/visits.js --sum v.jsonl --show react-auth:97890002    # what ran there, and how the page differed at the end
+node dist/harness/visits.js --out b.jsonl --conds none:wired,heal:wired,none:installed,heal:installed    # both ways, the same visits
+```
+
+- Conditions: `none` (it watches, nothing decides), `off` (it does not even watch), `guard`, `heal`, `eager`, `cautious`,
+  or your own (`--also`). The damage of a visit is the cost above, over the whole visit and not over the 15 s after one
+  decision. It ends *wrong* when the page or the server differs from the ideal run's by more than 0.05.
+- `--sight wired|installed|mixed` says how the pages have GenClass (default wired; mixed: as the seed says, as in `gen.js`), and
+  `heal:installed` says it for one condition. With both ways in a file the report first says whether the visits without
+  help ended the same, then what was asked and what ran in each, and then has a part for each way, against its own `none`.
+  `by state` tells Redux apps, other React apps and the rest apart.
+- An older library: `--build old=<its realapps/dist>` serves its apps as they were built, and those from before there were ways
+  only run wired (asking for more stops with a message). To see it as customers have it, build today's apps with it:
+  `RW_RUNTIME_SRC=<old checkout>/packages/runtime/src RW_DIST=<dir> node build.mjs`, then `--build old=<dir>`.
+- Yardsticks for the repair of second presses, without the library's own: `once` (every press that could be skipped is),
+  `oracle` (only those nobody meant) and `careful` (a visitor who never presses twice by accident). The report then says how
+  many meant presses were eaten, by app; it says so for the library's `press/skip` too.
+- The intervals resample apps, not visits. A few visits carry most of the damage, so read the line with visits capped at 30
+  and the one without the best app too.
+- The report starts with what would make it worthless: visits that failed in one condition, visits that were not the same
+  when run twice (`--again 10`: every tenth), apps that were dead even in the ideal run, visits that the library changed by watching.
+- An app's visits depend on its name and `--seed` only: new apps do not change the visits of the others.
+
 `gen.js` flags:
 - `--out`, `--seed` (first scenario seed), `--trajectories`, `--workers` (one Chromium each), `--apps a,b`;
+- `--sight wired|installed|mixed` (default mixed: the trajectory's seed says, 60% as installed). `meta.sight` is what the runtime
+  sees of the app's state: `auto` as installed (`meta.found`: how many stores it found, by source and kind; `meta.devtools`
+  where the app could have them on), else `atoms` or, for the apps that hand over nothing, `none`. All runs of a trajectory go
+  one way, and the row ids of one as installed end in `-i`, so that both ways of a seed can be put together. `stats.json` counts
+  by it, and `training/reflex/versus.py` splits its tables by it;
 - `--max-points 6`, `--futures 3`, `--test-keep 0.5`, `--clean` (clean trajectories only), `--unlabeled 40`;
 - `--split dev` (only seeds whose scenario has that split; `--trajectories` then counts accepted seeds, scanned from
   `--seed`), `--cert clean|chaos` (certification runs without exploration: `clean` = calm network and benign user
   with sampled flags, `chaos` = the usual chaos mix, never a clean run), `--per-trigger 10` (implied by `--cert`:
   label every decision point, at most 10 per trigger per trajectory, with `meta.cert_weight`), `--diag-only 3`,
-  `--no-ask`. `scripts/cert.sh` runs a certification batch across nodes with the cluster lock protocol.
+  `--no-ask`, `--triggers a,b` and `--overlapped` (label only decisions of these triggers, written as in sim/src/gen/named.ts: `press/skip`, or about an answer whose
+  request overlapped another one for the same thing; `--overlapped flips`: only where a late answer of that endpoint was
+  seen to replace a newer one on the page before), `--repeats` (label only writes that the answer of an equal one could
+  serve), `--earlier S` (that share of the scenarios had 1 to 3 earlier
+  visits in the same tab: every run starts with the evidence the runtime kept of them; `meta.earlier`, row ids end in
+  `-e`, as installed in `-i-e`), `--parts N` (finished files of N trajectories each, usable while it runs, instead of one growing file per
+  split: `parts/part-<seed>-<n>.<split>.jsonl`, and unlabeled rows in `unlabeled/parts`; `training/reflex/cache.py`
+  reads them with `--gold <out>` and `--names <out>/unlabeled`). `scripts/cert.sh` runs a certification batch across
+  nodes with the cluster lock protocol.
 
 Outputs per batch:
 - `{train,dev,test}.jsonl` and `unlabeled-{train,dev,test}.jsonl`;
@@ -406,6 +536,12 @@ Measured on `train` (64 vCPU), short batches including browser start-up:
 
 Expected on an F80 (80 vCPU, about 70 workers): about 35–40 gold rows/s, or about 130k gold plus 170k unlabeled rows
 per node-hour.
+
+Since December 2026 a worker keeps one page and loads it anew for every run, from a server on this machine whose scripts
+the browser may keep (compiled). The rows are the same, byte for byte (2,496 rows of 200 trajectories). On a 12-core
+Mac shared with other work, 3 workers, 160 trajectories: 88 s instead of 263 s, about 450 instead of 150 rows per minute
+and worker. A whole visit takes 45 to 60 ms per condition. The certificate for `https://app.example.com` is made by `openssl`
+at the first start (`dist/cert`); without `openssl` requests are answered by interception, about 1.7 times slower.
 
 ## Scaling plan
 

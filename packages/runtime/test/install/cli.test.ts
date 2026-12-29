@@ -237,8 +237,8 @@ describe("init / remove on fixture projects", () => {
     const sync = roundTrip(project({ "index.html": PAGE }), "--sync", "--no-sri", "--cdn", "https://example.test/g.js");
     expect(sync["index.html"]).toContain(`  <script src="https://example.test/g.js"></script> <!-- genclass:init -->`);
     const r = cli(project({ "index.html": PAGE }), "init", "--dry-run");
-    expect(r.out).toMatch(/crossorigin="anonymous" defer><\/script>/);
-    expect(cli(project({ "index.html": PAGE }), "init", "--dry-run", "--devtools").out).toMatch(/crossorigin="anonymous" defer data-devtools="local"><\/script>/);
+    expect(r.out).toMatch(/crossorigin="anonymous" defer data-watch="on"><\/script>/);
+    expect(cli(project({ "index.html": PAGE }), "init", "--dry-run", "--devtools").out).toMatch(/crossorigin="anonymous" defer data-devtools="local" data-watch="on"><\/script>/);
   });
 
   it("remove tolerates attributes added by hand to the tag init wrote (defer, async, nonce, type), on a line or inline (issue 94)", () => {
@@ -996,28 +996,28 @@ describe("init options: --analytics / --no-analytics (visitor analytics; TELEMET
     });
 
   it("Vite: --analytics writes analytics: true next to the token; remove restores the files", () => {
-    const after = roundTrip(viteVue(), "--token", MINE, "--analytics");
+    const after = roundTrip(viteVue(), "--token", MINE, "--analytics", "--no-watch");
     expect(after["src/genclass.config.js"]).toContain(`globalThis.GENCLASS_CONFIG = { token: "${MINE}", analytics: true };`);
     expect(after["src/main.js"].split("\n").slice(0, 2)).toEqual([`import "./genclass.config"; // genclass:init`, `import "@genclass/runtime/auto"; // genclass:init`]);
   });
 
   it("the written statement is what /auto reads, and the script tag's and the meta line's forms are the page config's", () => {
     const dir = viteVue();
-    cli(dir, "init", "--yes", "--no-install", "--token", MINE, "--analytics");
+    cli(dir, "init", "--yes", "--no-install", "--token", MINE, "--analytics", "--no-watch");
     const stmt = readFileSync(join(dir, "src/genclass.config.js"), "utf8").split("\n").find((l) => l.startsWith("globalThis."))!;
     const win: Record<string, unknown> = {};
     new Function("globalThis", stmt)(win);
     expect(mergeConfig({ mode: "observe" }, win.GENCLASS_CONFIG as object)).toEqual({ mode: "observe", token: MINE, analytics: true });
-    const html = roundTrip(project({ "index.html": PAGE }), "--token", MINE, "--analytics", "--no-sri");
+    const html = roundTrip(project({ "index.html": PAGE }), "--token", MINE, "--analytics", "--no-watch", "--no-sri");
     expect(html["index.html"]).toContain(` defer data-token="${MINE}" data-analytics="on"></script> <!-- genclass:init -->`);
     expect(fromDataset({ token: MINE, analytics: "on" })).toMatchObject({ token: MINE, analytics: true });
-    const page = roundTrip(astro(), "--token", MINE, "--analytics");
+    const page = roundTrip(astro(), "--token", MINE, "--analytics", "--no-watch");
     expect(page["src/layouts/Layout.astro"]).toContain(`<meta name="genclass" content="token=${MINE}, analytics=on" /> <!-- genclass:init -->`);
     expect(fromPairs(parsePairs(`token=${MINE}, analytics=on`))).toMatchObject({ token: MINE, analytics: true });
   });
 
   it("without the flag nothing about analytics is written or said: off stays the default", () => {
-    const after = roundTrip(viteVue(), "--token", MINE);
+    const after = roundTrip(viteVue(), "--token", MINE, "--no-watch");
     expect(after["src/genclass.config.js"]).toContain(`GENCLASS_CONFIG = { token: "${MINE}" };`);
     expect(cli(viteVue(), "init", "--dry-run", "--token", MINE).out).not.toMatch(/Analytics|analytics: true/);
     // --no-analytics on a new setup is the default: no key, no file of its own
@@ -1050,7 +1050,7 @@ describe("init options: --analytics / --no-analytics (visitor analytics; TELEMET
 
   it("a user's own key in the options file survives both switches", () => {
     const dir = viteVue();
-    cli(dir, "init", "--yes", "--no-install", "--token", MINE);
+    cli(dir, "init", "--yes", "--no-install", "--token", MINE, "--no-watch");
     const f = join(dir, "src/genclass.config.js");
     writeFileSync(f, readFileSync(f, "utf8").replace(`{ token: "${MINE}" }`, `{ token: "${MINE}", debug: true }`));
     cli(dir, "init", "--yes", "--no-install", "--analytics");
@@ -1104,6 +1104,123 @@ describe("init options: --analytics / --no-analytics (visitor analytics; TELEMET
     expect(usage).toContain("--no-analytics");
     // the heading the link points at is in TELEMETRY.md
     expect(readFileSync(resolve(HERE, "..", "..", "TELEMETRY.md"), "utf8")).toMatch(/^### Interaction analytics$/m);
+  });
+});
+
+describe("init turns Live Watch on with an app's first token (the owner, 2026-12-23; TELEMETRY.md \"Live Watch and recordings\", AGENTS.md rule 8)", () => {
+  const MINE = "gc_Mine0123456789abcdefgh";
+  const astro = () =>
+    project({
+      "package.json": pkg({ astro: "^5" }),
+      "src/layouts/Layout.astro": `---\n---\n<html>\n\t<head>\n\t\t<title>x</title>\n\t</head>\n\t<body><slot /></body>\n</html>\n`,
+    });
+  const HOW = /watch: true|data-watch="on"|watch=on/;
+  const flat = (s: string) => s.replace(/\s+/g, " ");
+
+  it("writes it next to the token in each form /auto and the script tag read; remove restores the files", () => {
+    const vite = roundTrip(viteVue(), "--token", MINE);
+    expect(vite["src/genclass.config.js"]).toContain(`globalThis.GENCLASS_CONFIG = { token: "${MINE}", watch: true };`);
+    const both = roundTrip(viteVue(), "--token", MINE, "--analytics");
+    expect(both["src/genclass.config.js"]).toContain(`{ token: "${MINE}", analytics: true, watch: true };`);
+    const html = roundTrip(project({ "index.html": PAGE }), "--token", MINE, "--no-sri");
+    expect(html["index.html"]).toContain(` defer data-token="${MINE}" data-watch="on"></script> <!-- genclass:init -->`);
+    expect(fromDataset({ token: MINE, watch: "on" })).toMatchObject({ token: MINE, watch: true });
+    const page = roundTrip(astro(), "--token", MINE);
+    expect(page["src/layouts/Layout.astro"]).toContain(`<meta name="genclass" content="token=${MINE}, watch=on" /> <!-- genclass:init -->`);
+    expect(fromPairs(parsePairs(`token=${MINE}, watch=on`))).toMatchObject({ token: MINE, watch: true });
+  });
+
+  it("--no-watch leaves it out, and so does a setup without a token or with telemetry off", () => {
+    expect(roundTrip(viteVue(), "--token", MINE, "--no-watch")["src/genclass.config.js"]).toContain(`GENCLASS_CONFIG = { token: "${MINE}" };`);
+    for (const args of [["--no-token"], ["--no-token", "--no-watch"], ["--no-telemetry"]]) {
+      const made = roundTrip(viteVue(), ...args);
+      expect(Object.values(made).join("\n"), args.join(" ")).not.toMatch(HOW);
+      expect(cli(viteVue(), "init", "--dry-run", ...args).out, args.join(" ")).not.toContain("Live Watch: you can");
+    }
+    // genclass.dev does not answer (the mock fetch fails): GenClass is added, without the option, and init says when it comes on
+    const fresh = viteVue();
+    const r = cli(fresh, "init", "--yes", "--no-install");
+    expect(r.code, r.out).toBe(0);
+    expect(flat(r.out)).toContain("Live Watch was left off: it needs the app's token.");
+    expect(Object.values(snapshot(fresh)).join("\n")).not.toMatch(/watch\s*:\s*true/);
+  });
+
+  it("never switches an app on that has its token: not a re-run, a mode switch, the same --token or --analytics", () => {
+    for (const make of [viteVue, () => project({ "index.html": PAGE }), astro]) {
+      const dir = make();
+      expect(cli(dir, "init", "--yes", "--no-install", "--no-sri", "--token", MINE, "--no-watch").code).toBe(0);
+      for (const args of [[], ["--mode", "guard"], ["--token", MINE], ["--analytics"], ["--no-analytics"]]) {
+        expect(cli(dir, "init", "--yes", "--no-install", ...args).code, args.join(" ")).toBe(0);
+        expect(Object.values(snapshot(dir)).join("\n"), args.join(" ")).not.toMatch(HOW);
+      }
+    }
+  });
+
+  it("on an existing setup: --watch adds it, --no-watch takes it out, the same flag again changes nothing", () => {
+    for (const make of [viteVue, () => project({ "index.html": PAGE }), astro]) {
+      const dir = make();
+      const before = snapshot(dir);
+      cli(dir, "init", "--yes", "--no-install", "--no-sri", "--token", MINE, "--no-watch");
+      const plain = snapshot(dir);
+      const on = cli(dir, "init", "--yes", "--no-install", "--watch");
+      expect(on.code, on.out).toBe(0);
+      expect(on.out).toContain("Live Watch on");
+      expect(Object.values(snapshot(dir)).join("\n")).toMatch(HOW);
+      expect(cli(dir, "init", "--yes", "--no-install", "--watch").out).toContain("Nothing to do");
+      const off = cli(dir, "init", "--yes", "--no-install", "--no-watch");
+      expect(off.out).toContain("Live Watch off");
+      expect(snapshot(dir)).toEqual(plain);
+      expect(cli(dir, "init", "--yes", "--no-install", "--no-watch").out).toContain("Nothing to do");
+      cli(dir, "init", "--yes", "--no-install", "--watch");
+      expect(cli(dir, "remove", "--yes").code).toBe(0);
+      expect(snapshot(dir)).toEqual(before);
+    }
+  });
+
+  it("a person's own Live Watch options stay as they are with --watch, and --no-watch takes them out whole", () => {
+    const dir = viteVue();
+    cli(dir, "init", "--yes", "--no-install", "--token", MINE);
+    const f = join(dir, "src/genclass.config.js");
+    writeFileSync(f, readFileSync(f, "utf8").replace("watch: true", "watch: { maskText: true, sample: 0.5 }, debug: true"));
+    expect(cli(dir, "init", "--yes", "--no-install", "--watch").out).toContain("Nothing to do");
+    expect(readFileSync(f, "utf8")).toContain(`{ token: "${MINE}", watch: { maskText: true, sample: 0.5 }, debug: true };`);
+    cli(dir, "init", "--yes", "--no-install", "--no-watch");
+    expect(readFileSync(f, "utf8")).toContain(`GENCLASS_CONFIG = { token: "${MINE}", debug: true };`);
+  });
+
+  it("flag errors, and --watch on a setup without a token says what is missing", () => {
+    for (const [args, why] of [
+      [["--watch", "--no-watch"], "contradict"],
+      [["--watch", "--no-telemetry"], "needs telemetry on"],
+      [["--watch", "--no-token"], "needs the app's token"],
+    ] as const) {
+      const r = cli(viteVue(), "init", ...args);
+      expect(r.code, args.join(" ")).toBe(2);
+      expect(r.out, args.join(" ")).toContain(why);
+    }
+    const dir = viteVue();
+    cli(dir, "init", "--yes", "--no-install", "--no-token");
+    const plain = snapshot(dir);
+    expect(flat(cli(dir, "init", "--yes", "--no-install", "--watch").out)).toMatch(/Live Watch not turned on: it needs this app's token and telemetry on/);
+    expect(snapshot(dir)).toEqual(plain);
+  });
+
+  it("says what is recorded, what never is, where not, what to tell visitors and how to turn it off, before anything is written", () => {
+    const dir = viteVue();
+    const before = snapshot(dir);
+    const out = flat(cli(dir, "init", "--dry-run", "--token", MINE).out);
+    expect(snapshot(dir)).toEqual(before);
+    expect(out).toMatch(/Live Watch on \(written to src\/genclass\.config\.js\)/);
+    expect(out).toContain("It sends the page's layout and text, clicks and scrolling. What people type is dots, and passwords and card fields are never read. Kept 30 days. Never from localhost.");
+    expect(out).toContain("Say in your privacy page that visits are recorded. Visits from the EU, the EEA, the UK, Switzerland and Quebec are not.");
+    expect(out).toContain("call runtime.watch.start() once they agree");
+    expect(out).toContain(`${CMD} init --no-watch`);
+    expect(out).toContain("packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta");
+    const usage = cli(project({}), "init", "--help").out;
+    expect(usage).toContain("--no-watch");
+    expect(usage).toContain("--watch ");
+    // the heading the link points at is in TELEMETRY.md
+    expect(readFileSync(resolve(HERE, "..", "..", "TELEMETRY.md"), "utf8")).toMatch(/^### Live Watch and recordings \(beta\)$/m);
   });
 });
 
@@ -1188,9 +1305,12 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     roots.push(dirname(log));
     const r = cliEnv({ GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log }, dir, "init", "--yes", "--no-install");
     expect(r.code, r.out).toBe(0);
-    expect(calls(log)).toEqual([{ url: "https://genclass.dev/api/projects", method: "POST", body: JSON.stringify({ name: "shop-web" }) }]);
+    // the new app, then (once written) the report that GenClass is in it: its token, framework, version, nothing else
+    expect(calls(log)[0]).toEqual({ url: "https://genclass.dev/api/projects", method: "POST", body: JSON.stringify({ name: "shop-web" }) });
+    expect(calls(log).slice(1).map((c) => c.url)).toEqual(["https://genclass.dev/api/v1/installed"]);
+    expect(Object.keys(JSON.parse(calls(log)[1]!.body)).sort()).toEqual(["framework", "runtime", "token"]);
     const files = snapshot(dir);
-    expect(files["src/genclass.config.ts"]).toContain(`GENCLASS_CONFIG = { token: "${TOKEN}" };`);
+    expect(files["src/genclass.config.ts"]).toContain(`GENCLASS_CONFIG = { token: "${TOKEN}", watch: true };`);
     expect(files["src/main.ts"].split("\n")[0]).toBe(`import "./genclass.config"; // genclass:init`);
     expect(files[".genclass.local"]).toContain(`GENCLASS_TOKEN=${TOKEN}\nGENCLASS_DASHBOARD=${LINK}\n`);
     expect(files[".gitignore"]).toBe("node_modules\n.genclass.local\n");
@@ -1205,7 +1325,7 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     const r2 = cliEnv({ GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log }, dir, "init", "--yes", "--no-install");
     expect(r2.code, r2.out).toBe(0);
     expect(r2.out).toContain("Nothing to do");
-    expect(calls(log)).toHaveLength(1);
+    expect(calls(log)).toHaveLength(2); // the first run's two, none more
     expect(snapshot(dir)).toEqual(files);
     // remove takes out what init wrote and keeps the link file (the only copy of the dashboard link)
     const r3 = cli(dir, "remove", "--yes");
@@ -1304,15 +1424,40 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     expect(snapshot(dir)["src/genclass.config.ts"]).toBeUndefined();
   });
 
-  it("--token uses that token without any network; --no-token and --no-telemetry write none", () => {
+  it("--token uses that token and makes no app; once written, init tells genclass.dev it is installed (not with --no-network); --no-token and --no-telemetry write none", () => {
     const log = logFile();
     roots.push(dirname(log));
     const env = { GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log };
     const a = viteApp();
     const mine = "gc_Mine0123456789abcdefgh";
-    expect(cliEnv(env, a, "init", "--yes", "--no-install", "--token", mine).code).toBe(0);
+    const ra = cliEnv(env, a, "init", "--yes", "--no-install", "--token", mine, "--mode", "heal");
+    expect(ra.code).toBe(0);
     expect(snapshot(a)["src/genclass.config.ts"]).toContain(`token: "${mine}"`);
     expect(snapshot(a)[".genclass.local"]).toBeUndefined();
+    // one request, after the changes were written: the token, the framework, this version and the mode, nothing else
+    const told = calls(log);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ url: "https://genclass.dev/api/v1/installed", method: "POST" });
+    const body = JSON.parse(told[0]!.body) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(["framework", "mode", "runtime", "token"]);
+    expect(body).toMatchObject({ token: mine, mode: "heal" });
+    expect(body.framework).toMatch(/^Vite/);
+    expect(ra.out).toContain("Your GenClass dashboard now shows this app as installed.");
+    expect(ra.out.replace(/\s+/g, " ")).toContain("Publish the change and open your live site: visits from localhost are not sent");
+    // run again: nothing to write, nothing sent
+    expect(cliEnv(env, a, "init", "--yes", "--no-install", "--token", mine).out).toContain("Nothing to do");
+    expect(calls(log)).toHaveLength(1);
+    // --no-network: nothing is told
+    const n = viteApp();
+    expect(cliEnv(env, n, "init", "--yes", "--no-install", "--token", mine, "--no-network").code).toBe(0);
+    expect(calls(log)).toHaveLength(1);
+    // a report that fails changes nothing about the run
+    const f = viteApp();
+    const rf = cliEnv({ GENCLASS_TEST_FETCH: "fail" }, f, "init", "--yes", "--no-install", "--token", mine);
+    expect(rf.code).toBe(0);
+    expect(rf.out).not.toContain("now shows this app as installed");
+    expect(rf.out.replace(/\s+/g, " ")).toContain("Publish the change and open your live site");
+    writeFileSync(log, "");
     const b = viteApp();
     const rb = cliEnv(env, b, "init", "--yes", "--no-install", "--no-token");
     expect(rb.code).toBe(0);
@@ -1368,7 +1513,7 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
   it("plain HTML gets data-token on the script tag (and remove gives the page back byte for byte)", () => {
     const html = project({ "index.html": `<html>\n<head>\n  <title>x</title>\n</head>\n<body></body>\n</html>\n` });
     expect(cliEnv({ GENCLASS_TEST_FETCH: "ok" }, html, "init", "--yes", "--no-install", "--cdn", "https://example.test/g.js", "--no-sri").code).toBe(0);
-    expect(snapshot(html)["index.html"]).toContain(`<script src="https://example.test/g.js" defer data-token="${TOKEN}"></script> <!-- genclass:init -->`);
+    expect(snapshot(html)["index.html"]).toContain(`<script src="https://example.test/g.js" defer data-token="${TOKEN}" data-watch="on"></script> <!-- genclass:init -->`);
     expect(cli(html, "remove", "--yes").code).toBe(0);
     expect(snapshot(html)["index.html"]).toBe(`<html>\n<head>\n  <title>x</title>\n</head>\n<body></body>\n</html>\n`);
   });

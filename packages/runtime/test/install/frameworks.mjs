@@ -68,8 +68,8 @@ const FRAMEWORKS = {
   sveltekit: { build: "npm run build", prod: vitePreview, dev: "npx vite dev --port {port} --strictPort --host 127.0.0.1" },
   astro: { build: "npm run build", prod: "npx astro preview --port {port} --host 127.0.0.1", dev: "npx astro dev --port {port} --host 127.0.0.1" },
   nuxt: { build: "npm run build", prod: "node .output/server/index.mjs", dev: "npx nuxi dev --port {port} --host 127.0.0.1", env: { PORT: "{port}", HOST: "127.0.0.1", NITRO_PORT: "{port}", NITRO_HOST: "127.0.0.1" } },
-  "react-router": { build: "npm run build", prod: "npx react-router-serve ./build/server/index.js", dev: "npx react-router dev --port {port} --host 127.0.0.1", env: { PORT: "{port}", HOST: "127.0.0.1" } },
-  angular: { build: "npx ng build", prod: { static: "dist/*/browser" }, dev: "npx ng serve --port {port} --host 127.0.0.1" },
+  "react-router": { build: "npm run build", prod: "npx --no-install react-router-serve ./build/server/index.js", dev: "npx react-router dev --port {port} --host 127.0.0.1", env: { PORT: "{port}", HOST: "127.0.0.1" } },
+  angular: { build: "npx --no-install ng build", prod: { static: "dist/*/browser" }, dev: "npx --no-install ng serve --port {port} --host 127.0.0.1" },
   "plain-html": { build: null, prod: { static: "." }, dev: null, init: ["--cdn", `${cdn.url}/pkg/dist/genclass.global.min.js`] },
   // app tokens: the token goes into genclass.config.ts (bundlers) or data-token (script tag); remove takes it out
   "vite-react-ts-token": { scaffold: "vite-react-ts", token: true, build: "npm run build", prod: vitePreview, dev: viteDev },

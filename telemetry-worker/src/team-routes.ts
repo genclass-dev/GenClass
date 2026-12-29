@@ -8,7 +8,8 @@
 //   DELETE /api/team/members/<account id>   browser session + Origin; the owner removes a member
 //   DELETE /api/team/memberships/<account id>  browser session + Origin; a member leaves that owner's team
 //   POST   /api/team/join {code}            browser session + Origin; join the team the invite code opens
-//   GET    /account/join/<code>             the invite page: sign in (or up) first, then Join
+//   GET    /account/join/<code>             the invite page: sign in (or up) first, then Join; with ?app=&rec=&at= (an
+//                                            invite made while looking at a visit) that visit opens after joining
 //
 // A command line session (the CLI's bearer token) is refused on every route here, like billing: who is in a team is
 // the browser's. Making an invite and joining take AUTH_LIMIT's budget per account. The invite page says whose team
@@ -18,8 +19,17 @@ import { accountContext, entryRedirect, fail, page, readJson, webSession, type C
 import { joinPage } from "./account-pages.js";
 import { browserRead, browserWrite, overBudget, tooMany } from "./billing.js";
 import type { Env, HandleOptions } from "./collector.js";
+import { PROJECT_ID_RE } from "./dashboard.js";
 import { json } from "./http.js";
 import { createInvite, INVITE_CODE_RE, inviteOwner, isTeamError, joinTeam, membershipsOf, removeMember, revokeInvite, teamOf, type TeamError } from "./team.js";
+import { REC_RE } from "./watch.js";
+
+/** The visit an invite link names (?app=&rec=&at=): the query as it came and the page that opens it. Null for anything else. */
+export function visitOf(q: URLSearchParams): { query: string; page: string } | null {
+  const app = q.get("app") ?? "", rec = q.get("rec") ?? "", at = q.get("at") ?? "0";
+  if (!PROJECT_ID_RE.test(app) || !REC_RE.test(rec) || !/^\d{1,8}$/.test(at)) return null;
+  return { query: `app=${app}&rec=${rec}&at=${at}`, page: `/account/apps/${app}?rec=${rec}&at=${at}#recordings` };
+}
 
 const method = (): Response => fail(405, "method not allowed");
 const noContent = (): Response => new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
@@ -45,12 +55,14 @@ export async function routeTeam(request: Request, url: URL, path: string, env: E
     if (!get) return method();
     const code = join[1]!;
     if (!INVITE_CODE_RE.test(code)) return page(404, (n) => joinPage(n, { state: "gone" }));
+    // an invite made while looking at a visit (src/share-ui.ts) opens it after joining
+    const visit = visitOf(url.searchParams);
     const a = await webSession(c);
-    if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/join/${code}`)}`);
+    if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/join/${code}${visit ? `?${visit.query}` : ""}`)}`);
     const owner = await inviteOwner(c.db, code, c.now);
     if (!owner) return page(404, (n) => joinPage(n, { state: "gone" }));
     if (owner.accountId === a.account.id) return page(200, (n) => joinPage(n, { state: "own" }));
-    return page(200, (n) => joinPage(n, { state: "ask", code, owner: label(owner), me: label({ email: a.account.email, githubLogin: a.account.github_login }) }));
+    return page(200, (n) => joinPage(n, { state: "ask", code, next: visit?.page, owner: label(owner), me: label({ email: a.account.email, githubLogin: a.account.github_login }) }));
   }
 
   if (path === "/api/team") {

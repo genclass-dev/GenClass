@@ -84,6 +84,9 @@ export interface AppManifest {
   server: ServerSpec;
   /** Feature flags: name -> options (latent bugs and guards). */
   variants?: Record<string, (string | number | boolean)[]>;
+  /** Names of flags whose later options are plain mistakes in handling a failed or refused write (the change stays,
+   * "Saved" is shown, the error is forgotten). The ideal run uses their first option: a page that tells the truth. */
+  truth?: string[];
   affordances: Affordance[];
   /** Initial-load wait: steps start after this (ms). */
   startMs?: number;
