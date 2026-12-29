@@ -49,7 +49,8 @@ export function show(state, details = false, welcome = false) {
   // home (which showed the card once, at the top) is the two-line header
   if (welcome && canDraw() && !homeOpen()) card({ ...h, cwd: state.cwd, version: BUILD.version });
   else header(h);
-  if (details) checklist(state.steps);
+  // a part that does not apply and has nothing to say ("Free") is no line
+  if (details) checklist(state.steps.filter((s) => s.state !== "optional" || s.detail));
   else summary(state.steps);
   // the wrong folder is the first thing to know, whatever step comes next
   const blocked = state.steps.find((s) => s.state === "blocked");
@@ -60,7 +61,7 @@ export function show(state, details = false, welcome = false) {
     const cmd = interactive() ? "npx genclass" : "npx genclass setup --yes";
     if (!below.apps.length) note(`${upper(blocked.detail)}. Run ${cmd} inside your web app's folder, or name it: ${c.cyan(`${cmd} --cwd <folder>`)}`);
     else {
-      note(`${upper(blocked.detail)}. ${below.apps.length === 1 && !below.more ? "There is one below it:" : "Web apps below it:"}`);
+      note(`${upper(blocked.detail)}. ${below.apps.length === 1 && !below.more ? "There is one below it:" : `Web apps below it${interactive() ? "" : " (each is set up on its own and gets its own dashboard)"}:`}`);
       const dirs = below.apps.map((a) => (/[^\w./@-]/.test(a.dir) ? `"${a.dir}"` : a.dir));
       const pad = Math.min(48, Math.max(...dirs.map((d) => d.length)) + 2);
       below.apps.forEach((a, i) => out(`    ${c.cyan(`${cmd} --cwd ${dirs[i].padEnd(pad)}`)}${c.gray(a.label)}`));
@@ -122,8 +123,8 @@ function leftOut(state) {
   if (skipped.length) note(`Left out here: ${skipped.map((s) => `${s.title} (${s.detail})`).join(", ")}. npx genclass setup adds ${skipped.length === 1 ? "it" : "them"} once that changes.`);
 }
 
-/** The lines under the steps when nothing is left to walk through. */
-export function closing(state) {
+/** The lines under the steps when nothing is left to walk through. `undone`: the steps this run could not finish. */
+export function closing(state, undone = []) {
   out();
   const waiting = state.steps.filter((s) => s.state === "waiting");
   const blocked = state.steps.find((s) => s.state === "blocked");
@@ -135,8 +136,10 @@ export function closing(state) {
     // the sign-in did not finish (the code expired, the browser said no): the way back is one command
     out(`  ${c.bold("Not signed in yet.")}`);
     note("Run npx genclass again for a new code: setup goes on from the sign-in.");
-  } else if (byHand) showByHand(byHand);
-  else if (state.complete) out(`  ${c.green("Everything is set up.")}`);
+  } else if (byHand) {
+    showByHand(byHand);
+    return;
+  } else if (state.complete) out(`  ${c.green("Everything is set up.")}`);
   else if (waiting.length) {
     out(`  ${c.bold("Nothing more to do here right now.")}`);
     for (const s of waiting) note(`${s.title}: ${s.human ?? s.detail}.`);
@@ -144,6 +147,16 @@ export function closing(state) {
   // a step this folder cannot have yet (no GitHub repository, no Playwright tests) is said, never left out without a
   // word (the 2026-11-25 walk: the test workflow and the GitHub App vanished from the screen)
   if (!blocked) leftOut(state);
+  // the exit code says it did not finish, so the last lines do too, with what to do (a coding agent, 2026-12-29: exit
+  // code 1 under a list of everyday commands)
+  const rt = state.steps.find((s) => s.id === "runtime");
+  if (undone.length && !blocked && state.signedIn) {
+    out();
+    warn(`Not finished: ${undone.map((s) => s.doing).join(", ")}.`);
+    note(rt?.manual && rt.state !== "done" ? "Add the line above by hand, then npx genclass setup --yes again: it checks the line and does what is left." : "The reason is above. After that: npx genclass setup --yes goes on from here.");
+    out();
+    return;
+  }
   out();
   out(`  ${c.gray("Day to day")}`);
   // the commands in one column with room after the longest, so the short name (genclass ...) keeps a gap too; on
@@ -322,6 +335,7 @@ export async function onboard(code, o = {}, deps = {}) {
 async function walk(o, deps, auto) {
   const skip = [];
   let failed = false;
+  const undone = [];
   let details = !!o.all;
   o = { ...o, cwd: await whichApp(o.cwd, !auto) };
   let welcomed = false;
@@ -402,9 +416,10 @@ async function walk(o, deps, auto) {
         leftOut(state);
         return deps.home({ ...o, cwd: state.cwd, app: state.app.name ?? "" });
       }
-      closing(state);
-      // nothing was set up here: a script or a coding agent must not read that as done
-      if (auto && rt.state === "blocked") failed = true;
+      closing(state, auto ? undone : []);
+      // nothing was set up here, or the build fails until two lines are in: a script or a coding agent must not read
+      // that as done
+      if (auto && (rt.state === "blocked" || rt.byHand)) failed = true;
       break;
     }
     if (!go) continue;
@@ -450,6 +465,7 @@ async function walk(o, deps, auto) {
     if (o.report) await o.report({ type: "step", step, result });
     if (result === "failed") {
       failed = true;
+      undone.push(step);
       // what went wrong is above, in the step's own words; this says that the walk goes on without it (not for the
       // sign-in: every step after it needs it, so "the others go on" would not be true)
       if (!auto && step.id !== "account") {

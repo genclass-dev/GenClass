@@ -341,7 +341,11 @@ export async function addRuntime(state, o = {}) {
     // GenClass taken out and added again: the account's app of the same name is this one, not a new app
     const again = cmd === "init" ? await sameApp(state, o) : null;
     const code = again ? await again() : cmd === "connect" ? await runLogin("connect", args) : await runInit("init", args);
-    if (code !== 0) return "failed";
+    // where the line goes in by hand, the rest of the step is still done: a second run then has only that line to check
+    if (code !== 0) {
+      if (cmd === "init" && !o.noInstall && detectProject(state.cwd).framework === "by-hand") await keepCommand(state.cwd, o.deps);
+      return "failed";
+    }
     // init returns 0 when the person says no to its change: then there is no GenClass to add Vite settings for
     const after = inspectProject({ cwd: state.cwd });
     if (after.fresh) return "skipped";
@@ -393,14 +397,14 @@ export async function sameApp(state, o = {}) {
   } catch {
     return null;
   }
-  const name = String(st.project.pkg?.name || st.project.name || "").slice(0, 80);
+  const name = String(st.project.name || "").slice(0, 80);
   const { app, made } = appFor(name, state.projects, o.deps?.now ?? Date.now());
   if (!app) return null;
   if (!o.yes) {
     if (!interactive()) return null;
     out();
-    if (!(await agree(`${made ? `Is this ${clean(app.name, 60)}, the app you made on genclass.dev?` : `Use your existing ${clean(app.name, 40)}?`} ${c.gray("(No makes a new app)")}`))) return null;
-  } else if (app.name !== name) note(`Using ${clean(app.name, 60)}, the app ${made ? "you made on genclass.dev" : "already in your account"}, instead of making a second one. Another project? npx genclass apps new "Name"`);
+    if (!(await agree(`${made ? `Is this ${clean(app.name, 60)}, the app you made on genclass.dev?` : `Your account already has an app named ${clean(app.name, 40)}. Is this it?`} ${c.gray("(No makes a new one)")}`))) return null;
+  } else note(`Using ${clean(app.name, 60)}, the app ${made ? "you made on genclass.dev" : "of that name in your account"}. A different project? Give it its own dashboard: npx genclass connect --name "Another name" --yes`);
   const { args } = runtimeArgs(state, o);
   const creds = readCredentials();
   return async () => {
@@ -781,8 +785,8 @@ async function linkApp(state, o) {
   } catch {
     return "fresh";
   }
-  if (st.fresh || st.project.refused || !st.project.framework) return "fresh";
   if (["html", "by-hand"].includes(st.project.framework)) return "none";
+  if (st.fresh || st.project.refused || !st.project.framework) return "fresh";
   const plan = planAgentLink(st.project, st.cwd, st.files);
   if (plan.done) return "linked";
   out();

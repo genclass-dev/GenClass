@@ -94,6 +94,13 @@ function configInputs(dir) {
   return m ? [...m[1].matchAll(/(["'`])([^"'`]+\.[cm]?[jt]sx?)\1/g)].map((x) => join(dir, x[2])).filter(isFile) : [];
 }
 
+/** The pages vite.config names in folders (`rollupOptions.input: { main: "index.html", about: "about/index.html" }`). */
+function configPages(dir, root) {
+  const conf = firstFile(dir, withExts("vite.config", ["ts", "js", "mts", "mjs"]));
+  const named = [...((conf && readText(conf)) || "").matchAll(/["'`](?:\.?\/)?([\w./-]+\.html)["'`]/g)].map((m) => m[1]);
+  return [...new Set(named)].map((n) => [join(root, n), join(dir, n)].find(isFile)).filter(Boolean);
+}
+
 function planVite(p, o) {
   const root = p.details.root ?? p.dir;
   if (p.details.others?.length > 1) {
@@ -101,7 +108,7 @@ function planVite(p, o) {
     return { changes: [], manual: `there is more than one app here (${dirs.slice(0, 4).join(", ")}${dirs.length > 4 ? ", ..." : ""})`, place: "page" };
   }
   // every page of the app that starts a module of its own (index.html, admin.html): the home page's entry first
-  const pages = [join(root, "index.html"), ...pagesOf(root).filter((f) => !/[\\/]index\.html$/i.test(f))];
+  const pages = [join(root, "index.html"), ...pagesOf(root).filter((f) => !/[\\/]index\.html$/i.test(f)), ...configPages(p.dir, root)];
   const entries = [...new Set(pages.map((f) => moduleEntryOf(f, root)).filter(Boolean))];
   if (!entries.length) entries.push(...configInputs(p.dir));
   const usual = [...withExts("src/main"), ...withExts("src/index"), ...withExts("resources/js/app"), ...withExts("app/frontend/entrypoints/application")];

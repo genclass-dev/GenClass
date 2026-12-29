@@ -209,7 +209,7 @@ async function connectApp(o, creds, st, me) {
     return 1;
   }
   const apps = me.projects;
-  const pkgName = String(st.project.pkg?.name || st.project.name || "app").slice(0, 80);
+  const pkgName = String(st.project.name || "app").slice(0, 80);
   const inFiles = tokenInFiles(st.marked);
   const current = st.token ? apps.find((a) => a.token === st.token) : null;
 
@@ -393,7 +393,7 @@ async function afterLogin(o, creds, me) {
     return 0;
   }
   const where = relative(process.cwd(), st.cwd) || ".";
-  const name = st.project.pkg?.name || st.project.name;
+  const name = st.project.name;
   // the folder is named only when it is not this one ("." says nothing)
   const ok = o.yes ? true : await confirm(`Connect ${name} (${where === "." ? "" : `${where}, `}${st.project.label}) to ${HOST_CLI?.into ?? "your account"}?`);
   if (ok === null) {

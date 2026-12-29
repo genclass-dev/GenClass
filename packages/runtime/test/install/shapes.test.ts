@@ -10,7 +10,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain ESM module without types
-import { detectProject, detectPackageManager, versionOf, workspaceFlag } from "../../bin/lib/detect.mjs";
+import { detectProject, detectPackageManager, projectName, versionOf, workspaceFlag } from "../../bin/lib/detect.mjs";
 // @ts-expect-error plain ESM module without types
 import { keepFormat, rewriteJson } from "../../bin/lib/json-text.mjs";
 // @ts-expect-error plain ESM module without types
@@ -91,6 +91,11 @@ const SHAPES: [string, Files, string[], string?][] = [
     ["client/src/genclass.config.ts", "client/src/main.tsx"],
   ],
   [
+    "Vite with several pages, one in a folder",
+    { ...VITE, "src/main.jsx": MAIN, "vite.config.js": 'export default { build: { rollupOptions: { input: { main: "index.html", about: resolve(__dirname, "about/index.html") } } } };\n', "about/index.html": HTML("/src/about.js"), "src/about.js": "console.log(1);\n", "admin.html": HTML("./src/admin.js"), "src/admin.js": "console.log(2);\n" },
+    ["src/about.js", "src/admin.js", "src/genclass.config.js", "src/main.jsx"],
+  ],
+  [
     "Laravel with Vite: the entry its plugin names",
     { "package.json": J({ private: true, devDependencies: { vite: "^8.0.0", "laravel-vite-plugin": "^2.0.0" } }), artisan: "", "vite.config.js": "export default defineConfig({\n    plugins: [laravel({ input: ['resources/css/app.css', 'resources/js/app.js'] })],\n});\n", "resources/js/app.js": "import './bootstrap';\n", "resources/js/bootstrap.js": "" },
     ["resources/js/app.js", "resources/js/genclass.config.js"],
@@ -105,7 +110,7 @@ const SHAPES: [string, Files, string[], string?][] = [
   ],
   ["Gatsby", { "package.json": pkg({ gatsby: "^5.0.0", ...REACT }), "gatsby-config.js": "module.exports = {};\n" }, ["gatsby-browser.js", "genclass.config.js"]],
   ["SolidStart", { "package.json": pkg({ "@solidjs/start": "^1.0.0", "solid-js": "^1.9" }), "app.config.ts": "export default {};\n", "src/entry-client.tsx": '// @refresh reload\nmount(() => <StartClient />, document.getElementById("app")!);\n' }, ["src/entry-client.tsx", "src/genclass.config.ts"]],
-  ["Nuxt 3 with srcDir", { "package.json": pkg({ nuxt: "^3.10.0" }), "nuxt.config.ts": "export default defineNuxtConfig({\n  srcDir: 'client/',\n})\n", "client/app.vue": "<template><NuxtPage /></template>\n" }, ["client/genclass.config.ts", "client/plugins/genclass.client.ts"]],
+  ["Nuxt 3 with srcDir", { "package.json": pkg({ nuxt: "^3.10.0" }), "nuxt.config.ts": "export default defineNuxtConfig({\n  srcDir: 'client/',\n})\n", "client/app.vue": "<template><NuxtPage /></template>\n" }, ["client/genclass.config.js", "client/plugins/genclass.client.js"]],
   // ---- Next.js 14, which reads no instrumentation-client file: the layouts that hold <body>
   ["Next 14 with a [locale] folder", { ...NEXT14, "app/[locale]/layout.tsx": LAYOUT, "app/[locale]/page.tsx": "export default () => null;\n" }, ["app/[locale]/layout.tsx", "app/genclass-init.tsx", "app/genclass.config.ts"]],
   ["Next 14 with a root layout per route group", { ...NEXT14, "app/(shop)/layout.tsx": LAYOUT, "app/(admin)/layout.tsx": LAYOUT }, ["app/(admin)/layout.tsx", "app/(shop)/layout.tsx", "app/genclass-init.tsx", "app/genclass.config.ts"]],
@@ -221,7 +226,7 @@ describe("a Content-Security-Policy (README: only script-src and connect-src mat
 
   it("a policy that allows both is not mentioned", () => {
     const ok = META.replace("default-src 'self'", "default-src 'self'; script-src https://cdn.jsdelivr.net; connect-src https://genclass.dev");
-    expect(init(project({ "index.html": ok })).out).not.toContain("Content-Security-Policy");
+    expect(init(project({ "index.html": ok })).out).not.toMatch(/(?:script|connect)-src https:[^;"\n]*$/m);
   });
 });
 
@@ -264,6 +269,32 @@ describe("a workspace's own root (bin/lib/detect.mjs)", () => {
     writeFileSync(join(mono, "node_modules/next/package.json"), J({ version: "15.1.0" }));
     expect(versionOf(web, "next", "catalog:")).toMatchObject({ major: 15 });
     expect(detectProject(mono).framework).toBeNull();
+  });
+});
+
+describe("what an app is called (bin/lib/detect.mjs projectName)", () => {
+  const named = (files: Files, at = "") => {
+    const dir = project(files);
+    const cwd = join(dir, at);
+    const p = join(cwd, "package.json");
+    return projectName(cwd, files[at ? `${at}/package.json` : "package.json"] ? JSON.parse(readFileSync(p, "utf8")) : null);
+  };
+  const git = (url: string) => ({ ".git/config": `[core]\n\tbare = false\n[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n` });
+  it("its own name in package.json", () => {
+    expect(named({ ...git("https://github.com/acme/other.git"), "package.json": J({ name: "bakery-shop" }) })).toBe("bakery-shop");
+    expect(named({ "package.json": J({ name: "@acme/checkout" }) })).toBe("@acme/checkout");
+  });
+  it("not the name an app builder or a starter gives every project: the repository's, or the folder's", () => {
+    for (const name of ["vite_react_shadcn_ts", "my-v0-project", "vite-react-typescript-starter", "rest-express", "my-app"]) {
+      expect(named({ ...git("https://github.com/sam/cake-orders.git"), "package.json": J({ name }) })).toBe("cake-orders");
+      expect(named({ ...git("git@github.com:sam/cake-orders"), "package.json": J({ name }) })).toBe("cake-orders");
+      expect(named({ "cake-orders/package.json": J({ name }) }, "cake-orders")).toBe("cake-orders");
+    }
+  });
+  it("a part of a repository says which repository", () => {
+    expect(named({ ...git("https://github.com/acme/storefront.git"), "apps/web/package.json": J({ name: "web" }) }, "apps/web")).toBe("storefront web");
+    expect(named({ ...git("https://github.com/acme/storefront.git"), "apps/admin/package.json": J({ name: "my-app" }) }, "apps/admin")).toBe("admin");
+    expect(named({ "web/package.json": J({ name: "my-app" }) }, "web")).toBe("my-app");
   });
 });
 

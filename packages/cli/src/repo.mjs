@@ -16,7 +16,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { detectPackageManager, workspaceFlag } from "../../runtime/bin/lib/detect.mjs";
 import { keepFormat, rewriteJson } from "../../runtime/bin/lib/json-text.mjs";
 import { readText, writeText } from "../../runtime/bin/lib/text.mjs";
@@ -236,7 +236,9 @@ export async function keepCommand(cwd, deps = {}) {
   } catch {
     /* the dependency is there: npx genclass runs it without the script */
   }
-  sp.stop("ok", `genclass is in this project${repoCommand(cwd).script === "genclass" ? `: ${c.cyan(runScript(pm))}` : ""}`);
+  // run from another folder (--cwd apps/web), the script is found only in the app's own
+  const away = relative(process.cwd(), resolve(cwd));
+  sp.stop("ok", `genclass is in ${away ? away.split(sep).join("/") : "this project"}${repoCommand(cwd).script === "genclass" ? `: ${c.cyan(runScript(pm))}` : ""}`);
   note("Commit package.json and your lockfile, and everyone who installs the project has it too.");
   return "done";
 }

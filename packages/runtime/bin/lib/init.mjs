@@ -1036,7 +1036,7 @@ function planToken(o, project, cwd, marked, fresh) {
   // as a side effect of another change (a mode switch, a re-run)
   if (!fresh) return { why: "none in your setup", hint: true };
   if (o.dryRun) return { why: "dry run", wouldCreate: true };
-  return { pending: true, name: project.pkg?.name || project.name };
+  return { pending: true, name: project.name };
 }
 
 /**
@@ -1581,10 +1581,13 @@ export async function init(o, ctx = {}) {
     out(`  ${c.green(sym.ok)} ${c.bold(site ? `GenClass is in your ${changes.length === 1 ? "page" : `${changes.length} pages`}.` : "GenClass is in your app.")} ${c.gray(`(${changedFiles(changes)})`)}`);
     // how to see it run, then what is left: with a key on localhost the runtime always says one line (src/index.ts)
     const dev = project.pkg?.scripts?.dev ? "dev" : project.pkg?.scripts?.start ? "start" : null;
-    briefLines(`To see it: ${site || !dev ? "open your site on this computer" : `${runCmd(project.pm, dev)}, open the app`}, press F12 and look for [GenClass] in the console.`);
+    briefLines(`To see it: ${site || !dev ? "open your site on this computer" : `${runCmd(project.pm, dev)}, open the app`}, ${process.platform === "darwin" ? "press Option+Command+J (F12 on Windows)" : "press F12"} and look for [GenClass] in the console.`);
     briefLines(`Your dashboard starts with your live site: ${site ? `upload or deploy the changed file${changes.length === 1 ? "" : "s"}` : "commit and deploy"}, then open the site once.`);
     if (analyticsOn && HOST_CLI) briefLines(`Visitors are counted from then on too: ${CMD} analytics`);
     if (watchOn && HOST_CLI) briefLines(`And you can watch them: ${CMD} live, ${CMD} recordings`);
+    // left out by the person's own choice: the answer they came for is that it is off
+    if (o.noWatch && !watchOn && tk.token) briefLines("Visits are not recorded.");
+    if (o.noAnalytics && !analyticsOn && tk.token) briefLines("Visitors are not counted.");
     printMoneyAdvice(money, cfgAt);
     // the address part and the command each stay whole on a line of their own
     out(`  ${c.gray("Off for one page: ?genclass=off")}`);
@@ -1740,6 +1743,8 @@ export async function remove(o, ctx = {}) {
     if (changes.length) out(`  ${c.green(sym.ok)} Took out what ${CMD} added ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
     notAll();
   } else if (changes.length || uninstall) out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is removed.")}${changes.length ? ` ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}` : ""}`);
+  // the files here are clean, the published ones are not yet: a person who uploaded them reads "removed" as gone
+  if (changes.length && !own.length) out(`  ${c.gray(`Your live site keeps GenClass until you ${project.framework === "html" && !project.pkg ? `upload the changed file${changes.length === 1 ? "" : "s"} again` : "deploy this"}.`)}`);
   if (isFile(join(cwd, LOCAL_FILE)))
     out(`  ${c.gray(`${LOCAL_FILE} stays (your token and private dashboard link), and so does its .gitignore line, so the link never ends up in git; delete both when you no longer need the dashboard.`)}`);
   out();

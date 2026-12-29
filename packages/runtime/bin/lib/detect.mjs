@@ -148,6 +148,42 @@ const PMS = ["npm", "pnpm", "yarn", "bun"];
 /** Whether `dir` is a repository's root: `.git` is a folder, or a file in a git worktree and in a submodule. */
 export const isRepoRoot = (dir) => existsSync(join(dir, ".git"));
 
+/**
+ * Names a starter or an app builder writes into every project it makes (Lovable, v0, Bolt, Replit, create-vite, the
+ * framework starters), and names that only say which part of a repository it is. Two apps with such a name are not the
+ * same app, and it says nothing on a dashboard.
+ */
+const STARTER_NAMES = /^(?:vite[_-]react[_-]shadcn[_-]ts|my-v0-(?:project|app)|vite-react-typescript-starter|vite-(?:react|vue|svelte|typescript)-starter|rest-express|vite-project|vite-(?:react|vue|svelte|vanilla)(?:-(?:app|ts))?|nextjs?|nextjs?-(?:app|starter|template)|nuxt-app|react-app|my-(?:next-|react-|vue-|nuxt-|remix-|astro-|svelte-|sveltekit-)?app|my-(?:project|website|site)|astro-(?:basics|minimal|blog)|example-(?:basics|minimal|blog)|(?:react|vue|tailwind)-example|untitled(?:-\w+)?|new-project|package\.json|temp|tmp|test|demo|starter|template|boilerplate)$/i;
+const PART_NAMES = /^(?:@[^/]+\/)?(?:web|webapp|web-app|app|apps|www|site|website|front|frontend|front-end|client|ui|src|public|html|public_html|htdocs|dist|build|docs|root|main|monorepo|workspace)$/i;
+
+/** The repository a folder is in, `{ root, name }`: its remote's name ("owner/name.git" is "name"), else its folder's; or null. */
+function repoOf(dir) {
+  for (const d of upward(dir)) {
+    if (!isRepoRoot(d)) continue;
+    // in a linked worktree .git is a file naming the real one
+    const linked = /^gitdir:\s*(.+?)[\\/]worktrees[\\/]/.exec(readText(join(d, ".git")) ?? "")?.[1];
+    const url = /\[remote "origin"\][^[]*?\burl\s*=\s*(\S+)/.exec(readText(join(linked ?? join(d, ".git"), "config")) ?? "")?.[1];
+    return { root: d, name: url?.replace(/[\\/]+$/, "").split(/[\\/:]/).pop().replace(/\.git$/, "") || basename(d) };
+  }
+  return null;
+}
+
+/**
+ * What to call the app: package.json's name, unless a starter wrote it or it only names a part ("web"): then the
+ * repository's at its root, else the folder's, and the two together where the folder only names a part ("storefront web").
+ */
+export function projectName(dir, pkg) {
+  const says = (n) => !!n && !STARTER_NAMES.test(n) && !PART_NAMES.test(n);
+  const own = typeof pkg?.name === "string" ? pkg.name.trim() : "";
+  if (says(own)) return own;
+  const folder = basename(dir);
+  const repo = repoOf(dir);
+  const best = [repo?.root === dir ? repo.name : "", folder].find(says);
+  if (best) return best;
+  if (repo && repo.root !== dir && says(repo.name)) return `${repo.name} ${folder}`;
+  return own || folder;
+}
+
 /** The package manager a package.json names ("packageManager": "pnpm@10.1.0", or devEngines), or null. */
 function namedPm(pkg) {
   const named = [typeof pkg?.packageManager === "string" ? pkg.packageManager.split("@")[0] : null, pkg?.devEngines?.packageManager?.name];
@@ -161,7 +197,7 @@ function namedPm(pkg) {
 export function detectPackageManager(cwd, pkg) {
   let d = resolve(cwd);
   for (;;) {
-    const named = namedPm(d === resolve(cwd) ? pkg : readJson(join(d, "package.json")));
+    const named = namedPm(d === resolve(cwd) && pkg ? pkg : readJson(join(d, "package.json")));
     if (named) return named;
     if (isFile(join(d, "pnpm-lock.yaml"))) return "pnpm";
     if (isFile(join(d, "bun.lockb")) || isFile(join(d, "bun.lock"))) return "bun";
@@ -377,7 +413,7 @@ export function detectProject(cwd) {
   const has = (n) => Object.prototype.hasOwnProperty.call(deps, n);
   const ts = isFile(join(dir, "tsconfig.json")) || has("typescript");
   const pm = pkg ? detectPackageManager(dir, pkg) : null;
-  const p = { dir, pkg, deps, has, pm, ts, name: pkg?.name || dir.split(sep).pop(), framework: null, label: "", details: {} };
+  const p = { dir, pkg, deps, has, pm, ts, name: projectName(dir, pkg), framework: null, label: "", details: {} };
 
   // pages without a bundler: .html files, or a server's templates
   const pages = (opts) => {
