@@ -11,9 +11,9 @@ import { resetOwnerCache } from "../../../telemetry-worker/src/paid.js";
 import { resetWatchCaches } from "../../../telemetry-worker/src/watch.js";
 import { cliToken, createApp, now, resetClock, setNow, setup, signedIn } from "../../../telemetry-worker/test/account-helpers.js";
 import { credentialsPath, readCredentials, saveCredentials } from "../../runtime/bin/lib/account.mjs";
-import { fetchOverview } from "../src/api.mjs";
+import { fetchOverview, fetchHeat, fetchRecordings, fetchStory, quietAll, withoutBodies } from "../src/api.mjs";
 import { parseArgs, run } from "../src/cli.mjs";
-import { deadClicks, ends, facts, find, forgetVisits, funnel, onePage, pageMatch, pagesOf, paths, readable, routeOf, rowFits, sessions, sessionsWordsError, storyFits, troubles } from "../src/sessions.mjs";
+import { deadClicks, ends, facts, find, forgetVisits, funnel, load, onePage, pageMatch, pagesOf, paths, readable, routeOf, rowFits, sessions, sessionsWordsError, storyFits, troubles } from "../src/sessions.mjs";
 import { HOST, isolate, printed, tempDir } from "./helpers.js";
 import { tooWide } from "./stats.js";
 
@@ -21,6 +21,7 @@ isolate();
 const NOW = Date.parse("2026-12-20T12:00:00.000Z");
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+const REC_ID = "c000000000000001";
 /** A visit through `routes` (10 s each), with clicks [page, words, nothing changed]. */
 function visit(i: number, routes: string[], clicks: [number, string, boolean?][] = [], over: Any = {}): Any {
   const pages = routes.map((route, k) => ({ i: k, t: k * 10_000, ms: 10_000, route, load: k + 1, clicks: 0, rage: 0, dead: 0, errors: 0, findings: 0, lcp: 1000 + k }));
@@ -69,6 +70,49 @@ describe("genclass sessions: the sums (src/sessions.mjs)", () => {
     expect(p).toMatchObject({ visits: 3, from: [{ what: "/", count: 3 }], next: [{ what: "(the visit ended here)", count: 2 }, { what: "/sign-up", count: 1 }] });
     expect(p.clicks[0]).toEqual({ what: '"Compare"', tag: "button", visits: 2, clicks: 3, dead: 3 });
     expect(p.left.visits).toBe(2);
+  });
+
+  it("one request is one line, whatever its number in the visit and however long it waited", () => {
+    const v = visit(7, ["/checkout"]);
+    v.story.problems = [2, 9].map((k) => ({ t: 5, p: 0, r: "/checkout", k: "finding", d: "slow", s: `Slow operation: POST /api/ship (#${k}), waiting ${k}.5s`, n: 1 }));
+    expect(troubles([v])).toMatchObject([{ what: "Slow operation: POST /api/ship", count: 2, visits: 1 }]);
+  });
+
+  it("what a visitor sent in a request is cut out before anything is shown or kept (src/api.mjs withoutBodies)", async () => {
+    const body = '{"name":"Ada Example","address":{"line1":"1 Main St"},"note":"a (#4) b"}';
+    for (const [said, left] of [
+      [`Double submit: POST /api/order ${body} (#2)`, "Double submit: POST /api/order (#2)"],
+      [`0:32 GenClass finding: Slow operation: POST /api/order ${body} (#2), waiting 3.1s`, "0:32 GenClass finding: Slow operation: POST /api/order (#2), waiting 3.1s"],
+      [`Slow operation: POST /api/order {"name":"Ada Example","address":{"line1":"1 Ma…`, "Slow operation: POST /api/order"],
+      [`Slow operation: POST /api/order [{"name":"Ada Example"}], … (#2), waiting 3.1s`, "Slow operation: POST /api/order, … (#2), waiting 3.1s"],
+      // as the runtime shortens a body, and as a prompt quotes it: what comes after stays
+      ['Slow operation: POST /api/ship {to: {name: "Ada } Example", +5}, +5} (#31), waiting 10.0s', "Slow operation: POST /api/ship (#31), waiting 10.0s"],
+      [`8. /pay: Slow operation: "POST /api/ship {to: {name: 'Ada Example', +5}, +5} (#3)". Seen once.`, '8. /pay: Slow operation: "POST /api/ship (#3)". Seen once.'],
+      // where a body ends is not certain: the rest of the line goes with it
+      ['Slow operation: POST /api/ship {to: "Ada "x} Example", a: 1} (#31)', "Slow operation: POST /api/ship"],
+      ["GET /a {x: 1} (#1) and POST /b {y: 'Ada'} (#2)", "GET /a (#1) and POST /b (#2)"],
+      [`Failing endpoint: GET /products/:id (#7) (network error)`, "Failing endpoint: GET /products/:id (#7) (network error)"],
+      ["Typed in “Name”", "Typed in “Name”"],
+    ] as const)
+      expect(withoutBodies(said)).toBe(left);
+    expect(withoutBodies(`one\nPOST /api/order ${body} (#2)\nthree`)).toBe("one\nPOST /api/order (#2)\nthree");
+    const s = `Double submit: POST /api/order ${body} (#2)`;
+    const story = { v: 3, ms: 1, pages: [], clicks: [], steps: [{ t: 1, k: "finding", s }], problems: [{ t: 1, p: 0, r: "/", k: "finding", s, n: 1 }] };
+    expect(JSON.stringify(quietAll(story))).not.toMatch(/Ada|Main St/);
+    const fetchFn = (async () => new Response(JSON.stringify({ story, text: `  ${s}\n` }), { headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+    expect(JSON.stringify(await fetchStory({ host: HOST, access_token: "x" } as Any, "p", REC_ID, { fetchFn }))).not.toMatch(/Ada|Main St/);
+    // the list of visits and the heatmap name the same findings
+    const row = { rec: REC_ID, started: "2026-12-19T12:00:00.000Z", last_at: "2026-12-19T12:01:00.000Z", problems: [{ kind: "finding", what: s, count: 1 }] };
+    const other = (json: Any) => (async () => new Response(JSON.stringify(json), { headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+    const list = (await fetchRecordings({ host: HOST, access_token: "x" } as Any, "p", { fetchFn: other({ recordings: [row] }) })) as Any;
+    expect(list.recordings).toHaveLength(1);
+    expect(JSON.stringify(list)).toContain("POST /api/order (#2)");
+    expect(JSON.stringify([list, await fetchHeat({ host: HOST, access_token: "x" } as Any, "p", { fetchFn: other({ pages: [], findings: [{ kind: "slow", text: s, what: s }] }) } as Any)])).not.toMatch(/Ada|Main St/);
+    // a long line is read once, not over and over
+    const t = performance.now();
+    withoutBodies(`POST /a {${"(#1), waiting ".repeat(12_000)}`);
+    withoutBodies("POST /a { ".repeat(12_000));
+    expect(performance.now() - t).toBeLessThan(1500);
   });
 
   it("a funnel: how far each visit gets in order, and where the others ended", () => {
@@ -129,7 +173,7 @@ describe("genclass sessions: against the collector (telemetry-worker/src/cli.ts 
   });
   const REC = (i: number) => `c${String(i).padStart(15, "0")}`;
 
-  async function world(rows = 0) {
+  async function world(rows = 0, visits = 2) {
     const { env, sql, r2 } = setup({ STRIPE_SECRET_KEY: "sk_live_fake" });
     const b = r2 as Any;
     b.list = async (o: { prefix: string; startAfter?: string }) => ({ objects: [...b.objects.keys()].filter((k: string) => k.startsWith(o.prefix) && (!o.startAfter || k > o.startAfter)).sort().map((key: string) => ({ key })), truncated: false });
@@ -144,7 +188,7 @@ describe("genclass sessions: against the collector (telemetry-worker/src/cli.ts 
       expect(r.status).toBe(202);
     };
     const page = ["S", 0, { w: 1280, h: 800, url: "https://shop.example/pricing", route: "/pricing", dev: "desktop", load: 1 }, [[1, 0, 1, "html", {}], [2, 1, 1, "body", {}], [3, 2, 1, "div", { class: "price" }], [4, 3, 3, "$129"]], [0, 0]];
-    for (const i of [1, 2]) {
+    for (let i = 1; i <= visits; i++) {
       await send(REC(i), [page, ["C", 1000, 100, 200, 3]]);
       await send(REC(i), [["X", 9000]], 1, true);
     }
@@ -174,6 +218,27 @@ describe("genclass sessions: against the collector (telemetry-worker/src/cli.ts 
     // the copied rows have no chunks: visitors who left before the page was recorded
     expect(j.visits + j.left_before_recorded).toBe(432);
     expect(new Set(j.list.map((v: Any) => v.rec)).size).toBe(j.visits);
+  });
+
+  it("as data, each list is short unless --all asks for everything, and says how many more there are", async () => {
+    const w = await world(0, 25);
+    const small = await json({ ...w.o, words: ["list"] }, w.deps);
+    const whole = await json({ ...w.o, words: ["list"], all: true }, w.deps);
+    expect([small.list.length, small.more.list, whole.list.length, whole.more]).toEqual([20, 5, 25, undefined]);
+    // the visits one by one only when they are what was asked for
+    expect((await json({ ...w.o, words: [] }, w.deps)).list).toBeUndefined();
+  });
+
+  it("around a moment: the newest from each side of it, so a before is never empty only because it was not read", async () => {
+    const w = await world(0, 9);
+    const rows = w.sql.db.prepare("SELECT rec FROM watch_recordings ORDER BY rec").all() as Any[];
+    const day = (d: number) => new Date(now().getTime() - d * 86_400_000).toISOString();
+    rows.forEach((v, i) => w.sql.db.prepare("UPDATE watch_recordings SET started = ?, last_at = ? WHERE rec = ?").run(day(i < 6 ? 1 : 5), day(i < 6 ? 1 : 5), v.rec));
+    const target = { id: w.app.id } as Any;
+    const read = async (o: Any) => (await load({ json: true, range: "30d", ...o }, readCredentials(), target, w.deps)) as Any;
+    const sides = (r: Any) => [r.visits.filter((v: Any) => v.started >= day(3)).length, r.visits.filter((v: Any) => v.started < day(3)).length, r.cut];
+    expect(sides(await read({ max: 2, around: now().getTime() - 3 * 86_400_000 }))).toEqual([2, 2, true]);
+    expect(sides(await read({ max: 20, around: now().getTime() - 3 * 86_400_000 }))).toEqual([6, 3, false]);
   });
 
   it("the second question reads no story again; a deleted visit leaves this machine; logout deletes the rest", async () => {
