@@ -36,8 +36,9 @@ only with `--devtools`). Running it again changes nothing; running it with anoth
 the ways below start the same runtime, in observe mode unless you choose otherwise.
 
 **On Vite 7 or earlier**, add `worker: { format: "es" }` and `optimizeDeps: { exclude: ["@genclass/runtime"] }` to your
-Vite config. Without the first, `vite build` stops with `Invalid value "iife" for option "worker.format"`. `npx genclass`
-writes both for you, `init` does not. Vite 8 needs neither.
+Vite config, also with SvelteKit and React Router. Astro and Nuxt take them under `vite: { ... }` in `astro.config` or
+`nuxt.config`. Without the first, the production build stops with `Invalid value "iife" for option "worker.format"`. In a
+plain Vite app `npx genclass` writes both for you; `init` does not. Vite 8 needs neither.
 
 ```bash
 npx @genclass/runtime init               # observe; shows the diff, asks, then writes
