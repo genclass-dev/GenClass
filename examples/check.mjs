@@ -1,0 +1,73 @@
+// Opens every example in Chromium, without GenClass and with it, and checks that each page does what the README says.
+// Run by .github/workflows/examples.yml; by hand: `npm i --no-save playwright@1.63.0`, `npx playwright install chromium`,
+// `node examples/check.mjs`. With ALL=1 it prints what every mode does and checks nothing.
+import { spawn } from "node:child_process";
+import { chromium } from "playwright";
+
+const PORT = 4399;
+const BASE = `http://localhost:${PORT}`;
+const cdn = await fetch("https://cdn.jsdelivr.net/npm/@genclass/runtime@" + (await version()));
+if (!cdn.ok) {
+  console.log(`The version the pages load is not on the CDN yet (HTTP ${cdn.status}), so there is nothing to check.`);
+  process.exit(0);
+}
+
+const server = spawn(process.execPath, [new URL("serve.mjs", import.meta.url).pathname], { env: { ...process.env, PORT }, stdio: ["ignore", "pipe", "inherit"] });
+await new Promise((up) => server.stdout.once("data", up));
+const browser = await chromium.launch({ args: ["--mute-audio"] });
+
+/** Opens a page in a fresh context, does something, and gives back what the page says and what GenClass logged. */
+async function visit(path, mode, act = async () => {}, settle = 1500) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const logs = [];
+  page.on("console", (m) => /GenClass/.test(m.text()) && logs.push(m.text().replace(/%c|\s+/g, " ").trim().slice(0, 240)));
+  page.on("pageerror", (e) => logs.push(`page error: ${e.message}`));
+  await page.goto(`${BASE}${path}?genclass=${mode}`);
+  await page.waitForTimeout(settle);
+  await act(page);
+  const says = (await page.textContent("#status")).trim();
+  await context.close();
+  return { says, logs };
+}
+
+const doubleClick = (gap) => async (page) => {
+  const box = await page.locator("#pay").boundingBox();
+  await page.mouse.move(box.x + 8, box.y + 8);
+  for (const wait of [gap, 3500]) {
+    await page.mouse.down();
+    await page.waitForTimeout(20);
+    await page.mouse.up();
+    await page.waitForTimeout(wait);
+  }
+};
+const search = async (page) => {
+  await page.locator("#q").pressSequentially("mint", { delay: 120 });
+  await page.waitForTimeout(3000);
+};
+
+const RUNS = [
+  ["/charged-twice", doubleClick(90), { off: /charged you 2 times/, guard: /charged you once/ }],
+  ["/gave-up", (page) => page.waitForTimeout(2000), { off: /something went wrong/, heal: /9 teas/ }],
+  ["/old-results", search, { off: /^[4-9] teas/, guard: /^2 teas/ }],
+];
+
+let failed = 0;
+for (const [path, act, expected] of RUNS)
+  for (const mode of process.env.ALL ? ["off", "observe", "guard", "heal"] : Object.keys(expected))
+    for (let run = 1; run <= Number(process.env.RUNS ?? 2); run++) {
+      const { says, logs } = await visit(path, mode, act);
+      const ok = expected[mode]?.test(says);
+      if (ok === false) failed++;
+      console.log(`${ok === undefined ? "    " : ok ? "ok  " : "FAIL"} ${path} ${mode} #${run}: ${says}`);
+      if (process.env.ALL || ok === false) for (const l of logs) console.log(`       ${l}`);
+    }
+
+await browser.close();
+server.kill();
+process.exit(failed && !process.env.ALL ? 1 : 0);
+
+async function version() {
+  const { readFile } = await import("node:fs/promises");
+  return /runtime@([^"]+)"/.exec(await readFile(new URL("charged-twice/index.html", import.meta.url), "utf8"))[1];
+}

@@ -3,7 +3,7 @@
 // to its own control, and Install's Next.js build-time switch is linked, placed after the numbered steps and shaped
 // so a bundler can drop it. Text checks only: no build, no browser, no network. The wording is not pinned beyond the
 // anchors that find each part: the section and subsection headings, the "**N. " step leads and "**ESM only.**".
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -142,7 +142,8 @@ describe("README Install: only in some builds (Next.js), a build-time switch tha
 
 describe("the script tags people copy (AGENTS.md: script tags pin the exact version)", () => {
   const { version } = JSON.parse(readFileSync(join(PKG, "package.json"), "utf8")) as { version: string };
-  it.each(["README.md", "docs/runtime/OVERVIEW.md"])("%s pins this package's version", (path) => {
+  const examples = readdirSync(join(REPO, "examples"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `examples/${d.name}/index.html`);
+  it.each(["README.md", "docs/runtime/OVERVIEW.md", ...examples])("%s pins this package's version", (path) => {
     const pins = [...readFileSync(join(REPO, path), "utf8").matchAll(/<script [^>]*src="https:\/\/cdn\.jsdelivr\.net\/npm\/@genclass\/runtime@([^"/]+)/g)].map((m) => m[1]);
     expect(pins.length, path).toBeGreaterThan(0);
     expect(new Set(pins), path).toEqual(new Set([version]));

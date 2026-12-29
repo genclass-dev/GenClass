@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<title>Old results win</title>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"></script>
+<h1>Tea shop</h1>
+<label>Search <input id="q" autocomplete="off" autofocus /></label>
+<p id="status"></p>
+<ul id="list"></ul>
+<script>
+  // The bug: every answer is shown when it arrives, also when a newer search was answered already.
+  document.getElementById("q").addEventListener("input", async (event) => {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(event.target.value)}`);
+    const { teas } = await res.json();
+    document.getElementById("status").textContent = `${teas.length} teas`;
+    document.getElementById("list").innerHTML = teas.map((tea) => `<li>${tea}</li>`).join("");
+  });
+</script>
+</html>

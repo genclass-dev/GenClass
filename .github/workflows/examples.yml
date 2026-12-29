@@ -1,0 +1,34 @@
+# The pages in examples/: started with the README's one command in a clean checkout, opened in Chromium without GenClass
+# and with it. They load the released runtime from jsDelivr, as a reader's browser does. Never blocks ci.yml.
+name: examples
+
+on:
+  push:
+    paths: ["examples/**", ".github/workflows/examples.yml"]
+  pull_request:
+    paths: ["examples/**", ".github/workflows/examples.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  examples:
+    name: "examples: each bug happens, and GenClass does what the page says"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # outside the repository's own workspaces: the examples must not need its install
+      - name: Install Playwright's Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/clean" && cp -R examples "$RUNNER_TEMP/clean/" && cd "$RUNNER_TEMP/clean"
+          npm init -y > /dev/null && npm install --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: What every mode does (information only)
+        run: cd "$RUNNER_TEMP/clean" && ALL=1 node examples/check.mjs
+      - name: Check the pages
+        run: cd "$RUNNER_TEMP/clean" && node examples/check.mjs

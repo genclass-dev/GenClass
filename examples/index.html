@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width" />
+<title>GenClass examples</title>
+<style>
+  body { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; font: 16px/1.5 system-ui, sans-serif; }
+  li { margin: 1.5rem 0; }
+</style>
+<h1>Three bugs</h1>
+<p>Each page has one bug that throws no error. Try it without GenClass, then do the same thing with it, and look at the terminal to see what the server saw.</p>
+<ol>
+  <li>
+    <b>Charged twice.</b> Double-click the Pay button.<br />
+    <a href="/charged-twice?genclass=off">Without GenClass</a> · <a href="/charged-twice?genclass=guard">With GenClass</a>
+  </li>
+  <li>
+    <b>The page gave up.</b> The server is down for one request. Just open the page.<br />
+    <a href="/gave-up?genclass=off">Without GenClass</a> · <a href="/gave-up?genclass=heal">With GenClass</a>
+  </li>
+  <li>
+    <b>Old results win.</b> Type "mint" and wait three seconds.<br />
+    <a href="/old-results?genclass=off">Without GenClass</a> · <a href="/old-results?genclass=guard">With GenClass</a>
+  </li>
+</ol>
+</html>

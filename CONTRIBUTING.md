@@ -25,6 +25,8 @@ Good places to start:
 - **GenClass was wrong about your page.** That's the most useful thing you can bring. Open an issue with the false report
   form, or add the page as a test in `packages/runtime/test/reflex-correct-apps.test.ts`, where every case is a correct
   page that GenClass has to leave alone.
+- **A bug we should show.** Add a small page to [`examples/`](examples/README.md). They run with plain Node, with nothing to
+  install.
 - **A page of the docs that's wrong or hard to follow.** Fix the sentence and send it. No tests needed.
 
 Read [the rules](#the-rules) before you change how the library decides anything, and open an issue first for something big,
@@ -141,8 +143,8 @@ Say in the PR which of them you could not run.
    a reader sees the version says the same: the version notes at the top of `docs/runtime/API.md`,
    `docs/runtime/OPTIONS-SPEC.md`, `packages/runtime/TELEMETRY.md` and `packages/runtime/INTERCEPTION.md` (and any other
    page that opens with one), the CDN pins (and any `@beta` commands) in `README.md`, `docs/runtime/OVERVIEW.md` and
-   `packages/runtime/README.md`, the status line in `docs/runtime/OVERVIEW.md`, and the Versions line
-   in `packages/runtime/README.md`.
+   `packages/runtime/README.md`, the status line in `docs/runtime/OVERVIEW.md`, the Versions line in
+   `packages/runtime/README.md`, and the script tags in `examples/`.
 2. The previous release is on npm as `latest` (`npm view @genclass/runtime dist-tags`) and
    `https://cdn.jsdelivr.net/npm/@genclass/runtime@<that version>` answers 200.
 3. Merge the release branch into `main` by pull request, with CI green: the READMEs link `TELEMETRY.md`,
