@@ -28,7 +28,8 @@ through that app's own Sentry SDK.
 | Node.js server | `@genclass/node` | works in tests, and in a real run into the collector on one machine; not published |
 | Python server or script | the package in `sdks/python/` | works in tests, and in a real run into the collector on one machine; not published, needs a name |
 | React Native, iOS, Android | needs GenClass's own SDK | not built |
-| desktop app | needs GenClass's own SDK (one with a web page inside, such as Electron, has not been tried either) | not built |
+| phone or desktop app that is a web page in a shell (Electron, Tauri, Capacitor) | the runtime, as in any web page | its safety rules already account for these (`docs/runtime/THREAT-MODEL.md`), but no run of a real one is recorded: to be tried |
+| any other desktop app | needs GenClass's own SDK | not built |
 | server in Go, Java, .NET or another language | needs GenClass's own SDK | not built |
 
 The dashboard, the `genclass` command and `@genclass/mcp` read what those send: issues, traces, logs, metrics, scheduled
