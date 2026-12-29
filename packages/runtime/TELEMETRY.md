@@ -720,8 +720,11 @@ Any one of these turns telemetry off for the page:
 **After GenClass has started** (from the release after `1.0.0`): `GenClass.init({ telemetry: false })` also works later,
 for example in an app that starts GenClass with the one line (`/auto`) or the script tag. From then on nothing more is
 sent, what was waiting is dropped, and interaction analytics and Live Watch stop. The first batch leaves about 10 s after
-the start, or when the page is hidden or closed, so a call while the app starts means that nothing is sent at all. It
-lasts for this page load, so call it on every one. In `1.0.0` and earlier a later call changes nothing.
+the start, or when the page is hidden or closed, so a call while the app starts means that no diagnostics are sent at all.
+Live Watch, where it is on, sends sooner: its first request and its copy of the page leave as soon as its code has loaded.
+The call lasts for this page load (or until `GenClass.destroy()` and a new `init()`), so make it on every one. When it comes
+before analytics or Live Watch have loaded, an entry that an earlier page left in the browser's storage stays there, unused.
+In `1.0.0` and earlier a later call changes nothing.
 
 **Global Privacy Control (GPC).** California law (CCPA as amended by the CPRA, and its regulations) requires
 businesses to treat a GPC signal as a valid request to opt out of the sale or sharing of personal information, and

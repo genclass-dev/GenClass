@@ -111,30 +111,45 @@ describe("GenClass.init({ telemetry: false }) while GenClass runs (TELEMETRY.md,
     expect(sent).toEqual([]);
   });
 
-  it("Live Watch stops with it: also a part that was being packed is not sent, and start() stays off", async () => {
-    const posted: string[] = [];
-    const fetch = async (u: string) => {
-      if (u.includes("/ok?")) return new Response(JSON.stringify({ rec: true, live: false }));
-      posted.push(u);
-      return new Response(JSON.stringify({ ok: true, live: false }), { status: 202 });
-    };
-    watchRegistry.senders = { fetch: fetch as unknown as typeof globalThis.fetch, beacon: () => (posted.push("beacon"), true) };
-    // packing waits until the test lets it end
-    let packed = () => {};
+  describe("Live Watch", () => {
+    const real = w.Response;
+    let posted: string[] = [];
     let packing = 0;
+    // packing waits until the test lets it end; `answer` is the collector's to the question whether to record
+    let packed = () => {};
+    let answer: ((v: unknown) => void) | null = null;
     class Held {
       arrayBuffer = () => new Promise<ArrayBuffer>((r) => (packing++, (packed = () => r(new ArrayBuffer(8)))));
     }
-    const real = w.Response;
-    Object.defineProperty(window, "Response", { value: Held, configurable: true, writable: true });
-    try {
+    const yes = { ok: true, json: async () => ({ rec: true, live: false }) };
+    beforeEach(() => {
+      posted = [];
+      packing = 0;
+      answer = null;
+      const fetch = async (u: string) => {
+        if (u.includes("/ok?")) return yes;
+        posted.push("fetch");
+        return { ok: true, status: 202, json: async () => ({ ok: true, live: false }) };
+      };
+      watchRegistry.senders = { fetch: fetch as unknown as typeof globalThis.fetch, beacon: () => (posted.push("beacon"), true) };
+      Object.defineProperty(window, "Response", { value: Held, configurable: true, writable: true });
       document.body.innerHTML = "<p>hello</p>";
-      const { clock, rt } = start({ watch: true });
+    });
+    afterEach(() => {
+      Object.defineProperty(window, "Response", { value: real, configurable: true, writable: true });
+    });
+    async function recording() {
+      const a = start({ watch: true });
       for (let i = 0; i < 40 && !packing; i++) {
         await settle();
-        await clock.advance(20);
+        await a.clock.advance(20);
       }
       expect(packing).toBe(1);
+      return a;
+    }
+
+    it("stops with it: also a part that was being packed is not sent, and start() stays off", async () => {
+      const { clock, rt } = await recording();
       expect(window.sessionStorage.getItem(STORE_KEY + TOKEN)).not.toBeNull();
       GenClass.init({ telemetry: false });
       packed();
@@ -147,9 +162,45 @@ describe("GenClass.init({ telemetry: false }) while GenClass runs (TELEMETRY.md,
       expect(window.sessionStorage.getItem(STORE_KEY + TOKEN)).toBeNull();
       expect(rt.watch?.start()).toBe(false);
       expect(rt.watch?.reason).toBe("telemetry-off");
-    } finally {
-      Object.defineProperty(window, "Response", { value: real, configurable: true, writable: true });
-    }
+    });
+
+    it("a call while the collector is asked whether to record: nothing is recorded or sent", async () => {
+      const ask = new Promise((r) => (answer = r));
+      let asked = 0;
+      watchRegistry.senders!.fetch = (async (u: string) => (u.includes("/ok?") ? (asked++, ask) : (posted.push("fetch"), yes))) as unknown as typeof globalThis.fetch;
+      const { clock } = start({ watch: true });
+      await vi.waitFor(() => expect(asked).toBe(1));
+      GenClass.init({ telemetry: false });
+      answer!(yes);
+      await settle();
+      await clock.advance(120_000);
+      expect(packing).toBe(0);
+      expect(posted).toEqual([]);
+    });
+
+    it("the page's own end is another thing: the part being packed still goes out", async () => {
+      await recording();
+      GenClass.destroy();
+      packed();
+      await settle();
+      expect(posted).toContain("fetch");
+    });
+
+    it("runtime.watch.stop() drops the part being packed, and start() records again", async () => {
+      const { clock, rt } = await recording();
+      rt.watch!.stop();
+      packed();
+      await settle();
+      expect(posted).toEqual([]);
+      expect(rt.watch!.start()).toBe(true);
+      for (let i = 0; i < 40 && packing < 2; i++) {
+        await settle();
+        await clock.advance(20);
+      }
+      packed();
+      await settle();
+      expect(posted).toEqual(["fetch"]);
+    });
   });
 
   it("says so once; without it a second init leaves diagnostics alone, and the rest of its options is still ignored", async () => {
@@ -165,6 +216,12 @@ describe("GenClass.init({ telemetry: false }) while GenClass runs (TELEMETRY.md,
     // it does not come back on
     GenClass.init({ telemetry: true });
     expect(rt.telemetry).toMatchObject({ enabled: false, reason: "option" });
+  });
+
+  it("never throws, whatever a second call is given", () => {
+    const { rt } = start();
+    for (const o of [null, 5, "x", { telemetry: null }]) expect(GenClass.init(o as unknown as InitOptions)).toBe(rt);
+    expect(rt.telemetry?.enabled).toBe(true);
   });
 
   it("off for another reason stays off for that reason, without a line", () => {

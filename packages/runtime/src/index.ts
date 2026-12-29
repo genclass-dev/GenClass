@@ -196,7 +196,7 @@ export const GenClass = {
    */
   init(options: InitOptions = {}): Runtime {
     if (current) {
-      if (options.telemetry === false) endTelemetry(current);
+      if (options?.telemetry === false) endTelemetry(current);
       if (warnedIgnored !== current) {
         try {
           warnIgnored(current, options);
