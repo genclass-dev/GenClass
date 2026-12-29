@@ -294,6 +294,16 @@ describe(`at most ${NEW_RELEASES_DAY} new release names per app and day (a proje
     expect(await releaseOrder(sql.api, OTHER)).toEqual(["elsewhere"]);
   });
 
+  it("a day of preview builds leaves room for the release that goes live after them", async () => {
+    const sql = d1();
+    const n = NOW.getTime();
+    for (let i = 0; i < 60; i++) await recordSessions(sql.api, TOK, sessions(`sha-${i}`, [["ok", 1, n]], i % 2 ? "vercel-preview" : "staging"), at(i));
+    await recordSessions(sql.api, TOK, sessions("sha-live", [["ok", 60, n], ["crashed", 40, n]], "production"), at(1000));
+    expect(names(sql, "sha-live")).toBe(1);
+    expect(sql.rows("SELECT SUM(count) AS n FROM release_sessions WHERE release = 'sha-live'")).toEqual([{ n: 100 }]);
+    expect(names(sql, "sha-%")).toBe(NEW_RELEASES_DAY - 10 + 1);
+  });
+
   it("a release with a deploy mark is never replaced before one without", async () => {
     const sql = d1();
     await markDeploy(sql.api, TOK, "deployed-long-ago", at(-60 * DAY));

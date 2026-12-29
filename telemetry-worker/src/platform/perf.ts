@@ -68,7 +68,7 @@
 // - Time is the `now` passed in: a sample counts on the UTC day the collector received it.
 
 import type { D1Like, D1Stmt } from "../dashboard.js";
-import { cleanRoute, LIMITS, VITALS } from "./model.js";
+import { cleanRoute, LIMITS, VITALS, NOT_LIVE } from "./model.js";
 import type { PBatch, PSpan, PVital } from "./model.js";
 
 // --------------------------------------------------------------------------------------------- limits and thresholds
@@ -314,13 +314,11 @@ function addCell(cells: Map<string, Cell>, scope: PerfScope, key: string, bucket
 }
 
 /**
- * Environments nobody visits, by the names hosts and SDKs give them (Vercel's Sentry integration says "vercel-preview").
- * Their samples count, but not under a release: a preview build per commit would push the release that is live out of
- * the RELEASES_MAX newest, and a developer's own machine would read as a slow release. An environment of any other
- * name, or none, is taken for the live one.
+ * The batch's release as histograms keep it (as keyPart stores text): null without one, for one named like the fold,
+ * and for one that is not live (NOT_LIVE). Those samples count, but not under a release: a preview build per commit
+ * would push the release that is live out of the RELEASES_MAX newest, and a developer's own machine would read as a
+ * slow release.
  */
-const NOT_LIVE = /^(?:[a-z]{1,20}-)?(?:dev|development|local|localhost|test|testing|ci|preview|staging|stage|qa)$/i;
-/** The batch's release as histograms keep it (as keyPart stores text): null without one, for one named like the fold, and for one that is not live. */
 const releaseOf = (batch: PBatch): string | null => {
   if (NOT_LIVE.test(text(batch.environment))) return null;
   const r = typeof batch.release === "string" ? keyPart(batch.release) : "";

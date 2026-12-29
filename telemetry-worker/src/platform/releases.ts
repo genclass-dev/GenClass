@@ -45,7 +45,7 @@
 // none. Percents have two decimals.
 
 import type { D1Like, D1Stmt } from "../dashboard.js";
-import { cleanName, LIMITS, type PBatch, type PSession, SESSION_STATUSES } from "./model.js";
+import { cleanName, LIMITS, NOT_LIVE, type PBatch, type PSession, SESSION_STATUSES } from "./model.js";
 import { addUsage, usageDay, usedToday } from "./usage.js";
 
 // --------------------------------------------------------------------------------------------- limits and types
@@ -54,6 +54,8 @@ import { addUsage, usageDay, usedToday } from "./usage.js";
 export const RELEASES_MAX = 200;
 /** New release names an app's records may add per UTC day; past it a new name's sessions count under NONE. */
 export const NEW_RELEASES_DAY = 30;
+/** Of those, the ones an environment nobody visits (model.ts NOT_LIVE) leaves to the release that goes live: a preview build per commit is many names a day. */
+const LIVE_RELEASES_DAY = 10;
 /** Days a session id's outcome is kept (session_state), for its later records. */
 export const SESSION_STATE_DAYS = 3;
 /** New session ids kept per app and UTC day; past it a session is counted and its id is not kept. */
@@ -128,12 +130,12 @@ const roomSql = (day: string, max: string): string => `COALESCE((SELECT releases
  * The statements that note a release: make room when it is new and the app is full (the release seen longest ago goes,
  * one without a deploy mark before one with), then insert or move it. The same answer for each statement of one batch
  * until the last of them changes it. With `counted` (a name from an app's records, not a deploy mark) a new name is
- * counted first, and one past NEW_RELEASES_DAY changes nothing; the counter stops one past the limit, so a flood of
- * names does not write it for ever.
+ * counted first, and one past NEW_RELEASES_DAY (LIVE_RELEASES_DAY fewer when nobody visits its environment) changes
+ * nothing; the counter stops one past the limit, so a flood of names does not write it for ever.
  */
 function releaseStmts(db: D1Like, token: string, release: string, now: Date, environment: string | null, deployed: boolean, counted: boolean): D1Stmt[] {
   const nowIso = now.toISOString();
-  const limit = counted ? [usageDay(now), NEW_RELEASES_DAY] : [];
+  const limit = counted ? [usageDay(now), NEW_RELEASES_DAY - (environment && NOT_LIVE.test(environment) ? LIVE_RELEASES_DAY : 0)] : [];
   const victim =
     `(SELECT release FROM releases WHERE token = ?1 AND NOT ${HAS} ${counted ? `AND ${roomSql("?4", "?5")} ` : ""}` +
     "AND (SELECT COUNT(*) FROM releases WHERE token = ?1) >= ?3 ORDER BY deployed_at IS NOT NULL, last_seen, release LIMIT 1)";

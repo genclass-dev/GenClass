@@ -916,6 +916,12 @@ export function cleanVital(raw: unknown, now: number): PVital | null {
   };
 }
 
+/**
+ * Environments nobody visits, by the names hosts and SDKs give them (Vercel's Sentry integration says "vercel-preview").
+ * An environment of any other name, or none, is taken for the live one.
+ */
+export const NOT_LIVE = /^(?:[a-z]{1,20}-)?(?:dev|development|local|localhost|test|testing|ci|preview|staging|stage|qa)$/i;
+
 /** A batch with its header fields cleaned and no records yet. */
 export function emptyBatch(source: Source, head: { sdk?: unknown; service?: unknown; release?: unknown; environment?: unknown; platform?: unknown } = {}): PBatch {
   return {
