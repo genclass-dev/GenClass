@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-- **Less work at a click.** The check for an Undo that is ignored read every text a click had changed. In a CPU profile of a
-  page that draws a list of 60 rows anew at each click, that was the largest single item of the runtime (3.7 ms for ten clicks,
-  of 26 ms of JavaScript in all). Where the pressed button stays, it now reads them only while it remembers a row that an
-  earlier click took out. What it finds is the same.
+- **Less work at a click.** The check for an Undo that is ignored read every text a click had changed. In a CPU profile taken
+  before this change, on a page that draws a list of 60 rows anew at each click, that was the largest single item of the runtime
+  (3.7 ms for ten clicks, of 26 ms of JavaScript in all). Where the pressed button stays, it now reads them only while it
+  remembers a row that an earlier click took out. What it finds is the same.
 
 ## 1.0.0 (2026-12-27)
 
