@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- plain HTTP only because its server and its GenClass are on this Mac (sdks/apple/Example/serve.mjs) -->
+    <application
+        android:label="@string/app_name"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:usesCleartextTraffic="true">
+
+        <meta-data android:name="dev.genclass.key" android:value="gc_HarborExampleKey000000" />
+        <meta-data android:name="dev.genclass.endpoint" android:value="http://127.0.0.1:8798/api" />
+        <meta-data android:name="dev.genclass.debug" android:value="true" />
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

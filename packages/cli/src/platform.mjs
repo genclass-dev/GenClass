@@ -1522,7 +1522,7 @@ export async function sourcemaps(o = {}, deps = {}) {
   return 0;
 }
 
-/** `symbols [build]`: an Apple app's build, read with Xcode's tools and sent as maps (symbols.mjs, `sourcemaps upload`). */
+/** `symbols [build]`: an Android or Apple app's build, read and sent as maps (symbols.mjs, `sourcemaps upload`). */
 export async function symbols(o = {}, deps = {}) {
   const { symbols: read } = await import("./symbols.mjs");
   return read(o, { ...deps, send: (dir) => upload({ ...o, release: undefined }, deps, dir, { title: "Symbols", from: o.words?.[0], one: "symbol file" }) });

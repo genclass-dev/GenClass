@@ -70,7 +70,7 @@ const HELP = [
     ["npx genclass monitors", "scheduled jobs and uptime checks (monitors add <address> --every 5 | monitors remove <name>)"],
     ["npx genclass releases", "each release's sessions, crash-free rate and share of the last day"],
     ["npx genclass sourcemaps", "uploaded source maps (sourcemaps upload <dir> --release <name>; from CI with GENCLASS_SECRET_KEY, the app's secret key; sourcemaps delete <id>)"],
-    ["npx genclass symbols", "make crashes of an iPhone, iPad, Mac or Apple TV app show the function, file and line: reads the newest Xcode archive, or the build you name (symbols App.xcarchive), and sends its line numbers, never your source"],
+    ["npx genclass symbols", "make crashes of an Android, iPhone, iPad, Mac or Apple TV app show the function, file and line: reads this project's release build (Gradle's mapping.txt, the newest Xcode archive), or the build you name, and sends its names and line numbers, never your source"],
     ["npx genclass migrate sentry", "keep Sentry and see its errors here too: what was found, the plan, the DSN line for each variable (--dry-run)"],
   ]],
   ["Act", [
@@ -455,7 +455,7 @@ export async function run(argv, ctx = {}) {
     if (!["upload", "delete"].includes(words[0])) return usageErr(`there is no ${c.bold(words[0])}. Try ${c.cyan("npx genclass sourcemaps upload dist")}`);
   }
   if (cmd === "sourcemaps" && o.release !== undefined && words[0] !== "upload") return usageErr("--release is for sourcemaps upload");
-  if (cmd === "symbols" && words.length > 1) return usageErr(`name one build. Try ${c.cyan("npx genclass symbols path/to/App.xcarchive")}, or ${c.cyan("npx genclass symbols")} for the newest one`);
+  if (cmd === "symbols" && words.length > 1) return usageErr(`name one build. Try ${c.cyan("npx genclass symbols path/to/mapping.txt")} or ${c.cyan("path/to/App.xcarchive")}, or ${c.cyan("npx genclass symbols")} for the newest one`);
   if (cmd === "migrate" && (words.length > 1 || (words[0] && words[0].toLowerCase() !== "sentry"))) return usageErr(`GenClass moves apps from Sentry. Try ${c.cyan("npx genclass migrate sentry")}`);
   // signed out, the runtime CLI's own command still knows an app's private dashboard link (.genclass.local): it is
   // printed as before, with no sign-in and no Pro (it is on this machine already)

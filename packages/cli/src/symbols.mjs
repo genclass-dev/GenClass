@@ -1,6 +1,10 @@
-// `genclass symbols`: makes a crash in an iPhone, iPad, Mac or Apple TV app say its function, file and line. A release
-// build has none of that in it; Xcode puts it next to the build, in a .dSYM. This reads it with the tools that come with
-// Xcode (`symbols` and `atos`), writes it as a source map, the format the collector already reads, and uploads that.
+// `genclass symbols`: makes a crash in a phone or desktop app say its function, file and line. A release build has none
+// of that in it. Which build it is, is found from the folder: an Android app's in symbols-android.mjs, an Apple app's
+// here. Both when both are there, as in a project that makes the two apps from one source.
+//
+// Of an iPhone, iPad, Mac or Apple TV app, Xcode puts the names next to the build, in a .dSYM. This reads it with the
+// tools that come with Xcode (`symbols` and `atos`), writes it as a source map, the format the collector already reads,
+// and uploads that.
 //
 // The map: one generated line; a column is a place in the app's code, counted in instructions (4 bytes) from the
 // start of its image. A segment gives the file, the line and, as its name, the function. Where the compiler put a stop
@@ -17,7 +21,8 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { findMappings, isMapping, mapOfMapping, projectOf } from "./symbols-android.mjs";
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 /** One number of a source map's mappings, Base64 VLQ. */
@@ -203,6 +208,17 @@ export function findDsyms(at, depth = 6) {
   return out;
 }
 
+/** The names of the Xcode projects in a folder, or in the one that tools for several phones put it in. */
+function xcodeProjects(cwd) {
+  return ["", "ios", "macos", "iosApp"].flatMap((d) => {
+    try {
+      return readdirSync(join(cwd, d)).filter((n) => /\.(xcodeproj|xcworkspace)$/.test(n)).map((n) => n.replace(/\.[^.]+$/, ""));
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** The newest archive Xcode made: of a scheme named like a project in this folder when there is one. */
 export function newestArchive(cwd, home = homedir()) {
   const root = join(home, "Library/Developer/Xcode/Archives");
@@ -223,12 +239,7 @@ export function newestArchive(cwd, home = homedir()) {
     for (const a of list) if (a.endsWith(".xcarchive")) all.push({ path: join(root, d, a), name: a, at: statSync(join(root, d, a)).mtimeMs });
   }
   all.sort((a, b) => b.at - a.at);
-  let here = [];
-  try {
-    here = readdirSync(cwd).filter((n) => /\.(xcodeproj|xcworkspace)$/.test(n)).map((n) => n.replace(/\.[^.]+$/, ""));
-  } catch {
-    here = [];
-  }
+  const here = xcodeProjects(cwd);
   return (all.find((a) => here.some((h) => a.name.startsWith(`${h} `) || a.name === `${h}.xcarchive`)) ?? (here.length ? undefined : all[0]))?.path ?? null;
 }
 
@@ -268,30 +279,54 @@ export async function symbols(o, deps) {
     else process.stderr.write(`genclass symbols: ${s}\n`);
     return code;
   };
-  if ((deps.platform ?? process.platform) !== "darwin") return fail("this reads a build with Xcode's tools, so it runs on a Mac.");
+  const mac = (deps.platform ?? process.platform) === "darwin";
   const named = o.words?.[0];
-  const at = named ? resolve(cwd, named) : newestArchive(cwd);
+  const at = named ? resolve(cwd, named) : null;
   if (named && !existsSync(at)) return fail(`${named} is not there.`, 2);
-  if (!at) return fail("no archive of this app yet. In Xcode choose Product, Archive; then run this again. Or name a build: npx genclass symbols path/to/App.xcarchive");
-  const dsyms = findDsyms(at);
-  if (!dsyms.length) return fail(`no .dSYM in ${basename(at)}. In Xcode's build settings, set Debug Information Format to "DWARF with dSYM File" for Release.`);
+  // a named mapping.txt, or a folder with one in it, is an Android build; anything else that is named is Apple's
+  let mappings = at ? (isMapping(at) ? [at] : isMapping(join(at, "mapping.txt")) ? [join(at, "mapping.txt")] : statSync(at).isDirectory() ? findMappings(at) : []) : findMappings(cwd);
+  mappings = mappings.filter(isMapping).slice(0, BUILDS_MAX);
+  const archive = at ? (mappings.length ? null : at) : mac && (!mappings.length || xcodeProjects(cwd).length) ? newestArchive(cwd) : null;
+  if (archive && !mac) return fail("an Apple build is read with Xcode's tools, so this runs on a Mac.");
+  const dsyms = archive ? findDsyms(archive) : [];
+  if (!mappings.length && !archive) {
+    if (/^(?:build|settings)\.gradle(?:\.kts)?$/m.test(list(cwd))) return fail("no release build of this Android app yet, or one with isMinifyEnabled = false, which keeps its names and needs nothing. Build one with ./gradlew assembleRelease; then run this again.");
+    return fail(`no build found here. For an Android app, run this in its folder after ./gradlew assembleRelease.${mac ? " For an Apple app, choose Product, Archive in Xcode first, or name a build: npx genclass symbols path/to/App.xcarchive" : " An Apple app's build is read on a Mac."}`);
+  }
+  if (!mappings.length && !dsyms.length) return fail(`no .dSYM in ${basename(archive)}. In Xcode's build settings, set Debug Information Format to "DWARF with dSYM File" for Release.`);
   const dir = mkdtempSync(join(tmpdir(), "genclass-symbols-"));
+  let n = 0;
+  const keep = (name, map) => {
+    // an app and its extensions can share a name, and every Android build does
+    const to = existsSync(join(dir, `${name}.map`)) ? join(dir, String(n)) : dir;
+    mkdirSync(to, { recursive: true });
+    writeFileSync(join(to, `${name}.map`), JSON.stringify(map));
+    n++;
+  };
   try {
-    let n = 0;
-    for (const d of dsyms) {
-      for (const m of await mapsOf(d, { root: cwd, ...(deps.exec ? { exec: deps.exec } : {}) })) {
-        // an app and its extensions can share a name
-        const at = existsSync(join(dir, `${m.image}.map`)) ? join(dir, String(n)) : dir;
-        mkdirSync(at, { recursive: true });
-        writeFileSync(join(at, `${m.image}.map`), JSON.stringify(m.map));
-        n++;
-      }
+    for (const m of mappings) {
+      const root = projectOf(m, at && dirname(m) === at ? at : cwd);
+      const { map, lean } = await mapOfMapping(m, { root });
+      if (lean && !o.json) process.stderr.write("genclass symbols: this app is very large, so functions of its libraries are named without their lines.\n");
+      keep("classes.dex", map);
     }
-    if (!n) return fail(`nothing in ${basename(at)} has line numbers for a 64-bit Apple device.`);
+    for (const d of dsyms) for (const m of await mapsOf(d, { root: cwd, ...(deps.exec ? { exec: deps.exec } : {}) })) keep(m.image, m.map);
+    if (!n) return fail(`nothing in ${basename(archive)} has line numbers for a 64-bit Apple device.`);
     return await deps.send(dir);
   } catch (e) {
-    return fail(`Xcode's tools could not read this build: ${e instanceof Error ? e.message : String(e)}`);
+    return fail(`this build could not be read: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Android builds read at once: an app's variants, the newest first. */
+const BUILDS_MAX = 10;
+
+function list(dir) {
+  try {
+    return readdirSync(dir).join("\n");
+  } catch {
+    return "";
   }
 }

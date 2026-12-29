@@ -58,8 +58,10 @@
 // for showing the frame; nothing in this module stores them, and model.ts never keeps source lines an SDK sends.
 // Never throws: a missing, unreadable or broken map leaves its frames as they were. Reading up to MAPS_PER_CALL maps
 // of up to MAP_MAX_BYTES costs up to about a second of CPU, so it belongs on the path that shows an error, not ingest.
-// One exception (resolveNative): a crash of an Apple app is only addresses until its map is read, so its map is read
-// before it is grouped. Crashes are rare next to script errors, and the cache keeps the map for the next one.
+// One exception (resolveNative): a crash of an Apple app is only addresses, and one of an Android app only the build's
+// own names, until its map is read, so its map is read before it is grouped. Crashes are rare next to script errors, and
+// the cache keeps the map for the next one. An Android app's map is names, not places in a file (r8.ts): its frames are
+// given back as the source has them, without `orig`, and one of them can become several, or none.
 //
 // R2's get, delete and list are optional in BucketLike: without get nothing is mapped; without delete the rows go and
 // the objects stay.
@@ -79,7 +81,8 @@
 import type { BucketLike } from "../collector.js";
 import type { D1Like } from "../dashboard.js";
 import { cut, filePath, inflate } from "../sentry.js";
-import { cleanName, FRAMES_MAX, isAppSdk, type PBatch, type PError, type PFrame } from "./model.js";
+import { cleanName, FRAMES_MAX, isAndroidSdk, isAppSdk, type PBatch, type PError, type PFrame } from "./model.js";
+import { R8Index, r8Of, retitle, shortJavaName } from "./r8.js";
 
 // --------------------------------------------------------------------------------------------- limits
 
@@ -312,6 +315,8 @@ export class SourceMapIndex {
    * name is the function the place is in, and its second line, when there is one, why the program stops there.
    */
   readonly native: boolean;
+  /** The map is of an Android app (`"x_genclass": "r8"`): the names of a build, and nothing else here holds anything. */
+  readonly r8?: R8Index;
   /** @internal */
   private readonly parts: Part[];
   /** Line starts of the sources' texts by "<section>:<source>", worked out when first needed; `indexed` counts them. */
@@ -319,9 +324,10 @@ export class SourceMapIndex {
   private indexed = 0;
 
   /** @internal Use buildSourceMapIndex. */
-  constructor(parts: Part[], file: string | undefined, debugId: string | undefined, native = false) {
+  constructor(parts: Part[], file: string | undefined, debugId: string | undefined, native = false, r8?: R8Index) {
     this.parts = parts;
     this.native = native;
+    if (r8) this.r8 = r8;
     if (file) this.file = file;
     if (debugId) this.debugId = debugId;
     let n = 0;
@@ -637,7 +643,9 @@ export function buildSourceMapIndex(map: unknown): SourceMapResult {
     }
     const part = decodePart(map, 0, 0, room);
     if (typeof part === "string") return { ok: false, error: part };
-    return { ok: true, index: new SourceMapIndex([part], file, debugId, map.x_genclass === "native") };
+    const r8 = map.x_genclass === "r8" ? r8Of(map.r8) : undefined;
+    if (typeof r8 === "string") return { ok: false, error: r8 };
+    return { ok: true, index: new SourceMapIndex([part], file, debugId, map.x_genclass === "native", r8) };
   } catch {
     return { ok: false, error: "the map could not be read" };
   }
@@ -976,9 +984,9 @@ export async function symbolicate(
   bucket: BucketLike,
   token: string,
   frames: PFrame[],
-  hints: { debugIds?: Record<string, string>; release?: string | null },
+  hints: { debugIds?: Record<string, string>; release?: string | null; type?: string },
   now: Date,
-): Promise<{ frames: MappedFrame[]; mapped: number }> {
+): Promise<{ frames: MappedFrame[]; mapped: number; names?: R8Index }> {
   const list: PFrame[] = Array.isArray(frames) ? frames : [];
   const out: MappedFrame[] = list.map((f) => ({ ...f }));
   try {
@@ -990,8 +998,9 @@ export async function symbolicate(
     const want: { j: number; base: string; debugId?: string }[] = [];
     for (let j = out.length - 1; j >= first; j--) {
       const f = out[j]!;
-      if (typeof f.file !== "string" || !f.file || f.file === "(page)" || !Number.isInteger(f.line) || !Number.isInteger(f.col) || f.line! < 1 || f.col! < 1) continue;
+      if (typeof f.file !== "string" || !f.file || f.file === "(page)") continue;
       const debugId = Object.prototype.hasOwnProperty.call(ids, f.file) ? debugIdOf(ids[f.file]) : undefined;
+      if (DEX.test(f.file) ? !debugId : !Number.isInteger(f.line) || !Number.isInteger(f.col) || f.line! < 1 || f.col! < 1) continue;
       want.push({ j, base: baseOf(f.file), ...(debugId ? { debugId } : {}) });
     }
     if (!want.length) return { frames: out, mapped: 0 };
@@ -1041,6 +1050,8 @@ export async function symbolicate(
     }
     // one map in memory at a time (and what the cache keeps): a frame's place and context are read while its map is
     const pos = new Map<number, { p: OriginalPosition; native: boolean; context?: SourceContext }>();
+    const own = new Map<number, PFrame[]>();
+    let names: R8Index | undefined;
     const used: string[] = [];
     const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
     for (const { row, frames: js } of chosen.values()) {
@@ -1052,6 +1063,17 @@ export async function symbolicate(
       }
       if (!index) continue;
       if (String(row.last_used) < dayAgo) used.push(row.id);
+      if (index.r8) {
+        names ??= index.r8;
+        const mine = new Set(js);
+        const real = index.r8.frames(out.map((f, j) => (mine.has(j) ? f : null)), hints.type);
+        for (const j of js) {
+          const f = out[j]!;
+          const fn = (s: string | undefined): PFrame => (s ? { fn: cut(shortJavaName(s), FN_MAX) } : {});
+          own.set(j, real[j]?.map((p) => ({ ...fn(`${p.cls}.${p.method}`), ...(p.file ? { file: sourcePath(p.file), ...(p.line ? { line: p.line } : {}) } : {}), ...(p.app ? { app: true as const } : {}) })) ?? [fn(f.fn)]);
+        }
+        continue;
+      }
       for (const j of js) {
         const f = out[j]!;
         const p = index.originalPositionFor(f.line!, f.col!);
@@ -1063,8 +1085,8 @@ export async function symbolicate(
     }
     let mapped = 0;
     for (const [j, { p, native, context }] of pos) {
-      const [own, why] = native ? (p.name ?? "").split("\n", 2) : [];
-      const callerName = native ? own : pos.get(j - 1)?.p.name;
+      const [inside, why] = native ? (p.name ?? "").split("\n", 2) : [];
+      const callerName = native ? inside : pos.get(j - 1)?.p.name;
       out[j]!.orig = {
         file: sourcePath(p.source),
         line: p.line,
@@ -1083,11 +1105,21 @@ export async function symbolicate(
         // the time a map was last used moves on the next lookup
       }
     }
-    return { frames: out, mapped };
+    if (!own.size) return { frames: out, mapped };
+    return { frames: out.flatMap((f, j): MappedFrame[] => own.get(j) ?? [f]).slice(-FRAMES_MAX), mapped: mapped + own.size, ...(names ? { names } : {}) };
   } catch {
     return { frames: list.map((f) => ({ ...f })), mapped: 0 };
   }
 }
+
+/** The file a frame of an Android release build names: sdks/android Frames.java. */
+const DEX = /^classes(?:-[0-9a-f]{8})?\.dex$/;
+
+/** A frame whose names the build kept, for people; none for the classes the compiler makes to hold a lambda. */
+const readable = (f: PFrame): PFrame[] => {
+  if (!f.fn || DEX.test(f.file ?? "") || !/^[\w$.<>-]+$/.test(f.fn)) return [f];
+  return f.fn.includes("$$ExternalSynthetic") ? [] : [{ ...f, fn: cut(shortJavaName(f.fn), FN_MAX) }];
+};
 
 /** What an SDK sends as the message when the program holds no reason for the stop (sdks/apple CrashReport.swift). */
 export const NO_REASON = "A check in the app's own code failed";
@@ -1098,10 +1130,16 @@ export const NO_REASON = "A check in the app's own code failed";
  * Reads at most one statement per error, and nothing for a batch of any other SDK. Never throws.
  */
 export async function resolveNative(db: D1Like, bucket: BucketLike, token: string, batch: PBatch, now: Date): Promise<PBatch> {
-  if (!isAppSdk(batch.sdk) || !batch.errors.some((e) => e.debugIds)) return batch;
+  const android = isAndroidSdk(batch.sdk);
+  if (!android && (!isAppSdk(batch.sdk) || !batch.errors.some((e) => e.debugIds))) return batch;
   const errors: PError[] = [];
-  for (const e of batch.errors) {
-    const { frames, mapped } = e.debugIds ? await symbolicate(db, bucket, token, e.frames, { debugIds: e.debugIds, release: batch.release }, now) : { frames: [], mapped: 0 };
+  for (const sent of batch.errors) {
+    // the names a build did not change are whole, with the package in front: made readable here, once
+    let e = android ? { ...sent, frames: sent.frames.flatMap(readable) } : sent;
+    const { frames, mapped, names } = e.debugIds ? await symbolicate(db, bucket, token, e.frames, { debugIds: e.debugIds, release: batch.release, type: e.type }, now) : { frames: [], mapped: 0, names: undefined };
+    // a class the build renamed keeps its new name in full until the map is there: it cannot be looked up without
+    if (android && (names || !e.debugIds)) e = { ...e, ...retitle(e.type, e.message, names) };
+    if (android) e = { ...e, type: cut(e.type, 60) };
     if (!mapped) {
       errors.push(e);
       continue;

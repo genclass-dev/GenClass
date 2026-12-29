@@ -117,7 +117,7 @@ describe("genclass symbols: the build", () => {
     expect(await symbols({ cwd, words: ["Empty.xcarchive"] }, { platform: "darwin", send })).toBe(1);
     expect(say.err).toContain("DWARF with dSYM File");
     expect(await symbols({ cwd }, { platform: "linux", send })).toBe(1);
-    expect(say.err).toContain("runs on a Mac");
+    expect(say.err).toContain("read on a Mac");
     rmSync(cwd, { recursive: true });
   });
   it.skipIf(process.platform !== "darwin")("reads a build Xcode's compiler just made", async () => {
