@@ -427,16 +427,16 @@ export async function ciEvidence(gh: GithubClient, repo: string, headSha: string
 
 // --------------------------------------------------------------------------------------------- the default branch
 
-/** Workflow runs of the default branch that are listed for a baseline: one request, the most GitHub gives in one. */
+/** Workflow runs of the default branch listed for each of BASELINE_EVENTS: one request, the most GitHub gives in one. */
 export const MAX_BASELINE_RUNS = 100;
 /** Runs asked for their artifacts while the commit with race files is looked for. */
 export const MAX_BASELINE_PROBES = 10;
 /** Runs of one workflow that may show no race files before that workflow's older runs are passed over. */
 export const BASELINE_WORKFLOW_MISSES = 2;
 /**
- * GitHub requests one baseline may cost: the list of the branch's runs, a list of artifacts for each run asked and a
- * download for each artifact read. A client of its own is used for it (src/github/handlers.ts), so a baseline takes
- * nothing from the requests a review has for the pull request itself.
+ * GitHub requests one baseline may cost: the two lists of the branch's runs, a list of artifacts for each run asked
+ * and a download for each artifact read. A client of its own is used for it (src/github/handlers.ts), so a baseline
+ * takes nothing from the requests a review has for the pull request itself.
  */
 export const MAX_BASELINE_CALLS = 20;
 /**
@@ -456,7 +456,7 @@ export interface BaselineEvidence {
   /**
    * Some of the default branch's race files may have gone unread: of the commit that was read, or of a more recent
    * one whose files could not be read (an expired artifact, a failed download), or because the looking stopped at
-   * its limit on requests.
+   * its limit on requests. With no commit read, also when GitHub has older runs than it listed.
    */
   incomplete: boolean;
 }
@@ -466,15 +466,18 @@ export interface BaselineEvidence {
  * with what is already there. `repo` is "/repos/<owner>/<name>"; `base` is the default branch's name and the
  * repository's id, as GitHub gave them.
  *
- * One request lists the branch's completed workflow runs, the most recent first. Only runs that are the branch's own
- * count: started by a push to it or by its schedule (BASELINE_EVENTS), with the branch's name, in this repository.
+ * One request for each of BASELINE_EVENTS lists the branch's completed workflow runs that a push to it or its schedule
+ * started, the most recent first: asked without the event, a busy branch's list is full of runs that issues, comments
+ * and other workflows start. Only runs that are the branch's own count: of these events, with the branch's name, in
+ * this repository.
  *
  * Which commit has race files is found by asking runs for their artifacts, the most recent first, at most
  * MAX_BASELINE_PROBES of them. Most commits of a default branch have none: a docs-only merge runs lint and no
  * end-to-end job, and a workflow with path filters does not run at all. So the looking follows workflows, not
  * commits: a workflow whose BASELINE_WORKFLOW_MISSES most recent runs showed no artifact with the name is passed over
- * from there on, and the runs of `o.prefer` come first: the workflows whose runs uploaded the pull request's own race
- * files, which on most repositories are the ones that upload them for the default branch too.
+ * from there on (a cancelled run is not one of them: it may have ended before its upload), and the runs of `o.prefer`
+ * come first: the workflows whose runs uploaded the pull request's own race files, which on most repositories are the
+ * ones that upload them for the default branch too.
  *
  * The first run that shows such an artifact names the commit. That commit's runs are then read by ciEvidence itself,
  * so the same caps hold (artifacts, bytes, files, signatures) and the same rule picks one artifact of two with one
@@ -490,16 +493,24 @@ export interface BaselineEvidence {
 export async function baselineEvidence(gh: GithubClient, repo: string, base: { branch: string; repoId: number }, settings: RepoSettings, o: { prefer?: readonly number[] } = {}): Promise<BaselineEvidence> {
   const before = gh.calls();
   const left = (): number => MAX_BASELINE_CALLS - (gh.calls() - before);
-  const listed = obj(await gh.get(`${repo}/actions/runs`, { query: { branch: base.branch, status: "completed", per_page: MAX_BASELINE_RUNS, exclude_pull_requests: true }, maxBytes: 4 * 1024 * 1024 }));
   const runs: { id: number; sha: string; workflow: number; at: string; raw: Obj }[] = [];
-  for (const r0 of Array.isArray(listed.workflow_runs) ? listed.workflow_runs : []) {
-    const r = obj(r0);
-    const id = posInt(r.id);
-    const sha = text(r.head_sha, 64);
-    // GitHub's `branch` filter is not taken at its word: each run says which branch, repository and event it is of
-    if (!id || !/^[0-9a-f]{40,64}$/.test(sha) || r.head_branch !== base.branch || posInt(obj(r.head_repository).id) !== base.repoId) continue;
-    if (r.status !== "completed" || !BASELINE_EVENTS.includes(text(r.event, 40))) continue;
-    runs.push({ id, sha, workflow: posInt(r.workflow_id) ?? 0, at: text(r.created_at, 30), raw: r });
+  const ids = new Set<number>();
+  // GitHub has older runs than it listed
+  let cut = false;
+  for (const event of BASELINE_EVENTS) {
+    const listed = obj(await gh.get(`${repo}/actions/runs`, { query: { branch: base.branch, event, status: "completed", per_page: MAX_BASELINE_RUNS, exclude_pull_requests: true }, maxBytes: 4 * 1024 * 1024 }));
+    const all = Array.isArray(listed.workflow_runs) ? listed.workflow_runs : [];
+    if (typeof listed.total_count === "number" && listed.total_count > all.length) cut = true;
+    for (const r0 of all) {
+      const r = obj(r0);
+      const id = posInt(r.id);
+      const sha = text(r.head_sha, 64);
+      // GitHub's filters are not taken at their word: each run says which branch, repository and event it is of
+      if (!id || ids.has(id) || !/^[0-9a-f]{40,64}$/.test(sha) || r.head_branch !== base.branch || posInt(obj(r.head_repository).id) !== base.repoId) continue;
+      if (r.status !== "completed" || !BASELINE_EVENTS.includes(text(r.event, 40))) continue;
+      ids.add(id);
+      runs.push({ id, sha, workflow: posInt(r.workflow_id) ?? 0, at: text(r.created_at, 30), raw: r });
+    }
   }
   runs.sort((a, b) => later(a.at, b.at) || b.id - a.id);
   const prefer = new Set(o.prefer ?? []);
@@ -529,7 +540,7 @@ export async function baselineEvidence(gh: GithubClient, repo: string, base: { b
       continue;
     }
     if (!named) {
-      misses.set(r.workflow, (misses.get(r.workflow) ?? 0) + 1);
+      if (r.raw.conclusion !== "cancelled") misses.set(r.workflow, (misses.get(r.workflow) ?? 0) + 1);
       continue;
     }
     tried.add(r.sha);
@@ -538,7 +549,7 @@ export async function baselineEvidence(gh: GithubClient, repo: string, base: { b
     // race files that could not be read are not a commit without race files: an older commit may stand in, and the review says so
     incomplete = incomplete || ci.incomplete;
   }
-  return { sha: null, ci: null, incomplete };
+  return { sha: null, ci: null, incomplete: incomplete || cut };
 }
 
 // --------------------------------------------------------------------------------------------- production

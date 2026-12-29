@@ -168,13 +168,16 @@ default, for a failing check. It still keeps a check from being green: something
   the repository itself. GitHub's `branch` filter is not trusted for that: a fork's branch can be called `main`, and
   a `pull_request_target` run carries the base branch's name and commit while testing a pull request's code. A
   dispatched run is left out too, because its inputs can point it at any code.
-- *Which commit.* The most recent one, among the branch's last 100 finished runs, that gives a race file that
-  validates. Most commits of a default branch have none (a docs-only merge, a workflow with path filters: on this
-  repository the race files were five commits back the day this was written), so counting commits back does not find
-  it. The looking follows workflows instead: runs are asked for their artifacts by recency, at most ten, those of the
-  workflow that uploaded the pull request's own race files first, and a workflow whose two most recent runs showed
-  none is passed over. A commit whose artifact has expired is not a commit without findings: an older one may stand
-  in, and the review says the comparison may be incomplete.
+- *Which commit.* The most recent one that gives a race file that validates, among the branch's last 100 finished runs
+  that a push started and the last 100 its schedule started (one request each: in a list of every event, runs that
+  comments and issues start crowd these out on a busy branch). Most commits of a default branch have none (a docs-only
+  merge, a workflow with path filters: on this repository the race files were five commits back the day this was
+  written), so counting commits back does not find it. The looking follows workflows instead: runs are asked for their
+  artifacts by recency, at most ten, those of the workflow that uploaded the pull request's own race files first, and
+  a workflow whose two most recent runs showed none is passed over (a cancelled run does not count: it may have ended
+  before its upload). When none is found and GitHub had more runs than it listed, the review says that it may have
+  missed some, not that there are none. A commit whose artifact has expired is not a commit without findings: an older
+  one may stand in, and the review says the comparison may be incomplete.
 - *Same reader.* The commit's files go through `ciEvidence` itself: the same caps, the same validator, the same
   choice between two artifacts of one name. A baseline is as untrusted as a pull request's artifact.
 - *Read only to compare.* Not at all when nothing is flagged, so a clean pull request costs nothing more. A client

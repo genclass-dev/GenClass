@@ -1540,9 +1540,9 @@ findings (`github_prs.state`: one finding per kind and operation, with the tests
 settings' `ignore` names is left out and counted), and writes what changed: the check run on that commit, the summary
 comment (edited in place), a review with inline comments for new reproducible findings whose test line the diff shows.
 When the commit's race files flag anything, the fold is given the default branch's too (`baselineOf` in
-src/github/handlers.ts, `baselineEvidence` in src/github/evidence.ts): one list of the branch's finished workflow
-runs, of which only those a push to the branch or its schedule started count, and the race files of the most recent
-commit that has them, read by the same code under the same caps, with a client of its own (20 requests at most) and
+src/github/handlers.ts, `baselineEvidence` in src/github/evidence.ts): two lists of the branch's finished workflow
+runs, those a push to the branch started and those its schedule did (no other counts), and the race files of the most
+recent commit that has them, read by the same code under the same caps, with a client of its own (20 requests at most) and
 kept two minutes per isolate as a commit and a set of fingerprints. A finding flagged there too is listed as already
 on the default branch: not new, no inline comment, no comment by itself, and no failing check unless
 `check.fail_on_baseline` is set. A row stored before findings were grouped (state `v: 1`, a finding per test and

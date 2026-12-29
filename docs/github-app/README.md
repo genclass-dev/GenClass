@@ -295,11 +295,12 @@ being green, and `check.fail_on_baseline: true` makes it count like any other.
 - **Which commit.** Most commits of a default branch have no race files: a docs-only merge runs no end-to-end job,
   and a workflow with path filters does not run at all. So the app looks run by run, the most recent first, starting
   with the workflow that uploaded the pull request's own race files, and takes the first commit whose race files it
-  can read. A workflow whose two most recent runs uploaded none is not asked further back.
+  can read. A workflow whose two most recent runs uploaded none is not asked further back; a cancelled run does not
+  count as one of the two.
 - **What it costs.** Nothing for a pull request with nothing flagged: the default branch is only read to compare.
-  Otherwise one list of the branch's last finished runs, at most ten of them asked for their artifacts, and the race
-  files of one commit under the same limits as a pull request's own ([Limits](#limits)). What comes of it is
-  remembered for two minutes.
+  Otherwise two lists of the branch's last finished runs (those a push started, and its schedule's), at most ten of
+  them asked for their artifacts, and the race files of one commit under the same limits as a pull request's own
+  ([Limits](#limits)). What comes of it is remembered for two minutes.
 - **It compares with the default branch**, also for a pull request into another branch.
 - `baseline: false` turns the comparison off: nothing is read of the default branch, and reviews say nothing of it.
 
@@ -507,7 +508,7 @@ uninstalls goes up by one, and says nothing about who left.
 | Workflow runs per commit | The first 100 GitHub lists are looked at. The artifacts of at most 30 finished runs are asked for: the most recently finished first, and one run of every workflow before a second run of any. The workflow of the run whose end started the review is asked first, also when that run is not among the 100. Of two runs of one workflow that uploaded the same artifact name, the one that finished last is read |
 | Findings remembered per pull request | 100. A finding that is flagged keeps its number. With more than 100 flagged at once, the rest are counted in the comment and the check ("N more findings flagged at this commit are not listed") and count for `check.fail_on` |
 | Tests named per finding | 5 kept, the first 3 in its row; the rest are counted. The race report in the fold lists every test |
-| The baseline | One list of the default branch's last 100 finished workflow runs. Of those a push or a schedule started, at most 10 are asked for their artifacts, the most recent first and the workflow of the pull request's own race files before the others; a workflow is passed over after two of its runs showed none. The first commit with race files that can be read is used. At most 20 requests, and for the commit that is read the same limits as above on artifacts, race files and signatures. Kept in memory for 2 minutes. Not read in the last 9 seconds of a webhook's 20 |
+| The baseline | Two lists of the default branch's finished workflow runs: the last 100 a push started, and the last 100 its schedule started. At most 10 are asked for their artifacts, the most recent first and the workflow of the pull request's own race files before the others; a workflow is passed over after two of its runs that were not cancelled showed none. The first commit with race files that can be read is used. At most 20 requests, and for the commit that is read the same limits as above on artifacts, race files and signatures. Kept in memory for 2 minutes. Not read in the last 9 seconds of a webhook's 20 |
 | `ignore` | 30 entries; a kind of at most 80 characters and an operation of at most 160, with at most one `*` |
 | Comment and check size | 60,000 characters; a longer report is shortened and says so |
 | Settings file | 16 KB |
@@ -575,7 +576,8 @@ pull request up again at its next event, or at the sweep.
   flag too (`comment: always` changes that). The check lists every finding either way.
 - **"No baseline was read".** No workflow run that a push to your default branch or its schedule started has an
   artifact whose name starts with `genclass` and that can still be downloaded: the workflow does not run there
-  ([the baseline](#baseline)), or its artifact has expired. Every finding is then listed as the pull request's own.
+  ([the baseline](#baseline)), or its artifact has expired. "May have missed some" means that not every run was looked
+  at, or that an artifact could not be read. Every finding is then listed as the pull request's own.
 - **A finding is "New" though the default branch has it.** The comparison is by kind and operation with the default
   branch's most recent commit that has race files: check that commit's race report for the same line. A finding seen
   in one seed may simply not have shown there. An operation is compared as the race files write it: the ids the

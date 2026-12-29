@@ -368,16 +368,18 @@ export function fakeGithub(o: { answer?: (call: FakeCall, url: URL) => Response 
     }
     if (rest.startsWith("/contents/")) return ok({ message: "Resource not accessible by integration" }, 403);
     if (rest === "/actions/runs" && method === "GET") {
-      // as GitHub lists a repository's runs: by commit, or by the branch they are filed under and their status, the
-      // most recently created first (a pull request from a fork whose branch has the same name is listed with them)
+      // as GitHub lists a repository's runs: by commit, or by the branch they are filed under, their status and what
+      // started them, the most recently created first (a pull request from a fork whose branch has the same name is
+      // listed with them), and at most `per_page` of the `total_count` there are
       const sha = url.searchParams.get("head_sha");
       const branch = url.searchParams.get("branch");
       const status = url.searchParams.get("status");
+      const event = url.searchParams.get("event");
       const list = (runs.get(full) ?? [])
         .filter((r) => (branch === null ? r.head_sha === sha : (r.head_branch ?? "feature") === branch && (sha === null || r.head_sha === sha)))
-        .filter((r) => status === null || (r.status ?? "completed") === status);
+        .filter((r) => (status === null || (r.status ?? "completed") === status) && (event === null || (r.event ?? "pull_request") === event));
       if (branch !== null) list.sort((a, b) => (b.created_at ?? "2026-10-13T11:00:00Z").localeCompare(a.created_at ?? "2026-10-13T11:00:00Z"));
-      return ok({ total_count: list.length, workflow_runs: list.map((r) => runJson(full, r)) });
+      return ok({ total_count: list.length, workflow_runs: list.slice(0, Number(url.searchParams.get("per_page") ?? 30)).map((r) => runJson(full, r)) });
     }
     if ((x = /^\/actions\/runs\/(\d+)$/.exec(rest)) && method === "GET") {
       // one run by its id, whether or not a list shows it

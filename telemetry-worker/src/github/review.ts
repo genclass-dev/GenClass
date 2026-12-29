@@ -740,7 +740,7 @@ export interface ReviewModel {
 /**
  * The comparison with the default branch's race files, as a review tells it.
  * - read: they were read for this review, at `sha`, and every flagged finding is marked from them;
- * - none: GitHub lists no workflow run on the default branch with race files that can be read, so nothing is marked;
+ * - none: no race files that can be read were found on the default branch, so nothing is marked;
  * - unread: they were not read this time (GitHub named no default branch, or the job had no time left for it): the
  *   marks of the last comparison stand, and `sha` is the commit that one was with (null: there was none);
  * - off: the repository's settings turn the comparison off (`baseline: false`), and a review says nothing about it.
@@ -750,7 +750,10 @@ export interface BaselineView {
   sha: string | null;
   /** Race files read there (state "read"). */
   files: number;
-  /** Some of the default branch's race files may have gone unread: a finding that is there may not be marked. */
+  /**
+   * Some of the default branch's race files may have gone unread. Read all the same, an older commit's may stand in
+   * for them: a finding that is there may not be marked, and one that is fixed there may be.
+   */
   incomplete: boolean;
 }
 
@@ -917,7 +920,10 @@ function baselineLine(m: Pick<ReviewModel, "findings" | "unlisted" | "baseline" 
   if (!b || b.state === "off" || !flagged) return null;
   const at = b.sha ? code(shortSha(b.sha)) : "";
   const alike = "a finding that is already there is listed like any other";
-  if (b.state === "none") return `No baseline was read: no workflow run on the default branch has race files this review can read, so ${alike}.`;
+  if (b.state === "none") {
+    const why = b.incomplete ? "this review found no race files it can read on the default branch, and may have missed some" : "no recent workflow run on the default branch has race files this review can read";
+    return `No baseline was read: ${why}, so ${alike}.`;
+  }
   if (b.state === "unread") {
     return b.sha
       ? `The default branch's race files were not read this time: what was compared with them at ${at} stands, and a finding first flagged since then is listed like any other.`

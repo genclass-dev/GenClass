@@ -404,8 +404,8 @@ const BASELINE_RESERVE_MS = 6_000;
 
 /**
  * What the default branch's race files gave a review. read: the commit they are of and their index, what they flag
- * in which tests and which tests were checked. none: GitHub lists no workflow run of the branch with race files that can be
- * read. unread: nothing was asked, or the asking was cut short or got no answer (no branch name from GitHub, no time
+ * in which tests and which tests were checked. none: no workflow run of the branch with race files that can be read
+ * was found. unread: nothing was asked, or the asking was cut short or got no answer (no branch name from GitHub, no time
  * left in the job, GitHub did not answer).
  */
 interface Baseline {
@@ -492,8 +492,9 @@ async function baselineOf(ctx: Ctx, t: ReviewTarget, branch: string | null, sett
     if (!short && (kind === "rate_limited" || kind === "unauthorized")) throw e;
     // GitHub did not answer, or answered that it cannot now: nothing is known of the default branch, and nothing is kept
     if (short || kind === "network" || kind === "server" || kind === null) return NOT_READ;
-    // GitHub's answer that there is nothing to list here (Actions is off, the branch is gone), or more requests than a baseline may cost
-    value = { state: "none", sha: null, index: NO_INDEX, files: 0, incomplete: true };
+    // GitHub's answer that there is nothing to list here (Actions is off, the branch is gone); or the looking was not
+    // finished (more requests than a baseline may cost, an answer too large to read)
+    value = { state: "none", sha: null, index: NO_INDEX, files: 0, incomplete: kind !== "forbidden" && kind !== "not_found" };
   }
   // cut short: a part is not a baseline, and is not kept
   if (short) return NOT_READ;

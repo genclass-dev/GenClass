@@ -669,7 +669,7 @@ describe("github app: what the default branch has too (src/github/review.ts head
   it("no baseline: the review is what it was before, and says that none was read", async () => {
     const none: BaselineView = { state: "none", sha: null, files: 0, incomplete: false };
     const plain = renderSummary((await review(HEAD)).m)!;
-    const said = "No baseline was read: no workflow run on the default branch has race files this review can read, so a finding that is already there is listed like any other.";
+    const said = "No baseline was read: no recent workflow run on the default branch has race files this review can read, so a finding that is already there is listed like any other.";
     const withNone = await review(HEAD, { view: none });
     const body = renderSummary(withNone.m)!;
     expect(body).toContain(`${said}\n`);
@@ -679,6 +679,8 @@ describe("github app: what the default branch has too (src/github/review.ts head
     expect(withNone.state.base).toBeNull();
     expect(renderCheck(withNone.m).summary).toContain(said);
     expect(renderCheck(withNone.m).title).toBe("3 findings, 2 reproducible");
+    // looked for, and not everywhere: it does not claim that there are none
+    expect(renderSummary((await review(HEAD, { view: { ...none, incomplete: true } })).m)).toContain("No baseline was read: this review found no race files it can read on the default branch, and may have missed some, so a finding that is already there is listed like any other.");
     // not read this time, and never compared before
     expect(renderSummary((await review(HEAD, { view: { ...none, state: "unread" } })).m)).toContain("No baseline was read: the default branch's race files could not be read this time, so a finding that is already there is listed like any other.");
     // turned off in the settings: nothing is said about it
@@ -941,18 +943,17 @@ describe("github app: the race files of the default branch (src/github/evidence.
     expect(b.incomplete).toBe(false);
     expect(b.ci!.inputs.map((i) => i.name)).toEqual(["genclass-races/s.json"]);
     expect(b.ci!.artifacts).toEqual([{ name: "genclass-races", runId: mid.id, files: 1 }]);
-    // one list of the branch's finished runs, and no commit's runs are listed again. Runs are asked for their
-    // artifacts from the most recent: the lint run has none with the name, the next run has, and its commit is read
+    // one list of the branch's finished runs that a push started and one of its schedule's, and no commit's runs are
+    // listed again. Runs are asked for their artifacts from the most recent: the lint run has none with the name, the next run has, and its commit is read
     // (which asks that run once more, by the reader a pull request's files go through)
     const lists = gh.apiCalls().filter((c) => c.path === "/repos/acme/shop/actions/runs");
-    expect(lists).toHaveLength(1);
-    expect(Object.fromEntries(lists[0]!.query)).toEqual({ branch: "main", status: "completed", per_page: "100", exclude_pull_requests: "true" });
+    expect(lists.map((c) => Object.fromEntries(c.query))).toEqual(["push", "schedule"].map((event) => ({ branch: "main", event, status: "completed", per_page: "100", exclude_pull_requests: "true" })));
     expect(asked(gh)).toEqual([lint.id, mid.id, mid.id]);
     expect(asked(gh)).not.toContain(old.id);
     // the artifact came from storage without a credential, as a pull request's does
     expect(gh.storage).toHaveLength(1);
     expect(gh.storage[0]!.headers.authorization).toBeUndefined();
-    expect(client.calls()).toBe(5);
+    expect(client.calls()).toBe(6);
     // what a review keeps of it to compare by: per fingerprint the tests that flag it, and the tests that were checked
     const index = await baselineIndex(summaryOf(b.ci!.inputs, DEFAULT_SETTINGS));
     expect([...index.flagged].map(([fp, tests]) => [fp, [...tests]])).toEqual([[await fingerprint("delivery:stale", "GET /api/search"), ["search.spec.ts > search > shows the results of the last query"]]]);
@@ -1040,8 +1041,8 @@ describe("github app: the race files of the default branch (src/github/evidence.
     const hinted = baseline(b.gh, DEFAULT_SETTINGS, [2]);
     expect(await hinted.read()).toMatchObject({ sha: BASE1, incomplete: false });
     expect(asked(b.gh)).toEqual([b.e2e.id, b.e2e.id, b.ciE.id]);
-    // the list, the run that names the commit, that commit's two runs, one download
-    expect(hinted.client.calls()).toBe(5);
+    // the two lists, the run that names the commit, that commit's two runs, one download
+    expect(hinted.client.calls()).toBe(6);
     // a workflow that is not on the default branch at all changes nothing
     const c = shape();
     expect(await baseline(c.gh, DEFAULT_SETTINGS, [77]).read()).toMatchObject({ sha: BASE1 });
@@ -1060,7 +1061,7 @@ describe("github app: the race files of the default branch (src/github/evidence.
     const { read, client } = baseline(busy);
     expect(await read()).toEqual({ sha: null, ci: null, incomplete: true });
     expect(asked(busy)).toHaveLength(MAX_BASELINE_PROBES);
-    expect(client.calls()).toBe(1 + MAX_BASELINE_PROBES);
+    expect(client.calls()).toBe(2 + MAX_BASELINE_PROBES);
     // a commit with more runs than there are requests left for: what can be asked is, and the cap holds
     const wide = fakeGithub();
     for (let w = 1; w <= 25; w++) wide.addBaseRun(BASE1, w === 1 ? { "genclass-races": racesZip() } : OTHER(), { created_at: minute(9), updated_at: minute(40 - w), workflow_id: w, name: `w${w}` });
@@ -1076,6 +1077,32 @@ describe("github app: the race files of the default branch (src/github/evidence.
     const real = skipped.addBaseRun(BASE1, undefined, { created_at: minute(1) });
     expect((await baseline(skipped).read()).sha).toBe(BASE1);
     expect(asked(skipped)).toEqual([real.id, real.id]);
+    // a cancelled run may have ended before its upload: it is asked, and is not one of the two
+    const stopped = fakeGithub();
+    for (let i = 5; i < 9; i++) stopped.addBaseRun(`${i}`.repeat(40), {}, { created_at: minute(i), conclusion: "cancelled" });
+    stopped.addBaseRun(BASE1, undefined, { created_at: minute(1) });
+    expect(await baseline(stopped).read()).toMatchObject({ sha: BASE1, incomplete: false });
+  });
+
+  it("a busy branch: runs that other events start do not hide the push that has race files, and a list GitHub cut is not taken for all there is", async () => {
+    const at = (i: number): string => `2026-10-13T${String(8 + Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}:00Z`;
+    const busy = fakeGithub();
+    busy.addBaseRun(BASE1, undefined, { created_at: at(0) });
+    for (let i = 1; i <= 120; i++) busy.addBaseRun(BASE2, OTHER(), { created_at: at(i), workflow_id: 50 + i, event: "issue_comment" });
+    expect(await baseline(busy).read()).toMatchObject({ sha: BASE1, incomplete: false });
+    // race files that only the schedule's runs upload
+    const nightly = fakeGithub();
+    nightly.addBaseRun(BASE1, undefined, { created_at: at(0), event: "schedule" });
+    nightly.addBaseRun(BASE2, OTHER(), { created_at: at(1), workflow_id: 2 });
+    expect(await baseline(nightly).read()).toMatchObject({ sha: BASE1, incomplete: false });
+    // 120 pushes, and the race files are older than the hundred runs GitHub lists: none found is not none there
+    const deep = fakeGithub();
+    deep.addBaseRun(BASE1, undefined, { created_at: at(0), workflow_id: 2 });
+    for (let i = 1; i <= 120; i++) deep.addBaseRun(BASE2, OTHER(), { created_at: at(i) });
+    expect(await baseline(deep).read()).toEqual({ sha: null, ci: null, incomplete: true });
+    // found among them, what is older does not matter
+    deep.addBaseRun(BASE3, undefined, { created_at: at(130), workflow_id: 2 });
+    expect(await baseline(deep).read()).toMatchObject({ sha: BASE3, incomplete: false });
   });
 });
 
@@ -1112,8 +1139,8 @@ async function merge(s: Setup, number: number, sha: string): Promise<string> {
 
 const stateOf = (s: Setup, number = 12) => parseState(String(s.sql.rows("SELECT state FROM github_prs WHERE number = ?", number)[0]!.state));
 const lastRun = (s: Setup, sha: string) => s.gh.runs.get(REPO.full_name)!.filter((r) => r.head_sha === sha).at(-1)!;
-/** How often the default branch's runs were listed. */
-const baseLists = (gh: Fake): number => gh.calls.filter((c) => c.method === "GET" && c.path === "/repos/acme/shop/actions/runs" && c.query.get("branch") === "main").length;
+/** How often the default branch's runs were listed: those a push started, which are asked for first. */
+const baseLists = (gh: Fake): number => gh.calls.filter((c) => c.method === "GET" && c.path === "/repos/acme/shop/actions/runs" && c.query.get("branch") === "main" && c.query.get("event") === "push").length;
 const summaries = (s: Setup, number = 12): string[] => s.gh.posted(number).filter((b) => b.startsWith("<!-- genclass-bot:summary -->"));
 const located = (file: string) => ({ location: { file, line: 12 } });
 /** The fixtures' two findings with the tests' lines, and a failing endpoint in the cart test, seen in both seeds. */
@@ -1125,7 +1152,7 @@ const WITH_CART = (): Record<string, string> => ({
   "cart-1.json": races(T_CART, 1, [{ diagnosis: "failing", op: "GET /api/cart", trigger: "failure" }], located("tests/cart.spec.ts")),
   "cart-2.json": races(T_CART, 2, [{ diagnosis: "failing", op: "GET /api/cart", trigger: "failure" }], located("tests/cart.spec.ts")),
 });
-const NO_BASELINE = "No baseline was read: no workflow run on the default branch has race files this review can read, so a finding that is already there is listed like any other.";
+const NO_BASELINE = "No baseline was read: no recent workflow run on the default branch has race files this review can read, so a finding that is already there is listed like any other.";
 
 describe("github app: reviews against the default branch's race files (src/github/handlers.ts header)", () => {
   it("findings that are all on the default branch: the check lists them and no comment is started; a finding of the pull request's own brings the comment, and the inline comment", async () => {
