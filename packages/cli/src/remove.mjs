@@ -1,12 +1,13 @@
 // `genclass remove`: the runtime CLI's remove (the import, the config file, the package), then what this command's
 // other steps wrote in the project: GenClass's entry in the agent configuration, the skill, the pull-request
-// workflow.
+// workflow, the genclass command in package.json.
 //
 // Invariants:
 // - Only what GenClass wrote is taken out. The agent configuration keeps every other server and key, and the
 //   file is deleted only when GenClass's entry was all it held. The skill goes only while it carries the marker (a
 //   file the person made their own stays). The workflow goes only while its text is exactly what this command writes
-//   for this project (an edited one stays, and is named).
+//   for this project (an edited one stays, and is named). The command goes with the project's own package manager, and
+//   a "genclass" script or version the person wrote stays (repo.mjs planRemoval).
 // - Shown before it is done. --yes does it, a terminal is asked once, --dry-run writes nothing, and without a
 //   terminal and without --yes nothing is written.
 // - Nothing in the account is touched: the app and what it found stay there.
@@ -16,8 +17,9 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
 import { SKILL_MARK, SKILL_PATH, workflowFor } from "./actions.mjs";
 import { gitInfo } from "./git.mjs";
+import { asTyped, changePackages, planRemoval } from "./repo.mjs";
 import { WORKFLOW_PATH } from "./state.mjs";
-import { agree, bad, good, note } from "./tui.mjs";
+import { agree, bad, clean, good, note, spinner } from "./tui.mjs";
 import { planViteRemoval } from "./vite.mjs";
 
 const read = (file) => {
@@ -31,8 +33,9 @@ const read = (file) => {
 /**
  * What this command's steps left in the project, as changes to make and files to keep.
  * @param {string} cwd
- * @param {{ runGit?: (args: string[], cwd: string) => string | null }} [deps]
- * @returns {{ changes: { file: string, path: string, kind: "delete" | "modify", after?: string, what: string }[], kept: { file: string, why: string }[] }}
+ * @param {{ runGit?: (args: string[], cwd: string) => string | null, keepPackage?: boolean }} [deps] keepPackage: the
+ *   command's package and script stay (remove --no-install, --keep-package)
+ * @returns {{ changes: { file: string, path: string, kind: "delete" | "modify", after?: string, command?: [string, string[]], what: string }[], kept: { file: string, why: string }[] }}
  */
 export function planLeftovers(cwd, deps = {}) {
   const changes = [];
@@ -86,6 +89,16 @@ export function planLeftovers(cwd, deps = {}) {
       else if (/genclass-playwright-run|@genclass\/playwright/.test(text)) kept.push({ file, why: "it was edited since this command wrote it; delete it by hand if you no longer want it" });
     }
   }
+  // 5. the command itself: its script, then its dev dependency with the package manager. Last, because this may be the
+  // copy that is running
+  if (!deps.keepPackage) {
+    const own = planRemoval(cwd);
+    if (own.after !== null || own.command) {
+      const what = [own.command ? "dev dependency" : null, own.after !== null ? "script" : null].filter(Boolean).join(" and its ");
+      changes.push({ file: "package.json", path: own.path, kind: "modify", ...(own.after !== null ? { after: own.after } : {}), ...(own.command ? { command: own.command } : {}), what: `the genclass command: its ${what}` });
+    }
+    for (const why of own.kept) kept.push({ file: "package.json", why });
+  }
   return { changes, kept };
 }
 
@@ -103,11 +116,12 @@ function prune(dir, stop) {
 
 /** The flags of `remove` this file needs; the runtime CLI's command parses its own from the same arguments. */
 function flags(args) {
-  const o = { yes: false, dryRun: false, cwd: process.cwd() };
+  const o = { yes: false, dryRun: false, keepPackage: false, cwd: process.cwd() };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--yes" || a === "-y") o.yes = true;
     else if (a === "--dry-run") o.dryRun = true;
+    else if (a === "--no-install" || a === "--keep-package") o.keepPackage = true;
     else if (a === "--cwd" && args[i + 1]) o.cwd = resolve(args[++i]);
     else if (a.startsWith("--cwd=")) o.cwd = resolve(a.slice(6));
   }
@@ -117,7 +131,7 @@ function flags(args) {
 /**
  * `genclass remove`. Exit code 0, or 1 when something could not be removed (or nothing was, for want of a yes).
  * @param {string[]} args
- * @param {{ runtime?: () => Promise<number>, runGit?: (args: string[], cwd: string) => string | null }} [deps]
+ * @param {{ runtime?: () => Promise<number>, runGit?: (args: string[], cwd: string) => string | null, install?: (command: [string, string[]], cwd: string) => Promise<{ ok: boolean, text: string }> }} [deps]
  */
 export async function remove(args, deps = {}) {
   const runtime = deps.runtime ?? (async () => (await import("../../runtime/bin/lib/init.mjs")).run("remove", args));
@@ -127,7 +141,7 @@ export async function remove(args, deps = {}) {
   const o = flags(args);
   // from a folder inside the app, the app's own folder (the runtime's remove walks up the same way)
   const { projectDir } = await import("../../runtime/bin/lib/init.mjs");
-  const plan = planLeftovers(projectDir({ cwd: args.some((a) => a === "--cwd" || a.startsWith("--cwd=")) ? o.cwd : undefined }), deps);
+  const plan = planLeftovers(projectDir({ cwd: args.some((a) => a === "--cwd" || a.startsWith("--cwd=")) ? o.cwd : undefined }), { ...deps, keepPackage: o.keepPackage });
   if (!plan.changes.length && !plan.kept.length) return 0;
   out(`  ${c.bold("Also set up by this command")}`);
   for (const ch of plan.changes) out(`    ${ch.kind === "delete" ? c.red("delete") : c.yellow("edit  ")}  ${c.bold(ch.file)}  ${c.gray(ch.what)}`);
@@ -159,7 +173,18 @@ export async function remove(args, deps = {}) {
         // one folder is removed whole: GenClass's own, by its exact name in the project's folder
         rmSync(ch.path, ch.file === ".genclass/" ? { recursive: true } : {});
         prune(dirname(ch.path), o.cwd);
-      } else writeFileSync(ch.path, ch.after);
+      } else if (ch.after !== undefined) writeFileSync(ch.path, ch.after);
+      if (ch.command) {
+        const sp = spinner("Taking the genclass command out of this project");
+        const r = await changePackages(ch.command, dirname(ch.path), deps.install);
+        sp.stop();
+        if (!r.ok && planRemoval(dirname(ch.path)).command) {
+          failed = true;
+          bad(`Could not uninstall genclass. By hand: ${asTyped(ch.command)}`);
+          if (r.text) note(clean(r.text, 400));
+          continue;
+        }
+      }
       done.push(ch.file);
     } catch (e) {
       failed = true;

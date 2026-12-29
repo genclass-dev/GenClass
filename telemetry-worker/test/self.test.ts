@@ -239,7 +239,8 @@ describe("GenClass on its own pages: the tag and the policy (selfTag, selfPolicy
     // not an address: the runtime's own default, nothing added
     const odd = on({ SELF_ENDPOINT: "javascript:alert(1)" });
     const ro = await call(odd.env, "GET", "/dashboard/sample", { origin: null });
-    expect(await ro.text()).not.toContain("GENCLASS_CONFIG=");
+    // (the Connect window's Shopify lines show a GENCLASS_CONFIG line as text, never as a script of the page)
+    expect(await ro.text()).not.toMatch(/<script[^>]*>window\.GENCLASS_CONFIG=/);
   });
 
   it("selfPage keeps the status, every header and each cookie, and hands back anything it does not know untouched", async () => {
@@ -371,7 +372,7 @@ describe("GenClass on its own pages: what a recording of them never holds (data-
     expect(dash).toContain('<div class="ck-log" id="ck-log" aria-live="polite" data-genclass-mask></div>');
     expect(dash).toContain("<span>Project key <code data-genclass-mask>");
     const home = await (await call(w.env, "GET", "/account", { cookie: s.cookie, origin: null })).text();
-    expect(home).toContain(`<p class="pk" data-genclass-mask>${app.token}</p>`);
+    expect(home).toContain(`<p class="pk" data-genclass-mask data-dev>${app.token}</p>`);
     const started = await (await call(w.env, "GET", "/account/get-started", { cookie: s.cookie, origin: null })).text();
     expect(started).toContain('<div id="ob-got" data-genclass-block hidden>'); // npx genclass onboard <code>: signs a terminal in
   });

@@ -1,6 +1,7 @@
 // Situation assembly (CONTRACT §5, §6): subject sentence, facts, in-flight ops, timeline, relevant state, stats,
 // applicable actions, standing questions and triage. The single implementation used by the runtime and the sim.
 
+import { answerOf } from "./content.js";
 import type {
   ActionDef,
   Fact,
@@ -10,19 +11,20 @@ import type {
   StandingQuestion,
   SubjectRef,
   Tier,
-  TriggerKind,
   Vocabulary,
 } from "../types.js";
-import { toChanges } from "../state/hub.js";
-import type { OpRec } from "../trace/ops.js";
+import { changeKey, toChanges, type MutationRec } from "../state/hub.js";
+import { isRead, type OpRec } from "../trace/ops.js";
 import { describe, fmtNum, secs, truncate } from "../util.js";
 import { eventLine, opLabel, opPhrase } from "./describe.js";
 import type { ReqMeta, SitEnv, SubjectSpec } from "./env.js";
 import { computeFacts, MAX_FACTS, orderFacts, predictedText } from "./facts.js";
-import { actionDescription, BUILTIN_ACTIONS, buildQuestions, COMPACT_QUESTIONS_BUDGET, TRIGGER_ACTIONS } from "./questions.js";
+import { actionDescription, actionsOf, BUILTIN_ACTIONS, buildQuestions, COMPACT_QUESTIONS_BUDGET, REFLEX_ACTIONS } from "./questions.js";
 import { sectionLimits, STATE_CHAR_BUDGET, toJevState, type SectionLimits, type SituationParts } from "./serialize.js";
 
 export interface BuildOptions {
+  /** The model is Reflex: also offer what only it can choose (REFLEX_ACTIONS). */
+  senses?: boolean;
   vocab?: Vocabulary;
   diagnoses: Record<string, string>;
   customActions: ActionDef[];
@@ -83,6 +85,7 @@ export function subjectOf(env: SitEnv, s: SubjectSpec): { sentence: string; subj
     case "stall":
       return { sentence: `${opLabel(s.op)} has been waiting ${secs(now - s.op.start)} for a response.`, subject: `${opLabel(s.op)}, waiting ${secs(now - s.op.start)}` };
     case "inconsistency": {
+      if (s.press) return s.press;
       const v = s.violations[0];
       const more = s.violations.length > 1 ? ` (and ${s.violations.length - 1} more)` : "";
       return { sentence: `The relation ${v ? v.text : "?"}${more} no longer holds now that the app is settled.`, subject: `relation ${v ? v.text : "?"}${more}` };
@@ -99,6 +102,8 @@ export function subjectOf(env: SitEnv, s: SubjectSpec): { sentence: string; subj
       if (s.about !== "now") return { sentence: `The developer asks about the store ${s.about}.`, subject: `question about ${s.about}` };
       return { sentence: "The developer asks about the app right now.", subject: "question about the app" };
     }
+    case "press":
+      return s.press2;
   }
 }
 
@@ -111,9 +116,12 @@ function subjectOp(env: SitEnv, s: SubjectSpec): OpRec | undefined {
     case "failure":
     case "stall":
     case "transition":
+    case "press":
       return s.op;
     case "error":
       return s.op ?? undefined;
+    case "inconsistency":
+      return s.press?.op;
     case "ask":
       return typeof s.about === "number" ? env.ops.get(s.about) : undefined;
     default:
@@ -299,39 +307,72 @@ export function repeatUnsafe(env: SitEnv, req: ReqMeta): string | null {
   return `${req.method} is not idempotent and the request has no idempotency key header (${[...keys].join(", ") || "none configured"})`;
 }
 
+/** Failing answers of an XMLHttpRequest a second send can cure: a proxy or a server that was away for a moment. */
+export const XHR_RETRIED_STATUS: ReadonlySet<number> = new Set([502, 503, 504]);
+
+/**
+ * Whether a write only moves numbers, by as much as earlier ones did, and every one of those came from another answer: a
+ * poll whose counts grow evenly. Two answers may well bring the same step; one answer applied twice is a repeat.
+ */
+function steps(env: SitEnv, m: MutationRec): boolean {
+  if (!m.changes.length || !m.changes.every((c) => c.delta.startsWith("n:"))) return false;
+  const mine = answerOf(env, m.cause);
+  const key = changeKey(m.changes);
+  const same = env.hub.recent.filter((r) => r.key === key && r.store === m.store && r.mutation !== m.id);
+  return !!mine && same.length > 0 && same.every((r) => answerOf(env, env.ops.get(r.writer)) !== mine);
+}
+
 /** Why a built-in action is not offered for this subject (null when it is). */
 export function builtinUnavailable(env: SitEnv, s: SubjectSpec, name: string): string | null {
   const why = (ok: boolean, reason: string): string | null => (ok ? null : reason);
+  // a sense knows best what it can do here; without its word an action of its own is not possible
+  const said = "can" in s ? s.can?.[name] : undefined;
+  if (said !== undefined) return said;
+  if (REFLEX_ACTIONS[s.trigger]?.includes(name)) return "not possible here";
   switch (s.trigger) {
     case "mutation":
       if (env.observedOnly?.(s.m.store)) return `${s.m.store} is observed only: GenClass cannot hold, drop or revert its writes`;
+      if (name === "discard" && steps(env, s.m)) return "another answer's step";
       return why(name !== "defer" || s.m.defers < 2, "the write was already deferred twice");
     case "delivery":
+      // a late answer can be answered with the newer one, whatever GenClass sees of the state
+      if (name === "discard" && s.late?.newer && s.late.h.swap && s.late.newer.h.buffered?.()) return null;
+      if (name === "discard" && s.late && !s.conflicts.length) return "no newer data";
       if (name === "discard") return why(deliveryDroppable(env, [...s.conflicts.map((c) => c.path), ...s.matched]), "the fields it would write are in observed-only stores (GenClass cannot drop those writes)");
       if (name === "defer") {
         if (s.defers >= 2) return "the delivery was already deferred twice";
+        if (s.late?.h.abortable) return "the app can abort it";
         return why(relatedInFlight(env, s.op, s.matched).length > 0, "no related operation is in flight");
       }
       return null;
     case "request":
       if (name === "coalesce") {
-        if (s.req.transport !== "fetch") return "coalescing is only available for fetch";
         return why(env.canCoalesce(s.req.identity, s.op.id), "no identical request is in flight or just finished with a shareable response");
       }
       if (name === "serve_cached") {
         if (s.req.method !== "GET") return `${s.req.method} responses are never served from cache`;
-        return why(!!env.cached(s.req.identity), "no cached response exists for this request");
+        if (!env.cached(s.req.identity)) return "no cached response exists for this request";
+        // the same request is on its way: the app would get two answers for one question (`coalesce` gives it that one)
+        if (env.identical(s.req.identity).some((o) => o.id !== s.op.id && o.end === undefined)) return "the same request is in flight";
+        // before the request is even sent, an old answer is better than none only where none is likely
+        return why(!!env.base.stats(s.req.signature)?.failStreak || env.online() === false, "the endpoint answers");
       }
       return null;
     case "failure":
       if (name === "retry") {
-        if (s.req.transport !== "fetch") return "XMLHttpRequest failures reach the app directly (detection only)";
+        if (s.req.transport === "xhr") {
+          // the observer holds only these failures (src/observe/xhr.ts); the app has every other one already
+          if (s.req.method !== "GET" && s.req.method !== "HEAD") return `a ${s.req.method} is not sent again`;
+          if (s.failure.kind === "http" && !XHR_RETRIED_STATUS.has(s.failure.status ?? 0)) return `not sent again after ${s.failure.status}`;
+          if (!s.req.replayable) return "the app reads the answer itself";
+          if (s.op.attempt > 1) return "already sent again";
+        }
         if (!s.req.replayable) return "the request body cannot be replayed";
         if (s.op.attempt >= 4) return "the request was already attempted 4 times";
-        return repeatUnsafe(env, s.req);
+        return repeatUnsafe(env, s.req) ?? (!isRead(s.req.method) && env.ops.overwritten(s.op) ? "the app sent a newer write" : null);
       }
       if (name === "serve_cached") {
-        if (s.req.transport !== "fetch") return "XMLHttpRequest failures reach the app directly (detection only)";
+        if (s.req.transport !== "fetch") return "not for XMLHttpRequest";
         if (s.req.method !== "GET") return `${s.req.method} responses are never served from cache`;
         return why(!!env.cached(s.req.identity), "no cached response exists for this request");
       }
@@ -468,7 +509,7 @@ export function buildSituation(env: SitEnv, s: SubjectSpec, o: BuildOptions, pre
   // actions
   const actions: ActionOption[] = [];
   const notOffered: Record<string, string> = {};
-  for (const name of TRIGGER_ACTIONS[s.trigger]) {
+  for (const name of actionsOf(s.trigger, o.senses)) {
     const no = builtinUnavailable(env, s, name);
     if (no) {
       notOffered[name] = no;
@@ -477,7 +518,9 @@ export function buildSituation(env: SitEnv, s: SubjectSpec, o: BuildOptions, pre
     const b = BUILTIN_ACTIONS[name];
     actions.push({ name, tier: b.tier, description: actionDescription(name, o.vocab, undefined, s.trigger) });
   }
-  for (const def of o.customActions) {
+  // (a press is decided in its own event, by Reflex alone: the app's own actions and questions take time)
+  const own = s.trigger !== "press";
+  for (const def of own ? o.customActions : []) {
     if (!def.on.includes(s.trigger) || actions.some((a) => a.name === def.name)) continue;
     let ok = true;
     try {
@@ -488,7 +531,7 @@ export function buildSituation(env: SitEnv, s: SubjectSpec, o: BuildOptions, pre
     if (ok) actions.push({ name: def.name, tier: def.tier ?? "heal", description: actionDescription(def.name, o.vocab, def.description), custom: def });
   }
   // questions
-  const standing = o.questions.filter((q) => q.on.includes(s.trigger));
+  const standing = o.questions.filter((q) => own && q.on.includes(s.trigger));
   const extra: Record<string, Question> = {};
   for (const q of standing) extra[q.id] = q.question;
   const compact = budget <= COMPACT_QUESTIONS_BUDGET;
@@ -562,6 +605,7 @@ export function subjectRef(s: SubjectSpec): SubjectRef {
     case "inconsistency": {
       const v = s.violations[0];
       const paths = s.violations.flatMap((x) => x.fields);
+      if (s.press) return { kind: "inconsistency", op: s.press.op.id };
       const r: SubjectRef = { kind: "inconsistency", paths };
       if (paths.length) r.store = paths[0].split(".")[0];
       if (v) r.invariant = v.text;
@@ -578,9 +622,7 @@ export function subjectRef(s: SubjectSpec): SubjectRef {
       else if (s.about !== "now") r.store = s.about;
       return r;
     }
+    case "press":
+      return { kind: "press", op: s.op.id, first: s.press2.first.id };
   }
-}
-
-export function isTrigger(x: unknown): x is TriggerKind {
-  return typeof x === "string" && x in TRIGGER_ACTIONS;
 }

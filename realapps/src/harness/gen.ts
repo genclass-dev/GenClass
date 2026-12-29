@@ -8,15 +8,28 @@
 //            --cert clean|chaos (certification runs: no exploration; clean = calm network + benign user with sampled
 //            flags, chaos = the usual chaos mix, never clean; implies --per-trigger 10)  --diag-only 3  --no-ask
 //            --per-trigger K (label every decision point, at most K per trigger per trajectory)
+//            --triggers a,b  --overlapped [flips] (label only these decisions: of these triggers; about an answer whose request
+//            overlapped another one for the same thing; flips: and a late answer of that endpoint replaced a newer one on
+//            the page before)  --earlier S (that share of the scenarios had 1-3 earlier visits:
+//            the runtime starts with the evidence it kept of them; row ids end in -e, as installed in -i-e)
+//            --sight wired|installed|mixed (how the page has GenClass, apps/_shared/way.ts: the app hands it its stores; one line
+//            and nothing handed over; as the trajectory's seed says, 60% as installed: the default. meta.sight says what it
+//            sees: "auto" as installed, else "atoms" or "none")
+//            --troubles (offline, refusals, saved but lost ... also for apps not written for them)
+//            Apps of the exam (x2-...) are only drawn with --split test or when --apps names them.
+//            --parts N (the sim's layout: parts/part-<first seed>-<n>.<split>.jsonl, one complete file per split for
+//            every N finished trajectories, so the rows so far can be read at any time; unlabeled rows the same way in
+//            unlabeled/parts)
 
 import { fork, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TrajectoryOut } from "./trajectory.js";
-import { scenarioHead, scenarioOpts, TEST_APPS, TEST_FRAMEWORKS, TEST_PATTERNS } from "./scenario.js";
+import { isExam, poolOf, scenarioHead, scenarioOpts, splitOf, TEST_APPS, TEST_FRAMEWORKS, TEST_PATTERNS } from "./scenario.js";
 import { APPS } from "./apps.gen.js";
+import { sightArg, waysIn } from "./way.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -33,22 +46,30 @@ const seed0 = Number(arg("seed", "1"));
 const n = Number(arg("trajectories", "100"));
 const workers = Number(arg("workers", String(Math.max(1, cpus().length - 2))));
 const port = Number(arg("port", "8790"));
+const parts = Number(arg("parts", "0"));
 const opts = {
   maxPoints: Number(arg("max-points", "6")),
   futures: Number(arg("futures", "3")),
   adaptive: arg("adaptive", "true") !== "false",
   testKeep: Number(arg("test-keep", "0.5")),
   apps: arg("apps")?.split(",").filter(Boolean),
+  troubles: !!arg("troubles"),
+  sight: sightArg(arg("sight"), "mixed"),
   clean: arg("clean") === "true",
   unlabeled: Number(arg("unlabeled", "40")),
   ...(arg("cert") ? { cert: arg("cert") as "clean" | "chaos" } : {}),
   ...(arg("split") ? { split: arg("split") as "train" | "dev" | "test" } : {}),
   ...(arg("diag-only") ? { diagOnly: Number(arg("diag-only")) } : {}),
   ...(arg("no-ask") === "true" ? { ask: false } : {}),
+  ...(arg("triggers") ? { triggers: arg("triggers")!.split(",").filter(Boolean) } : {}),
+  ...(arg("repeats") === "true" ? { repeats: true } : {}),
+  ...(arg("overlapped") ? { overlapped: arg("overlapped") === "flips" ? ("flips" as const) : true } : {}),
+  ...(arg("earlier") ? { earlier: Number(arg("earlier")) } : {}),
   // certification runs label every decision point up to 10 per trigger per trajectory (meta.cert_weight)
   ...(arg("per-trigger") || arg("cert") ? { perTrigger: Number(arg("per-trigger", "10")) } : {}),
 };
 if (opts.cert && opts.cert !== "clean" && opts.cert !== "chaos") throw new Error("--cert clean|chaos");
+if (opts.sight !== "wired" && !waysIn(join(HERE, "..")).includes("installed")) throw new Error("these apps only run wired: build them again (build.mjs)");
 const RUNTIME_TAG = (() => {
   try {
     return readFileSync(join(HERE, "..", "runtime-tag.txt"), "utf8").trim();
@@ -63,7 +84,7 @@ const todo: number[] = [];
 let seedLast = seed0 + n - 1;
 if (opts.split) {
   // scan seeds from seed0 until n of them have the wanted split (deterministic, so a resumed run picks the same seeds)
-  const pool = opts.apps?.length ? APPS.filter((a) => opts.apps!.includes(a.name)) : APPS;
+  const pool = poolOf(APPS, opts);
   const so = scenarioOpts(opts);
   let accepted = 0;
   for (let s = seed0; accepted < n; s++) {
@@ -88,6 +109,8 @@ const stats = {
   wallMs: 0,
   byTrigger: {} as Record<string, { n: number; passiveBest: number; best: Record<string, number>; diagnosis: Record<string, number>; harm: Record<string, number[]> }>,
   byApp: {} as Record<string, { trajectories: number; rows: number; decisions: number; stepsRan: number; stepsSkipped: number; dead: number; nearlyDead?: number }>,
+  /** By meta.sight. */
+  bySight: {} as Record<string, { trajectories: number; rows: number; unlabeled: number }>,
   diagnosisOnly: 0,
   errors: [] as string[],
 };
@@ -98,20 +121,45 @@ if (existsSync(statsFile) && done.size) {
     // stats.json stores mean harms; a resumed run starts fresh harm samples
     for (const b of Object.values(stats.byTrigger)) for (const a of Object.keys(b.harm ?? {})) if (!Array.isArray(b.harm[a])) b.harm[a] = [];
     stats.notes ??= {};
+    stats.bySight ??= {};
     stats.unlabeled ??= { train: 0, dev: 0, test: 0 };
   } catch {
     /* fresh stats */
   }
 }
 
+/** --parts: rows and seeds since the last part file; a seed is done once its rows are on disk. */
+let byFile = new Map<string, string[]>();
+let seeds: number[] = [];
+let part = existsSync(join(out, "parts")) ? readdirSync(join(out, "parts")).length : 0;
+function flush(): void {
+  if (!seeds.length) return;
+  const id = `part-${seed0}-${String(part++).padStart(4, "0")}`;
+  for (const [f, lines] of byFile) {
+    if (!parts) appendFileSync(join(out, f), lines.join("\n") + "\n");
+    else {
+      const to = f.startsWith("unlabeled-") ? join(out, "unlabeled", "parts", `${id}.${f.slice(10)}`) : join(out, "parts", `${id}.${f}`);
+      mkdirSync(dirname(to), { recursive: true });
+      writeFileSync(`${to}.tmp`, lines.join("\n") + "\n");
+      renameSync(`${to}.tmp`, to);
+    }
+  }
+  appendFileSync(doneFile, seeds.join("\n") + "\n");
+  byFile = new Map();
+  seeds = [];
+}
+
+/** Apps whose rows may only ever land in a test file. */
+const HELD = new Set(APPS.filter((a) => splitOf(a, []) === "test").map((a) => a.name));
+
 function record(t: TrajectoryOut): void {
-  const byFile = new Map<string, string[]>();
+  if (HELD.has(t.app) && t.rows.some((r) => r.split !== "test")) throw new Error(`${t.app} is held out, but its rows say ${t.rows.map((r) => r.split)}`);
   for (const r of t.rows) {
     const f = (r.meta as { unlabeled?: boolean }).unlabeled ? `unlabeled-${r.split}.jsonl` : `${r.split}.jsonl`;
     (byFile.get(f) ?? byFile.set(f, []).get(f)!).push(JSON.stringify(r));
   }
-  for (const [f, lines] of byFile) appendFileSync(join(out, f), lines.join("\n") + "\n");
-  appendFileSync(doneFile, `${t.seed}\n`);
+  seeds.push(t.seed);
+  if (seeds.length >= Math.max(1, parts)) flush();
   stats.trajectories++;
   stats.runs += t.runs;
   stats.runMs += t.runMs;
@@ -134,7 +182,10 @@ function record(t: TrajectoryOut): void {
   }
   a.rows += t.rows.filter((r) => !(r.meta as { unlabeled?: boolean }).unlabeled).length;
   a.decisions += t.decisions;
+  const see = t.sight ? (stats.bySight[t.sight] ??= { trajectories: 0, rows: 0, unlabeled: 0 }) : undefined;
+  if (see) see.trajectories++;
   for (const r of t.rows) {
+    if (see) see[(r.meta as { unlabeled?: boolean }).unlabeled ? "unlabeled" : "rows"]++;
     if ((r.meta as { unlabeled?: boolean }).unlabeled) {
       stats.unlabeled[r.split] = (stats.unlabeled[r.split] ?? 0) + 1;
       continue;
@@ -175,9 +226,10 @@ function manifest(): Record<string, unknown> {
     trajectories: stats.trajectories,
     gold: stats.rows,
     unlabeled: stats.unlabeled,
+    sight: stats.bySight,
     files: { gold: "{train,dev,test}.jsonl (decision rows with soft action labels + diagnosis; diagnosis-only rows have meta.diagnosis_only; ask rows have meta.trigger = 'ask')", unlabeled: "unlabeled-{train,dev,test}.jsonl (meta.unlabeled: gold diagnosis only, action left to the teacher)" },
     on_policy: false,
-    held_out: { frameworks: [...TEST_FRAMEWORKS], apps: [...new Set([...TEST_APPS, ...APPS.filter((a) => a.heldOut).map((a) => a.name)])], patterns: [...TEST_PATTERNS] },
+    held_out: { frameworks: [...TEST_FRAMEWORKS], apps: [...new Set([...TEST_APPS, ...APPS.filter((a) => a.heldOut || isExam(a)).map((a) => a.name)])], patterns: [...TEST_PATTERNS] },
     apps: APPS.map((a) => ({ name: a.name, framework: a.framework, libs: a.libs, integration: a.integration, ...(a.source ? { oss: a.source.repo, commit: a.source.commit, license: a.source.license } : {}) })),
     options: opts,
     updated: new Date().toISOString(),
@@ -249,6 +301,7 @@ await new Promise<void>((resolveAll) => {
   }, 30000);
   tick.unref();
 });
+flush();
 writeFileSync(statsFile, JSON.stringify(summary(), null, 1));
 writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest(), null, 1));
 console.log(`[realapps] done: ${stats.trajectories} trajectories, rows ${JSON.stringify(stats.rows)}, unlabeled ${JSON.stringify(stats.unlabeled)}, ${((Date.now() - t0) / 1000).toFixed(0)} s`);

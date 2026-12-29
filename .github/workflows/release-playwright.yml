@@ -13,7 +13,8 @@ name: Release Playwright
 #   once from your own npm login
 #   (`npm publish genclass-playwright-<version>.tgz --access public`), then on npmjs.com: @genclass/playwright →
 #   Settings → Trusted publishing → GitHub Actions: organization genclass-dev, repository GenClass, workflow filename
-#   release-playwright.yml, environment npm-publish. Later versions publish from here.
+#   release-playwright.yml, environment npm-publish. Later versions publish from here. Do that right before the next
+#   release: npm cancels a new setting after 48 hours unless a version was published through it.
 # - The npm-publish GitHub environment (shared with release.yml and release-mcp.yml) asks its reviewers to approve
 #   each run.
 #

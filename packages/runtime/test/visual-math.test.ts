@@ -14,6 +14,7 @@ import {
   INVISIBLE_RATIO,
   isDistorted,
   isLargeText,
+  isPlaceholderFile,
   luminance,
   over,
   overflowsX,
@@ -22,6 +23,7 @@ import {
   suggestColor,
   targetRatio,
   toHex,
+  toldApartByColour,
   toRgb,
   WHITE,
   type RGBA,
@@ -99,6 +101,15 @@ describe("visual math: compositing and WCAG contrast (VISUAL.md 2.4, 2.5)", () =
     expect(contrast(parseColor("#d6d6d6")!, WHITE)).toBeLessThan(INVISIBLE_RATIO);
   });
 
+  it("told apart by colour: 1.25:1 or more, and 0.1 or more apart in OKLab a and b", () => {
+    const c = (h: string) => parseColor(h)!;
+    expect(toldApartByColour(contrast(WHITE, c("#ffcf5a")), WHITE, c("#ffcf5a"))).toBe(true); // 1.46:1
+    // just under the ratio, and lightness alone
+    expect(toldApartByColour(1.24, WHITE, c("#ffcf5a"))).toBe(false);
+    expect(toldApartByColour(1.45, c("#d2d6dc"), WHITE)).toBe(false);
+    expect(toldApartByColour(contrast(c("#ffff00"), WHITE), c("#ffff00"), WHITE)).toBe(false); // 1.07:1
+  });
+
   it("large text: 24 px, or 18.66 px at weight 700 (targets 4.5:1 and 3:1)", () => {
     expect(isLargeText(24, 400)).toBe(true);
     expect(isLargeText(23.99, 400)).toBe(false);
@@ -142,6 +153,16 @@ describe("visual math: geometry (VISUAL.md 3.13, 3.14, 3.16)", () => {
     expect(isDistorted(300, 300, 5, 3)).toBe(false); // natural size 5 px or less
     expect(isDistorted(400, 200, 418, 200)).toBe(false); // 4.3%: under 5%
     expect(isDistorted(400, 100, 404, 100.5)).toBe(false); // 0.5%: tiny
+  });
+
+  it("a placeholder file: at most 20 x 20 px, shown at four times its size or more both ways", () => {
+    expect(isPlaceholderFile(105, 140, 10, 10)).toBe(true);
+    expect(isPlaceholderFile(80, 80, 20, 20)).toBe(true);
+    // a squashed icon, a real photo shown large, a small file stretched one way only
+    expect(isPlaceholderFile(20, 32, 16, 16)).toBe(false);
+    expect(isPlaceholderFile(2400, 3000, 600, 200)).toBe(false);
+    expect(isPlaceholderFile(400, 60, 20, 20)).toBe(false);
+    expect(isPlaceholderFile(400, 400, 21, 21)).toBe(false);
   });
 
   it("sideways scrolling needs more than 1 px of scroll width beyond the client width", () => {

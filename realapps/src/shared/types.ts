@@ -1,5 +1,7 @@
 // Types shared by the in-page world (src/world) and the Node harness (src/harness).
 
+import type { AgainHow } from "../../../sim/src/app/again.js";
+
 // ------------------------------------------------------------------------------------------- mock server
 
 export type IdStyle = "num" | "uuid" | "slug" | "prefixed";
@@ -30,6 +32,42 @@ export interface CollectionSpec {
   unique?: string[];
   /** Fields a create must carry (non-empty): otherwise 422. */
   required?: string[];
+  /** What PUT/PATCH answer: the whole item (default), only the fields sent, or nothing (204). */
+  echo?: "item" | "sent" | "none";
+  /** What POST answers: the item (default), only {id}, or nothing (201 without a body). */
+  createEcho?: "item" | "id" | "none";
+  /** PATCH body fields that ADD to an item field instead of setting it: { "delta": "qty" }. */
+  adds?: Record<string, string>;
+  /** Fields the server rewrites on create/update: trimmed, lower-cased, rounded to cents. */
+  normal?: Record<string, "trim" | "lower" | "round2">;
+}
+
+/** How the messages of one live topic look and what a new connection gets. Key in ServerSpec.streams: the topic
+ * ("orders", "docs/plan", "counters/likes"). A topic without an entry sends one JSON object {type, collection, id,
+ * item, by?} per change and nothing on connect. */
+export interface StreamSpec {
+  /** Marks carried by each message, under the app's own field names. Absent = not carried. */
+  seq?: string;
+  mid?: string;
+  rev?: string;
+  at?: string;
+  atUnit?: "ms" | "s" | "iso";
+  /** The payload sits under this field, the marks beside it. Default: all in one object. */
+  wrap?: string;
+  /** "string": the payload under `wrap` is JSON inside a string. "array": the frame is [event, payload, ...marks]. */
+  encode?: "object" | "string" | "array";
+  /** Only the changed fields of an item are sent (with its id). */
+  patch?: boolean;
+  /** What a new connection receives before live messages. "since": what came after the cursor the client sends. */
+  onConnect?: "nothing" | "since" | "all" | "snapshot" | { last: number };
+  /** A {type:"ready"} message after what onConnect sends. */
+  ready?: boolean;
+  /** The client answers each message with {type:"ack", <seq|mid name>: value}; unanswered ones come again after 3 s. */
+  ack?: boolean;
+  /** Append-only: "created" messages only. */
+  log?: boolean;
+  /** EventSource: `event:` carries the type. */
+  sseEvent?: boolean;
 }
 
 export interface ServerSpec {
@@ -47,6 +85,8 @@ export interface ServerSpec {
   extOpts?: Record<string, unknown>;
   /** Response envelope for collections without their own. */
   envelope?: Envelope;
+  /** The look of live topics that differ from the default (src/world/streams.ts). */
+  streams?: Record<string, StreamSpec>;
 }
 
 // ------------------------------------------------------------------------------------------ chaos profile
@@ -83,6 +123,18 @@ export interface NetProfile {
   push: Lat;
   /** WebSocket drops (server closes with 1006 and refuses reconnects while down). */
   wsDrops: { t: number; downMs: number }[];
+  // The troubles below are drawn only for apps that use the newer parts of the world (scenario.ts usesNewWorld).
+  /** The page has no network: requests fail at once, sockets close, navigator.onLine is false. */
+  offline?: Window[];
+  /** The write was saved, its answer is lost or replaced by a gateway error. */
+  savedLost?: { p: number; codes: ("502" | "503" | "504" | "neterr")[] };
+  /** The business says no (ideal run too: the page of a truthful app says so). `p`: share of the different
+   * writes, on about half of the endpoints. */
+  refusals?: { p: number; kinds: { status: number; message: string }[] };
+  /** Access tokens stop working at these times, their time to live not over (ideal run too). */
+  revoke?: number[];
+  /** What goes wrong between the server and one connection, per message; `restarts`: the numbering begins again. */
+  stream?: { dupP: number; lateP: number; lostP: number; fillP: number; overlap: number; restarts: number[]; /** So many of the last messages come again after a reconnect that asks for nothing. */ again?: number };
 }
 
 // ----------------------------------------------------------------------------------------- user session
@@ -113,8 +165,12 @@ export interface Step {
   /** A repeat with no new intent (double click, impatient re-click). Skipped in the ideal run. */
   accidental?: boolean;
   repeatOf?: number;
-  /** Only run if a request is in flight (impatient re-click). */
-  when?: "inflight";
+  /** A repeat that is meant (sim/src/app/again.ts): the same spot pressed again, `of` the first of these presses.
+   * `look`: only once the page shows something new there (or nothing for a long time). */
+  again?: { of: number; how: AgainHow; look?: boolean };
+  /** Only run if a request is in flight (impatient re-click), or if nothing came of the press before it: its request
+   * failed, or is still not answered after a long time (never in the ideal run). */
+  when?: "inflight" | "failed";
   /** Wait up to this long (ms) for the element to appear. Default 2000. */
   waitMs?: number;
   /** Visible-element precondition checked when the step runs (skip at once when absent). */
@@ -146,6 +202,10 @@ export interface ExternalEvent {
 
 // ------------------------------------------------------------------------------------------- run config
 
+/** How a page runs GenClass (apps/_shared/way.ts). wired: the app hands it its stores; installed: one line, nothing is
+ * handed over, automatic state discovery is on; bare: the same plain stores without GenClass. */
+export type Way = "wired" | "installed" | "bare";
+
 export interface RunConfig {
   runId: string;
   seed: number;
@@ -157,6 +217,9 @@ export interface RunConfig {
   explore: number;
   /** Record full decision states (base run). */
   record: boolean;
+  /** Second presses that nobody meant are kept from the app, but for some of a base run; in a counterfactual run those
+   * after decision `fpUpTo` (sim/src/run/runner.ts RunOptions.handled). */
+  handled?: boolean;
   /** Record fingerprints of decisions <= this index (counterfactual runs). -1: none. */
   fpUpTo: number;
   tStop: number;
@@ -170,14 +233,27 @@ export interface RunConfig {
   vocab: { diagnoses?: Record<string, string>; actions?: Record<string, string> } | null;
   budget: number;
   modelMs: number;
+  /** The runtime's holdBudgetMs (sim/src/run/rt.ts uses the same value). */
+  holdMs: number;
   variant: Record<string, unknown>;
   domRoot: string;
   errorSelector: string;
+  /** The page's text says what is pressed, checked, selected or current (apps of the newer world). */
+  marks?: boolean;
   epoch: number;
   /** Runtime observers (real ones, minus nondeterministic perf). */
   observe: Record<string, boolean>;
   /** Integration of the runtime for this app ("stores" | "observe"). */
   integration: string;
+  /** Default "wired". Any other: the harness reads the app's own stores itself (world/own.ts). */
+  sight?: Way;
+  /** Not wired: the app was built with its Redux or Zustand devtools on. */
+  devtools?: boolean;
+  /**
+   * What the visitor learned in another run of this visit (its `came`). A bare page has no trace that says which requests
+   * his press started, so there he would not notice that nothing came of it.
+   */
+  came?: string[];
   /** Run the initial load at this time (ms). */
   loadAt: number;
   /** Runtime mode for non-ideal runs (default "heal"; debugging only). */
@@ -189,8 +265,20 @@ export interface RunConfig {
   pins?: Record<number, string[]>;
   /** Recovery chains (manifest `recover` affordances). */
   recover?: Step[][];
-  /** Ideal run's alternative picks: step index -> alt index (-1 = the step itself). */
+  /** Ideal run's alternative picks: step index -> alt index (-1 = the step itself, -2 = not done: a press again on
+   * purpose with nothing left to press). */
   altPicks?: Record<number, number>;
+  /** The visitor has a touch screen: the same presses, by finger. */
+  touch?: boolean;
+  /** The visitor uses the keyboard: Enter on a button or a link, Space on a box. */
+  keys?: boolean;
+  /** A whole visit with the library as an app has it: its defaults, this mode, nothing forced. `model`: "none" (nothing
+   * decides), "own" (the library's default model, in the page) or "remote" (Runner.run's `decide` answers, `ms` of
+   * virtual time after the question; `gate`: that model's own thresholds). `off`: the library sees nothing, as if it
+   * were not there; `init`: more options of the app's own init (aggressiveness, policy). */
+  visit?: { mode: "observe" | "guard" | "heal"; model: "none" | "own" | "remote"; ms?: number; gate?: unknown; off?: boolean; init?: Record<string, unknown>; /** Yardsticks: the world itself keeps second presses from the app (sim/src/run/presses.ts), all that could be or the accidental ones. */ presses?: "all" | "accidental"; /** The page never gets these pushed messages: what they do. Numbers: their places in RunResult.odd. */ without?: "copies" | "older" | "both" | number[] };
+  /** What the runtime kept of earlier visits in this tab (RunResult.learned of those runs). */
+  learned?: string;
   /** Base run: probe runtime.situation("ask") at these times (developer-question rows). */
   askTimes?: number[];
 }
@@ -265,8 +353,32 @@ export interface DecisionRec {
   fp: string;
   state?: Record<string, unknown>;
   questions?: Record<string, unknown>;
+  /** The Reflex model's inputs (packages/runtime/src/reflex/features.ts); unknown quantities are absent. */
+  features?: Record<string, number>;
   subject: Record<string, unknown>;
 }
+
+/** A press that came again on the same spot. */
+export interface PressAgain {
+  step: number;
+  t: number;
+  /** "double" and "impatient": by accident. "own": a step of its own, on the same spot by chance (only when asked about). */
+  how: "double" | "impatient" | "own" | AgainHow;
+  /** Since the press before it on that spot. */
+  gap: number;
+  /** What was pressed: its kind, and whether another element stands there by now. */
+  on: string;
+  moved?: boolean;
+  /** It was disabled: the app hears nothing of the press. */
+  off?: boolean;
+  /** Requests the presses before it on this spot had caused by then; `later`: none, and there was one afterwards. */
+  sent?: number;
+  later?: boolean;
+  /** The library was asked about it, and did this. */
+  ran?: string;
+}
+/** Nobody meant it. */
+export const accidental = (p: Pick<PressAgain, "how">): boolean => p.how === "double" || p.how === "impatient";
 
 export interface RunResult {
   runId: string;
@@ -297,7 +409,23 @@ export interface RunResult {
   stepLog?: string[];
   internalErrors: string[];
   wsMessages: number;
+  /** Of these, on topics with marks: copies, older than one heard before, about an item a list had already. */
+  heard?: { copy: number; older: number; held: number };
+  /** The copies and the older ones, one by one; `kept`: the page did not get it (visit.without). */
+  odd?: { t: number; topic: string; type: string; id: string; copy: boolean; older: boolean; after: number; conn: number; kept: boolean }[];
   asks?: { t: number; state: Record<string, unknown>; facts: AskFacts }[];
+  /** Whole visits: every decision of the library, as its "decide" event tells it. */
+  decided?: { t: number; trigger: string; /** What it was about (diagnose.ts aboutOf). */ about: string; action: string; ran: string; executed: boolean; /** What it could choose from. */ offered?: string[]; reason?: string; diagnosis: string; subject: string; ref?: unknown; gain?: number; margin?: number; latencyMs: number }[];
+  /** The presses that came again on the same spot. */
+  again?: PressAgain[];
+  /** The way this page really ran, as its bundle says (one from before there were ways says nothing: wired). */
+  sight?: Way;
+  /** The steps of which the visitor saw that nothing came, "step@when he looked". */
+  came?: string[];
+  /** The stores GenClass knew at the end, what they are to it and how it came by those that the app did not hand over. */
+  found?: { name: string; kind: string; source?: string }[];
+  /** What the runtime keeps for the next page: its evidence about overlapping requests. */
+  learned?: string;
   /** Ideal run: identity tokens of the item each step acted on (see RunConfig.pins). */
   pins?: Record<number, string[]>;
   /** Ideal run: alternative picks (see RunConfig.altPicks). */

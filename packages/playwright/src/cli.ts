@@ -2,7 +2,10 @@
 // Playwright config or where shards ran on several machines and their `test-results/genclass/` folders were
 // collected into one place:
 //
-//   npx genclass-playwright-report [dir ...] [--out <file>|-] [--min-seeds <n>] [--max-chars <n>] [--title <text>] [--quiet]
+//   npx -p @genclass/playwright genclass-playwright-report [dir ...] [--out <file>|-] [--min-seeds <n>] [--max-chars <n>]
+//     [--title <text>] [--quiet]
+//
+// With -p, always, which names the package: npx runs the project's copy, or fetches this package.
 //
 // Default dir `test-results/genclass`, default out `genclass-report.md` (`-`: print only), default --max-chars 60000
 // (fits in a GitHub comment; 0: no limit). Exit code 0 whenever the report was written, even with nothing flagged or
@@ -10,7 +13,9 @@
 
 import { DEFAULT_RACES_DIR, DEFAULT_REPORT_FILE, writeReport } from "./files.js";
 
-export const USAGE = "usage: genclass-playwright-report [dir ...] [--out <file>|-] [--min-seeds <n>] [--max-chars <n>] [--title <text>] [--quiet]\n";
+export const USAGE =
+  "usage: genclass-playwright-report [dir ...] [--out <file>|-] [--min-seeds <n>] [--max-chars <n>] [--title <text>] [--quiet]\n" +
+  "with npx: npx -p @genclass/playwright genclass-playwright-report ...\n";
 
 export interface CliIo {
   cwd: string;

@@ -3,13 +3,13 @@
 // (window.__GENCLASS_INIT__, read by the app's one-line integration) and exposes window.__RW.start(), which runs
 // the session on virtual time and resolves with the RunResult as a JSON string.
 
-import type { RunConfig, RunResult } from "../shared/types.js";
+import type { RunConfig, RunResult, Way } from "../shared/types.js";
 import { installTime } from "./loop.js";
 import { Network } from "./net.js";
 import { installNetApi } from "./netapi.js";
 import { Probe } from "./probe.js";
 import { hashAll, MockServer } from "./server.js";
-import { UserDriver } from "./user.js";
+import { controlOf, UserDriver } from "./user.js";
 
 declare global {
   interface Window {
@@ -17,7 +17,19 @@ declare global {
     __RW?: { start(): Promise<string>; probe: Probe };
     __GENCLASS_INIT__?: Record<string, unknown>;
     __RW_VARIANT?: Record<string, unknown>;
+    /** How the page is to run (apps/_shared/way.ts); `ran` is the bundle's answer. */
+    __RW_WAY__?: { sight: Way; devtools: boolean; own: Probe["own"]; ran?: Way };
   }
+}
+
+/** Where the runtime keeps its evidence about overlapping requests (runtime.ts, lateKeep). */
+const EVIDENCE_KEY = "genclass:learn:late";
+
+/** Most clocks are right to a second; some are not, by seconds or by minutes. */
+function skewOf(seed: number): number {
+  const r = (k: string) => (hashAll(seed, k) % 10_000) / 10_000;
+  const by = r("skew");
+  return Math.round((2 * r("skew-by") - 1) * (by < 0.8 ? 800 : by < 0.9 ? 30_000 : 600_000));
 }
 
 (function main() {
@@ -26,7 +38,7 @@ declare global {
   if (!cfg) return;
   const realNow = performance.now.bind(performance);
   const realStart = realNow();
-  const loop = installTime(w, { epoch: cfg.epoch, randomSeed: hashAll(cfg.seed, "page-random") });
+  const loop = installTime(w, { epoch: cfg.epoch, skew: skewOf(cfg.seed), randomSeed: hashAll(cfg.seed, "page-random") });
   // a fresh browser profile per run: storage and (script-visible) cookies cleared, then the app's preloads
   try {
     for (const c of w.document.cookie.split(";")) {
@@ -41,6 +53,7 @@ declare global {
   try {
     w.localStorage.clear();
     w.sessionStorage.clear();
+    if (cfg.learned) w.sessionStorage.setItem(EVIDENCE_KEY, cfg.learned);
     const pre = cfg.variant.__localStorage as Record<string, string> | undefined;
     if (pre) for (const [k, v] of Object.entries(pre)) w.localStorage.setItem(k, v);
   } catch {
@@ -50,18 +63,34 @@ declare global {
   server.now = () => loop.now;
   server.epoch = cfg.epoch;
   const net = new Network(loop, server, cfg.net, cfg.seed, cfg.ideal, w.location.origin);
+  if (net.streams && cfg.visit?.without) net.streams.without = cfg.visit.without;
   const netApi = installNetApi(w, net);
+  if (cfg.net.offline?.length) Object.defineProperty(w.navigator, "onLine", { configurable: true, get: () => !net.offline });
   const probe = new Probe(w, cfg, loop, net, netApi, server);
   net.onSend = (rec, ctx) => probe.onSend(rec, ctx);
   net.onSettle = (rec) => probe.onSettle(rec);
   net.onWsMessage = (m) => {
     probe.currentWs = m;
     if (m) probe.wsMessages++;
+    if (!m?.facts) return;
+    const h = (probe.heard ??= { copy: 0, older: 0, held: 0 });
+    for (const k of ["copy", "older", "held"] as const) if (m.facts[k]) h[k]++;
   };
 
-  const ALL_OFF = { fetch: false, xhr: false, user: false, errors: false, nav: false, storage: false, perf: false, websocket: false, timers: false };
+  const ALL_OFF = { fetch: false, xhr: false, user: false, errors: false, nav: false, storage: false, perf: false, websocket: false, eventsource: false, timers: false };
   w.__GENCLASS_INIT__ = cfg.ideal
     ? { mode: "observe", model: false, decider: null, report: "silent", telemetry: false, observe: ALL_OFF, hooks: probe.hooks(), plugins: [probe.plugin()] }
+    : cfg.visit
+    ? {
+        mode: cfg.visit.mode,
+        ...(cfg.visit.model === "none" ? { model: false, decider: null } : cfg.visit.model === "remote" ? { decider: probe.remoteDecider(cfg.visit) } : {}),
+        report: "silent",
+        telemetry: false,
+        observe: cfg.visit.off ? ALL_OFF : cfg.observe,
+        ...cfg.visit.init,
+        hooks: probe.hooks(),
+        plugins: [probe.plugin()],
+      }
     : {
         mode: cfg.mode ?? "heal",
         decider: probe.decider(),
@@ -70,13 +99,22 @@ declare global {
         telemetry: false,
         triage: "salient",
         observe: cfg.observe,
-        policy: { thresholds: { report: 0, guard: 0.5, heal: 0.5 }, holdBudgetMs: 1e9, maxActionsPerMinute: 1e9, requireDiagnosis: false },
+        // labels force actions on purpose: a tripped breaker or an action limit would silently skip them (as in the sim)
+        breaker: false,
+        policy: { thresholds: { report: 0, guard: 0.5, heal: 0.5 }, holdBudgetMs: cfg.holdMs, actionLimits: { perMinute: 1e9, perSubject: 1e9, perSession: 1e9 }, requireDiagnosis: false },
         historySize: 500,
         situation: { budget: cfg.budget },
         hooks: probe.hooks(),
         plugins: [probe.plugin()],
         ...(cfg.vocab ? { vocabulary: cfg.vocab } : {}),
       };
+  // a library that is to see nothing does not look for the app's state either
+  if (cfg.sight && (cfg.ideal || cfg.visit?.off)) w.__GENCLASS_INIT__.autoState = false;
+  const way = (w.__RW_WAY__ = { sight: cfg.sight ?? "wired", devtools: cfg.devtools ?? true, own: probe.own } as NonNullable<Window["__RW_WAY__"]>);
+  // GenClass takes its session id from the page's random numbers. Without it they would all be other ones: the ids the app
+  // makes, the spread of its retries
+  if (cfg.sight === "bare") w.crypto.randomUUID();
+  const came = new Set<string>();
   const variant: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(cfg.variant)) if (!k.startsWith("__")) variant[k] = v;
   w.__RW_VARIANT = variant;
@@ -119,14 +157,16 @@ declare global {
   });
   let unloading = false;
   w.addEventListener("beforeunload", () => (unloading = true));
+  const attributeFilter = ["hidden", "class", "style", "open", "disabled", "value", ...(cfg.marks ? ["aria-pressed", "aria-checked", "aria-selected", "aria-current"] : [])];
   const startObserver = () => {
     // the callback runs in a microtask and consumes the records, so it only marks the DOM dirty
     probe.mo = new MutationObserver(() => {
       probe.domDirty = true;
     });
-    probe.mo.observe(w.document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden", "class", "style", "open", "disabled", "value"] });
+    probe.mo.observe(w.document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter });
   };
   if (w.document.documentElement) startObserver();
+  if (cfg.marks) w.addEventListener("change", () => (probe.domDirty = true), true);
   // shadow roots (Lit, Stencil, ...): observe their mutations too, and make text snapshots walk into them
   const attach = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function (this: Element, init: ShadowRootInit): ShadowRoot {
@@ -136,7 +176,7 @@ declare global {
     const obs = new MutationObserver(() => {
       probe.domDirty = true;
     });
-    obs.observe(sr, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden", "class", "style", "open", "disabled", "value"] });
+    obs.observe(sr, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter });
     return sr;
   };
 
@@ -150,6 +190,25 @@ declare global {
         loop.at(t, () => server.external(ev.kind, ev.target, ev.index, ev.data, ev.verb, ev.by, ev.where), "ext");
       });
       for (const d of cfg.net.wsDrops) if (!cfg.ideal) loop.at(d.t, () => net.dropSockets(d.downMs), "ws-drop");
+      for (const t of cfg.net.revoke ?? []) loop.at(t, () => server.revoke(), "revoke");
+      if (!cfg.ideal) {
+        for (const t of cfg.net.stream?.restarts ?? [])
+          loop.at(t, () => {
+            net.streams?.restart();
+            net.dropSockets(300 + (hashAll(cfg.seed, "restart", t) % 2500));
+          }, "ws-drop");
+        for (const x of cfg.net.offline ?? []) {
+          loop.at(x.start, () => {
+            net.setOffline(true);
+            w.dispatchEvent(new Event("offline"));
+            net.dropSockets(x.end - x.start);
+          }, "offline");
+          loop.at(x.end, () => {
+            net.setOffline(false);
+            w.dispatchEvent(new Event("online"));
+          }, "offline");
+        }
+      }
       let driver: UserDriver;
       const skipWhy: Record<string, number> = {};
       const stepLog: string[] = [];
@@ -189,21 +248,33 @@ declare global {
         },
         inflight: () => net.inflight(),
         skipped: (st, why) => {
-          probe.stepsSkipped++;
+          if (why !== "not-failed") probe.stepsSkipped++;
           if (stepLog.length < 400) stepLog.push(`${st.i}@${Math.round(loop.now)} SKIP ${why} ${st.intent.affordance}`);
           skipWhy[why] = (skipWhy[why] ?? 0) + 1;
           if (why === "missing") probe.skippedAt.push(loop.now);
         },
-        ran: (st, el) => {
+        failed: (of, tries) => {
+          const key = `${of}@${loop.now}`; // (he may look again: the app tries once more by itself)
+          const nothing = cfg.came ? cfg.came.includes(key) : probe.cameToNothing(tries);
+          if (nothing) came.add(key);
+          return nothing;
+        },
+        ran: (st, el, again) => {
           probe.stepsRan.push({ i: st.i, t: loop.now });
+          if (el && again) probe.again.push({ step: st.i, t: loop.now, how: st.again?.how ?? (st.when === "inflight" ? "impatient" : "double"), gap: Math.round(again.gap), on: controlOf(el), sent: probe.sentFor(st), ...(again.moved ? { moved: true } : {}), ...(again.off ? { off: true } : {}) });
           if (el && stepLog.length < 400) stepLog.push(`${st.i}@${Math.round(loop.now)} ${st.intent.affordance} ${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).join(".") : ""} "${((el as HTMLElement).innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 30)}"`);
         },
       });
       driver.pins = cfg.pins;
       driver.recover = cfg.recover ?? [];
       driver.altPicks = cfg.altPicks;
+      driver.touch = !!cfg.touch;
+      driver.keys = !!cfg.keys;
       driver.start();
       probe.markAllDirty();
+      // the page is looked at after its first task, and that is now: on a page where nothing else happens for a while, a
+      // wired one had GenClass's first settling (60 ms) and another would have counted as empty until its first answer
+      loop.at(loop.now, () => {}, "look");
       let error: string | undefined;
       try {
         await loop.runUntil(cfg.tStop);
@@ -215,6 +286,12 @@ declare global {
       probe.taskEnd();
       const userOps: [number, number | null][] = [];
       for (const r of net.log) if (r.step !== undefined) userOps.push([r.t0, r.td ?? null]);
+      let learned: string | null = null;
+      try {
+        learned = w.sessionStorage.getItem(EVIDENCE_KEY);
+      } catch {
+        /* storage unavailable */
+      }
       const res: RunResult = {
         runId: cfg.runId,
         ok: !error && !loop.internalErrors.length,
@@ -239,7 +316,13 @@ declare global {
         stepLog,
         internalErrors: [...loop.internalErrors, ...(navAttempts ? [`nav-prevented:${navAttempts}`] : []), ...errLog],
         wsMessages: probe.wsMessages,
+        ...(probe.again.length ? { again: probe.againWithLater() } : {}),
+        ...(probe.heard ? { heard: probe.heard } : {}),
+        ...(cfg.visit && net.streams?.odd.length ? { odd: net.streams.odd } : {}),
         ...(asks.length ? { asks } : {}),
+        ...(cfg.visit ? { decided: probe.decided } : {}),
+        ...(cfg.sight ? { sight: way.ran ?? "wired", came: [...came], found: probe.found() } : {}),
+        ...(learned ? { learned } : {}),
         ...(cfg.ideal ? { pins: driver.recorded, altPicks: driver.picked } : {}),
       };
       return JSON.stringify(res);

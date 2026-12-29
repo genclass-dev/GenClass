@@ -46,7 +46,7 @@ describe("genclass fix: which problem, which agent (src/fix.mjs)", () => {
   it("pickProblem: a number from the list, a kind, its name, or all", () => {
     const list = problemList(STATS.breakdowns);
     expect(pickProblem(list, "1")).toMatchObject({ key: "duplicate" });
-    expect(pickProblem(list, "3")).toMatchObject({ key: "text-invisible", check: true });
+    expect(pickProblem(list, "4")).toMatchObject({ key: "text-invisible", check: true });
     expect(pickProblem(list, "stale")).toMatchObject({ key: "stale" });
     expect(pickProblem(list, "Double Submits")).toMatchObject({ key: "duplicate" });
     expect(pickProblem(list, "all")).toBe("all");
@@ -128,7 +128,7 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
     expect(one).not.toContain("────");
     const all = await printed(async () => expect(await fix({ cwd: dir, print: true }, deps)).toBe(0));
     expect(all.startsWith("Fix the problems GenClass found in this web app (shop).\n")).toBe(true);
-    expect(all).toContain("- Double submits, 14 times, on /checkout.");
+    expect(all).toMatch(/\n- Double submits, 14 times\. .+\n {2}Pages: \/checkout\n/);
     const errs: string[] = [];
     const spy = (await import("vitest")).vi.spyOn(process.stderr, "write").mockImplementation(((s: unknown) => (errs.push(String(s)), true)) as never);
     try {
@@ -139,7 +139,7 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
     }
     expect(started).toEqual([]);
     // as data, for a coding agent that runs the command itself
-    const j = JSON.parse(await printed(async () => expect(await fix({ cwd: dir, json: true, what: "2" }, deps)).toBe(0)));
+    const j = JSON.parse(await printed(async () => expect(await fix({ cwd: dir, json: true, what: "3" }, deps)).toBe(0)));
     expect(j.problems.map((p: any) => [p.key, p.name, p.count, p.visual_check])).toContainEqual(["text-invisible", "Invisible text", 6, true]);
     expect(j.prompt).toContain("stale responses, 11 times");
   });
@@ -149,7 +149,7 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
     const cols = process.stdout.columns;
     process.stdout.columns = 58;
     try {
-      type("2");
+      type("3");
       setTimeout(() => type(""), 60);
       const said = await printed(async () => expect(await fix({ cwd: dir }, deps)).toBe(0));
       expect(tooWide(said)).toEqual([]);
@@ -157,7 +157,7 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
       expect(flat).toContain("What GenClass found on the live site");
       // the dashboard's words under the name, so both screens name it the same way
       expect(flat).toMatch(/1 Double submits 14 times the same request went out twice, on \/checkout/);
-      expect(flat).toMatch(/3 Invisible text 6 times, visual check on \/pricing/);
+      expect(flat).toMatch(/4 Invisible text 6 times, visual check on \/pricing/);
       expect(flat).toContain("A prompt for stale responses is ready.");
       expect(flat).toContain("GenClass changes no code: the agent does, with you watching.");
       expect(flat).toContain("Enter start Claude Code");
@@ -165,7 +165,7 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
       expect(flat).toContain("Back from Claude Code.");
       expect(started).toHaveLength(1);
       expect(started[0]).toMatchObject({ agent: "claude", cwd: dir });
-      expect(started[0]!.prompt).toContain("stale responses, 11 times in the last 7 days, on /search (9), /checkout (2).");
+      expect(started[0]!.prompt).toContain("stale responses, 11 times in the last 7 days.\n");
     } finally {
       process.stdout.columns = cols;
     }
@@ -209,5 +209,10 @@ describe("genclass fix: the command (src/fix.mjs fix)", () => {
     // nothing found in the period
     const clean = await project1({ ...STATS, totals: { sessions: 10 }, breakdowns: {} });
     expect(await printed(async () => expect(await fix({ cwd: clean.dir }, clean.deps)).toBe(0))).toContain("there is nothing to fix");
+    // rage clicks alone: the dashboard says one thing to fix, so this does not say there is nothing
+    const rage = await project1({ ...STATS, totals: { sessions: 10, ix_rage: 9 }, breakdowns: { ix_rage: [{ key: "/pricing\tbutton#buy", count: 9 }] } });
+    const said = await printed(async () => expect(await fix({ cwd: rage.dir }, rage.deps)).toBe(0));
+    expect(said).not.toContain("nothing to fix");
+    expect(plainLines(said).join(" ").replace(/\s+/g, " ")).toContain("None of what there is to fix has a prompt here. See it with: npx genclass dashboard");
   });
 });

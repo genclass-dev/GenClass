@@ -47,7 +47,7 @@ export const visible = (s) => String(s).replace(COLOUR, "").length;
 
 /** The words that follow `genclass` (or npm) in a command: its commands and their subcommands. */
 const SUBCOMMANDS = new Set(
-  "setup status suggest dashboard problems analytics events recordings recording live heatmap health report export fix ask scan audit connections agent funnels apps plan upgrade profile team login logout whoami connect init remove help version new add invite link test on off pages sources devices clicks paths stale all install uninstall latest".split(" "),
+  "setup wrapped status suggest dashboard problems analytics events recordings recording live heatmap health report export fix ask scan audit connections agent funnels apps plan upgrade profile team login logout whoami connect init remove help version new add invite link test on off pages sources devices clicks paths stale all install uninstall latest".split(" "),
 );
 /** The options of a command that take the word after them. */
 const VALUED = /^--?(cwd|app|range|out|from|to|format|agent|name|mode|token|url|model-url|sink|variant|ort|device)$/;
@@ -203,8 +203,7 @@ export function firstName(label) {
 export function card(h = {}) {
   const inner = width() - 6;
   const B = unicode ? { tl: "╭", tr: "╮", bl: "╰", br: "╯", h: "─", v: "│" } : { tl: "+", tr: "+", bl: "+", br: "+", h: "-", v: "|" };
-  // the name as the logo writes it: the first half plain, the second in the logo's green
-  const title = ` ${c.bold("Gen")}${c.bold(brand("Class"))} `;
+  const title = ` ${c.bold("GenClass")} `;
   const version = h.version ? ` ${c.gray(`v${clean(h.version, 20)}`)} ` : "";
   const row = (text = "") => out(`  ${brand(B.v)}${centre(text, inner)}${brand(B.v)}`);
   const fit = (text) => clean(text, inner - 4);
@@ -235,6 +234,36 @@ export function card(h = {}) {
     out(`  ${c.yellow(sym.warn)} ${c.gray(`talking to ${clean(h.host, 60)} (GENCLASS_HOST is set: for tests only)`)}`);
   }
   out();
+}
+
+/**
+ * The top of the command's home: the mark, and beside it the product with its version, the app, the account with its
+ * plan, and the folder. Ten lines, so the list of commands under it stays on the screen; it closes with the rule, as
+ * header() does. Drawn only where the card is (art.mjs canDraw).
+ * @param {{ app?: string | null, framework?: string | null, account?: string | null, plan?: string | null, host?: string | null, cwd?: string | null, version?: string | null }} h
+ */
+export function masthead(h = {}) {
+  const mark = markRows();
+  const room = width() - 4 - [...mark[0]].length - 2;
+  const fit = (text) => clean(text, room);
+  const account = h.account ? clean(h.account, 50) : "not signed in";
+  const plan = h.plan ? `${clean(h.plan, 20)} plan` : null;
+  const who = plan ? `${account} ${sym.dot} ${plan}` : account;
+  const app = [h.app, h.framework].filter(Boolean).map((x) => clean(x, 40)).join(` ${sym.dot} `);
+  const text = [
+    `${c.bold("GenClass")}${h.version ? ` ${c.gray(`v${clean(h.version, 20)}`)}` : ""}`,
+    "",
+    ...(app ? [c.bold(fit(app))] : []),
+    // the plan on its own line when the two do not fit beside the mark
+    ...(who.length <= room ? [who] : [account, plan].filter(Boolean)).map((l) => c.gray(fit(l))),
+    ...(h.cwd ? [c.gray(folderName(h.cwd, room))] : []),
+  ];
+  const from = Math.floor((mark.length - text.length) / 2);
+  out();
+  mark.forEach((m, i) => out(`  ${m}  ${text[i - from] ?? ""}`.trimEnd()));
+  out();
+  if (h.host) out(`  ${c.yellow(sym.warn)} ${c.gray(`talking to ${clean(h.host, 60)} (GENCLASS_HOST is set: for tests only)`)}`);
+  rule();
 }
 
 /**

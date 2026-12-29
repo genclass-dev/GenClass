@@ -3,9 +3,10 @@
 // stats count entry and exit pages, pages per visit and the app's funnels from those rows; funnels are saved from the
 // dashboard (private link or account) and checked; retention drops visits after 90 days.
 import { describe, expect, it } from "vitest";
+import { normalizePath } from "../../packages/runtime/src/util.js";
 import { d1 } from "./d1.js";
 import { call, createApp, setup as acctSetup, signedIn } from "./account-helpers.js";
-import { aggregate, cleanFunnels, createProject, funnelGlob, funnelStep, retention, saveFunnels, stats, VISIT_ROUTES } from "../src/dashboard.js";
+import { aggregate, cleanFunnels, createProject, funnelStep, stepNeedle, retention, saveFunnels, stats, VISIT_ROUTES } from "../src/dashboard.js";
 import { handle } from "../src/collector.js";
 
 const NOW = new Date("2026-10-25T12:00:00Z");
@@ -101,23 +102,40 @@ describe("visits: entry and exit pages, pages per visit (the visits table)", () 
     });
   });
 
-  it("a visit's routes stop growing at VISIT_ROUTES page views; its page count and exit keep going", async () => {
+  it("past VISIT_ROUTES page views only new pages are added, up to a length; its page count and exit keep going", async () => {
     const { sql, token } = await app();
     for (let b = 0; b < 3; b++) await aggregate(sql.api, token, batch(Array.from({ length: 30 }, (_, i) => view(`/p${b * 30 + i}`, V1)), `sid${b}sid${b}sid${b}`), NOW);
     const r = sql.rows("SELECT pages, exit, routes FROM visits")[0]!;
     expect(r.pages).toBe(90);
     expect(r.exit).toBe("/p89");
-    expect(String(r.routes).split("\t\t").length).toBe(60); // the batch that crossed VISIT_ROUTES still went in whole
+    expect(String(r.routes).split("\t\t").length).toBe(90);
     expect(VISIT_ROUTES).toBe(50);
+    // pages it was on already are not added again; a list that is long enough is left alone
+    for (let k = 0; k < 3; k++) await aggregate(sql.api, token, batch([view("/p3", V1), view("/p4", V1)], `again${k}again${k}`), NOW);
+    expect(sql.rows("SELECT pages, exit, length(routes) AS n FROM visits")[0]).toEqual({ pages: 96, exit: "/p4", n: String(r.routes).length });
+    for (let k = 0; k < 100; k++) await aggregate(sql.api, token, batch([view(`/${"q".repeat(90)}${k}`, V1)], `long${k}long${k}`), NOW);
+    expect(Number(sql.rows("SELECT length(routes) AS n FROM visits")[0]!.n)).toBeLessThan(8200);
   });
 });
 
 describe("funnels (stored per app, counted from the visits' routes)", () => {
+  it("a page saved here is the page a visit keeps: the runtime's own rule for what is an id", () => {
+    for (const seg of [
+      "appointment-confirmation", "application-received", "subscription-confirmed", "demande-de-rappel-envoyee", "datenschutzerklaerung", "OrderConfirmationThankYou", "a-propos-de-l-entreprise", "you-are-all-set-to-go", "you-re-on-the-list-now", "ORDER-CONFIRMATION-PAGE",
+      "123", "4f2a9c1e", "deadbeef1", "550e8400-e29b-41d4-a716-446655440000", "cs_test_a1b2c3d4e5f6g7h8", "black-friday-2026-thank-you", "tasks-1cam", "x7k2p", "PPBqWA9", "sha256", "oauth2", "ipv4", "item42", "v1", "v2beta1", "top10", "2026-12", "step-2",
+    ])
+      expect(funnelStep(`/a/${seg}/b`), seg).toBe(normalizePath(`/a/${seg}/b`));
+    // a token without a digit is an id here too: an agent's report comes from outside
+    expect(funnelStep("/invite/QwErTyUiOpAsDfGhJkLz")).toBe("/invite/:id");
+  });
+
   it("steps: routes normalised like the runtime's, a trailing * for a prefix; 5 funnels of 2 to 6 steps", () => {
     expect(funnelStep(" /products/123 ")).toBe("/products/:id");
     expect(funnelStep("/docs/*")).toBe("/docs/*");
     expect(funnelStep("/a*b")).toBeNull();
     expect(funnelStep("pricing")).toBeNull();
+    // an accent as the address bar has it, which is what a visit keeps; what hides in a name is dropped
+    expect(funnelStep("/merci-re\u00e7u\u202e")).toBe("/merci-re%C3%A7u");
     expect(cleanFunnels([{ name: "  Buy  ", steps: ["/", "/checkout?x=1"] }])).toEqual([{ name: "Buy", steps: ["/", "/checkout"] }]);
     expect(cleanFunnels([{ steps: ["/", "/b"] }])).toEqual([{ name: "Funnel 1", steps: ["/", "/b"] }]);
     expect(cleanFunnels([{ steps: ["/"] }])).toEqual({ error: "a funnel has 2 to 6 steps" });
@@ -125,7 +143,10 @@ describe("funnels (stored per app, counted from the visits' routes)", () => {
     expect(cleanFunnels(Array(6).fill({ steps: ["/", "/b"] }))).toEqual({ error: "at most 5 funnels" });
     expect(cleanFunnels([{ steps: ["/", "nope"] }])).toEqual({ error: "not a page route: nope (a step starts with /)" });
     expect(cleanFunnels("x")).toEqual({ error: "funnels must be an array" });
-    expect(funnelGlob(["/", "/docs/*", "/a[1]?"])).toBe("*\t/\t*\t/docs/*\t*\t/a[[]1][?]\t*");
+    // a space as the address bar has it, and no more of a page than a visit keeps
+    expect(funnelStep("/thank you")).toBe("/thank%20you");
+    expect(funnelStep(`/${"\u0441".repeat(60)}`)).toHaveLength(100);
+    expect(["/", "/docs/*", "/a[1]?"].map(stepNeedle)).toEqual(["\t/\t", "\t/docs/", "\t/a[1]?\t"]);
   });
 
   it("each step counts the visits that reached every step before it in order, retroactively", async () => {
@@ -146,9 +167,16 @@ describe("funnels (stored per app, counted from the visits' routes)", () => {
     const s = await statsOf();
     expect(s.funnels).toEqual([
       { name: "Checkout", steps: ["/products/:id", "/cart", "/checkout"], counts: [3, 2, 1] },
-      // GLOB is case-sensitive: /Pricing is not /pricing
+      // case matters: /Pricing is not /pricing
       { name: "Docs", steps: ["/docs/*", "/pricing"], counts: [1, 0] },
     ]);
+    // six steps longer than any pattern D1 takes, the same page twice, and a step that only looks like a part of another
+    await saveFunnels(sql.api, token, [
+      { name: "Long", steps: ["/products/:id", "/cart", "/checkout", "/order-confirmation-of-a-very-long-name", "/a", "/b"] },
+      { name: "Twice", steps: ["/docs/*", "/docs/*", "/docs/*"] },
+      { name: "Part", steps: ["/", "/car"] },
+    ]);
+    expect((await statsOf()).funnels.map((f) => f.counts)).toEqual([[3, 2, 1, 0, 0, 0], [1, 1, 0], [2, 0]]);
     await saveFunnels(sql.api, token, []);
     expect((await statsOf()).funnels).toEqual([]);
   });

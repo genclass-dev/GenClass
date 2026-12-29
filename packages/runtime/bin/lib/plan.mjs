@@ -5,12 +5,14 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { firstFile, htmlFiles, htmlModuleEntry, isDir, isFile, readText, walkSources, withExts } from "./detect.mjs";
+import { keepChange, keepNote } from "./side-effects.mjs";
 import { HOST_CLI } from "./version.mjs";
 import {
   AUTO,
   CONFIG_COMMENT,
   MARK,
   MARK_INLINE,
+  START_CLIENT,
   appendEnd,
   bodyTagEnd,
   codeStyle,
@@ -20,6 +22,7 @@ import {
   insertLineAt,
   insertTop,
   isEmptyConfig,
+  isStartClient,
   lineIndexAt,
   linesOf,
   metaContent,
@@ -167,6 +170,26 @@ function planRemix(p, o) {
   if (!root) return { changes: [], manual: "no app/entry.client.* or app/root.* found" };
   // root runs on the server too: the auto entry is inert there; the overlay only loads in the browser
   return { entry: root, changes: [editEntry(root, { ...o, devCond: `${devCond} && typeof window !== "undefined"` })] };
+}
+
+/**
+ * TanStack Start (React): the app's src/client.*, or a new one that is the framework's own default entry after GenClass's
+ * imports. The default is compared with the installed version's, so a release that changes it is never overridden.
+ */
+function planTanStackStart(p, o) {
+  const { srcDir, version } = p.details;
+  const existing = firstFile(srcDir, withExts("client"));
+  if (existing) return { entry: existing, changes: [editEntry(existing, { ...o, devCond: DEV.vite })] };
+  const rel = posix(relative(p.dir, srcDir));
+  if (!isDir(srcDir)) return { changes: [], manual: `no ${rel}/ folder found` };
+  const own = firstFile(join(p.dir, "node_modules", "@tanstack", "react-start"), ["dist/plugin/default-entry/client.tsx", "src/default-entry/client.tsx"]);
+  // not installed yet: <StartClient /> takes no router since 1.132
+  const known = own ? isStartClient(readText(own)) : !!version && (version.major > 1 || (version.major === 1 && version.minor >= 132));
+  if (!known)
+    return { changes: [], manual: `no ${rel}/client.tsx, and this version of TanStack Start does not have the default client entry init knows. Create ${rel}/client.tsx (TanStack Start's docs, "Client Entry Point"), then run this again` };
+  const file = join(srcDir, `client.${p.ts ? "tsx" : "jsx"}`);
+  const s = snippets(DQ, { ...o, devCond: DEV.vite }, file);
+  return { entry: file, changes: [createFile(file, [...(s.cfg ? [s.cfg] : []), s.top, ...START_CLIENT, ...(s.dev ? ["", s.dev] : [])])] };
 }
 
 function planNext(p, o) {
@@ -348,6 +371,7 @@ const PLANNERS = {
   nuxt: planNuxt,
   remix: planRemix,
   "react-router": planRemix,
+  "tanstack-start": planTanStackStart,
   next: planNext,
   astro: planAstro,
   html: planHtml,
@@ -368,7 +392,7 @@ export function configFileFor(p, entry) {
 /** The options file: one marked block setting window.GENCLASS_CONFIG. */
 export const configFileChange = (file, cfg) => createFile(file, [CONFIG_COMMENT, configStatement(cfg, /\.[cm]?tsx?$/.test(file))]);
 
-/** { entry?, changes, notes?, manual? } for the detected project. opts.config: { token?, telemetry?, analytics?, model?, sinks? } to write. */
+/** { entry?, changes, notes?, manual? } for the detected project. opts.config: { token?, telemetry?, analytics?, watch?, model?, sinks? } to write. */
 export function planInit(project, opts, ctx) {
   const planner = PLANNERS[project.framework];
   if (!planner) return { changes: [], manual: "the project type was not recognised" };
@@ -394,6 +418,12 @@ export function planInit(project, opts, ctx) {
       if (isFile(file)) return { changes: [], manual: `${posix(relative(project.dir, file))} already exists (init writes its options there)` };
       r = planner(project, { ...opts, configFile: file }, ctx);
       r.changes.push(configFileChange(file, cfg));
+      // "sideEffects": false would drop that file, and the key in it, from the production build
+      const keep = keepChange(file, project.dir);
+      if (keep) {
+        r.changes.push(keep);
+        (r.notes ??= []).push(keepNote(keep, posix(relative(project.dir, file))));
+      }
     }
   }
   for (const ch of r.changes) ch.rel = posix(relative(project.dir, ch.file));

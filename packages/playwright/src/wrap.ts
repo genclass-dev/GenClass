@@ -42,8 +42,8 @@
 //   - only public Playwright API, by shape: no import of Playwright, and no private member apart from the one
 //     shape-checked read of rule 1, which nothing depends on.
 
-import { CONTEXT_BINDING, install, type Collected, type PageLike, type RequestLike, type RouteLike, type Session } from "./install.js";
-import { mergeAgent, mergeCollected, planRun, writeRun, type GenClassOptions, type RunPlan, type TestInfoLike } from "./session.js";
+import { CONTEXT_BINDING, install, nothingCollected, type Collected, type OpenPageLike, type PagesLike, type RequestLike, type RouteLike, type Session } from "./install.js";
+import { mergeCollected, planRun, writeRun, type GenClassOptions, type RunPlan, type TestInfoLike } from "./session.js";
 
 /** Marks a function this module put on a prototype (a registered symbol: the same in every copy of the module). */
 export const WRAPPED = Symbol.for("@genclass/playwright/wrapped");
@@ -57,19 +57,13 @@ export const OUTLIVED_NOTE =
 
 type AnyFn = (this: unknown, ...args: unknown[]) => unknown;
 
-/** A page of a context, as far as this module uses it (Playwright's Page, by shape). */
-export interface ContextPageLike {
-  evaluate(expression: string): Promise<unknown>;
-  isClosed?(): boolean;
-}
-
 /** A browser context, as far as this module uses it (Playwright's BrowserContext, by shape). */
 export interface ContextLike {
   route(url: string, handler: (route: RouteLike, request: RequestLike) => Promise<void> | void): Promise<unknown>;
   addInitScript(script: { content: string }): Promise<unknown>;
   /** Playwright's exposeBinding: the callback's first argument says who called (`{ page, frame, ... }`), the rest is what the page passed. */
   exposeBinding(name: string, fn: (source: unknown, item: unknown) => unknown): Promise<unknown>;
-  pages(): ContextPageLike[];
+  pages(): OpenPageLike[];
 }
 
 export interface WrapDeps {
@@ -83,26 +77,10 @@ export interface WrapDeps {
   contexts?: WeakSet<object>;
 }
 
-/**
- * What the pages of one context pushed that a later push from another of its pages must not undo. The binding is the
- * context's, so every page pushes through it, and install.ts keeps the last status and the last agent state it got,
- * whichever page they came from. Kept here per page, as the fixture has it for its one page: a page counts with the
- * state it reported last (a page that navigates reports again), and a page that is closed still counts.
- */
-interface Sticky {
-  /** The agent state each page reported last: null when its agent entry connected, else why not. */
-  agents: Map<object, string | null>;
-  /** Each distinct reason reported by a caller whose page is not known: none of them is ever taken back. */
-  unknown: string[];
-  /** A page's runtime started (a status with a mode arrived): a page whose runtime did not start no longer changes the mode. */
-  started: boolean;
-}
-
 /** One browser context of a test. */
 interface ContextSession {
   run: TestRun;
   install: Session;
-  sticky: Sticky;
   /** What the context collected (null until it was asked at close, or released after its test). */
   collected: Collected | null;
   /** Set once collecting has started (a context is asked once); it resolves when the test's file was written. */
@@ -170,15 +148,6 @@ export function hookOf(info: TestInfoLike): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/**
- * What install.ts collected, with the agent state of every page counted (Sticky): connected only when no page's last
- * word was that its agent entry did not connect, whether that page is still open or not.
- */
-function withSticky(collected: Collected, sticky: Sticky): Collected {
-  const failures = [...sticky.agents.values()].filter((state): state is string => state !== null).concat(sticky.unknown);
-  return failures.length ? { ...collected, agent: mergeAgent([collected.agent, ...failures]) } : collected;
 }
 
 /** The result as it was; when it is a promise, `hook` runs on its value before the caller gets it. */
@@ -265,77 +234,20 @@ function ownerOf(target: object, name: string): { owner: object; desc: PropertyD
   return null;
 }
 
-/**
- * What the pages of one context answered to the page script's collect(), as the one answer install.ts reads: the mode
- * and model of the first page whose runtime started, a service worker on any, and an agent state that is null
- * (connected) only when it is null on every page whose runtime started. Null when no page had the collector (no
- * http page was open).
- */
-export function mergePageStates(results: readonly unknown[]): Record<string, unknown> | null {
-  const states = results.filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
-  if (states.length === 0) return null;
-  const started = states.filter((s) => typeof s.mode === "string");
-  const out: Record<string, unknown> = { serviceWorker: states.some((s) => s.serviceWorker === true) };
-  if (started.length) out.mode = started[0].mode;
-  const model = started.find((s) => s.model && typeof s.model === "object")?.model;
-  if (model) out.model = model;
-  const agents = (started.length ? started : states).map((s) => s.agent).filter((a): a is string | null => a === null || typeof a === "string");
-  if (agents.length) out.agent = mergeAgent(agents);
-  return out;
-}
-
-/**
- * A context as the page install.ts works on: its routes, init script and binding cover every page it opens. The
- * binding is exposed with the context's exposeBinding, which says which page called. What a page pushes reaches
- * install.ts only while `live()` says the context's test is still running, and after `sticky` has noted what a later
- * push from another page must not undo: the agent state that page reported last, and a mode once a runtime started
- * (a status without one is then not passed on).
- */
-function pageLikeOf(context: ContextLike, live: () => boolean, sticky: Sticky): PageLike {
-  const take = (fn: (item: unknown) => unknown, source: unknown, item: unknown): void => {
-    try {
-      if (!live()) return;
-      if (item && typeof item === "object") {
-        const x = item as Record<string, unknown>;
-        if (x.t === "agent") {
-          const state = x.ok === true ? null : String(x.reason ?? "unknown");
-          const page = isObject(source) ? (source as { page?: unknown }).page : undefined;
-          if (isObject(page)) sticky.agents.set(page, state);
-          else if (state !== null && !sticky.unknown.includes(state)) sticky.unknown.push(state);
-        } else if (x.t === "status") {
-          if (typeof x.mode === "string") sticky.started = true;
-          else if (sticky.started) return;
-        }
-      }
-      fn(item);
-    } catch {
-      /* never into Playwright's binding call */
-    }
-  };
+/** A context as what install.ts works on: its routes, init script and binding cover every page it opens. */
+function pagesOf(context: ContextLike): PagesLike {
   return {
     route: async (url, handler) => void (await context.route(url, handler)),
     addInitScript: async (script) => void (await context.addInitScript(script)),
-    exposeFunction: async (name, fn) => void (await context.exposeBinding(name, (source, item) => take(fn, source, item))),
-    // every open page is asked; one that is closed, crashed or mid-navigation answers nothing
-    async evaluate(expression: string): Promise<unknown> {
-      let pages: ContextPageLike[] = [];
-      try {
-        pages = context.pages();
-      } catch {
-        /* the context is gone */
-      }
-      const results = await Promise.all(
-        pages.map(async (page) => {
-          try {
-            return page.isClosed?.() ? null : await page.evaluate(expression);
-          } catch {
-            return null;
-          }
-        }),
-      );
-      return mergePageStates(results);
-    },
-    isClosed: () => false,
+    exposeFunction: async (name, fn) =>
+      void (await context.exposeBinding(name, (_source, item) => {
+        try {
+          fn(item);
+        } catch {
+          /* never into Playwright's binding call */
+        }
+      })),
+    pages: () => context.pages(),
   };
 }
 
@@ -403,7 +315,6 @@ export class Wrapper {
       this.deps.contexts?.add(context);
       run.attaching++;
       try {
-        const sticky: Sticky = { agents: new Map<object, string | null>(), unknown: [], started: false };
         let session: ContextSession | null = null;
         // asked at every push and before every hold: the context's test is still the one running. When it is not, the
         // context has outlived its test and is released there and then
@@ -412,8 +323,8 @@ export class Wrapper {
           if (session) this.outlive(session);
           return false;
         };
-        const installed = await install(pageLikeOf(context, live, sticky), { runtimeDir: o.runtimeDir, model: run.plan.model, modelUrl: o.modelUrl, chaos: run.plan.chaos, binding: CONTEXT_BINDING, live });
-        session = { run, install: installed, sticky, collected: null, done: null };
+        const installed = await install(pagesOf(context), { runtimeDir: o.runtimeDir, model: run.plan.model, modelUrl: o.modelUrl, chaos: run.plan.chaos, binding: CONTEXT_BINDING, live });
+        session = { run, install: installed, collected: null, done: null };
         this.sessions.set(context, session);
         run.sessions.push(session);
         // the test ended while the context was being set up
@@ -580,9 +491,9 @@ export class Wrapper {
     if (session.collected !== null || session.done) return;
     try {
       session.install.release();
-      session.collected = withSticky(session.install.snapshot(), session.sticky);
+      session.collected = session.install.snapshot();
     } catch {
-      session.collected = { records: [], witnesses: [], mode: null, model: null, agent: "not-loaded", plans: [], serviceWorker: false, modeOverridden: null };
+      session.collected = nothingCollected();
     }
     this.note(OUTLIVED_NOTE);
     this.write(session.run);
@@ -610,13 +521,11 @@ export class Wrapper {
   /** Asks the context's pages once, then writes the test's file with everything its contexts collected so far. Never rejects. */
   private finish(session: ContextSession): Promise<void> {
     session.done ??= (async () => {
-      let collected: Collected;
       try {
-        collected = await session.install.finish();
+        session.collected = await session.install.finish();
       } catch {
-        collected = session.install.snapshot();
+        session.collected = session.install.snapshot();
       }
-      session.collected = withSticky(collected, session.sticky);
       this.write(session.run);
     })().catch((e) => this.note(`could not collect from a browser context: ${message(e)}`));
     return session.done;
@@ -625,7 +534,7 @@ export class Wrapper {
   /** One file per test: its contexts merged (one still open gives what it handed over so far). Never throws. */
   private write(run: TestRun): void {
     try {
-      const collected = mergeCollected(run.sessions.map((s) => s.collected ?? withSticky(s.install.snapshot(), s.sticky)));
+      const collected = mergeCollected(run.sessions.map((s) => s.collected ?? s.install.snapshot()));
       run.path = writeRun(run.info, this.deps.options.outDir, run.plan, collected).path ?? run.path;
     } catch (e) {
       this.note(`could not write the race file: ${message(e)}`);

@@ -33,7 +33,7 @@ import {
 // no live-fix or problems cap, the genclass command, ask, visitor analytics, forwarding, export, 30 suggestions a
 // day); Solo Dev and Startup are sold on Stripe Checkout for the account (Solo Dev flat, US$25 a month for one developer
 // and up to 10 apps and 180 days, 7 days free once per account; Startup per seat since version 8, US$79 a seat a month
-// or US$790 a seat a year, 5 to 200 seats, any number of apps, a year, no trial, the classifier a person trains);
+// or US$790 a seat a year, 5 to 200 seats, any number of apps, a year, no trial, the custom model a person trains);
 // Enterprise is agreed by email and given by GenClass's own grant. A Pro subscription bought per developer under
 // version 5 keeps the seats it pays for; per-seat plans are tested on test/fixtures/plans-v3-seats.json (team tests).
 // The gates that kept version 9's Free to less (stripped stats, 403s, the plan page's trial, the live-fix cap) are
@@ -81,7 +81,7 @@ describe("billing/plans.json: the one source of plans", () => {
     // Free since version 10 (the owner, 2026-12-04: "keep pro limits on everything for the Free as well"): version 9's
     // Solo Dev, one person and up to 3 apps, 90 days, no live-fix or problems cap, 5,000 recordings a month
     expect(free!.limits).toEqual({ apps: 3, history_days: 90, seats: 1, live_fixes_per_month: null, recordings_per_month: 5000 });
-    // every entitlement but the classifier: the problems with their fix prompts, the genclass command (cli), ask,
+    // every entitlement but the custom model: the problems with their fix prompts, the genclass command (cli), ask,
     // visitor analytics, forwarding, export, private repositories and Live Watch
     expect(free!.entitlements).toEqual({ dashboard: true, forwarding: true, export: true, analytics: true, custom_model: false, github_private: true, problems: true, ask: true, prompts: true, live_watch: true, cli: true });
     // Live Watch (beta, 2026-11-29): recordings on every plan within its monthly limit; Startup and Enterprise none
@@ -100,13 +100,13 @@ describe("billing/plans.json: the one source of plans", () => {
     // Solo Dev: one developer and up to 10 apps (version 9's Startup limits); Startup: 5 to 200 seats, any number of apps
     expect(team!.summary).toBe("Everything in Free, for one developer with up to 10 apps.");
     expect(team!.features.map((x) => x.text)).toEqual(expect.arrayContaining(["Up to 10 apps", "180 days of history", "20,000 recordings a month"]));
-    expect(business!.summary).toBe("For a team: any number of apps, a year and your own classifier.");
+    expect(business!.summary).toBe("For a team: any number of apps, a year and a custom model.");
     expect(business!.features.map((x) => x.text)).toEqual(expect.arrayContaining(["Any number of apps", "5 to 200 seats", "1 year of history"]));
     expect(enterprise!.features.map((x) => x.text)).toEqual(["Everything in Startup", "Self-hosting, invoices and a contract"]);
     // no plan speaks of a price per developer any more
     for (const p of PLANS) expect(p.features.map((x) => x.text).join("\n"), p.id).not.toMatch(/per developer/i);
     expect(team!.limits).toEqual({ apps: 10, history_days: 180, seats: 1, live_fixes_per_month: null, recordings_per_month: 20000 });
-    // Solo Dev has what Free has; the classifier stays Startup's and Enterprise's
+    // Solo Dev has what Free has; the custom model stays Startup's and Enterprise's
     expect(team!.entitlements).toEqual(free!.entitlements);
     expect(team!.suggestions).toEqual({ per_day: 60, shown: null });
     expect(team!.features[0]).toEqual({ text: "Everything in Free", available: true });
@@ -123,10 +123,10 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(enterprise!.entitlements).toEqual({ dashboard: true, forwarding: true, export: true, analytics: true, custom_model: true, github_private: true, problems: true, ask: true, prompts: true, live_watch: true, cli: true });
     expect(enterprise!.suggestions).toEqual({ per_day: 100, shown: null });
     expect(enterprise!.features[0]).toEqual({ text: "Everything in Startup", available: true });
-    // the classifier a person from GenClass trains is Startup's since version 10 (Enterprise has everything in Startup):
+    // the custom model a person from GenClass trains is Startup's since version 10 (Enterprise has everything in Startup):
     // in the entitlements, and in Startup's feature lines
     expect(PLANS.filter((p) => p.entitlements.custom_model).map((p) => p.id)).toEqual(["business", "enterprise"]);
-    expect(PLANS.filter((p) => p.features.some((x) => /Your own classifier/.test(x.text))).map((p) => p.id)).toEqual(["business"]);
+    expect(PLANS.filter((p) => p.features.some((x) => /A custom model trained by GenClass/.test(x.text))).map((p) => p.id)).toEqual(["business"]);
     // every feature line is available: nothing is listed as coming next
     for (const p of PLANS) expect(p.features.filter((x) => !x.available), p.id).toEqual([]);
     expect(PLANS.map((p) => p.managed_payments)).toEqual([false, false, false, false]);
@@ -153,7 +153,7 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(viewRanges(business!)).toEqual(["24h", "7d", "30d", "90d", "1y"]);
     expect(viewRanges(enterprise!)).toEqual(["24h", "7d", "30d", "90d", "1y"]);
     expect((PLANS_JSON as any).version).toBe(10);
-    expect((PLANS_JSON as any).footer).toBe("Questions about a plan, Enterprise, your own classifier, self-hosting or invoices? Contact sales.");
+    expect((PLANS_JSON as any).footer).toBe("Questions about a plan, Enterprise, a custom model, self-hosting or invoices? Contact sales.");
     expect((PLANS_JSON as any).grant_plan).toBe("enterprise");
     expect(PLANS_JSON).not.toHaveProperty("trial_days");
   });
@@ -578,7 +578,7 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
       expect(page).toContain('<tr><th scope="row">Apps</th><td class="cur">3</td><td>10</td><td>Any number</td><td>Any number</td></tr>');
       expect(page).toContain('<tr><th scope="row">People</th><td class="cur">Just you</td><td>Just you</td><td>5 to 200 seats</td><td>Your whole team</td></tr>');
       expect(page).toContain('<tr><th scope="row">History kept</th><td class="cur">90 days</td><td>180 days</td><td>1 year</td><td>1 year</td></tr>');
-      expect(page.match(/<th scope="row">Your own classifier/g)).toHaveLength(1);
+      expect(page.match(/<th scope="row">A custom model trained by GenClass/g)).toHaveLength(1);
       // nothing is priced per developer; only Business asks how many seats (5 at least) and how it is billed
       expect(visible(page)).not.toMatch(/per developer|\/ developer|a developer/);
       expect(page).not.toContain('id="seats-team"');
@@ -863,7 +863,7 @@ describe("a retired plan's subscription (Individual until 2026-10-22): GenClass'
     }
     log.mockRestore();
     expect(t.sql.rows("SELECT plan, subscription_id, subscription_status FROM accounts")).toEqual([{ plan: "free", subscription_id: "sub_ada0000001", subscription_status: "active" }]);
-    // no custom_requests row: the classifier is free and asked for by email, not bought
+    // no custom_requests row: the custom model is free and asked for by email, not bought
     expect(t.sql.rows("SELECT id FROM custom_requests")).toEqual([]);
     expect(s.other).toHaveLength(1);
     const notice = JSON.parse(s.other[0]!.body);
