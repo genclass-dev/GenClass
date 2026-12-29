@@ -19,8 +19,8 @@
 //   due until it is confirmed: accounts made with strangers' addresses take no place in the queue. Before migration 0045
 //   the queue is the one it was.
 // - An alert goes out at most once a day per app and rule (report_alerts), only for P0 items, only to an account with
-//   alerts on and reports not 'off', and never in the same run as that account's report (the report holds the same
-//   items). Every email counts against the account's daily cap (src/report.ts claimSend).
+//   alerts on and reports not 'off', and never for an app that account's report covered in the same run (the report
+//   holds the same items; it covers the first MAX_APPS apps, so an app past them can still have an alert then). Every email counts against the account's daily cap (src/report.ts claimSend).
 // - Good news alone goes out last, at most once a day per account, only for firsts and round numbers, to an account with
 //   alerts on that got no report and no alert in this run. Each is claimed before its email is sent and stays claimed
 //   when the send fails or the day's cap is used up: late good news is not worth a second try. Nothing of an app that is

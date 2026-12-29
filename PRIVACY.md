@@ -315,9 +315,10 @@ are stored encrypted.
 stored. Export keys are stored as one-way hashes.
 
 For apps on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise; the Individual plan while it
-was paid for), the dashboard data and the stored events are kept longer than 90 days, at most 1 year: for a paid plan,
-also for 30 days after the paid period ends; for one agreed in writing, until the agreement ends. Then they are
-deleted as for every other app. Deleting your
+was paid for; in GenClass for Shopify, Scale and Custom), the dashboard data and the stored events are kept longer than
+90 days, at most 1 year: for a plan bought on genclass.dev, also for 30 days after the paid period ends; for a store's
+plan in Shopify, while the store is on it; for one agreed in writing, until the agreement ends. Then they are deleted
+as for every other app. Deleting your
 account cancels a paid plan at once and deletes the forwarding settings, export keys and stored copies made for your apps; Stripe keeps its
 own records of past payments as the law requires.
 
