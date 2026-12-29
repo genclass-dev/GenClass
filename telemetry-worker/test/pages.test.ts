@@ -258,6 +258,24 @@ describe("dashboard page: account mode (/account/apps/<id>) with live stats", ()
     await r.close();
   });
 
+  it("while the app waits it looks like Get started: the painting, the steps, the glass card; no tour opens over it (the owner, 2026-12-29)", async () => {
+    const st = { ...sampleStats("7d", NOW), lastEvent: null };
+    const r = await render(st, { account, id: "0123456789abcdef", firstEvent: null });
+    expect(r.doc.querySelector("#main.gl-main > .gl-bg")).not.toBeNull();
+    expect([...r.doc.querySelectorAll("#nodata .wz-rail li")].map((l) => l.className)).toEqual(["done", "now", "todo"]);
+    expect(r.doc.querySelector("#nodata .wz.gl #wz-prompt")).not.toBeNull();
+    // glass is the setup's alone: no menu label or anything else of the frame carries its class
+    expect([...r.doc.querySelectorAll(".gl")].filter((n) => !n.closest("#nodata")).map((n) => n.outerHTML)).toEqual([]);
+    await r.close();
+    // an app with data: none of it, and the tour as before
+    const live = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef" });
+    expect(live.doc.querySelector(".gl-bg, .gl, .wz-rail, .nd-sub")).toBeNull();
+    await live.close();
+    const html = (lastEvent: string | null) => dashboardPage("n", { name: "Shop", token: "gc_TestToken0123456789abc", created: "", lastEvent }, { account, id: "0123456789abcdef" });
+    expect(html(null)).not.toContain("data-tour-auto=");
+    expect(html(NOW.toISOString())).toContain(' data-tour-auto="dashboard"');
+  });
+
   it("while the app waits for its first event: Getting started shows, the period controls and stats stay hidden, nothing throws", async () => {
     const st = { ...sampleStats("7d", NOW), lastEvent: null };
     const r = await render(st, { account, id: "0123456789abcdef", firstEvent: null });

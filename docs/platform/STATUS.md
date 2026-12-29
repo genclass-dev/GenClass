@@ -5,7 +5,7 @@ metrics, check-ins, uptime, release health, alerting, server SDKs, Sentry and Op
 GenClass already does). Updated as work lands. Branch `feat/platform-parity` in this repository (pull request
 genclass-dev/GenClass#348) and in genclass-site (genclass-dev/genclass-site#169). On 2026-12-29 the local branch
 `feat/platform-parity-refresh` brought this repository's half up to date with `main` (runtime 1.0.0, GenClass 1; last
-merged at `f4fc715b`) and was pushed to the pull request.
+merged at `6ed28a1a`) and was pushed to the pull request.
 
 Nothing here is merged, deployed or published, and none of its migrations (0052 to 0060) has been applied anywhere.
 
@@ -78,8 +78,9 @@ and the addresses (`VIEW`).
 
 ## Setup never names another maker's SDK
 
-`genclass setup`, `init` and `connect`, and genclass.dev's Get started pages, never ask for Sentry or OpenTelemetry. One line
-on a new app's dashboard does (the first row of the table).
+`genclass setup`, `init` and `connect`, and genclass.dev's Get started pages, never ask for Sentry or OpenTelemetry. The one
+line that did, on a new app's dashboard ("Give its Sentry SDK this project's DSN"), left `main` with pull request
+genclass-dev/GenClass#433 on 2026-12-29, and is gone here too.
 
 **Changed on this branch (2026-12-29):** the lines an empty list shows told people to point a Sentry SDK or an
 OpenTelemetry exporter at GenClass. They now name the runtime, `@genclass/node` and the Python package:
@@ -91,7 +92,6 @@ released after those packages exist.
 
 | where | what it says | from |
 |---|---|---|
-| `telemetry-worker/src/pages.ts` (`sentryLine`, on a new app's Connect card) | "No web page (a desktop app, a server, a script)? Give its Sentry SDK this project's DSN" | `main`: **live today, and it is onboarding** |
 | `telemetry-worker/src/pages.ts` (Project Settings, API keys, "Sentry DSN") | the DSN to give the app's Sentry SDK | `main`, live; reworded here, because more is kept |
 | `README.md` ("Error trackers and APM") | give the app's Sentry SDK the project's DSN | `main`, live; reworded here |
 | `telemetry-worker/README.md` ("Errors from apps with no web page (Sentry SDKs)") | how to do it, for developers | `main` |
@@ -132,7 +132,7 @@ already use those, is decision 11 below.
 
 | checked | result |
 |---|---|
-| Collector tests | 2,622 passed, 2 skipped |
+| Collector tests | 2,623 passed, 2 skipped |
 | Runtime tests, with the timing file | 3,354 passed, 17 skipped |
 | `@genclass/mcp`, `genclass`, `@genclass/node` tests | 545, 450 and 134 passed |
 | Python tests on 3.12, 3.13 and 3.15 | 147 passed on each |
@@ -228,6 +228,10 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
   app can join (the owner's rule of 2026-12-29: setup uses only GenClass's own code). The collector also reads what a
   Sentry SDK or an OpenTelemetry exporter sends; that is no way to join, and only the Sentry Node and browser SDKs and the
   OpenTelemetry Node SDK have been run end to end.
+- An app that sends only server data never leaves the "waiting for your first visit" state (checked 2026-12-29: after a
+  `@genclass/node` batch the issue is stored and `projects.last_event` is still empty). `POST /v1/ingest` does not mark the
+  app as heard from; the runtime's batches and Sentry errors do. So a Node.js or Python app's overview keeps showing the
+  web setup, and its data is only at the views' own addresses. For the design of one list of problems to settle.
 - Profiling (no profile is read: Sentry's profile items are counted as skipped).
 - Session Replay of Sentry's kind (GenClass has its own Live Watch and recordings, `docs/runtime/LIVE-WATCH.md`).
 - OTLP over gRPC (HTTP only, JSON and protobuf).
@@ -280,7 +284,7 @@ The main ones, in plain words:
     stays: `migrate sentry`, the Sentry view, the copy to the app's own Sentry and the reading of both formats keep working
     for whoever looks for them. If it goes, all of that comes out, and what is live today for an app's Sentry errors
     needs an answer for the apps that use it.
-12. **The lines that are live today.** The Connect card of a new app, `genclass suggest` and pages of the site still
+12. **The lines that are live today.** Project Settings, `genclass suggest` and pages of the site still
     name the app's Sentry SDK (the table under "Setup never names another maker's SDK"). They go against the setup rule
     now, before any of this is merged.
 

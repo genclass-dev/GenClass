@@ -1,7 +1,7 @@
 // The site check inside a new app (the owner, 2026-12-21: "type in your website, and instead of scanning it you end
 // up making a GenClass app for it, and put the scan inside of the app"). genclass.dev's hero sends the address to
-// /account/new?site=; the app is named after it, and its first page runs the page check on it here, above the ways
-// to add GenClass.
+// /account/new?site=; the app is named after it, and its first page runs the page check on it here, under the ways
+// to add GenClass (over them until 2026-12-29: it pushed the setup's Copy button off the first screen).
 //
 // Invariants:
 // - The check is genclass.dev's own page check (genclass-site's scan worker, same origin): POST /api/scan starts one,
@@ -12,10 +12,10 @@
 
 import { esc } from "./escape.js";
 
-/** The card, for an app whose site is `host` (a public host name, cyber-detect.ts publicHost). */
-export function siteCheckCard(host: string): string {
+/** The card, for an app whose site is `host` (a public host name, cyber-detect.ts publicHost); `glass`: a pane (src/glass.ts). */
+export function siteCheckCard(host: string, glass = false): string {
   const h = esc(host);
-  return `<section class="sck" id="sitecheck" data-site="${h}" aria-labelledby="sck-h">
+  return `<section class="sck${glass ? " gl" : ""}" id="sitecheck" data-site="${h}" aria-labelledby="sck-h">
 <div class="sck-top"><h2 id="sck-h">Site check <span>${h}</span></h2><a class="sck-full" id="sck-full" href="/scan?url=${encodeURIComponent(host)}" target="_blank" rel="noopener">Full report</a></div>
 <div class="sck-b" id="sck-b" aria-live="polite"><p class="sck-line">Load your site on a desktop and a phone, and score what a visitor gets.</p><button class="btn sm" type="button" id="sck-go">Check ${h}</button></div>
 </section>`;
@@ -87,7 +87,7 @@ export const SITE_CHECK_JS = `
     if (!top.length) list.appendChild(el("li", null, "Nothing cost this page points on its first load."));
     res.appendChild(list);
     var when = rep.scannedAt ? new Date(rep.scannedAt) : null;
-    res.appendChild(el("p", "sck-note", (when && !isNaN(when) ? "Checked " + when.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ". " : "") + "Add GenClass below to see what real visitors run into."));
+    res.appendChild(el("p", "sck-note", (when && !isNaN(when) ? "Checked " + when.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ". " : "") + "Add GenClass to see what real visitors run into."));
     body.appendChild(res);
   }
   function cached(){

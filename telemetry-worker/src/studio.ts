@@ -422,7 +422,7 @@ body.sb{min-height:100vh}
 .sb-pm .t{display:flex;align-items:center;height:52px;padding:0 20px;border-bottom:1px solid var(--rule);font:600 14px var(--sans);color:var(--ink)}
 .sb-pm .g{padding:14px 12px 6px}
 .sb-pm .g+.g{border-top:1px solid var(--rule)}
-.sb-pm .gl{display:block;padding:0 8px 6px;font:12px var(--sans);color:var(--ink3)}
+.sb-pm .grp{display:block;padding:0 8px 6px;font:12px var(--sans);color:var(--ink3)}
 .sb-pm a{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:0;font-size:13.5px;color:var(--ink2);text-decoration:none}
 .sb-pm a:hover{background:var(--s200);color:var(--ink)}
 .sb-pm a[aria-current=true],.sb-pm a[aria-current=page]{background:var(--s300);color:var(--ink)}
@@ -467,7 +467,7 @@ main.wrap{flex:1;min-width:0}
 .sb-cmd input[type=search]{border:0;border-bottom:1px solid var(--rule);border-radius:0;background:transparent;min-height:48px;padding:0 20px;outline:none}
 .sb-cmd input[type=search]:focus-visible{outline:none;border-color:var(--rule)}
 .sb-cmd ul{list-style:none;max-height:56vh;overflow:auto;padding:6px}
-.sb-cmd li.gl{padding:8px 10px 4px;font-size:12px;color:var(--ink3)}
+.sb-cmd li.grp{padding:8px 10px 4px;font-size:12px;color:var(--ink3)}
 .sb-cmd li a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:0;color:var(--ink2);text-decoration:none;font-size:14px}
 .sb-cmd li a:hover,.sb-cmd li a.on{background:var(--s300);color:var(--ink)}
 .sb-cmd li a .ic{color:var(--ink3)}
@@ -648,9 +648,9 @@ document.addEventListener("keydown", function(e){
   function filter(){
     var s = (q.value || "").trim().toLowerCase();
     items.forEach(function(a){ a.parentNode.classList.toggle("hidden", !!s && a.textContent.toLowerCase().indexOf(s) < 0); });
-    [].slice.call(box.querySelectorAll("li.gl")).forEach(function(g){
+    [].slice.call(box.querySelectorAll("li.grp")).forEach(function(g){
       var n = g.nextElementSibling, any = false;
-      while (n && !n.classList.contains("gl")) { if (!n.classList.contains("hidden")) any = true; n = n.nextElementSibling; }
+      while (n && !n.classList.contains("grp")) { if (!n.classList.contains("hidden")) any = true; n = n.nextElementSibling; }
       g.classList.toggle("hidden", !any);
     });
     cur = 0; mark(); if (none) none.classList.toggle("hidden", vis().length > 0);
@@ -905,7 +905,7 @@ function productMenu(m: ProductMenu): string {
   const groups = m.groups
     .map(
       (g) =>
-        `<div class="g">${g.label ? `<span class="gl">${esc(g.label)}</span>` : ""}${g.items
+        `<div class="g">${g.label ? `<span class="grp">${esc(g.label)}</span>` : ""}${g.items
           .map((i) => `<a href="${esc(i.href)}"${i.current ? ' aria-current="true"' : ""}>${i.icon ? icon(i.icon, 14) : ""}${esc(i.label)}</a>`)
           .join("")}</div>`,
     )
@@ -1024,7 +1024,7 @@ function commandMenu(o: StudioOptions): string {
   for (const c of o.commands ?? []) add(c.group, c.label, c.href, c.icon ?? "file");
   for (const p of o.projects ?? []) add("Apps", p.name, `/account/apps/${p.id}`, "box");
   const list = Object.entries(groups)
-    .map(([g, items]) => `<li class="gl">${esc(g)}</li>${items.join("")}`)
+    .map(([g, items]) => `<li class="grp">${esc(g)}</li>${items.join("")}`)
     .join("");
   return `<div class="sb-modal sb-cmd" id="m-cmd" role="dialog" aria-modal="true" aria-label="Command menu"><div class="sb-mbox">
 <input type="search" placeholder="Search pages, problems, settings…" aria-label="Search" autocomplete="off" spellcheck="false">
