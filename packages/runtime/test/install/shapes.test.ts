@@ -244,6 +244,15 @@ describe("only the person's own app is edited, and only what remove finds again 
     expect(r3.code).toBe(1);
     expect(r3.out).toContain("not written: GenClass is set up by hand here");
     expect(bytes(theirs)).toEqual(was);
+    // the same beside init's own import, which has no options file yet
+    const marked = project({ ...vite8(MAIN), "src/settings.js": 'window.GENCLASS_CONFIG = { token: "x" };\n' });
+    expect(cli(marked, "init", "--yes", "--no-install", "--no-token").code).toBe(0);
+    const set = bytes(marked);
+    const r4 = cli(marked, "init", "--no-telemetry", "--yes", "--no-install");
+    expect(set["src/genclass.config.js"]).toBeUndefined();
+    expect(r4.code).toBe(1);
+    expect(r4.out).toContain("your own code sets GenClass's options");
+    expect(bytes(marked)).toEqual(set);
   });
 
   it("says that pages below a lone page were left alone", () => {

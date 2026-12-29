@@ -305,8 +305,9 @@ async function connectApp(o, creds, st, me) {
     }
   } else if (o.name) pick = apps.length;
   else {
-    // a name a starter gives every project says nothing: another app of that name is not taken for this one
-    const same = saysNothing(pkgName) ? -1 : apps.findIndex((a) => a.name === pkgName);
+    // a name a starter gives every project says nothing: another app of that name is not taken for this one, unless it
+    // still waits for its install
+    const same = apps.findIndex((a) => a.name === pkgName && (!saysNothing(pkgName) || a.installed === false));
     const def = same >= 0 ? same : apps.length;
     pick = def;
     if (apps.length && !o.yes && interactive()) {

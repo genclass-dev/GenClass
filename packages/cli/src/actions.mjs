@@ -432,8 +432,9 @@ export async function sameApp(state, o = {}) {
     old = !!app;
   }
   if (!app) return null;
-  // two projects a starter gave the same name are not one app: asked about, and never joined with --yes
-  const common = !made && saysNothing(app.name);
+  // two projects a starter gave the same name are not one app: asked about, and never joined with --yes. One that still
+  // waits for its install (made on the website, or by a run that could not write) has nothing in it to mix up
+  const common = !made && saysNothing(app.name) && app.installed !== false;
   if (common && o.yes) {
     note(`Your account has another app named ${clean(app.name, 40)}. This one gets its own dashboard.`);
     return null;

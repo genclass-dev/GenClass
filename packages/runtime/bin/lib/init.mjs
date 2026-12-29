@@ -834,7 +834,7 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
       const at = lines.findIndex((l) => /^\s*import\b[^;]*["']@genclass\/runtime\/auto(?:\/\w+)?["']/.test(l));
       if (at < 0) continue;
       const file = configFileFor(project, f);
-      if (isFile(file)) continue;
+      if (isFile(file) || setsOwnConfig(cwd)) continue;
       const q = lines[at].includes("'") ? "'" : '"';
       const semi = /;\s*(?:\/\/.*)?\r?$/.test(lines[at]) ? ";" : "";
       let spec = posix(relative(dirname(f), file)).replace(/\.[cm]?[jt]sx?$/, "");
@@ -872,7 +872,6 @@ const setsOwnConfig = (cwd) => walkSources(cwd).some((f) => /GENCLASS_CONFIG/.te
 export function keyFitsHandWritten(project, cwd, manual) {
   if (!manual?.length) return false;
   try {
-    if (setsOwnConfig(cwd)) return false;
     return planConfigSwitch(project, cwd, manual, { token: PENDING_TOKEN }, readText).changes.length > 0;
   } catch {
     return false;
@@ -1432,9 +1431,11 @@ export async function init(o, ctx = {}) {
     // --no-telemetry / --telemetry / --model-url again: change (or add) the options init wrote, on top of a mode switch
     // (on a hand-written setup too when they were asked for and fit next to its import, like its key)
     const asked = handWritten && !keyed && !isEmptyConfig(writtenConfig(cfg));
-    if ((marked.length || keyed || (asked && !setsOwnConfig(cwd))) && !isEmptyConfig(cfg)) {
+    let wrote = false;
+    if ((marked.length || keyed || asked) && !isEmptyConfig(cfg)) {
       const byFile = new Map(switches.map((ch) => [ch.file, ch]));
       const sw = planConfigSwitch(project, cwd, marked.length ? marked : manual, cfg, (f) => byFile.get(f)?.after ?? readText(f));
+      wrote = sw.changes.length > 0;
       for (const ch of sw.changes) {
         const prev = byFile.get(ch.file);
         byFile.set(ch.file, prev ? { ...ch, before: prev.before } : ch);
@@ -1444,7 +1445,9 @@ export async function init(o, ctx = {}) {
     // the options file, there already or added just now, in an app whose "sideEffects" drops it from production builds:
     // a setup made by 0.3.4 or earlier runs without its key there, and this repairs it
     const keeps = [...marked, ...switches.filter((ch) => ch.kind === "create").map((ch) => ch.file)].filter((f) => CONFIG_FILE_RE.test(f)).map((f) => [keepChange(f, cwd), posix(relative(cwd, f))]).filter(([ch]) => ch);
-    const unwritten = asked && !switches.length;
+    // init's import without an options file, in an app that sets the options in lines of its own (planConfigSwitch)
+    const theirs = !!marked.length && !isEmptyConfig(writtenConfig(cfg)) && marked.every((f) => /\.[cm]?[jt]sx?$/.test(f) && !CONFIG_FILE_RE.test(f)) && setsOwnConfig(cwd);
+    const unwritten = !wrote && (asked || theirs);
     if (unwritten) cfg = {};
     const optionsChanged = switches.some((ch) => !o.mode || ch.kind === "create" || switchMode(ch.before, o.mode) !== ch.after);
     switches.push(...keeps.map(([ch]) => ch));
@@ -1453,7 +1456,7 @@ export async function init(o, ctx = {}) {
     analyticsNotice({ ...currentConfig(marked), ...cfg }, null);
     watchNotice({ ...currentConfig(marked), ...cfg }, null);
     tokenRow(tk);
-    if (unwritten) row("Options", `not written: GenClass is set up by hand here, so they go into your own GenClass.init(), GENCLASS_CONFIG or script tag (${o.noTelemetry ? 'telemetry: false, or data-telemetry="off"' : "docs/runtime/API.md"})`, c.yellow(sym.warn));
+    if (unwritten) row("Options", `not written: ${theirs ? "your own code sets GenClass's options" : "GenClass is set up by hand here"}, so they go into your own GenClass.init(), GENCLASS_CONFIG or script tag (${o.noTelemetry ? 'telemetry: false, or data-telemetry="off"' : "docs/runtime/API.md"})`, c.yellow(sym.warn));
     const overlay = o.devtools && !HOST_CLI ? null : overlayHint(project, overlayFiles(marked).map((f) => posix(relative(cwd, f))));
     if (overlay) row("Overlay", overlay, c.yellow(sym.warn));
     if (tk.token && !tk.app && !ctx.creds && readCredentials()) more(c.gray(`Signed in: ${CMD} connect adds this app to your account if it is not there yet.`));
@@ -1463,7 +1466,7 @@ export async function init(o, ctx = {}) {
     if (switches.length) {
       const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed || asked, kept: keeps.length ? keepNote(...keeps[0]) : null }, tk);
       dashboardNotice(r.tk ?? tk, cwd, r.applied);
-      return r.code;
+      return r.code || (unwritten ? 1 : 0);
     }
     if (!install) {
       if (older) out(`  ${c.yellow(sym.warn)} --no-install: upgrade it yourself: ${c.cyan(installArgs(project.pm, spec, cwd).flat().join(" "))}`);

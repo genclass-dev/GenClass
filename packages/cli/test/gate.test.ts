@@ -401,6 +401,8 @@ describe("genclass at a terminal: the paywall's question, the plan page's wait, 
     expect(flat(said)).toContain("Your account has another app named rest-express. This one gets its own dashboard.");
     type("");
     expect(await printed(async () => expect(await sameApp(state as never, {})).toBeNull())).toContain("Is this it?");
+    // one that still waits for its install is this one: nothing is in it yet
+    await printed(async () => expect(await sameApp({ ...state, projects: [{ ...state.projects[0], installed: false }] } as never, { yes: true })).toBeTypeOf("function"));
   });
 });
 

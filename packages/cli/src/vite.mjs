@@ -131,10 +131,17 @@ function insertFirst(text, open, pieces) {
   return `${text.slice(0, at)}${lineEnd[0]}${pieces.map((p) => `${indent}${p}, // ${VITE_MARK}${eol}`).join("")}${rest.slice(lineEnd[0].length)}`;
 }
 
+/** The JS or TS file an import of `from` in the file at `path` means, or null. */
+function neighbour(path, from) {
+  const base = join(dirname(path), from);
+  return [base, ...["ts", "js", "mjs", "mts", "cjs", "cts"].map((e) => `${base.replace(/\.[cm]?js$/, "")}.${e}`)].find((f) => /\.[cm]?[jt]s$/.test(f) && existsSync(f)) ?? null;
+}
+
 /**
  * Whether what a config takes in at `spread` plainly holds no `name` setting. Only what can be read here counts: an
  * object written in the spread, a const of this file, or one imported by its name from a file next to it, each a plain
- * object with no spread of its own, in files where `name` is no key, no property and no text in quotes. A function's
+ * object with no spread of its own, named nowhere else in this file (a function given it could add to it), in files
+ * where `name` is no key, no property and no text in quotes. A function's
  * result, a package's object, a .json file or a computed key is unknown, so the settings go in by hand.
  */
 function harmless(text, code, spread, name, path) {
@@ -163,12 +170,13 @@ function harmless(text, code, spread, name, path) {
   const named = (id) => new RegExp(`\\bconst\\s+${id.replace(/\$/g, "\\$&")}\\s*(?::[^={]+)?=\\s*\\{`);
   return m.slice(1).every((id) => {
     if (!id || id === "{}") return true;
+    const others = code.slice(0, spread.at) + code.slice(spread.end);
+    if ((others.match(new RegExp(`(?<![\\w$.])${id.replace(/\$/g, "\\$&")}(?![\\w$])(?!\\s*:)`, "g")) ?? []).length > 1) return false;
     if (plain(code, named(id))) return true;
     for (const [, what, from] of text.matchAll(/\bimport\s+([^;"'()]*?)\s*from\s*["'](\.[^"']*)["']/g)) {
       const byDefault = new RegExp(`^${id.replace(/\$/g, "\\$&")}\\s*(?:,|$)`).test(what);
       if (!byDefault && !(/\{([^}]*)\}/.exec(what)?.[1] ?? "").split(",").some((x) => x.trim() === id)) continue;
-      const base = join(dirname(path), from);
-      const file = [base, ...["ts", "js", "mjs", "mts", "cjs", "cts"].map((e) => `${base.replace(/\.[cm]?js$/, "")}.${e}`)].find((f) => /\.[cm]?[jt]s$/.test(f) && existsSync(f));
+      const file = neighbour(path, from);
       const its = file ? (read(file) ?? "") : "";
       return !!file && !unsure(its) && plain(blank(its), byDefault ? /\bexport\s+default\s*\{/ : new RegExp(`\\bexport\\s+${named(id).source}`));
     }
@@ -235,14 +243,20 @@ function editConfig(before, key, path) {
 }
 
 /**
- * The config files the app's production build names (`vite build --config config/vite.prod.js`), from the script called
- * "build", else from every script that builds. Empty when one of them reads the config in the folder, as most do.
+ * The config files the app's production build names (`vite build --config config/vite.prod.js`): in the script called
+ * "build" and the scripts it runs. Empty when one of its builds reads the config in the folder, as most do. Another
+ * script's config (a widget, a library) is not the app's.
  */
 function namedConfigs(cwd) {
   const scripts = readJson(join(cwd, "package.json"))?.scripts ?? {};
-  const builds = (list) => list.filter((s) => typeof s === "string").flatMap((s) => s.split(/&&|\|\|?|;/)).filter((s) => /(?:^|[\s/])vite\s+build\b/.test(s));
-  const own = builds([scripts.build]);
-  const names = (own.length ? own : builds(Object.values(scripts))).map((s) => /\s(?:--config|-c)(?:=|\s+)["']?([^\s"']+)/.exec(s)?.[1] ?? null);
+  const names = [];
+  const seen = new Set(["build"]);
+  for (const name of seen) {
+    for (const cmd of String(scripts[name] ?? "").split(/&&|\|\|?|;/)) {
+      if (/(?:^|[\s/])vite\s+build\b/.test(cmd)) names.push(/\s(?:--config|-c)(?:=|\s+)["']?([^\s"']+)/.exec(cmd)?.[1] ?? null);
+      else for (const word of cmd.split(/[\s"']+/)) if (typeof scripts[word] === "string") seen.add(word);
+    }
+  }
   return names.includes(null) ? [] : [...new Set(names.map((n) => n.replace(/^\.\//, "")))];
 }
 
@@ -255,10 +269,10 @@ function configOf(cwd, project) {
   if (electron) return { home: ELECTRON, path: electron };
   const home = HOME[project?.framework];
   if (!home || (project.framework === "remix" && !project.details?.vite)) return null;
-  const named = namedConfigs(cwd);
+  const named = project.framework === "vite" ? namedConfigs(cwd) : [];
   if (named.length) {
     const path = join(cwd, named[0]);
-    const there = named.length === 1 && !relative(cwd, path).startsWith("..") && existsSync(path);
+    const there = named.length === 1 && !/^\.\.|node_modules/.test(relative(cwd, path)) && existsSync(path);
     return { home: { ...home, key: undefined }, path, ...(there ? {} : { why: `your build reads ${named.join(" and ")}` }) };
   }
   // `vite build client` reads client/vite.config
@@ -291,7 +305,10 @@ export function planViteSettings(cwd, project) {
   const r = editConfig(before, home.key, path);
   if (r.why) {
     // the settings may be there in a shape that is not followed: found as text, nothing is asked for
-    return new RegExp(`\\bworker\\s*:\\s*\\{[^}]*${loose(FORMAT)}`).test(before) ? null : byHand(`${file} was left alone: ${r.why}`);
+    const there = new RegExp(`\\bworker\\s*:\\s*\\{[^}]*${loose(FORMAT)}`);
+    // (in the file itself, or in one next to it that it is made from: mergeConfig(base, ...))
+    const from = [...before.matchAll(/\bfrom\s*["'](\.[^"']*)["']/g)].map((m) => neighbour(path, m[1])).filter(Boolean);
+    return [before, ...from.map((f) => read(f) ?? "")].some((t) => there.test(t)) ? null : byHand(`${file} was left alone: ${r.why}`);
   }
   if (r.after === null) return null;
   if (classicWorkers(cwd, path)) return byHand(`this app has workers of its own that are not module workers, and the first setting changes how they are bundled too`);
@@ -303,20 +320,26 @@ export function planViteSettings(cwd, project) {
  * wrote or edited, `{ file, path, kind: "kept", why }` when its lines were changed since, or null when there is
  * nothing of it.
  */
-export function planViteRemoval(cwd) {
+export function viteRemovals(cwd) {
+  const all = [];
   const names = [...new Set([...Object.values(HOME), ELECTRON].flatMap((h) => h.files))];
-  const found = [...names, ...namedConfigs(cwd)].map((n) => join(cwd, n)).filter((p) => existsSync(p));
+  const found = [...new Set([...names, ...namedConfigs(cwd)])].map((n) => join(cwd, n)).filter((p) => existsSync(p));
   // a config in the folder Vite's root is (`vite build client`), or one a script named
   if (!found.some((p) => (read(p) ?? "").includes(VITE_MARK))) found.push(...walkSources(cwd, 4000).filter((f) => /vite[^\\/]*\.[cm]?[jt]s$/.test(f)));
   for (const path of found) {
     const text = read(path) ?? "";
     if (!text.includes(VITE_MARK)) continue;
     const file = relative(cwd, path).split(sep).join("/");
-    if (Object.values(HOME).some((h) => h.create && bare(h.create[1]) === bare(text))) return { file, path, kind: "delete" };
+    if (Object.values(HOME).some((h) => h.create && bare(h.create[1]) === bare(text))) {
+      all.push({ file, path, kind: "delete" });
+      continue;
+    }
     const after = text.replace(LINE, "").replace(INLINE_RE, "");
     const line = after.split("\n").findIndex((l) => l.includes(VITE_MARK)) + 1;
-    if (line) return { file, path, kind: "kept", why: `the settings marked ${VITE_MARK} (line ${text.split("\n").findIndex((l) => l.includes(VITE_MARK)) + 1}) were changed since, so they are yours to delete` };
-    return { file, path, kind: "modify", after };
+    all.push(line ? { file, path, kind: "kept", why: `the settings marked ${VITE_MARK} (line ${text.split("\n").findIndex((l) => l.includes(VITE_MARK)) + 1}) were changed since, so they are yours to delete` } : { file, path, kind: "modify", after });
   }
-  return null;
+  return all;
 }
+
+/** The first of them, or null. */
+export const planViteRemoval = (cwd) => viteRemovals(cwd)[0] ?? null;

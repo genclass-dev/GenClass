@@ -27,7 +27,7 @@ import { installedVersion } from "./name.mjs";
 import { asTyped, changePackages, planRemoval } from "./repo.mjs";
 import { appsBelow, WORKFLOW_PATH } from "./state.mjs";
 import { bad, clean, good, note, spinner } from "./tui.mjs";
-import { planViteRemoval } from "./vite.mjs";
+import { viteRemovals } from "./vite.mjs";
 
 /**
  * A file whose own lines (outside init's markers) bring GenClass into the app's build, or undefined: an import that is
@@ -39,7 +39,7 @@ function stillBuilt(cwd) {
   return manualRefs(walkSources(cwd)).find((f) => {
     if (/(?:^|[\\/])(?:__tests__|__mocks__|tests?|e2e|cypress)[\\/]|\.(?:test|spec|cy|stories)\.\w+$/.test(relative(cwd, f))) return false;
     const text = removeMarked(read(f) ?? "");
-    const code = /\.[cm]?[jt]sx?$/.test(f) ? blank(text) : text.replace(/<!--[\s\S]*?-->/g, (x) => " ".repeat(x.length));
+    const code = /\.[cm]?[jt]sx?$/.test(f) ? blank(text) : text.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|^[ \t]*\/\/.*$/gm, (x) => " ".repeat(x.length));
     // (a comment is blank there; of a string only the quotes are left)
     return [...text.matchAll(uses)].some((m) => code[m.index] === text[m.index]);
   });
@@ -79,12 +79,12 @@ export function planLeftovers(cwd, deps = {}) {
     else changes.push({ file, path, kind: "delete", what: "GenClass's MCP server was all it held" });
   }
   // the two Vite settings this command wrote (vite.mjs), or the config file when it created it
-  const vite = planViteRemoval(cwd);
+  const written = viteRemovals(cwd);
   // lines a person wrote stay in the app (init.mjs remove): its build still needs the settings then
-  const user = vite && stillBuilt(cwd);
-  if (user) kept.push({ file: vite.file, why: `${relative(cwd, user).split(sep).join("/")} still uses GenClass, and your build fails without these two settings. Delete it there, then run remove again` });
-  else if (vite?.kind === "kept") kept.push({ file: vite.file, why: vite.why });
-  else if (vite) changes.push({ ...vite, what: vite.kind === "delete" ? "the Vite config this command created" : "the two Vite settings GenClass needed; the rest of the file stays" });
+  const user = written.length ? stillBuilt(cwd) : undefined;
+  for (const vite of written) if (user) kept.push({ file: vite.file, why: `${relative(cwd, user).split(sep).join("/")} still uses GenClass, and your build fails without these two settings. Delete it there, then run remove again` });
+  else if (vite.kind === "kept") kept.push({ file: vite.file, why: vite.why });
+  else changes.push({ ...vite, what: vite.kind === "delete" ? "the Vite config this command created" : "the two Vite settings GenClass needed; the rest of the file stays" });
   // 2. the skill, while it is the file this command wrote
   const skill = read(join(cwd, SKILL_PATH));
   if (skill !== null) {

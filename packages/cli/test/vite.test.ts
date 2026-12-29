@@ -154,6 +154,7 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     ["set on the object next door", "...base,", 'import { base } from "./base.js";\n', { "base.js": "export const base = {};\nbase.worker = {};\n" }],
     ["a function's result", "...base,", 'import { make } from "./base.js";\nconst base = make();\n', { "base.js": 'const k = "wor" + "ker";\nexport const make = () => ({ [k]: {} });\n' }],
     ["a call in the spread", "...make(),", 'import { make } from "./base.js";\n', { "base.js": "export const make = () => ({});\n" }],
+    ["an object a function was given", "...base,", "const base = {};\nfill(base);\n", {}],
     ["a package's object", "...base,", 'import base from "@acme/vite";\n', {}],
     ["a lazy import", "...base,", 'const base = await import("./base.js");\n', { "base.js": "export const x = 1;\n" }],
     ["a quoted key in this file", '...(process.env.CI ? { "worker": {} } : {}),', "", {}],
@@ -174,18 +175,37 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     expect(plan(dir)).toBeNull();
     expect(planViteRemoval(dir)).toMatchObject({ file: "config/vite.prod.js", after: MULTI });
     // more than one, or one that is not there: named, and nothing is created beside them
-    write(dir, { "package.json": scripts({ a: "vite build -c a.js", b: "vite build --config=b.js" }) });
+    write(dir, { "package.json": scripts({ build: "npm run a && npm run b", a: "vite build -c a.js", b: "vite build --config=b.js" }) });
     expect(plan(dir)).toMatchObject({ why: "your build reads a.js and b.js" });
     expect(plan(dir)!.change).toBeUndefined();
     // a second build of a library beside the app's own is no reason to leave the app's config
     write(dir, { "package.json": scripts({ build: "vite build", lib: "vite build --config lib.js" }) });
     expect(plan(dir)!.change!.file).toBe("vite.config.js");
+    // nor is a widget's, whose script the build does not run; a package's config is never edited
+    write(dir, { "package.json": scripts({ build: "webpack", widget: "vite build --config config/vite.prod.js" }) });
+    expect(plan(dir)!.change!.file).toBe("vite.config.js");
+    write(dir, { "package.json": scripts({ build: "vite build -c node_modules/@acme/b/vite.config.js" }), "node_modules/@acme/b/vite.config.js": MULTI });
+    expect(plan(dir)!.change).toBeUndefined();
+    // both files have them (the script was changed since): remove takes them out of both
+    write(dir, { "package.json": scripts({ build: "vite build" }), "config/vite.prod.js": MULTI });
+    writeFileSync(join(dir, "vite.config.js"), plan(dir)!.change!.after);
+    write(dir, { "package.json": scripts({ build: "vite build -c config/vite.prod.js" }) });
+    writeFileSync(join(dir, "config/vite.prod.js"), plan(dir)!.change!.after);
+    expect(planLeftovers(dir, { runGit: noGit }).changes.map((c) => c.file)).toEqual(["vite.config.js", "config/vite.prod.js"]);
+  });
+
+  it("a config made from one next to it that has the setting asks for nothing", () => {
+    const dir = app("^7.0.0", { "vite.config.js": 'import { mergeConfig } from "vite";\nimport base from "./base.js";\nexport default mergeConfig(base, {});\n', "base.js": 'export default { worker: { format: "es" } };\n' });
+    expect(plan(dir)).toBeNull();
+    write(dir, { "base.js": "export default {};\n" });
+    expect(plan(dir)!.why).toContain("was left alone");
   });
 
   it.each([
     ["GenClass's Astro integration, in the config itself", { "astro.config.mjs": 'import genclass from "@genclass/astro";\nexport default {\n  integrations: [genclass()],\n};\n' }, "astro.config.mjs"],
     ["a page's module script", { "index.html": '<script type="module">import "@genclass/runtime/auto";</script>\n' }, "index.html"],
     ["an import that is commented out", { "src/a.js": '// import "@genclass/runtime/auto";\n/* import "@genclass/runtime"; */\n' }, null],
+    ["one that is commented out in a component", { "src/A.vue": '<script setup>\n// import "@genclass/runtime/auto";\n</script>\n' }, null],
     ["a test", { "src/a.test.js": 'import { GenClass } from "@genclass/runtime";\n' }, null],
     ["a script tag, which Vite leaves alone", { "index.html": '<script src="/genclass.global.min.js"></script>\n' }, null],
   ])("what counts as still using GenClass: %s", (_name, files, by) => {
