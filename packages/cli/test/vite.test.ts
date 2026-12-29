@@ -212,6 +212,8 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     ["concurrently \"vite build\" \"rollup -c rollup.config.js\"", {}, null],
     ["node build.mjs && cp README.md docs", { docs: "vite build -c vite.prod.js" }, null],
     ["vite build -c build/app.js", {}, null],
+    ["npm run build:prod", { "build:prod": "vite build -c vite.prod.js", "build:dev": "vite build" }, null],
+    ["npm run build:prod", { "build:prod": "vite build" }, "vite.config.js"],
   ])("which config the build reads: %s", (build, more, file) => {
     const dir = app("^7.0.0", { "vite.config.js": MULTI, "vite.prod.js": MULTI, "rollup.config.js": MULTI });
     write(dir, { "package.json": JSON.stringify({ name: "a", scripts: { build, ...more }, devDependencies: { vite: "^7.0.0" } }) });

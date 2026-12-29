@@ -595,6 +595,16 @@ function outOfReach(ch, dir, sources) {
   return `${rel} is ${statSync(ch.file).size > maxSource(ch.file) ? "too large to edit" : "in a folder of generated files"}`;
 }
 
+/**
+ * Whether `./genclass.config` in `importer` finds `file`: bundlers look from a linked file's real place, not from the
+ * link's. A folder linked together with the file (src -> web/src) is fine.
+ */
+function findsConfig(importer, file) {
+  const from = existsSync(importer) ? realpathSync(importer) : importer;
+  const at = join(dirname(from), relative(dirname(importer), dirname(file)));
+  return existsSync(at) && realpathSync(at) === realpathSync(dirname(file));
+}
+
 /** The planner's answer, or the by-hand one when a file has no safe place for the line. */
 function planned(project, opts, ctx) {
   try {
@@ -637,6 +647,8 @@ export function planInit(project, opts, ctx) {
       if (isFile(file)) return { changes: [], manual: `${posix(relative(project.dir, file))} already exists (init writes its options there)` };
       r = planned(project, { ...opts, configFile: file }, ctx);
       if (r.manual) return r;
+      const astray = r.changes.find((ch) => /genclass\.config\b/.test(ch.after ?? "") && !findsConfig(ch.file, file));
+      if (astray) return { changes: [], manual: `${posix(relative(project.dir, astray.file))} is a link, and its imports are looked up where it leads`, place: "page" };
       r.changes.push(configFileChange(file, cfg));
       // "sideEffects": false would drop that file, and the key in it, from the production build
       const keep = keepChange(file, project.dir);

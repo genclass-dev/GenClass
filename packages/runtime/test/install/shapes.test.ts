@@ -292,6 +292,31 @@ describe("only the person's own app is edited, and only what remove finds again 
     expect(readdirSync(join(dir, "web/src"))).toEqual(["main.jsx"]);
   });
 
+  it("a linked entry whose settings file would not be found is refused", () => {
+    const parent = project({ "app/package.json": pkg({ vite: "^8.0.0" }), "app/index.html": HTML("/src/main.js"), "app/src/x.js": "", "app/shared/main.js": "x();\n" });
+    const dir = join(parent, "app");
+    symlinkSync(join("..", "shared", "main.js"), join(dir, "src/main.js"));
+    const before = bytes(join(dir, "shared"));
+    const r = init(dir);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("src/main.js is a link");
+    expect(bytes(join(dir, "shared"))).toEqual(before);
+    expect(readdirSync(join(dir, "src")).sort()).toEqual(["main.js", "x.js"]);
+  });
+
+  it.each<[string, Files, string]>([
+    ["a plugin's root", { "vite.config.js": 'export default { plugins: [paths({ root: "../../" })] };\n', "index.html": HTML("/src/main.js"), "src/main.js": "x();\n" }, "src/main.js"],
+    ["the tests' root", { "vite.config.js": 'export default { test: { root: ".." } };\n', "index.html": HTML("/src/main.js"), "src/main.js": "x();\n" }, "src/main.js"],
+    ["a root in a comment", { "vite.config.js": 'export default {\n  // root: "../web",\n};\n', "index.html": HTML("/src/main.js"), "src/main.js": "x();\n" }, "src/main.js"],
+    ["a root through a const", { "vite.config.js": 'const rootDir = path.resolve(__dirname, "client");\nexport default { root: rootDir };\n', "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n" }, "client/src/main.js"],
+    ["a root with no page (Django, Flask)", { "vite.config.js": 'export default { root: "src" };\n', "src/main.js": "x();\n" }, "src/main.js"],
+  ])("Vite's own root and nothing else: %s", (_name, files, entry) => {
+    const dir = project({ "package.json": pkg({ vite: "^8.0.0" }), ...files });
+    const r = init(dir);
+    expect(r.code, r.out).toBe(0);
+    expect(readFileSync(join(dir, entry), "utf8")).toContain("genclass:init");
+  });
+
   it.each(['"nowhere"', '"../elsewhere"', "findRoot()"])("Vite's root that is not found is not guessed: %s", (root) => {
     const dir = project({ "package.json": pkg({ vite: "^8.0.0" }), "vite.config.js": `export default { root: ${root} };\n`, "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n" });
     const before = bytes(dir);

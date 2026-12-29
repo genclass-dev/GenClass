@@ -3,6 +3,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { blank, exportedObject, keysOf } from "./js-config.mjs";
 import { htmlFiles, serverKind, sitePages } from "./pages.mjs";
 import { maxSource, readText } from "./text.mjs";
 
@@ -368,18 +369,37 @@ function pageRoots(dir) {
 }
 
 /**
+ * Vite's own `root` in its config: { set, path }. `path` is the folder it names, also through a const of the file, or
+ * null when it cannot be read (a function's result). A plugin's or the tests' `root` is another setting; a config whose
+ * shape is not followed is searched for the word, and then `set` is false.
+ */
+function rootSetting(text) {
+  const code = blank(text ?? "");
+  const obj = exportedObject(code);
+  if (!obj) return { set: false, path: configPath(text, "root") };
+  const v = keysOf(text, code, obj).get("root");
+  if (!v) return { set: false, path: null };
+  const value = text.slice(v.at, v.end).trim();
+  const named = /^[A-Za-z_$][\w$]*$/.test(value) ? new RegExp(`\\bconst\\s+${value.replace(/\$/g, "\\$&")}\\s*=\\s*([^\\n]*)`).exec(text)?.[1] : value;
+  return { set: true, path: configPath(`root: ${named ?? ""}`, "root") };
+}
+
+/**
  * Where a Vite app's index.html is: Vite's `root` (vite.config, or the folder named in a package.json script, `vite
  * build client`), else this folder, else the only folder below it with an index.html that starts a module of the
  * project. `{ root, others }`: `others` are the other such folders when there is no telling which one is meant. `lost`:
- * vite.config sets a root that has no page here (outside the folder, a function's result): then nothing is guessed.
+ * vite.config sets a root that is not a folder of this project, or cannot be read: then nothing is guessed.
  */
 function viteRoot(dir, pkg) {
   const conf = firstFile(dir, VITE_CONFIGS);
-  const named = [configPath(conf && readText(conf), "root"), ...Object.values(pkg?.scripts ?? {}).map((x) => /\bvite(?:\s+(?:build|dev|serve|preview))?\s+(?!-)([\w./-]+)/.exec(String(x))?.[1])];
+  const own = rootSetting(conf && readText(conf));
+  const named = [own.path, ...Object.values(pkg?.scripts ?? {}).map((x) => /\bvite(?:\s+(?:build|dev|serve|preview))?\s+(?!-)([\w./-]+)/.exec(String(x))?.[1])];
   for (const n of named) if (n && isFile(join(dir, n, "index.html"))) return { root: join(dir, n), others: [] };
-  if (named[0]?.startsWith("..")) return { root: dir, others: [], lost: named[0].split(sep).join("/") };
+  const lost = own.path ? own.path.split(sep).join("/") : "set in vite.config";
+  if (own.set && lost.startsWith("..")) return { root: dir, others: [], lost };
   if (isFile(join(dir, "index.html"))) return { root: dir, others: [] };
-  if (/(?:^|[\s{,])root\s*:/.test((conf && readText(conf)) || "")) return { root: dir, others: [], lost: named[0] ? named[0].split(sep).join("/") : "set in vite.config" };
+  // a folder without a page: a server writes the page (Django, Flask), and the entry is looked for there and here
+  if (own.set) return own.path && isDir(join(dir, own.path)) ? { root: join(dir, own.path), others: [] } : { root: dir, others: [], lost };
   const below = pageRoots(dir);
   return below.length === 1 ? { root: below[0], others: [] } : { root: dir, others: below };
 }

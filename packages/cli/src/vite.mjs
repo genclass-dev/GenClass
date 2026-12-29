@@ -257,7 +257,8 @@ function namedConfig(cwd) {
       return /vite[^\\/]*$/i.test(name) ? name.replace(/^\.\//, "") : "";
     });
   const own = builds(scripts.build);
-  const found = own.length ? own : Object.values(scripts).flatMap(builds);
+  // (where "build" starts something else, which of the other scripts it runs is not known: one that names a config is enough)
+  const found = own.length ? own : Object.values(scripts).flatMap(builds).filter((x) => x !== null);
   if (!found.length || found.includes(null)) return null;
   const names = [...new Set(found)];
   return { names: names.filter(Boolean), file: own.length && names.length === 1 && names[0] ? names[0] : null };
