@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>Fix bugs as they happen, in your user's browser.</b><br>
-  One open-source script for your web app. It catches double charges, failed requests and race conditions while people<br>
-  use your app and, once you turn fixing on, fixes the ones it is sure of.
+  One open-source script for your web app. It catches double charges, failed requests and race conditions<br>
+  while people use your app. Turn fixing on, and it fixes the ones it is sure of.
 </p>
 
 <p align="center">
@@ -25,8 +25,8 @@
 
 <a href="https://genclass.dev/playground?src=github"><img src="docs/media/charged-twice.gif" width="100%" alt="A ticket shop. Pay is pressed twice and the server takes $992 for tickets that cost $496, with no error thrown. The same clicks are played again with GenClass on: it says Duplicate, 99% sure, ignores the extra press, and the customer is charged once."></a>
 
-<p align="center"><sub>The same clicks twice: first without GenClass, then with fixing turned all the way up (`heal`, `eager`). The shop is pretend,
-GenClass is real.
+<p align="center"><sub>The same clicks twice: first without GenClass, then with GenClass on its strongest settings, not the default. The shop
+is pretend, GenClass is real.
 <a href="https://genclass.dev/playground?src=github">Try it in your browser</a>, there is nothing to install.</sub></p>
 
 <a id="install"></a>
@@ -36,11 +36,12 @@ GenClass is real.
 Run one of these in your web app's folder:
 
 ```bash
-npx genclass                             # guided setup, with a free account and a dashboard
-npx @genclass/runtime init --no-token    # no account: shows you the one line it adds, then adds it
+npx genclass                             # free account and dashboard, with visitor analytics and visit replay
+npx @genclass/runtime init --no-token    # no account: shows you the change, asks, then adds it
 ```
 
-It only reports at first. When you like what you see, turn fixing on and publish your app again:
+At first it only reports, in the browser's console and in your dashboard if you have one. To turn fixing on, run this and publish
+your app again:
 
 ```bash
 npx @genclass/runtime init --mode guard
@@ -50,7 +51,7 @@ npx @genclass/runtime init --mode guard
   `<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"></script>`
 - **Building with a coding agent?** Tell it to run `npx genclass status --json` and then `npx genclass setup --yes`. It
   gives you a link so that you can approve the sign-in.
-- **Dashboard still empty?** Nothing is sent from `localhost`, so it fills up once people open your live site.
+- **Dashboard still empty?** It fills up once people open your live site.
 - **Want it gone?** `npx genclass remove`, or `npx @genclass/runtime remove` if you went without an account.
 
 It works with React, Next.js, Vue, SvelteKit, Angular, Solid and plain HTML
@@ -63,16 +64,16 @@ Every other way to install it is in the [install guide](docs/runtime/INSTALL.md)
 
 | Bug | What your user sees | How GenClass does today |
 |---|---|---|
-| Double submit | They pressed Pay twice, so they paid twice | **What it's best at.** With fixing on, it stopped 70 of 70 double orders in test apps on seven frameworks. Presses more than 0.3 seconds apart always count as meant |
+| Double submit | They pressed Pay twice, so they paid twice | **What it's best at.** With fixing on, it stopped 70 of 70 double orders in test apps on seven frameworks, and 59% of the accidental second presses in a harder test. Presses more than 0.3 seconds apart always count as meant |
 | Failed and slow requests | The page gave up after one bad answer from the server | Names 83% of the failing and 97% of the slow ones. `heal` tries again for you |
 | Old answer on top of a new one | They searched for "mint" and got the results for "mi" | Hard to see from inside the page, and it misses most of them. Your [coding agent](#have-your-coding-agent-fix-it-for-good) can find these with it |
 | Uncaught error | Something broke | You get the error with the click and the request that came before it |
 | Frozen page, unreadable text | A closed popup left the page ignoring every click, or a button is white on white | Measured checks, on your own machine by default. `visual: true` turns them on for your live site ([how they work](docs/runtime/VISUAL.md)) |
 
 We also played 910 visits to 35 small apps it had never seen, 24 of them written by us for this test. Of the 511 visits that
-went wrong, `heal` put 21 right and `guard` 8. Of the 399 that were fine, `heal` broke 4 and `guard` 3. It tells you about
-far more than it fixes: it names 53% of the problems, is right 88% of the time when it names one, and gives 1.2 false names in
-100 visits. All of that was in Chromium, and [every number we've measured](docs/runtime/RESULTS.md) is public, good or bad.
+went wrong, `heal` put 21 right and `guard` 8. Of the 399 that were fine, `heal` broke 4 and `guard` 3. It finds more than it
+fixes: it names 53% of the problems, is right 88% of the time when it does, and gives 1.2 false names in 100 visits. All of that
+was in Chromium, and [every number we've measured](docs/runtime/RESULTS.md) is public, good or bad.
 
 ## Have your coding agent fix it for good
 
@@ -100,21 +101,19 @@ Live Watch (beta) shows the open screens on your site all at once, and replays a
 
 ## What it sends
 
-On your live site, GenClass sends us (genclass.dev) anonymous diagnostics unless you turn them off, and we use them to make it
-better: what it decided, counts, your site's name and the page's path, the device type and the country. No text from the page. `telemetry: false` or
-`npx @genclass/runtime init --no-telemetry` turns that off. Nothing is sent from `localhost`.
+Your live site sends us (genclass.dev) anonymous diagnostics unless you turn them off, with or without an account. We use them to
+make GenClass better: what it decided, counts, your site's name and the page's path, the device type and the country. No text from
+the page. `telemetry: false` or `npx @genclass/runtime init --no-telemetry` turns that off. Nothing is sent from `localhost`.
 
 The guided setup also turns on two things, and tells you first. `npx genclass setup --no-analytics --no-watch` leaves them out:
 
 - **Visitor analytics:** page views, scrolling and clicks, with no cookies. In the EU and the UK, ask your visitors first.
-- **Live Watch:** a replay of each visit, page text included. Visits from the EU, the EEA, the UK, Switzerland and Quebec
-  are not recorded.
+- **Live Watch:** a replay of each visit, with the page's text and the visitor's city. Say so in your privacy page. Visits from the
+  EU, the EEA, the UK, Switzerland and Quebec are not recorded.
 
 [TELEMETRY.md](packages/runtime/TELEMETRY.md) lists every field.
 
 ## Is it safe to add to my app?
-
-By default GenClass only reports. It doesn't hold, delay or change anything until you pick a mode that does.
 
 | Mode | What it does |
 |---|---|
@@ -122,8 +121,8 @@ By default GenClass only reports. It doesn't hold, delay or change anything unti
 | `guard` | Ignores an accidental second press, shares one answer between repeated requests and drops old answers, when it is sure |
 | `heal` (experimental) | Also retries failed requests, asks a slow one a second time and serves cached answers |
 
-- **In `observe` your app stays as it was.** All 416 correct test pages did. In `guard` and `heal` 11 of them got worse, all
-  pages where two login renewals run at the same moment.
+- **In `observe` your app stays as it was.** So did all 416 correct pages in our lab. In `guard` and `heal` 11 of those got worse,
+  all of them pages where two login renewals run at the same moment.
 - **For payments and sign-in, let it only watch.** That's what [we recommend](packages/runtime/INTERCEPTION.md#money-and-identity-flows):
   `requests: { protect: ["preset:payments", "preset:auth"] }`. It then won't stop a double press there either, so keep an
   idempotency key on your server.
