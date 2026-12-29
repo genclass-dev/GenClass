@@ -486,6 +486,8 @@ export function showByHand({ major, file, lines, why }) {
   out();
   for (const l of lines) out(`    ${c.cyan(l)}`);
   out();
+  note("When they are in: npx genclass status");
+  out();
 }
 
 /** Shows the two Vite settings and writes them on a yes (--yes, or one question on a terminal). */
