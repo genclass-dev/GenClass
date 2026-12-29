@@ -27,6 +27,8 @@ export interface PressInfo {
 /** A press without a write is watched this long; one with a write until this long after the write left. */
 const IDLE_MS = 600;
 const RENDER_MS = 50;
+/** From then on, while the write has no answer, whether anything else changes is watched for as long as a press can be an impatient one (second.ts). */
+const STILL_MS = 2500;
 /** An app that heard of the failure gets this long to take the change back. */
 const SETTLE_MS = 120;
 /** One gesture tells several events: keydown and click, click and submit. */
@@ -99,8 +101,8 @@ function matters(n: Node, on: Node): boolean {
   return false;
 }
 
-/** The records of a while as the few things that are different at its end; the first `mark` of them came early. */
-function compare(recs: MutationRecord[], mark = 0): Seen {
+/** The records of a while as the few things that are different at its end; the first `mark` of them came early. `all`: also a popup that opened. */
+function compare(recs: MutationRecord[], mark = 0, all = false): Seen {
   const seen = nothing();
   const { list, to } = seen;
   const old = new Map<Node, Map<string, [string | null, number]>>();
@@ -142,7 +144,7 @@ function compare(recs: MutationRecord[], mark = 0): Seen {
   };
   const put = (k: Change["k"], n: Node, on: Node, a: string | null, b: string | null, i: number, more?: Partial<Change>) => {
     // ("Saving…" claims nothing)
-    if (list.length < MAX_CHANGES && !WAIT.test(b ?? "") && !(/[+-]/.test(k) && popup(n))) list.push({ k, n, on, a, b, early: i < mark, ...more });
+    if (list.length < MAX_CHANGES && !WAIT.test(b ?? "") && (all || !(/[+-]/.test(k) && popup(n)))) list.push({ k, n, on, a, b, early: i < mark, ...more });
   };
   const value = (n: Node, name: string, a: string | null, i: number): void => {
     const b = name ? (n as Element).getAttribute(name) : (n as Text).data;
@@ -257,6 +259,8 @@ interface Hit {
   /** A control's own state, which no record tells. */
   state?: string;
   eye?: Watcher | undefined;
+  /** Nothing had changed when the first look ended: what has since. */
+  next?: Watcher | undefined;
   /** Records there were when the write left. */
   mark?: number;
   timer?: unknown;
@@ -314,7 +318,7 @@ export class Press implements Sense {
     this.dead = true;
     this.stop();
     this.release();
-    for (const p of this.hits) p.eye?.end();
+    for (const p of this.hits) p.eye?.end(), p.next?.end();
     for (const e of this.eyes) e.end();
     this.eyes.clear();
     this.hits = [];
@@ -348,7 +352,7 @@ export class Press implements Sense {
   private open(name: string, t: number): Hit {
     const last = this.hits[0] as Hit | undefined;
     if (last && t - last.t <= GESTURE_MS) return last;
-    if (last) this.close(last);
+    if (last) this.close(last), last.next?.end();
     const p: Hit = { t, name, ids: new Set(), el: null, roots: [], list: [], saved: 0, asked: 0 };
     this.hits = [p, ...this.hits.slice(0, 7)];
     if (!this.heavy.has(name) && debt(this.host) < 20) p.eye = this.eye();
@@ -412,7 +416,20 @@ export class Press implements Sense {
       p.list = seen.list;
       p.el &&= follow(p.el, seen.to) ?? p.el;
       if (p.state !== undefined && stateOf(p.el!) === p.state) p.list.push({ k: "state", n: p.el!, on: p.el!, a: null, b: p.state, early: true });
+      if (p.mark === undefined || compare(eye.recs, 0, true).list.length) return;
+      const next = (p.next = this.eye(p.roots));
+      this.after(STILL_MS, () => next.end());
     });
+  }
+
+  /** Nothing the visitor could see has changed since the press that made the app send this. (False too where nobody knows.) */
+  still(op: OpRec): boolean {
+    const p = this.dead ? undefined : this.hitOf(op);
+    if (!p) return false;
+    this.close(p);
+    if (!p.next || p.list.length) return false;
+    p.next.take();
+    return !p.next.over && !paid(this.host, () => compare(p.next!.recs, 0, true).list.length);
   }
 
   private hitOf(op: OpRec): Hit | undefined {

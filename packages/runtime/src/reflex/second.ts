@@ -9,9 +9,15 @@
 // now (the row below moved up), with nothing else done in between, and only when that one made the app send something: a
 // write, or, where the button sends a form or says that it orders, pays or sends, anything.
 // Faster than that nobody has read what the page says since, so the second press can hardly be an answer to it; it may
-// still be meant (+1, +1), and that is what the model weighs. Any later press is heard, whatever the first one does:
-// somebody who presses "Pay" again after a second may have seen a reason to. (Two equal writes of such presses are
-// reported, src/observe/cache.ts, never held or merged.) A key that is held down is one press, however long.
+// still be meant (+1, +1), and that is what the model weighs.
+//
+// A later press is asked about in one case only: nothing seems to happen, and the visitor presses again (docs/runtime/
+// REFLEX-NEXT.md). That is less than 2.5 s after the first, while something it made the app send still has no answer (a
+// write, or what the app reads after one) and none has failed, with nothing skipped since, and while nothing the visitor can
+// see has changed since the first (press.ts): who sees the next post to approve, or "Listening…", presses for that. Not on
+// what is on or off, counts, steps or undoes. Any other later press is heard, whatever the first one does: somebody who
+// presses "Pay" again when it has failed has a reason to. (Two equal writes of such presses are reported,
+// src/observe/cache.ts, never held or merged.) A key that is held down is one press, however long.
 //
 // It is asked once: a press that is heard goes on as if nobody had asked, and one that is skipped is gone, whatever
 // becomes of the first one. Nothing here ever presses anything. Pressing again always works: at most two presses in a row
@@ -54,11 +60,11 @@ export interface SecondPress {
 
 /** From here on it is a press of its own: nobody presses twice by accident so slowly, and there was time to look. */
 const TWICE_MS = 300;
+/** Up to here a press can be an impatient one: the first is still being worked on, and the page shows nothing of it. */
+const SLOW_MS = 2500;
 /** Sooner for what is on or off: people flick a switch and see it move, and a flick that is lost leaves it the wrong way round. */
 const FLICK_MS = 200;
 const FLICKS = "input[type=checkbox],[role=checkbox],[role=switch]";
-/** A key that is held down says so again after this at the latest. */
-const HOLD_MS = 1500;
 /** So many presses in a row can be skipped. */
 const SKIPS = 2;
 /** Presses with less than this between them are one run: a stepper, a keypad. */
@@ -368,7 +374,7 @@ export class Second implements Sense {
     this.last = now;
     const { clock } = this.host;
     clock.clearTimeout(this.timer);
-    this.timer = clock.setTimeout(() => this.last === now && this.forget(), HOLD_MS);
+    this.timer = clock.setTimeout(() => this.last === now && this.forget(), SLOW_MS);
   }
 
   private double(k: Kind, n: number): void {
@@ -459,10 +465,14 @@ export class Second implements Sense {
     const { env } = this.host;
     const gap = n.at - h.at;
     const repeat = !!key?.e.repeat;
-    if (gap < 0 || (!repeat && (n.at - (h.skips?.at ?? h.at) >= (n.c.matches(FLICKS) ? FLICK_MS : TWICE_MS) || (h.skips?.n ?? 0) >= SKIPS))) return;
+    if (gap < 0 || (!repeat && (h.skips?.n ?? 0) >= SKIPS)) return;
+    const flick = n.c.matches(FLICKS);
+    const slow = !repeat && n.at - (h.skips?.at ?? h.at) >= (flick ? FLICK_MS : TWICE_MS);
+    if (slow && (flick || h.skips || gap >= SLOW_MS || n.state !== h.state || n.text !== h.text || n.label !== h.label || goesOn(n))) return;
     const same = this.where(h, n);
     if (!same) return;
     const sent = (h.sent = this.sentBy(h));
+    if (slow && !(sent.some(isWrite) && sent.some((o) => o.end === undefined) && !sent.some(bad) && this.host.still?.(sent.find(isWrite)!))) return;
     const open = !!h.op.chainWrites && [...env.ops.inFlight].some((o) => h.ids.has(o.root!));
     if (!sent.length && !open) return;
     n.prev = sent;
@@ -604,6 +614,9 @@ export class Second implements Sense {
     if (s.trigger === "press") for (const k in s.press2.numbers) put(`k.${k}`, s.press2.numbers[k]);
   }
 }
+
+/** What it says is one more, one less, a digit, a step or a step back: pressed again and again, at any pace. */
+const goesOn = ({ label, text }: Hit): boolean => /^\s*([-+＋➕−–➖]|\p{Nd}{1,2}\s*$)/u.test(label) || /^[-+＋➕−–➖]/.test(text) || STEP.test(label) || UNDO.test(label);
 
 /** The button a form is sent with, where Enter sends it: the browser's own choice, else its first one. */
 function submits(form: HTMLFormElement, e: Event): Element {

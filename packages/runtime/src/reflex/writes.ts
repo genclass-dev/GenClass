@@ -6,9 +6,13 @@
 //
 // `unsafe` says which writes must not be done twice. What a PUT, PATCH or DELETE does is up to the server ("PUT
 // /mail/7/send", {"qtyReceived": 5}, a mail to the customer with every {"status": "shipped"}), so the method is no proof.
-// Without a key the server must have said when to come back (429 or 503 with Retry-After): it took nothing on. After any
-// other failure, a plain 503 too, the work may be done. The app must also have read the thing, and what is sent must be a
-// new value for fields it has. `barred` says when a write must not go out now. Both are asked again before every send. The app gets its first
+// Without a key the app must have read the thing, and what is sent must be a new value for fields it has. And the server must
+// have said when to come back (429 or 503 with Retry-After: it took nothing on), or GenClass looks first. After a lost line,
+// a 502 or a plain 503 the work may be done; so before every send, and not before such a write is usually over, the address
+// the app read the thing from is read again. Only where all that the write sets still is as it was (the entry a DELETE takes
+// away still there) is it sent. Where it is done, or the look says nothing, the app gets its failure: that it was done
+// after all is not GenClass's to say. After a 500, a 504 or a time limit nothing is sent.
+// `barred` says when a write must not go out now. Both are asked again before every send. The app gets its first
 // failure whenever a repeat does not end well (what the server says about the second copy can be the work of the first),
 // and at once when the visitor goes on, so that what the app does about the failure (it rolls back, it signs out) never
 // lands on top of what they do next. A newer write waits for a repeat that is on its way.
@@ -25,6 +29,12 @@ import { isRead, resource, type OpRec } from "../trace/ops.js";
 import { guard, lg, type Put, type Sense, type SenseHost } from "./sense.js";
 
 const PAUSE_MS = 400;
+/**
+ * After these the app's server may never have seen the write, and whether it did is looked up: a line that broke, a gateway
+ * without a server behind it. Not after a time limit (504, 408): the server may still be at it. Not after a 500: the
+ * app's own code ran, and may have sent its mail before it broke.
+ */
+const LOOK = /^(0|50[23]|52[0-3])$/;
 /** (More brought nothing in the visits, and the app waits.) */
 const SENDS = 2;
 /**
@@ -73,6 +83,8 @@ export interface WriteInfo {
   certain?: boolean;
   /** What Retry-After asks for (log of ms). */
   after?: number | undefined;
+  /** Whether the server has it is not known: it is looked up before each send. */
+  look?: boolean;
   /** How often the app sent a failed write of this kind again by itself. */
   mine?: number | undefined;
 }
@@ -126,6 +138,10 @@ interface Rec extends Sent {
   asked?: boolean;
   /** The last answer said when to come back: the server took nothing on. */
   refused?: boolean;
+  /** The last answer does not say whether it was done, but a look can. */
+  unsure?: boolean;
+  /** Where the app had read the thing. */
+  from?: string;
   /** The app sent it again by itself. */
   redone?: boolean;
   /** A repeat went through then. */
@@ -392,15 +408,24 @@ export class Writes implements Sense {
         this.count(r, 1, 0);
       }
       const how = { status: f.kind === "http" ? f.status! : 0, after: f.after };
-      r.refused = refused(how);
+      this.told(r, how);
       const wait = f.kind === "timeout" ? undefined : soon(how);
       const why = !req.replayable ? "the request body cannot be replayed" : wait === undefined ? "not after such an answer" : (this.barred(r) ?? this.unsafe(r));
       const [n, m] = this.known.get(req.signature) ?? [0, 0];
-      const write: WriteInfo = { absolute: this.absolute(r), certain: f.status === 429, after: asked(how) ? lg(asked(how)) : undefined, mine: n > 1 ? m / (n - 1) : undefined };
+      const write: WriteInfo = { absolute: this.absolute(r), certain: f.status === 429, after: asked(how) ? lg(asked(how)) : undefined, ...(!why && this.looks(r) && { look: true }), mine: n > 1 ? m / (n - 1) : undefined };
       return { spec: { write, can: { retry: why } }, run: (_action: string, a: Again) => this.again(r, a, wait ?? 0) };
     });
     return look ?? no("not possible here");
   }
+
+  /** What an answer says about whether the write was done. */
+  private told(r: Rec, o: Outcome): void {
+    r.refused = refused(o);
+    r.unsure = !r.refused && LOOK.test(`${o.status || 0}`);
+  }
+
+  /** It is sent again only after a look. */
+  private looks = (r: Rec): boolean => !!r.unsure && !asks(r) && this.keyOf(r) === undefined;
 
   /** Why this write must not be sent again now. */
   private barred(r: Rec): string | null {
@@ -438,7 +463,7 @@ export class Writes implements Sense {
     if (req.headers?.some((h) => h.startsWith("if-"))) return "it holds only for the version it was made for";
     if (this.keyOf(r) !== undefined || asks(r)) return null;
     if (fieldsOf(r).some(([k]) => RELATIVE.test(k))) return "it says by how much, not to what";
-    return r.refused && (req.method === "DELETE" ? this.gives(r) : this.absolute(r)) ? null : `a ${req.method} may have been done already`;
+    return (r.refused || (r.unsure && this.host.quiet)) && (req.method === "DELETE" ? this.gives(r) : this.absolute(r)) ? null : `a ${req.method} may have been done already`;
   }
 
   /** Whether a write says by how much (`by`), and whether it says what it is to be (`sets`, as far as its endpoint showed). */
@@ -485,17 +510,35 @@ export class Writes implements Sense {
    */
   private thing(r: Rec, since: boolean): Obj | null | undefined {
     const a = at(r.req);
-    const [up, id] = cut(a);
+    const [up] = cut(a);
     let last: Obj | null | undefined;
     for (const [url, s] of this.seen) {
       if ((since ? s.op.start < r.op.start : s.op.end! > r.op.start) || !(url === a || url === up || (!since && cut(url)[1] === cut(up)[1]))) continue;
-      const b = parseJsonBody(s.text!());
-      const rows = url === a ? undefined : rowsOf(b);
-      if (url === a) last = [b, ...Object.values(isObj(b) ? b : {})].find((y): y is Obj => isObj(y) && idOf(y) != null) ?? (isObj(b) ? b : last);
-      // (an id that is the place in the list is another thing's once one is gone)
-      else if (rows && !(rows.length && rows.every((y, i) => +(idOf(y) as string) === i))) last = rows.find((y) => String(idOf(y)) === id) ?? (since ? null : last);
+      const x = inAnswer(a, url, s.text!());
+      if (x === undefined || (x === null && !since)) continue;
+      last = x;
+      if (!since) r.from = s.req.url;
     }
     return last;
+  }
+
+  /** Read again what the app had read: why the write must not be sent, or undefined where nothing of it was done. */
+  private async done(l: Loop, ms: number): Promise<string | undefined> {
+    const { r } = l;
+    const was = this.was(r);
+    // (with the login the write had; what says something about a body or a version is the write's own)
+    const headers = [...r.headers()].filter(([k]) => !/^(content-|if-)/i.test(k));
+    const ask = async (): Promise<string | undefined> => {
+      const x = await this.host.quiet!("look", () => (this.host.global.fetch as typeof fetch)(r.from!, { headers, cache: "reload" }));
+      return x.status === 200 ? x.text() : undefined;
+    };
+    const b = r.from && was ? await Promise.race([ask().catch(() => undefined), this.nap(l, ms)]) : undefined;
+    l.wake?.();
+    const x = b ? inAnswer(at(r.req), resource(r.from), b) : undefined;
+    if (x === undefined) return "the server does not say whether it was done";
+    if (r.req.method === "DELETE") return x ? undefined : "it is gone already";
+    const o = sentIn(r, was) ?? {};
+    return x && Object.keys(o).every((k) => text(x[k]) === text(was![k])) ? undefined : "it was done, or somebody else changed it";
   }
 
   // ---------------------------------------------------------------------------------------------- sending again
@@ -533,11 +576,20 @@ export class Writes implements Sense {
     const { clock } = this.host;
     const label = opLabel(r.op);
     const left = () => l.t + LONGEST_MS - clock.now();
+    let from = r.op.start;
+    /** (A line that broke says nothing about the server: it may be at work on it as long as such a write usually takes.) */
+    const still = () => (this.looks(r) ? from + 2 * (this.host.env.base.latency(r.req.signature)?.p95 ?? 0) - clock.now() : 0);
     let sends = 0;
-    for (let pause = Math.max(PAUSE_MS, first); sends < SENDS && pause < left(); ) {
+    for (let pause = Math.max(PAUSE_MS, first, still()); sends < SENDS && pause < left(); ) {
       await this.nap(l, pause);
       if (this.over(l)) break;
+      if (this.looks(r)) {
+        const why = await this.done(l, left());
+        if (why) r.stop ??= why;
+        if (this.over(l)) break;
+      }
       sends++;
+      from = clock.now();
       l.flying = true;
       const o = await Promise.race([a.send().catch((): Outcome => ({ status: 0 })), this.nap(l, left())]);
       l.flying = false;
@@ -554,9 +606,9 @@ export class Writes implements Sense {
         return { changed: `Sent ${label} again (${sends} of ${SENDS}); the app got the ${o.status} of that.` };
       }
       const wait = soon(o);
-      r.refused = refused(o);
+      this.told(r, o);
       if (wait === undefined || this.over(l)) break;
-      pause = Math.max(PAUSE_MS * 2 ** sends, wait);
+      pause = Math.max(PAUSE_MS * 2 ** sends, wait, still());
     }
     if (sends) this.vain.set(hostOf(r.op), clock.now());
     a.give();
@@ -591,6 +643,16 @@ export class Writes implements Sense {
       if (this.seen.size > MAX_SEEN) this.seen.delete(this.seen.keys().next().value!);
     });
   }
+}
+
+/** The thing at the address `a` as the answer of `url` shows it (its own, or a list's): null where a list does not hold it, undefined where it says nothing. */
+function inAnswer(a: string, url: string, answer: string | undefined): Obj | null | undefined {
+  const b = parseJsonBody(answer);
+  if (url === a) return [b, ...Object.values(isObj(b) ? b : {})].find((y): y is Obj => isObj(y) && idOf(y) != null) ?? (isObj(b) ? b : undefined);
+  const rows = rowsOf(b);
+  // (an id that is the place in the list is another thing's once one is gone)
+  if (!rows || (rows.length && rows.every((y, i) => +(idOf(y) as string) === i))) return undefined;
+  return rows.find((y) => String(idOf(y)) === cut(a)[1]) ?? null;
 }
 
 /** Nothing of a large body is kept. */

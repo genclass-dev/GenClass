@@ -98,8 +98,10 @@ for (const mode of ["guard", "heal"] as const) {
         for (const gap of [90, 200, 280]) expect([gap, await writes({ mode, used, gap, named: true })]).toEqual([gap, 1]);
         expect(await writes({ mode, used, gap: 600, named: true })).toBe(2);
       });
-      it("two presses 0.3 s apart or more are two orders, before the answer and after it", async () => {
-        for (const [latency, gap] of [[400, 300], [400, 900], [900, 300], [900, 600], [900, 1200]]) expect([latency, gap, await writes({ mode, used, latency, gap })]).toEqual([latency, gap, 2]);
+      it("two presses 0.3 s apart or more are two orders, once the first is answered or the page showed that it heard", async () => {
+        for (const [latency, gap] of [[200, 300], [400, 900], [900, 1200], [900, 2400]]) expect([latency, gap, await writes({ mode, used, latency, gap })]).toEqual([latency, gap, 2]);
+        const draw = () => void (document.getElementById("t")!.textContent += " (one ordered)");
+        for (const [latency, gap] of [[400, 300], [900, 600], [4000, 2400]]) expect([latency, gap, await writes({ mode, used, latency, gap, draw })]).toEqual([latency, gap, 2]);
       });
       it("a button that says + counts each press", async () => {
         for (const label of ["+", "+1", "Add one", "Add to cart", "Vote", "Clap", "Weiter"]) for (const gap of [140, 200, 260, 320]) {

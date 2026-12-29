@@ -2869,6 +2869,8 @@ export class RuntimeImpl implements Runtime {
       resync: (stores) => this.resync(stores),
       user: () => this.ctx.user,
       held: (ms) => this.sum.held(ms),
+      quiet: (name, f) => this.runAsGenClass(name, f),
+      still: (op) => !!this.press?.still(op),
       sent: (x) => this.visit?.sent(x),
       failed: (op, answer) => this.visit?.failed(op, answer),
       says: (op) => this.writes?.says(op),
