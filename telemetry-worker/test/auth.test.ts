@@ -7,6 +7,7 @@ import { handle, type Env, type HandleOptions } from "../src/collector.js";
 import {
   authRetention,
   checkGoogleClaims,
+  googlePicture,
   CLIENT_NAME_RE,
   CLI_TOKEN_RE,
   GITHUB_TOKEN_URL,
@@ -418,7 +419,7 @@ describe("accounts: a visitor already signed in sees the account, not Get starte
     // the hash is what keeps it there: the page's script sends only a bare /account on to Get started
     const html = await (await call(env, "GET", "/account", { cookie })).text();
     expect(html).toContain('if (cfg.start && !location.hash) { location.replace("/account/get-started"); return; }');
-    expect(html).toContain('<div id="projects" data-v="projects">');
+    expect(html).toContain('<div id="projects" data-v="projects" data-both>');
     // a ?next still wins, and a sign-in that just finished still lands on /account (tested with each provider)
     expect((await call(env, "GET", "/login?next=%2Faccount%2Fbilling", { cookie })).headers.get("location")).toBe("/account/billing");
   });
@@ -716,8 +717,8 @@ describe("accounts: apps owned by an account", () => {
     expect(html).toContain("Connect to your project");
     expect(html).toContain("npx @genclass/runtime login"); // latest on npm is 0.2.x until 0.3.0
     // observe, as the prompts start (2026-11-24)
-    expect(html).toContain(`GenClass.init({ token: &#34;${project.token}&#34; })`);
-    expect(html).toContain(`data-token=&#34;${project.token}&#34;`);
+    expect(html).toContain(`GenClass.init({ token: &#34;${project.token}&#34;, watch: true })`);
+    expect(html).toContain(`data-token=&#34;${project.token}&#34; data-watch=&#34;on&#34;`);
     // RUNTIME_ON_NPM unset: the runtime that reads keys is named first
     expect(html).toContain("Project keys need @genclass/runtime 0.3.0-beta.0, which is not published yet.");
     // as the runtime behaves (src/telemetry/config.ts isLocalHost; its console says so): a key does not make a
@@ -730,6 +731,11 @@ describe("accounts: apps owned by an account", () => {
     expect((await call(env, "GET", `/api/account/projects/${project.id}/stats`, { cookie: b.cookie })).status).toBe(404);
     expect((await call(env, "GET", "/account/apps/nothex", { cookie: a.cookie })).status).toBe(404);
     expect((await call(env, "GET", `/account/apps/${project.id}`, {})).headers.get("location")).toBe(`/login?next=${encodeURIComponent(`/account/apps/${project.id}`)}`);
+    // a link to a moment of a recording keeps it through the sign-in; anything else in the address is dropped
+    const moment = `/account/apps/${project.id}?rec=0123456789abcdef&at=42000`;
+    expect((await call(env, "GET", `${moment}&x=1`, {})).headers.get("location")).toBe(`/login?next=${encodeURIComponent(moment)}`);
+    expect(safeNext(moment)).toBe(moment);
+    expect((await call(env, "GET", `/account/apps/${project.id}?rec=../x&at=1`, {})).headers.get("location")).toBe(`/login?next=${encodeURIComponent(`/account/apps/${project.id}`)}`);
     const aSession = sql.rows("SELECT s.id FROM auth_sessions s JOIN accounts a ON a.id = s.account_id WHERE a.email = 'ada@example.com' AND s.revoked IS NULL")[0]!.id as string;
     expect((await call(env, "DELETE", `/api/account/sessions/${aSession}`, { cookie: b.cookie })).status).toBe(404);
     expect((await me(env, { cookie: a.cookie })).status).toBe(200);
@@ -1014,6 +1020,52 @@ describe("accounts: Google sign-in (OIDC code flow, PKCE, confidential client)",
     expect(sql.rows("SELECT google_sub FROM accounts WHERE id = ?", victim.account.id)[0]!.google_sub).toBeNull();
     // the pending choice is single-use
     expect((await call(env, "POST", "/api/auth/pending", { body: {}, cookie: `__Host-gc_pending=${pending}` })).status).toBe(400);
+  });
+
+  it("keeps Google's picture (migration 0031): at sign-up, refreshed at every Google sign-in, set by Link and by the email-collision choice", async () => {
+    const PIC = "https://lh3.googleusercontent.com/a/ACg8ocK-ada=s96-c";
+    const NEW = "https://lh3.googleusercontent.com/a/ACg8ocK-ada-new=s96-c";
+    const base = (n: string, sub: string, email: string, picture?: unknown) => ({ iss: "https://accounts.google.com", aud: GOOGLE.GOOGLE_CLIENT_ID, exp: now() + 600, nonce: n, sub, email, email_verified: true, ...(picture === undefined ? {} : { picture }) });
+    const { env, sql } = setup(GOOGLE);
+    const pic = (sub: string) => sql.rows("SELECT google_picture FROM accounts WHERE google_sub = ?", sub)[0]?.google_picture ?? null;
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", PIC) });
+    expect(pic("g-pic")).toBe(PIC);
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", NEW) });
+    expect(pic("g-pic")).toBe(NEW);
+    // a picture Google no longer gives, or one that is not on googleusercontent.com, is not kept
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", "https://evil.example/ada.png") });
+    expect(pic("g-pic")).toBeNull();
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com", NEW) });
+    await google(env, { claims: (n) => base(n, "g-pic", "ada@gmail.com") });
+    expect(pic("g-pic")).toBeNull();
+    // Link
+    const bob = await signedIn(env, "bob@example.com");
+    await google(env, { link: true, cookie: bob.cookie, claims: (n) => base(n, "g-bob", "bob@gmail.com", PIC) });
+    expect(sql.rows("SELECT google_sub, google_picture FROM accounts WHERE id = ?", bob.account.id)[0]).toEqual({ google_sub: "g-bob", google_picture: PIC });
+    // the email-collision page's "Create a separate account"
+    const pending = cookieValue((await google(env, { claims: (n) => base(n, "g-bob2", "bob@example.com", NEW) })).res, "__Host-gc_pending")!;
+    expect((await call(env, "POST", "/api/auth/pending", { body: {}, cookie: `__Host-gc_pending=${pending}` })).status).toBe(200);
+    expect(pic("g-bob2")).toBe(NEW);
+    // a GitHub or password account has none
+    expect(sql.rows("SELECT google_picture FROM accounts WHERE google_sub IS NULL").every((r) => r.google_picture === null)).toBe(true);
+  });
+
+  it("googlePicture: only an https address on googleusercontent.com", () => {
+    expect(googlePicture("https://lh3.googleusercontent.com/a/x=s96-c")).toBe("https://lh3.googleusercontent.com/a/x=s96-c");
+    expect(googlePicture("https://googleusercontent.com/x")).toBe("https://googleusercontent.com/x");
+    for (const v of [
+      "http://lh3.googleusercontent.com/a/x",
+      "https://lh3.googleusercontent.com.evil.example/a/x",
+      "https://evilgoogleusercontent.com/a/x",
+      "https://user:pw@lh3.googleusercontent.com/a/x",
+      "https://lh3.googleusercontent.com:8443/a/x",
+      "javascript:alert(1)",
+      `https://lh3.googleusercontent.com/${"a".repeat(1000)}`,
+      "",
+      null,
+      42,
+      { url: "https://lh3.googleusercontent.com/a/x" },
+    ]) expect(googlePicture(v), String(v)).toBeNull();
   });
 
   it("Link Google while signed in attaches it to that account; later Google sign-ins open it; a taken Google account is refused", async () => {
@@ -2086,7 +2138,7 @@ describe("accounts: the agent link (POST /api/account/projects/<id>/link) and St
     expect(r.status).toBe(200);
     const html = await r.text();
     expect(html).toContain("<title>New app | GenClass</title>");
-    expect(html).toContain("<h1>Create a new app</h1>");
+    expect(html).toContain("<h1 data-dev>Create a new app</h1>");
     expect(html).toContain('<form class="pnl newp" id="new-app" novalidate>');
     expect(html).toContain("<option>ada&#39;s Org</option>");
     expect(html).toContain('<label for="appname">App name</label>');
@@ -2107,12 +2159,12 @@ describe("accounts: the agent link (POST /api/account/projects/<id>/link) and St
     expect(projects).not.toContain('class="sb-add"');
     expect(projects).not.toContain('<span class="sb-gl">Apps</span>');
     expect(projects).toContain('<li class="pcard" data-name="shop">');
-    expect(projects).toContain("<h1>Apps</h1>");
+    expect(projects).toContain("<h1 data-dev>Apps</h1>");
     expect(projects).toContain('placeholder="Search your apps" aria-label="Search your apps"');
     expect(projects).toContain('<p class="quiet hidden" id="pnone">No app matches your search.</p>');
     expect(projects).not.toContain("<h1>Projects</h1>");
     expect(projects).not.toMatch(/<span>New project<\/span>|Search for a project|No project matches/);
-    expect(projects).toContain("<h1>Account settings</h1>");
+    expect(projects).toContain("<h1 data-dev>Account settings</h1>");
   });
 
   it("/account/new?name=: the page check's site fills in the project name, through sign-in; markup in it stays text", async () => {
@@ -2693,7 +2745,7 @@ describe("POST /start signed in: the one click puts the app in the account", () 
     const j = await handle(new Request(`${ORIGIN}/start`, { method: "POST", headers }), env, { now: () => clock });
     expect(j.status).toBe(201);
     const body = (await j.json()) as Record<string, string>;
-    expect(body.command).toBe(`npx @genclass/runtime init --token ${body.token} --mode heal`);
+    expect(body.command).toBe(`npx @genclass/runtime init --token ${body.token}`);
     expect(body.copiedUrl).toMatch(/^\/account\/apps\/[^/]+#connect$/);
     // no trustworthy Origin (CSRF check): nothing is made, the signed-in form asks
     const before = sql.rows("SELECT COUNT(*) AS n FROM projects")[0]!.n;

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A layer that holds the scroll lock</title>
+<script src="/dist/genclass.global.js" data-model="off" data-telemetry="off" data-mode="guard" data-visual="fix"></script>
+<style>
+  /* Layers that are not marked up as dialogs, opened by the test after the page has settled (VISUAL.md 19, the hand
+     check of 2026-12-25). openLayer(name) locks the body's scroll inline, as consent scripts do; closeLayer() removes
+     the layer and forgets the lock, which is the leak the check is for. Fixes are on: a lock a consent window holds
+     must never be released. */
+  body { margin: 0; padding: 24px; font: 16px/1.5 system-ui, sans-serif; color: #111827; background: #fff; }
+  .tall { height: 3000px; background: linear-gradient(#fff, #e5e7eb); }
+  .layer { position: fixed; background: #fff; border: 1px solid #d1d5db; padding: 24px; }
+</style>
+</head>
+<body data-k="body" data-expect="scroll-lock-stuck">
+<h1>Article</h1>
+<div class="tall"><p>Long content below the fold.</p></div>
+<script>
+  const CONSENT = "<b>We value your privacy</b><p>We and our partners use cookies.</p><button>Accept</button> <button>Reject</button>";
+  const LAYERS = {
+    // each of these holds the lock on purpose
+    bar: `<div style="position:fixed;inset:0;background:rgba(0,0,0,.4);pointer-events:none"></div><div class="layer" style="left:0;right:0;bottom:0">${CONSENT}</div>`,
+    window: `<div class="layer" style="top:20%;left:25%;width:40%">${CONSENT}</div>`,
+    signup: '<div class="layer" style="top:30%;left:30%;width:35%;height:40%"><h2>Join the list</h2><input aria-label="Email"> <button>Join</button></div>',
+    frame: '<iframe class="layer" title="Privacy notice" src="/f/clean-scheme-meta.html" style="left:10%;top:60%;width:70%;height:30%;padding:0"></iframe>',
+    closed: "<cookie-banner></cookie-banner>",
+    // none of these does
+    corner: '<div class="layer" style="top:0;left:0;right:0;padding:8px"><a href="#a">Home</a> <a href="#b">Prices</a></div><button class="layer" style="right:16px;bottom:16px;padding:8px">Chat</button>',
+    backdrop: '<div class="cookie-backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.6);pointer-events:none"></div>',
+    unseen: `<div class="layer" style="inset:20%;opacity:0">${CONSENT}</div>`,
+  };
+  let host = null;
+  window.openLayer = (name) => {
+    document.body.style.overflow = "hidden";
+    host = document.createElement("div");
+    host.innerHTML = LAYERS[name];
+    document.body.appendChild(host);
+    if (name === "closed") host.firstChild.attachShadow({ mode: "closed" }).innerHTML = '<div style="position:fixed;left:0;right:0;bottom:0;padding:30px;background:#fff">Hello <button>OK</button></div>';
+  };
+  window.closeLayer = () => host.remove();
+</script>
+</body>
+</html>

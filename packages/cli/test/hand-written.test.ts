@@ -70,7 +70,7 @@ describe("genclass setup --yes on GenClass's own starter, set up by hand with no
     const list = await apps();
     expect(list.map((a) => a.name)).toEqual(["genclass-react-vite-starter"]);
     const token = list[0].token;
-    expect(readFileSync(join(dir, "src/genclass.config.ts"), "utf8")).toContain(`GENCLASS_CONFIG = { token: "${token}" };`);
+    expect(readFileSync(join(dir, "src/genclass.config.ts"), "utf8")).toContain(`GENCLASS_CONFIG = { token: "${token}", watch: true };`);
     // the starter's import stays as it was; the options file is imported right before it, on a marked line, and the
     // coding agent step puts the dev-only agent link right after it
     const link = [
@@ -102,7 +102,7 @@ describe("genclass setup --yes on GenClass's own starter, set up by hand with no
     let exit = -1;
     const said = flat(await printed(async () => (exit = await setup({ cwd: dir, yes: true }))));
     const token = (await apps())[0].token;
-    expect(said).toContain(`GenClass.init({ token: "${token}" })`);
+    expect(said).toContain(`GenClass.init({ token: "${token}", watch: true })`);
     expect(said).toContain("GenClass is set up by hand here, so its key goes in by hand, as connect said above");
     expect(said).not.toContain("not in your account yet");
     // the step is not done until the key is in the code, so an agent is told it did not finish

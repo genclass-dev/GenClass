@@ -36,9 +36,10 @@
 // - Never throws into a response: any failure returns the page as it was.
 
 /** The runtime these pages load, with the script-tag file's SRI hash (`npx @genclass/runtime@<version> init --dry-run`
- * prints it) and the onnxruntime-web version that runtime depends on (its package.json). Change the three together. */
-export const SELF_RUNTIME = "0.3.0";
-export const SELF_RUNTIME_SRI = "sha384-ogQ2qocSdS1O81cIU/MOFmkWTeQyyovH0cD7AxHuLxhBBk6UyXCsECp0t8tZTY6E";
+ * prints it) and the onnxruntime-web version that runtime depends on (its package.json). Change the three together.
+ * Shopify stores have their own pin (src/shopify/store.ts SHOPIFY_RUNTIME) and do not move with this one. */
+export const SELF_RUNTIME = "1.0.0";
+export const SELF_RUNTIME_SRI = "sha384-kIJdjkAhW7Ph6Yglrbdl6Jh3LJAqrdqXIZvMjgOkBKxBdrLGUIDOsrHMLe9HmuSD";
 export const SELF_ORT = "1.30.0";
 
 const CDN = "https://cdn.jsdelivr.net/npm";

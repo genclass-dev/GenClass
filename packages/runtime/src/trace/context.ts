@@ -98,6 +98,11 @@ export class Context {
     });
   }
 
+  /** The user op recorded in this task, however long the task takes. */
+  get user(): OpRec | null {
+    return this.taskUser;
+  }
+
   /** True when `op` is the current task's user op or descends from it. */
   isUserSync(op: OpRec | null): boolean {
     const u = this.taskUser;

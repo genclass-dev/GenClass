@@ -12,9 +12,10 @@ It measures:
   apps (`compat/`, their production builds through `compat/harness/front.mjs`, scenarios c, d and h), each at
   1280 x 800 and 390 x 844, light and dark, with scripted hover and keyboard focus and a pass at the top and at the
   end of the page;
-- **a sanity rate on public sites**: about 40 public home pages (`sites.json`), one load per site and configuration
-  (desktop and phone, light, and dark where the site has a dark design), no clicks, no forms, no crawling. Bot
-  challenges and failed loads are "not measured", never clean;
+- **a sanity rate on public sites**: 35 public home pages (`sites.json`; 40 before 2026-12-16, when the five
+  government sites were taken out: GenClass does not check government websites, and `corpus.mjs` skips any that is
+  added back), one load per site and configuration (desktop and phone, light, and dark where the site has a dark
+  design), no clicks, no forms, no crawling. Bot challenges and failed loads are "not measured", never clean;
 - **recall on planted faults**: faults applied from the harness (`faults.ts`) to the demos, templates and compat apps,
   one group per load, with a check afterwards that each fault really took (since 2026-10-25 also `T1`, seven
   `text-warped` faults on distinct text elements, and `ad-heavy`, full-width ad slots at the top of the page until they

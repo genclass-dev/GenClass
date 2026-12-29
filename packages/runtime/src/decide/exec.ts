@@ -2,6 +2,8 @@
 // implements a Controller for its subject: `passive()` lets it proceed unchanged, `run(action)` performs a
 // built-in action and says exactly what changed.
 
+import type { LateHandle } from "../reflex/late.js";
+import type { Writes } from "../reflex/writes.js";
 import type { Clock, OpScope } from "../types.js";
 import type { Context } from "../trace/context.js";
 import type { OpRec, StartOpts } from "../trace/ops.js";
@@ -13,6 +15,8 @@ export interface ActionEffect {
   /** One sentence: exactly what GenClass altered. */
   changed: string;
   undo?: () => void;
+  /** Resolves once it altered something, which may be never: only then it is told and counted. */
+  when?: Promise<void>;
   /** Called with the ActionRecord once it exists (effects that keep acting later, e.g. delivery discard). */
   onRecord?: (r: import("../types.js").ActionRecord) => void;
 }
@@ -28,8 +32,8 @@ export interface Controller {
    */
   revertable?(): string | null;
   revert?(): ActionEffect;
-  /** The subject already proceeded (write applied, request sent, response delivered): actions now come too late. */
-  proceeded?(): boolean;
+  /** The subject already proceeded (write applied, request sent, response delivered): actions (or this one) now come too late. */
+  proceeded?(action?: string | null): boolean;
   /** A queued decision about this subject is no longer worth computing (delivered, superseded, aborted). */
   stale?(): boolean;
 }
@@ -78,14 +82,24 @@ export interface NetHost {
   /** Schedule the stall check for an in-flight request; returns a cancel function. */
   watchStall(op: OpRec, req: ReqMeta, ctl: () => Controller): () => void;
   failureStreak(sig: string): number;
+  /** A newer write to the address of this one, or around it, went out: sending this one again would undo it. */
+  overwritten?(op: OpRec): boolean;
+  /** What is known about writes that fail (set by the Reflex chunk). */
+  writes?(): Writes | null;
+  /** How long `req` waits for the answer of the identical request `other` (coalesce) before it is sent itself. */
+  patience(req: ReqMeta, other: OpRec): number;
   emit(name: string, data?: Record<string, unknown>, op?: OpRec): void;
+  /** Run `f` after `ms`, or at once (`off`) when GenClass is turned off or paused before that. Returns what takes it back. */
+  later(ms: number, f: (off: boolean) => void): () => void;
   /**
    * A response is about to reach the app: the delivery gate. `release` delivers it (now or after a decision);
    * called at most once; synchronously when nothing is salient.
    */
-  deliver(o: { op: OpRec; req: ReqMeta; status: number; body?: () => Promise<unknown> }, release: () => void): void;
+  deliver(o: { op: OpRec; req: ReqMeta; status: number; body?: () => Promise<unknown> } & Omit<LateHandle, "op" | "req" | "status">, release: () => void): void;
   /** A successful response arrived (any method): its parsed JSON body, read from a clone, for read-your-writes. */
   noteResponse?(o: { op: OpRec; req: ReqMeta; status: number; body: () => Promise<unknown> }): void;
+  /** The app is about to hear how a request ended (src/reflex/press.ts). */
+  heard?(op: OpRec, code: number | string | undefined): void;
   /** A request identity that matches nothing else (bodies that cannot be read cheaply). */
   uniqueId(): string;
   /** Set a request's identity once known (after reading its body) and register it. */

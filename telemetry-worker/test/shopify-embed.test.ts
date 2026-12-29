@@ -1,0 +1,98 @@
+// GenClass for Shopify: the theme embed's consent script (shopify-app/extensions/genclass/assets/genclass.js) and the
+// embed's Liquid, read as text. The script runs here against a stand-in page: the runtime's switches and Shopify's
+// Customer Privacy API are fakes that record what was called.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const ASSET = readFileSync(new URL("../../shopify-app/extensions/genclass/assets/genclass.js", import.meta.url), "utf8");
+const LIQUID = readFileSync(new URL("../../shopify-app/extensions/genclass/blocks/genclass.liquid", import.meta.url), "utf8");
+const TOML = readFileSync(new URL("../../shopify-app/shopify.app.toml", import.meta.url), "utf8");
+
+interface Page {
+  calls: string[];
+  fire(detail: Record<string, boolean>): void;
+  bodyMasked(): boolean;
+}
+
+function run(o: { attrs?: Record<string, string>; runtime?: boolean; shopify?: "none" | "no-api" | "allowed" | "denied" | "error" }): Page {
+  const calls: string[] = [];
+  const listeners: ((e: { detail: Record<string, boolean> }) => void)[] = [];
+  const attrs = { "data-watch": "on", "data-analytics": "on", "data-mask": "off", ...(o.attrs ?? {}) };
+  let masked = false;
+  const sw = (name: string) => ({ start: () => (calls.push(`${name}.start`), true), stop: () => calls.push(`${name}.stop`) });
+  const win: Record<string, unknown> = {};
+  if (o.runtime !== false) win.GenClass = { runtime: { watch: sw("watch"), analytics: sw("analytics") } };
+  const mode = o.shopify ?? "allowed";
+  if (mode !== "none") {
+    const cp = { analyticsProcessingAllowed: () => mode === "allowed" };
+    win.Shopify =
+      mode === "no-api"
+        ? {}
+        : {
+            loadFeatures: (features: { name: string; version: string }[], cb: (err?: unknown) => void) => {
+              calls.push(`load:${features[0]!.name}@${features[0]!.version}`);
+              if (mode === "error") return cb(new Error("blocked"));
+              (win.Shopify as Record<string, unknown>).customerPrivacy = cp;
+              cb();
+            },
+          };
+  }
+  const doc = {
+    currentScript: { getAttribute: (k: string) => (attrs as Record<string, string>)[k] ?? null },
+    body: { setAttribute: (k: string) => (masked = k === "data-genclass-mask") },
+    addEventListener: (type: string, fn: (e: { detail: Record<string, boolean> }) => void) => {
+      if (type === "visitorConsentCollected") listeners.push(fn);
+    },
+  };
+  new Function("window", "document", ASSET)(win, doc);
+  return { calls, fire: (detail) => listeners.forEach((f) => f({ detail })), bodyMasked: () => masked };
+}
+
+describe("GenClass for Shopify: the theme embed's consent script", () => {
+  it("starts recordings and analytics once Shopify says analytics are allowed (Customer Privacy API 1.0)", () => {
+    const p = run({});
+    expect(p.calls).toEqual(["load:consent-tracking-api@1.0", "analytics.start", "watch.start"]);
+  });
+
+  it("waits for consent, starts when the shopper allows analytics and stops when they withdraw it", () => {
+    const p = run({ shopify: "denied" });
+    expect(p.calls).toEqual(["load:consent-tracking-api@1.0"]);
+    p.fire({ analyticsAllowed: true, marketingAllowed: false });
+    expect(p.calls.slice(1)).toEqual(["analytics.start", "watch.start"]);
+    p.fire({ analyticsAllowed: false });
+    expect(p.calls.slice(3)).toEqual(["analytics.stop", "watch.stop"]);
+  });
+
+  it("starts nothing when the consent API fails to load, and only what the store chose", () => {
+    expect(run({ shopify: "error" }).calls).toEqual(["load:consent-tracking-api@1.0"]);
+    expect(run({ attrs: { "data-watch": "off" } }).calls).toEqual(["load:consent-tracking-api@1.0", "analytics.start"]);
+    expect(run({ attrs: { "data-watch": "off", "data-analytics": "off" } }).calls).toEqual([]);
+    expect(run({ runtime: false }).calls).toEqual([]);
+  });
+
+  it("starts as any install does on a store with no consent framework, and masks all text when asked", () => {
+    expect(run({ shopify: "none" }).calls).toEqual(["analytics.start", "watch.start"]);
+    const m = run({ attrs: { "data-mask": "on" } });
+    expect(m.bodyMasked()).toBe(true);
+    expect(run({}).bodyMasked()).toBe(false);
+  });
+});
+
+describe("GenClass for Shopify: the embed and the app configuration", () => {
+  it("loads the runtime from the metafield with recordings and analytics off, never in the theme editor", () => {
+    expect(LIQUID).toContain("app.metafields.genclass.config.value");
+    expect(LIQUID).toContain("unless request.design_mode");
+    expect(LIQUID).toMatch(/data-watch="off"\s+data-analytics="off"/);
+    expect(LIQUID).toContain('integrity="{{ gc.sri | escape }}"');
+    const schema = JSON.parse(/\{% schema %\}([\s\S]*?)\{% endschema %\}/.exec(LIQUID)![1]!);
+    expect(schema).toMatchObject({ name: "GenClass", target: "head" });
+  });
+
+  it("declares genclass.dev as the storefront's only server, no scopes, and the compliance webhooks", () => {
+    expect(TOML).toContain('allowed_sources = ["https://genclass.dev"]');
+    expect(TOML).toContain('scopes = ""');
+    expect(TOML).toContain('compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]');
+    expect(TOML).toContain('application_url = "https://genclass.dev/shopify"');
+    expect(TOML).toContain('api_version = "2026-10"');
+  });
+});

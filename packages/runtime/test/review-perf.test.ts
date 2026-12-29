@@ -23,10 +23,14 @@ function entities(n: number) {
   return { entities: { byId }, ui: { query: "" } };
 }
 
+/** The usual time (the median: another program that takes the processor for a moment does not count). */
 const ms = (f: () => void, reps: number): number => {
-  const t0 = performance.now();
-  for (let i = 0; i < reps; i++) f();
-  return (performance.now() - t0) / reps;
+  const took = Array.from({ length: reps }, () => {
+    const t0 = performance.now();
+    f();
+    return performance.now() - t0;
+  });
+  return took.sort((a, b) => a - b)[reps >> 1]!;
 };
 
 describe("review: cost with big stores (5,000 items)", () => {

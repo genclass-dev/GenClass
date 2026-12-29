@@ -9,6 +9,7 @@
 //     the observable gap; only the ideal run changes (the clicks are the same).
 // Every draw is keyed by the future's salt; the prefix the runtime saw stays byte-identical (pointCosts checks it).
 
+import { againHow, labelOf } from "../app/again.js";
 import type { UserStep } from "../app/feature.js";
 import type { NetProfile, Win } from "../net/network.js";
 import { hashAll, Rng } from "../rng.js";
@@ -90,8 +91,27 @@ export const REPEAT_PRIOR: [number, number][] = [
   [3000, 0.06],
 ];
 
-export function repeatPrior(gapMs: number): number | undefined {
-  for (const [ub, p] of REPEAT_PRIOR) if (gapMs <= ub) return p;
+/**
+ * The same for the programs from PAGE_SEEDS on, where people also press again on purpose: by what is pressed too, which
+ * is on the page for everyone to see (app/again.ts; "once": nobody means that twice). In small steps: with 200 to 500 ms
+ * in one, a toggle pressed back after 250 ms, which nobody means, was meant in many a future. Measure it again whenever
+ * the times in app/ change: `--repeat-prior 6000 --pages`.
+ */
+export const REPEAT_PRIOR_BY: Record<Pressed, [number, number][]> = {
+  count: [[100, 0.79], [130, 0.98], [200, 0.32], [300, 0.17], [400, 0.09], [500, 0.04], [700, 0.02], [1000, 0.15], [2000, 0.06], [3000, 0.01]],
+  back: [[100, 1], [130, 1], [200, 1], [300, 0.98], [400, 0.78], [500, 0.17], [700, 0], [1000, 0], [2000, 0], [3000, 0]],
+  more: [[100, 1], [130, 1], [200, 0.92], [300, 0.55], [400, 0.3], [500, 0.34], [700, 0.24], [1000, 0.09], [2000, 0.08], [3000, 0.03]],
+  once: [[100, 1], [130, 1], [200, 1], [300, 1], [400, 1], [500, 0.5], [700, 0.16], [1000, 0.07], [2000, 0.06], [3000, 0.01]],
+};
+export type Pressed = "count" | "back" | "more" | "once";
+/** What a repeat of this step would be, as anyone can see. */
+export function pressedKind(s: UserStep): Pressed {
+  const how = againHow(`${s.action} ${labelOf(s.ui.target)}`);
+  return how === "count" || how === "back" || how === "more" ? how : "once";
+}
+
+export function repeatPrior(gapMs: number, kind?: Pressed): number | undefined {
+  for (const [ub, p] of kind ? REPEAT_PRIOR_BY[kind] : REPEAT_PRIOR) if (gapMs <= ub) return p;
   return undefined;
 }
 
@@ -114,9 +134,9 @@ export function repeatOfIndex(steps: UserStep[]): (number | undefined)[] {
 
 /**
  * Ideal run of a re-seeded future: for repeated actions before t (no `when` condition), the hidden intent is drawn
- * from its posterior. Returns, per step index, whether the ideal run skips it (undefined = default rule).
+ * from its posterior (`pages`: the program is one from PAGE_SEEDS on). Returns, per step index, whether the ideal run skips it (undefined = default rule).
  */
-export function idealRepeatSkips(steps: UserStep[], f: FutureSpec | undefined): Map<number, boolean> {
+export function idealRepeatSkips(steps: UserStep[], f: FutureSpec | undefined, pages = false): Map<number, boolean> {
   const out = new Map<number, boolean>();
   if (!f || f.noLatent || !S2) return out;
   const rep = repeatOfIndex(steps);
@@ -125,7 +145,8 @@ export function idealRepeatSkips(steps: UserStep[], f: FutureSpec | undefined): 
     const j = rep[i];
     // Conditional re-clicks (impatience) count only if they fired in the base run (the ideal cannot evaluate them).
     if (j === undefined || s.t > f.t || (s.when && !fired.has(i))) return;
-    const p = repeatPrior(s.t - steps[j]!.t);
+    if (s.when === "failed") return; // (the ideal run has the first one, and that is what they wanted)
+    const p = repeatPrior(s.t - steps[j]!.t, pages ? pressedKind(s) : undefined);
     if (p === undefined) return;
     out.set(i, new Rng(hashAll("future-intent", f.salt, i)).next() < p);
   });

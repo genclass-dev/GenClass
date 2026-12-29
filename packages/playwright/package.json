@@ -1,6 +1,6 @@
 {
   "name": "@genclass/playwright",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "GenClass for Playwright: a fixture that puts the GenClass runtime on every page under test, in observe mode, and writes one race file per test, and a reporter that turns those files into one report for the pull request.",
   "type": "module",
   "license": "Apache-2.0",
