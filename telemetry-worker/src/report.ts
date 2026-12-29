@@ -723,9 +723,10 @@ export async function pullRequests(db: D1Like, projectIds: string[], from: strin
     from,
   );
   for (const r of rows) {
-    let findings: { status?: string }[] = [];
+    // `base`: the default branch's race files flag it too, so the review does not count it as new (src/github/review.ts)
+    let findings: { status?: string; base?: boolean }[] = [];
     try {
-      const st = JSON.parse(r.state) as { findings?: { status?: string }[] };
+      const st = JSON.parse(r.state) as { findings?: { status?: string; base?: boolean }[] };
       findings = Array.isArray(st.findings) ? st.findings : [];
     } catch {
       /* an unreadable state counts nothing */
@@ -739,7 +740,7 @@ export async function pullRequests(db: D1Like, projectIds: string[], from: strin
       number: r.number,
       url: `https://github.com/${name}/pull/${r.number}`,
       flagged: findings.filter((f) => f.status === "new" || f.status === "still").length,
-      fresh: findings.filter((f) => f.status === "new").length,
+      fresh: findings.filter((f) => f.status === "new" && f.base !== true).length,
       unchecked: findings.filter((f) => f.status === "not-run").length,
       closed: !!r.closed,
       updated: r.updated,

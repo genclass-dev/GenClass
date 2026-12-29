@@ -54,7 +54,9 @@
 //   not keep the check from passing.
 // - An earlier finding is "not flagged now" only where GenClass looked again in every test that flagged it: the test was
 //   checked in full under a seed it was seen with, or in every file. Else it is "not checked in this run", also next to a new finding of the same
-//   test, and while its test is in the run the check is neutral and says so.
+//   test, and while its test is in the run the check is neutral and says so. Of a finding of more tests than the
+//   MAX_FINDING_TESTS it keeps names of, the others are only a number: it is not flagged now only when the run also
+//   checked at least as many tests in full as it was flagged in, and left none that opened a page unchecked.
 // - There are two commands that run a finding's test again with GenClass on its pages, and which one does depends on
 //   how the suite was set up, which nothing here knows: both are given, each with whom it is for (reproduceCommands).
 // - A check says it waits only while its commit's test run can still report. When nothing more will be read for a
@@ -512,7 +514,8 @@ const lookedAgain = (seeds: readonly number[], t: TestSummary | undefined, parti
  * Fold a commit's race summary into the pull request's findings. `summary` null (no race files for this commit yet)
  * changes nothing. A finding is one kind and operation: flagged in the files, it is "new" the first time and "still"
  * on a later commit, and it names the tests that flag it, the one that flags it in most seeds first; absent, it is
- * "gone" when GenClass looked again in every test it was flagged in (lookedAgain) and "not-run" when it did not.
+ * "gone" when GenClass looked again in every test it was flagged in (lookedAgain; for the tests it only counts,
+ * when the run can have held them all) and "not-run" when it did not.
  * Numbers are never reused.
  * `o.partial`: some of the commit's race files could not be read this time. What this same commit's files showed
  * before was seen: a finding flagged in them keeps the tests and seeds it had, and stays flagged, unless GenClass
@@ -557,6 +560,14 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
   const tests = new Map(summary.tests.map((t) => [plain(t.test, MAX_TEST_CHARS), t]));
   /** GenClass looked again in a test the finding was flagged in. Its seeds are known for the first test only: another one counts when it was checked in every file. */
   const again = (f: StoredFinding, name: string): boolean => lookedAgain(name === f.test ? f.seeds : [], tests.get(name), !!o.partial);
+  /**
+   * Whether the run can have looked again in the tests a finding counts and does not name (`nt` over the names kept):
+   * as many tests as it was flagged in were checked in full, and none that opened a page was left unchecked, which
+   * may be one of them. Always so for a finding that names all of its tests.
+   */
+  const inFull = summary.tests.filter((t) => lookedAgain([], t, !!o.partial)).length;
+  const leftOver = summary.tests.some((t) => t.dropped.files || t.none.files || t.part.files);
+  const unnamedAgain = (f: StoredFinding): boolean => f.nt <= f.tests.length || (!leftOver && inFull >= f.nt);
   const { groups, ignored } = liveGroups(summary, o.ignore);
   const live = new Map<string, Live>();
   for (const g of groups.values()) live.set(await fingerprint(g.kind, g.op), g);
@@ -617,7 +628,7 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
       // (with files of this commit unread, the tests counted before and not named may be in them: the count does not shrink)
       f.nt = unreadCount ? Math.max(f.nt, names.length) : names.length;
       f.last = short;
-    } else if (f.tests.length > 0 && f.tests.every((t) => again(f, t))) f.status = "gone";
+    } else if (f.tests.length > 0 && f.tests.every((t) => again(f, t)) && unnamedAgain(f)) f.status = "gone";
     else if (!(unreadCount && open(f))) f.status = "not-run";
   }
   const known = new Set(state.findings.map((f) => f.fp));

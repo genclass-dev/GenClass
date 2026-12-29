@@ -280,6 +280,9 @@ seed that was checked says little about it, and nothing when the finding's own s
 same test does not vouch for it either. Where its test ran and GenClass did not look again, the check is neutral and its
 title says "1 earlier finding not checked", also when the test opened no page at all: with nothing said, a test that was
 changed to an API call would close its finding.
+A finding of more than five tests keeps five names and a count. Of the tests it only counts, a run cannot say which they
+are: it closes the finding only when it checked at least as many tests in full as the finding was flagged in, and left none
+that opened a page unchecked. A run of other tests in their place, as many of them, still reads as one that had them.
 
 **The steps to replay a finding give two commands.** Which one puts GenClass on the page depends on how the suite was
 set up: `npx playwright test` where the tests import the fixture, with the options of the project's own config, and

@@ -191,7 +191,9 @@ Reply `@genclass-dev replay 1` for the steps to reproduce a finding, or `@gencla
   it was not, or the pull request's own from this commit on after it was "already on the default branch"), *Still
   flagged*, *Not flagged now* (every test it was flagged in was checked in full at this commit, under a seed the
   finding was seen with or under all of its seeds, and it was not there), *Not checked in this run* (one of those tests
-  was not in the run, or GenClass could not check it that way).
+  was not in the run, or GenClass could not check it that way). A finding of more than five tests keeps the names of
+  five and the number of the rest: it is *Not flagged now* only when the run also checked at least as many tests in
+  full as it was flagged in, and left no test that opened a page unchecked.
 - **Already on the default branch** is the status of a finding that your default branch's race files flag too: the
   same kind and operation, in any test, at the commit the review names ([the baseline](#baseline)). It is listed
   after the pull request's own findings, is not counted as new, gets no inline comment, and does not by itself start

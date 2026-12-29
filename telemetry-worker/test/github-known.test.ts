@@ -218,6 +218,27 @@ describe("github app: one finding per kind and operation (docs/github-app/README
     expect(renderCheck(quiet.m)).toMatchObject({ conclusion: "neutral", title: "Nothing flagged in 1 test, besides 1 left out by the settings, 1 test not checked" });
   });
 
+  it("a finding of more tests than it keeps names of is not flagged now only when the run can have held every one of them, checked in full", async () => {
+    const tests = Array.from({ length: 7 }, (_, i) => `a${i + 1}.spec.ts > adds to the cart`);
+    const first = await review(tests.flatMap((t) => seeds(t, 2, [DUPLICATE])));
+    expect(first.state.findings.map((f) => [f.status, f.tests.length, f.nt])).toEqual([["new", MAX_FINDING_TESTS, 7]]);
+    const next = (inputs: Input[], partial?: boolean) => review(inputs, { sha: SHA_B, prev: first.state, partial });
+    const clean = (list: string[]) => list.flatMap((t) => seeds(t, 2, []));
+    // the five it names ran without it, and the two it only counts did not run: nothing is known of those
+    const named = await next(clean(tests.slice(0, 5)));
+    expect(named.state.findings.map((f) => f.status)).toEqual(["not-run"]);
+    expect(renderCheck(named.m)).toMatchObject({ conclusion: "neutral", title: "Nothing flagged in 5 tests, 1 earlier finding not checked" });
+    // one of the two ran and could not be checked, whatever else ran
+    const unchecked = await next([...clean(tests.slice(0, 6)), ...seeds(tests[6]!, 2, [], NOT_CHECKED), ...clean(["b.spec.ts > other"])]);
+    expect(unchecked.state.findings.map((f) => f.status)).toEqual(["not-run"]);
+    // some of the commit's files went unread: they may be the two's
+    expect((await next(clean(tests), true)).state.findings.map((f) => f.status)).toEqual(["not-run"]);
+    // all seven ran without it
+    const all = await next(clean(tests));
+    expect(all.state.findings.map((f) => f.status)).toEqual(["gone"]);
+    expect(renderCheck(all.m)).toMatchObject({ conclusion: "success", title: "Nothing flagged in 7 tests" });
+  });
+
   it("some of a commit's race files unread: the tests in the unread files stay with the finding, and the one that showed most stays first", async () => {
     const A = "a.spec.ts > one";
     const B = "b.spec.ts > two";

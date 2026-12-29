@@ -348,7 +348,7 @@ export async function readState(o = {}, deps = {}) {
     doing: "Add the test workflow",
     ...wf,
     why: `One new file, ${WORKFLOW_PATH}. Your tests are not changed.`,
-    more: "On each pull request it runs your Playwright tests once more with slow and reordered responses, in a job of its own that is allowed to fail, and uploads small race files. It needs no secret.",
+    more: "On each pull request and each push to main or master it runs your Playwright tests once more with slow and reordered responses, in a job of its own that is allowed to fail, and uploads small race files. It needs no secret.",
     run: "npx genclass setup",
     human: null,
   });
