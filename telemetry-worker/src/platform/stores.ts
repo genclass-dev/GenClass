@@ -16,7 +16,7 @@ import { recordErrors, type IssueChange } from "./issues.js";
 import { recordLogs } from "./logs.js";
 import { recordMetrics } from "./metrics.js";
 import type { PBatch } from "./model.js";
-import { recordCheckIns, type MonitorChange } from "./monitors.js";
+import { storeCheckIns, type MonitorChange } from "./monitors.js";
 import { recordTimings, recordVitals } from "./perf.js";
 import { recordRelease, recordSessions } from "./releases.js";
 import { recordSpans } from "./traces.js";
@@ -99,8 +99,8 @@ export const monitorsStore: Store = {
   kind: "checkins",
   wants: (b) => b.checkins.length > 0,
   async write(ctx, b): Promise<StoreResult> {
-    const changes = await recordCheckIns(ctx.db, ctx.token, b, ctx.now);
-    return { changes: changes.map((change) => ({ kind: "monitor", change })) };
+    const r = await storeCheckIns(ctx.db, ctx.token, b, ctx.now);
+    return { changes: r.changes.map((change) => ({ kind: "monitor", change })), ...(r.dropped ? { dropped: { checkins: r.dropped } } : {}) };
   },
 };
 

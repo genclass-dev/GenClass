@@ -16,16 +16,27 @@
 // - Bounded work. nextRun jumps field by field: at most MAX_STEPS (4,000) steps in all and at most 6 tries of about 30
 //   time-zone lookups each, with no loop over the minutes of a year; a schedule with no date (31 February) answers
 //   NEVER_MS. recordCheckIns: 1 read, then 1 batch of at most 3 statements per check-in plus 1 (61 for the 20
-//   check-ins a request may carry). upsertUptime: 1 batch of 3. sweepMonitors: 3 round trips; it reads at most
+//   check-ins a request may carry). upsertUptime: 1 batch of 3. sweepMonitors: 3 round trips; it handles at most
 //   SWEEP_MONITORS (200) due monitors (at most PROBES_MAX of them uptime checks, read on their own so that checks
 //   waiting for a request never hold up the jobs) and SWEEP_RUNS (50) overdue runs, writes at most 312 statements,
-//   then sends at most PROBES_MAX (20) requests at once, each ended after PROBE_TIMEOUT_MS (10 s), and stores them
-//   with 41.
+//   then sends at most PROBES_MAX (20) requests, PROBES_AT_ONCE (5) at a time, each ended PROBE_TIMEOUT_MS (10 s) after
+//   it was sent (40 s in all when none answers), and stores them with 41.
 //   listMonitors and getMonitor: 1 batch of 2. Every statement binds at most 99 values.
+// - One app never holds up another's alerts. A project key is public and a check-in brings its own time, so no due
+//   time or deadline is stored earlier than the collector's clock, and the sweep takes the overdue jobs and runs of
+//   all apps in turn: the longest overdue of each app, then the second of each, and so on (of the SWEEP_SCAN longest
+//   overdue).
+// - Cloudflare lets one invocation have six connections waiting for an answer and queues the rest, so requests that
+//   hang must never use up the time of the ones behind them: a request's time starts when it is sent.
 // - An uptime check only requests an address that passed src/forward.ts publicHttpsUrl (https, a public host name,
 //   the default port, no credentials, not GenClass itself) and whose host is one the app itself reports from. It never
 //   follows a redirect. The address is checked again before every request.
-// - Limits per app: MONITORS_MAX (100) jobs, UPTIME_MAX (10) uptime checks, RUNS_KEPT (30) runs or requests each.
+// - Limits per app: MONITORS_MAX (100) jobs, UPTIME_MAX (10) uptime checks, RUNS_KEPT (30) runs or requests each:
+//   the runs in progress (the ones whose time is over first) and then the newest finished ones, so that later runs
+//   never push out a run that hangs before it is told.
+// - What GenClass could not see is not reported: when the last sweep that worked (`opts.lastSweep`) is more than
+//   AWAY_MS back, check-ins could not be stored either, so a job whose run was expected in that time moves on to its next
+//   expected run without a "missed". A run that was expected before it is still told.
 // - A job with no check-in for MISSES_STOP (30) expected runs in a row stops being expected until it checks in again,
 //   so a job that was removed from the app does not report a missed run for ever.
 // - No clock but the `now` passed in (a request's duration comes from `opts.clock`). sweepMonitors never throws.
@@ -48,7 +59,7 @@ import { LIMITS, type PBatch, type PCheckIn } from "./model.js";
 export const MONITORS_MAX = 100;
 /** Uptime checks one app may have. */
 export const UPTIME_MAX = 10;
-/** Runs of a job and requests of an uptime check that are kept, the newest. */
+/** Runs of a job (the ones in progress, then the newest) and requests of an uptime check (the newest) that are kept. */
 export const RUNS_KEPT = 30;
 /** Minutes a start may be late before the run counts as missed, when the job's config gives none. */
 export const MARGIN_MIN = 5;
@@ -58,18 +69,24 @@ export const MAX_RUNTIME_MIN = 30;
 export const DOWN_AFTER = 3;
 /** Expected runs in a row with no check-in after which a job stops being expected until it checks in again. */
 export const MISSES_STOP = 30;
-/** Due monitors one sweep reads, uptime checks (at most PROBES_MAX of them) and jobs together. */
+/** Due monitors one sweep handles, uptime checks (at most PROBES_MAX of them) and jobs together. */
 export const SWEEP_MONITORS = 200;
-/** Overdue runs one sweep reads. */
+/** Overdue runs one sweep handles. */
 export const SWEEP_RUNS = 50;
+/** Overdue jobs, and overdue runs, a sweep looks at to take them in turn, the longest overdue. */
+export const SWEEP_SCAN = 20_000;
 /** Requests one sweep sends. */
 export const PROBES_MAX = 20;
+/** Requests one sweep has waiting for an answer at a time: under Cloudflare's six per invocation. */
+export const PROBES_AT_ONCE = 5;
 /** Milliseconds a request of an uptime check may take. */
 export const PROBE_TIMEOUT_MS = 10_000;
 /** The user agent of an uptime check's request. */
 export const UPTIME_UA = "GenClass-Uptime/1 (+https://genclass.dev)";
 /** A check-in up to this long before a crontab line's time counts for that time: clocks differ. */
 export const EARLY_MS = 30_000;
+/** A sweep this long after the last one that worked: GenClass itself was away, not one late minute run. */
+export const AWAY_MS = 150_000;
 /** What nextRun answers (as a Date) for a schedule that never runs again: 9999-12-31T00:00:00Z. */
 export const NEVER_MS = Date.UTC(9999, 11, 31);
 
@@ -152,16 +169,24 @@ export interface MonitorView {
   created: string;
 }
 
-/** What sweepMonitors may be given; the scheduled handler gives none, tests give a stand-in sender and clock. */
+/** What sweepMonitors may be given: lastSweep and onChanges by the minute cron (lifecycle.ts), the rest by tests. */
 export interface SweepOptions {
   /** Sends the uptime requests; the global fetch when not given. */
-  fetchFn?: (url: string, init: { method: string; redirect: "manual"; headers: Record<string, string>; signal: AbortSignal }) => Promise<{ status: number; body?: { cancel(): Promise<void> | void } | null }>;
+  fetchFn?: (url: string, init: { method: string; redirect: "manual"; cache: "no-store"; headers: Record<string, string>; signal: AbortSignal }) => Promise<{ status: number; body?: { cancel(): Promise<void> | void } | null }>;
   /** Requests one sweep may send, 0 to PROBES_MAX (the default). */
   maxProbes?: number;
   /** A clock in milliseconds a request's duration is measured with; performance.now when not given. */
   clock?: () => number;
   /** Milliseconds a request may take, at most PROBE_TIMEOUT_MS (the default). */
   timeoutMs?: number;
+  /** When the last sweep that worked ran, in epoch milliseconds (noteSweep); null or not given: not known. */
+  lastSweep?: number | null;
+  /**
+   * Takes what changed as soon as it is stored: the jobs' changes before the first uptime request is sent (which can
+   * take 40 s, and a run may end before), the uptime checks' after the last. Each call is waited for, and one that
+   * fails is passed over. The answer still holds every change.
+   */
+  onChanges?: (changes: MonitorChange[]) => Promise<void>;
 }
 
 const MIN_MS = 60_000;
@@ -576,7 +601,11 @@ function expected(schedule: Schedule | null, timezone: string | null, afterMs: n
   return { next: iso(n), due: iso(n + marginMin * MIN_MS) };
 }
 
-/** Statements that cut the runs of the given monitors down to the newest RUNS_KEPT: one per 45 monitors. */
+/**
+ * Statements that cut the runs of the given monitors down to RUNS_KEPT: one per 45 monitors. Runs in progress stay
+ * first, the ones that time out first before the others (a run that hangs stays until the sweep tells it), then the
+ * newest of the finished ones.
+ */
 function trims(db: D1Like, pairs: [token: string, slug: string][]): D1Stmt[] {
   const out: D1Stmt[] = [];
   for (let i = 0; i < pairs.length; i += 45) {
@@ -585,7 +614,7 @@ function trims(db: D1Like, pairs: [token: string, slug: string][]): D1Stmt[] {
       db
         .prepare(
           "DELETE FROM monitor_runs WHERE (token, slug, id) IN (SELECT token, slug, id FROM (" +
-            "SELECT token, slug, id, ROW_NUMBER() OVER (PARTITION BY token, slug ORDER BY at DESC, id DESC) AS rn FROM monitor_runs " +
+            "SELECT token, slug, id, ROW_NUMBER() OVER (PARTITION BY token, slug ORDER BY status <> 'in_progress', CASE WHEN status = 'in_progress' THEN deadline END, at DESC, id DESC) AS rn FROM monitor_runs " +
             `WHERE (token, slug) IN (VALUES ${chunk.map(() => "(?, ?)").join(", ")})) WHERE rn > ${RUNS_KEPT})`,
         )
         .bind(...chunk.flat()),
@@ -629,6 +658,9 @@ const nextCase = (col: "next_at" | "due_at", param: "?12" | "?13"): string =>
   `WHEN ?15 <> 'in_progress' AND ${ENDS_A_RUN} THEN monitors.${col} ` +
   `WHEN ?12 IS NOT NULL AND (monitors.next_at IS NULL OR monitors.next_at < ?12) THEN ${param} ELSE monitors.${col} END`;
 
+/** The run this check-in ends is stored as failed already: the same check-in sent again, or the end of a run that timed out. */
+const FAILED_BEFORE = "EXISTS (SELECT 1 FROM monitor_runs r WHERE r.token = ?1 AND r.slug = ?2 AND r.id = COALESCE(?17, 't' || ?11) AND r.status IN ('error', 'timeout'))";
+
 /**
  * ?1 token, ?2 slug, ?3 now, ?4 to ?9 the settings worked out (schedule type, value, unit, zone, margin, longest run
  * time), ?10 the state the check-in sets (null: none), ?11 its time, ?12 and ?13 the next expected start and its due
@@ -651,7 +683,7 @@ const CHECKIN_UPSERT =
   `max_runtime_min = CASE WHEN NOT ${FRESH} THEN monitors.max_runtime_min WHEN ?19 = 1 THEN excluded.max_runtime_min ELSE COALESCE(?26, monitors.max_runtime_min) END, ` +
   `was = monitors.state, state = CASE WHEN ${FRESH} THEN COALESCE(?10, monitors.state) ELSE monitors.state END, ` +
   `since = CASE WHEN ${FRESH} AND ?10 IS NOT NULL AND ?10 <> monitors.state THEN ?11 ELSE monitors.since END, ` +
-  `fails = CASE WHEN NOT ${FRESH} THEN monitors.fails WHEN ?10 = 'ok' THEN 0 WHEN ?10 = 'failing' THEN monitors.fails + 1 ELSE monitors.fails END, ` +
+  `fails = CASE WHEN NOT ${FRESH} THEN monitors.fails WHEN ?10 = 'ok' THEN 0 WHEN ?10 = 'failing' THEN MAX(1, monitors.fails + NOT ${FAILED_BEFORE}) ELSE monitors.fails END, ` +
   `misses = CASE WHEN ${FRESH} THEN 0 ELSE monitors.misses END, ` +
   `next_at = ${nextCase("next_at", "?12")}, due_at = ${nextCase("due_at", "?13")}, ` +
   `last_at = MAX(COALESCE(monitors.last_at, ''), excluded.last_at), last_status = CASE WHEN ${FRESH} THEN excluded.last_status ELSE monitors.last_status END, ` +
@@ -659,6 +691,17 @@ const CHECKIN_UPSERT =
   "WHERE monitors.kind = 'cron' RETURNING slug, was, state, fails, last_at";
 
 const IS_JOB = "EXISTS (SELECT 1 FROM monitors WHERE token = ?1 AND slug = ?2 AND kind = 'cron')";
+
+/** What storeCheckIns did with a request: what changed, and the check-ins it did not keep (no room for the job). */
+export interface CheckInResult {
+  changes: MonitorChange[];
+  dropped: number;
+}
+
+/** storeCheckIns' changes alone. */
+export async function recordCheckIns(db: D1Like, token: string, batch: Pick<PBatch, "checkins">, now: Date): Promise<MonitorChange[]> {
+  return (await storeCheckIns(db, token, batch, now)).changes;
+}
 
 /**
  * Store the check-ins of one request and say what changed. A check-in creates its monitor when there is none (at
@@ -673,12 +716,14 @@ const IS_JOB = "EXISTS (SELECT 1 FROM monitors WHERE token = ?1 AND slug = ?2 AN
  * changes the schedule while another checks in, cannot undo each other.
  *
  * Returns "failed" for every run that reported an error and "recovered" for the first `ok` after the job was failing
- * or missed, for check-ins that are not older than the newest. 1 read and 1 batch (at most 3 statements per check-in,
- * plus 1). Throws when the storage fails.
+ * or missed, for check-ins that are not older than the newest; and in `dropped` how many check-ins were of a job the
+ * app has no room for, or had an uptime check's name, so that the SDK is told. 1 read and 1 batch (at most 3 statements
+ * per check-in, plus 1). Throws when the storage fails.
  */
-export async function recordCheckIns(db: D1Like, token: string, batch: Pick<PBatch, "checkins">, now: Date): Promise<MonitorChange[]> {
+export async function storeCheckIns(db: D1Like, token: string, batch: Pick<PBatch, "checkins">, now: Date): Promise<CheckInResult> {
   const list = [...batch.checkins.slice(0, LIMITS.checkins)].sort((a, b) => a.ts - b.ts);
-  if (!list.length) return [];
+  if (!list.length) return { changes: [], dropped: 0 };
+  let dropped = 0;
   const slugs = [...new Set(list.map((c) => c.slug))];
   const read = await db
     .prepare(`SELECT slug, kind, schedule_type, schedule_value, schedule_unit, timezone, margin_min, max_runtime_min, last_at FROM monitors WHERE token = ? AND slug IN (${slugs.map(() => "?").join(", ")})`)
@@ -700,7 +745,10 @@ export async function recordCheckIns(db: D1Like, token: string, batch: Pick<PBat
   const asked: { at: number; c: PCheckIn }[] = [];
   for (const c of list) {
     const k = known.get(c.slug);
-    if (k && k.kind !== "cron") continue;
+    if (k && k.kind !== "cron") {
+      dropped++;
+      continue;
+    }
     const at = iso(c.ts);
     const id = c.id && !/^0+$/.test(c.id) ? c.id : null;
     let schedule = k?.schedule ?? null;
@@ -728,6 +776,8 @@ export async function recordCheckIns(db: D1Like, token: string, batch: Pick<PBat
     if (!stale) {
       const reset = !!k && !!cfg && (!sameSchedule(k.schedule, schedule) || k.timezone !== timezone || k.margin !== margin);
       const exp = expected(schedule, timezone, c.ts + (schedule?.type === "crontab" ? EARLY_MS : 0), margin ?? MARGIN_MIN);
+      // a check-in's own time may lie days back: what is due then is due now, never ahead of what waits already
+      if (exp.due !== null && exp.due < nowIso) exp.due = nowIso;
       const target = c.status === "ok" ? "ok" : c.status === "error" ? "failing" : null;
       const seen = k?.schedule ?? null;
       asked.push({ at: stmts.length, c });
@@ -775,7 +825,7 @@ export async function recordCheckIns(db: D1Like, token: string, batch: Pick<PBat
             `INSERT INTO monitor_runs (token, slug, id, at, status, deadline) SELECT ?1, ?2, ?3, ?4, 'in_progress', ?5 WHERE ${IS_JOB} ` +
               "AND (?6 = 1 OR NOT EXISTS (SELECT 1 FROM monitors WHERE token = ?1 AND slug = ?2 AND last_at > ?4)) ON CONFLICT (token, slug, id) DO NOTHING",
           )
-          .bind(token, c.slug, id ?? `t${at}`, at, iso(c.ts + (maxRuntime ?? MAX_RUNTIME_MIN) * MIN_MS), id ? 1 : 0),
+          .bind(token, c.slug, id ?? `t${at}`, at, iso(Math.max(now.getTime(), c.ts + (maxRuntime ?? MAX_RUNTIME_MIN) * MIN_MS)), id ? 1 : 0),
       );
     } else if (id) {
       stmts.push(
@@ -813,14 +863,17 @@ export async function recordCheckIns(db: D1Like, token: string, batch: Pick<PBat
       );
     }
   }
-  if (!stmts.length) return [];
+  if (!stmts.length) return { changes: [], dropped };
   stmts.push(...trims(db, slugs.map((s): [string, string] => [token, s])));
   const res = await db.batch(stmts);
 
   const changes: MonitorChange[] = [];
   for (const { at, c } of asked) {
     const row = rowsOf<{ slug: string; was: string; state: string; fails: number; last_at: string | null }>(res, at)[0];
-    if (!row) continue;
+    if (!row) {
+      dropped++;
+      continue;
+    }
     const when = iso(c.ts);
     // another request stored a newer check-in after this one's read: this one changed nothing but its run
     if (row.last_at && row.last_at > when) continue;
@@ -831,7 +884,7 @@ export async function recordCheckIns(db: D1Like, token: string, batch: Pick<PBat
       changes.push({ token, slug: c.slug, kind: "cron", change: "recovered", was: stateOf(row.was), at: when, detail: `The job finished without an error. It was ${row.was === "missed" ? "missed" : "failing"} before.` });
     }
   }
-  return changes;
+  return { changes, dropped };
 }
 
 // --------------------------------------------------------------------------------------------- uptime checks
@@ -919,6 +972,7 @@ async function probe(url: string | null, opts: SweepOptions, timeoutMs: number):
   let start = 0;
   let code = 0;
   let why = "no answer";
+  // the time a request may take starts here, when it is sent: sweepMonitors calls this only when a place is free
   try {
     const target = publicHttpsUrl(url);
     if (!target) return { ok: false, code: 0, ms: 0, why: "the address is not a public https address" };
@@ -929,10 +983,12 @@ async function probe(url: string | null, opts: SweepOptions, timeoutMs: number):
       if (signal.aborted) reject(signal.reason);
       else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     });
-    const send = opts.fetchFn ?? ((u: string, init: RequestInit): Promise<Response> => fetch(u, init));
-    const sent = send(target.href, { method: "GET", redirect: "manual", headers: { "user-agent": UPTIME_UA }, signal });
-    sent.catch(() => undefined);
+    // before the request is sent: a sender that throws at once leaves nobody waiting for this one
     ended.catch(() => undefined);
+    const send = opts.fetchFn ?? ((u: string, init: RequestInit): Promise<Response> => fetch(u, init));
+    // no-store: an answer from Cloudflare's cache would say the site is up while it is down
+    const sent = send(target.href, { method: "GET", redirect: "manual", cache: "no-store", headers: { "user-agent": UPTIME_UA }, signal });
+    sent.catch(() => undefined);
     const res = await Promise.race([sent, ended]);
     code = typeof res.status === "number" && res.status >= 100 && res.status <= 599 ? res.status : 0;
     why = code ? `HTTP ${code}` : "no answer";
@@ -954,20 +1010,87 @@ async function probe(url: string | null, opts: SweepOptions, timeoutMs: number):
   return { ok: code >= 200 && code < 400, code, ms: Number.isFinite(ms) ? ms : 0, why };
 }
 
+/** `work` for each item, at most `size` at a time, each started when one before it is done; the results in the items' order. */
+async function pooled<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await work(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, lane));
+  return out;
+}
+
 // --------------------------------------------------------------------------------------------- the minute sweep
+
+/**
+ * Note that the minute run is on (platform_marks, one row) and say when it was noted before, for `lastSweep`; null
+ * the first time and on a database without the table. One batch of 2 statements. Never throws.
+ */
+export async function noteSweep(db: D1Like, now: Date): Promise<number | null> {
+  try {
+    const out = await db.batch([
+      db.prepare("SELECT at FROM platform_marks WHERE name = 'sweep'"),
+      db.prepare("INSERT INTO platform_marks (name, at) VALUES ('sweep', ?1) ON CONFLICT (name) DO UPDATE SET at = MAX(platform_marks.at, excluded.at)").bind(now.getTime()),
+    ]);
+    const at = rowsOf<{ at: number }>(out, 0)[0]?.at;
+    return typeof at === "number" ? at : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Jobs one read of moveOn takes, and the most reads; past those 10,000 jobs the rest is told as missed. */
+const MOVE_ON = 500;
+const MOVE_ON_ROUNDS = 20;
+
+/**
+ * GenClass was away from `last` to `now`: every job whose run was expected in that time (or in the minute before,
+ * whose check-in may have been on its way) goes on to its first expected run after `now`, and nothing is reported.
+ * At most MOVE_ON_ROUNDS reads and as many statements. Throws when the storage fails.
+ */
+async function moveOn(db: D1Like, last: number, nowMs: number): Promise<void> {
+  type Job = Pick<MonitorRow, "token" | "slug" | "schedule_type" | "schedule_value" | "schedule_unit" | "timezone" | "margin_min" | "next_at">;
+  for (let i = 0; i < MOVE_ON_ROUNDS; i++) {
+    const read = await db
+      .prepare(
+        "SELECT token, slug, schedule_type, schedule_value, schedule_unit, timezone, margin_min, next_at FROM monitors " +
+          "WHERE kind = 'cron' AND due_at > ?1 AND next_at > ?1 AND next_at <= ?2 ORDER BY due_at LIMIT ?3",
+      )
+      .bind(iso(last - MIN_MS), iso(nowMs), MOVE_ON)
+      .all<Job>();
+    if (!read.results.length) return;
+    const rows = read.results.map((m) => {
+      const exp = expected(scheduleOf(m), m.timezone, nowMs, m.margin_min ?? MARGIN_MIN);
+      return [m.token, m.slug, m.next_at, exp.next, exp.due];
+    });
+    await db
+      .prepare(
+        "UPDATE monitors SET next_at = j.next, due_at = j.due FROM (SELECT value ->> 0 AS token, value ->> 1 AS slug, value ->> 2 AS was, value ->> 3 AS next, value ->> 4 AS due FROM json_each(?1)) j " +
+          "WHERE monitors.token = j.token AND monitors.slug = j.slug AND monitors.kind = 'cron' AND monitors.next_at = j.was",
+      )
+      .bind(JSON.stringify(rows))
+      .run();
+    if (rows.length < MOVE_ON) return;
+  }
+}
 
 /**
  * The minute cron's work, for every app: a job whose expected start plus its margin (MARGIN_MIN when it has none)
  * has passed with no check-in is "missed", once per expected run; a run in progress for longer than the job's
  * longest run time (MAX_RUNTIME_MIN when it has none) is "timed-out", once; uptime checks that are due are requested
  * and are "down" after DOWN_AFTER failed requests in a row, "up" after one that passed. When a sweep was late, the
- * expected runs it did not see in time count as one missed run.
+ * expected runs it did not see in time count as one missed run; when GenClass was away (`lastSweep`), as none.
  *
- * Bounded: 3 round trips, at most SWEEP_MONITORS due monitors and SWEEP_RUNS overdue runs read (the longest due
- * first; the rest wait for the next sweep), at most `maxProbes` (PROBES_MAX) requests at once, each ended after
- * PROBE_TIMEOUT_MS. Of the monitors read, at most `maxProbes` are uptime checks, read on their own: checks that wait
- * for a request never take the places of jobs. Never throws: a storage failure ends the sweep with the changes made
- * so far, and a `now` that is not a time does nothing.
+ * Bounded: 3 round trips, at most SWEEP_MONITORS due monitors and SWEEP_RUNS overdue runs handled (every app's
+ * longest overdue first, then every app's second; the rest wait for the next sweep), at most `maxProbes` (PROBES_MAX)
+ * requests, PROBES_AT_ONCE at a time, each ended after PROBE_TIMEOUT_MS. Of the monitors handled, at most `maxProbes`
+ * are uptime checks, read on their own: checks that wait for a request never take the places of jobs. The jobs'
+ * changes go to `onChanges` before the first request is sent. Never throws: a storage failure ends the sweep with the
+ * changes made so far, and a `now` that is not a time does nothing.
  */
 export async function sweepMonitors(db: D1Like, now: Date, opts: SweepOptions = {}): Promise<MonitorChange[]> {
   const changes: MonitorChange[] = [];
@@ -985,6 +1108,7 @@ export async function sweepMonitors(db: D1Like, now: Date, opts: SweepOptions = 
   type Due = Pick<MonitorRow, "token" | "slug" | "kind" | "schedule_type" | "schedule_value" | "schedule_unit" | "timezone" | "margin_min" | "url" | "interval_min" | "next_at" | "due_at">;
   let claimed: Due[] = [];
   try {
+    if (typeof opts.lastSweep === "number" && nowMs - opts.lastSweep > AWAY_MS) await moveOn(db, opts.lastSweep, nowMs);
     const cols = "token, slug, kind, schedule_type, schedule_value, schedule_unit, timezone, margin_min, url, interval_min, next_at, due_at";
     const read = await db.batch([
       // uptime checks and jobs are read each on their own: only `maxProbes` checks can be requested, and checks that
@@ -992,11 +1116,18 @@ export async function sweepMonitors(db: D1Like, now: Date, opts: SweepOptions = 
       db
         .prepare(
           `SELECT * FROM (SELECT ${cols} FROM monitors WHERE kind = 'uptime' AND due_at <= ?1 ORDER BY due_at LIMIT ?3) ` +
-            `UNION ALL SELECT * FROM (SELECT ${cols} FROM monitors WHERE kind = 'cron' AND due_at <= ?1 ORDER BY due_at ` +
+            // the apps in turn (rn), so one app's overdue jobs never fill every place
+            `UNION ALL SELECT * FROM (SELECT ${cols} FROM (SELECT ${cols}, ROW_NUMBER() OVER (PARTITION BY token ORDER BY due_at, slug) AS rn ` +
+            `FROM (SELECT ${cols} FROM monitors WHERE kind = 'cron' AND due_at <= ?1 ORDER BY due_at LIMIT ?4)) ORDER BY rn, due_at ` +
             "LIMIT ?2 - (SELECT COUNT(*) FROM (SELECT 1 FROM monitors WHERE kind = 'uptime' AND due_at <= ?1 LIMIT ?3)))",
         )
-        .bind(nowIso, SWEEP_MONITORS, maxProbes),
-      db.prepare("SELECT token, slug, id, at, deadline FROM monitor_runs WHERE status = 'in_progress' AND deadline <= ? ORDER BY deadline LIMIT ?").bind(nowIso, SWEEP_RUNS),
+        .bind(nowIso, SWEEP_MONITORS, maxProbes, SWEEP_SCAN),
+      db
+        .prepare(
+          "SELECT token, slug, id, at, deadline FROM (SELECT token, slug, id, at, deadline, ROW_NUMBER() OVER (PARTITION BY token ORDER BY deadline, slug, id) AS rn FROM (" +
+            "SELECT token, slug, id, at, deadline FROM monitor_runs WHERE status = 'in_progress' AND deadline <= ?1 ORDER BY deadline LIMIT ?3)) ORDER BY rn, deadline LIMIT ?2",
+        )
+        .bind(nowIso, SWEEP_RUNS, SWEEP_SCAN),
     ]);
     const due = rowsOf<Due>(res(read), 0);
     const late = rowsOf<RunRow>(res(read), 1);
@@ -1089,9 +1220,18 @@ export async function sweepMonitors(db: D1Like, now: Date, opts: SweepOptions = 
   } catch {
     return changes;
   }
+  const hand = async (some: MonitorChange[]): Promise<void> => {
+    try {
+      if (some.length) await opts.onChanges?.(some);
+    } catch {
+      // the alert engine's failure is its own
+    }
+  };
+  await hand([...changes]);
   if (!claimed.length) return changes;
 
-  const results = await Promise.all(claimed.map((m) => probe(m.url, opts, timeoutMs).catch((): Probe => ({ ok: false, code: 0, ms: 0, why: "no answer" }))));
+  const jobs = changes.length;
+  const results = await pooled(claimed, PROBES_AT_ONCE, (m) => probe(m.url, opts, timeoutMs).catch((): Probe => ({ ok: false, code: 0, ms: 0, why: "no answer" })));
   try {
     const stmts: D1Stmt[] = [];
     claimed.forEach((m, i) => {
@@ -1125,6 +1265,7 @@ export async function sweepMonitors(db: D1Like, now: Date, opts: SweepOptions = 
   } catch {
     return changes;
   }
+  await hand(changes.slice(jobs));
   return changes;
 }
 

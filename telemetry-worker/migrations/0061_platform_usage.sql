@@ -13,3 +13,10 @@ CREATE TABLE IF NOT EXISTS platform_usage (
   releases    INTEGER NOT NULL DEFAULT 0, -- release names seen for the first time
   PRIMARY KEY (token, day)
 ) WITHOUT ROWID;
+
+-- When the minute run last worked (src/platform/monitors.ts noteSweep), so that jobs expected while GenClass itself was
+-- away are not told as missed. One row; nothing of any app.
+CREATE TABLE IF NOT EXISTS platform_marks (
+  name TEXT NOT NULL PRIMARY KEY, -- 'sweep'
+  at   INTEGER NOT NULL           -- epoch milliseconds
+) WITHOUT ROWID;

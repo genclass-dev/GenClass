@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/collector.js";
 import type { D1Like, D1Stmt } from "../src/dashboard.js";
 import worker from "../src/index.js";
-import { KEEP_DAYS, platformRetention, platformSweeps, SWEEP_ROUNDS, type SweepMax } from "../src/platform/lifecycle.js";
+import { KEEP_DAYS, platformMinute, platformRetention, platformSweeps, SWEEP_ROUNDS, type SweepMax } from "../src/platform/lifecycle.js";
 import { recordLogs } from "../src/platform/logs.js";
 import { recordMetrics } from "../src/platform/metrics.js";
 import { INGEST_SCHEMA, LIMITS, readIngest } from "../src/platform/model.js";
+import { recordCheckIns, type MonitorChange } from "../src/platform/monitors.js";
+import { recordSessions } from "../src/platform/releases.js";
 import { recordSpans, TRACES_PER_REQUEST } from "../src/platform/traces.js";
 import { REPORT_CRON } from "../src/report.js";
 import { setup } from "./account-helpers.js";
@@ -128,6 +130,52 @@ describe("platform retention: the capped sweeps run every hour as well as daily 
     await cron(env, DAILY, T + 3 * HOUR);
     expect(counts(sql.rows, T + 3 * HOUR).old).toEqual({ logs: 0, traces: 0, metrics: 0 });
     expect(counts(sql.rows, T).all).toEqual({ logs: 3, traces: 3, metrics: 3 });
+  });
+});
+
+describe("platform retention: session ids go in capped rounds, and the minute run is noted (lifecycle.ts)", () => {
+  const sessions = (at: number, n: number, tag: string) =>
+    readIngest({ schema: INGEST_SCHEMA, source: "browser", release: "web@1", sessions: Array.from({ length: n }, (_, i) => ({ status: "ok", sid: `${tag}${String(i).padStart(28, "0")}`, ts: at })) }, at)!;
+
+  it("old session ids are deleted in several capped calls; new ones and the counts stay", async () => {
+    const { sql, r2 } = setup();
+    await recordSessions(sql.api, TOK, sessions(T - 10 * DAY, 30, "01d0"), new Date(T - 10 * DAY));
+    await recordSessions(sql.api, TOK, sessions(T, 4, "ea50"), new Date(T));
+    expect(sql.rows("SELECT COUNT(*) AS n FROM session_state")).toEqual([{ n: 34 }]);
+    await platformSweeps(sql.api, r2, new Date(T), { sessions: 4 });
+    expect(sql.rows("SELECT COUNT(*) AS n FROM session_state")).toEqual([{ n: 4 }]);
+    expect(sql.rows("SELECT SUM(count) AS n FROM release_sessions")).toEqual([{ n: 34 }]);
+  });
+
+  it("after GenClass was away no job is told as missed; one that is late while it runs is", async () => {
+    const { sql } = setup();
+    const MIN = 60_000;
+    const at = Date.parse("2026-12-06T10:00:00Z");
+    const checkin = (ts: number) => readIngest({ schema: INGEST_SCHEMA, source: "node", checkins: [{ slug: "every-5", status: "ok", ts, config: { schedule: { type: "interval", value: 5, unit: "minute" }, marginMin: 1 } }] }, ts)!;
+    const told: MonitorChange[] = [];
+    const minute = (t: number) => platformMinute(sql.api, new Date(t), async (c) => void told.push(...c));
+    await recordCheckIns(sql.api, TOK, checkin(at), new Date(at));
+    await minute(at);
+    // nothing of GenClass runs from 10:00 to 10:20, so the check-ins of 10:05 to 10:20 could not be stored
+    await minute(at + 20 * MIN);
+    expect(told).toEqual([]);
+    // it runs again every minute, and the job really stops
+    for (let m = 21; m <= 32; m++) await minute(at + m * MIN);
+    // its runs of 10:25 and 10:30, each a minute late; the second is one more of the same (alerts.ts tells the first)
+    expect(told.map((c) => [c.slug, c.change, c.was])).toEqual([["every-5", "missed", "ok"], ["every-5", "missed", "missed"]]);
+  });
+});
+
+describe("platform retention: what an app that is gone left behind (lifecycle.ts forgetOrphans)", () => {
+  it("is deleted even when only its days of use, already past their own time, still name it", async () => {
+    const { sql, r2 } = setup();
+    // written 5 days ago for an app that no longer exists: its use is older than what sweepUsage keeps
+    const at = T - 5 * DAY;
+    await recordLogs(sql.api, TOK, readIngest({ schema: INGEST_SCHEMA, source: "node", logs: [{ body: "left", ts: at }] }, at)!, new Date(at));
+    sql.db.prepare("INSERT INTO platform_usage (token, day, writes) VALUES (?, ?, 1)").run(TOK, new Date(at).toISOString().slice(0, 10));
+    await platformRetention(sql.api, r2, new Date(T));
+    expect(sql.rows("SELECT COUNT(*) AS n FROM logs")).toEqual([{ n: 0 }]);
+    expect(sql.rows("SELECT COUNT(*) AS n FROM platform_usage")).toEqual([{ n: 0 }]);
   });
 });
 

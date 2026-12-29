@@ -16,9 +16,12 @@ import {
   MONITORS_MAX,
   NEVER_MS,
   nextRun,
+  noteSweep,
+  PROBES_AT_ONCE,
   recordCheckIns,
   RUNS_KEPT,
   scheduleWords,
+  storeCheckIns,
   sweepMonitorRows,
   sweepMonitors,
   UPTIME_MAX,
@@ -465,6 +468,9 @@ describe("recordCheckIns", () => {
     expect(await checkIn(sql.api, "one-too-many", "error", now)).toEqual([]);
     expect(sql.rows("SELECT COUNT(*) AS n FROM monitors WHERE slug = 'one-too-many'")).toEqual([{ n: 0 }]);
     expect(sql.rows("SELECT COUNT(*) AS n FROM monitor_runs WHERE slug = 'one-too-many'")).toEqual([{ n: 0 }]);
+    // the SDK is told: a check-in that was not kept is counted
+    const mixed = batchOf([{ slug: "one-too-many", status: "in_progress" }, { slug: "one-too-many", status: "error" }, { slug: "job-7", status: "ok" }], now);
+    expect(await storeCheckIns(sql.api, TOK, mixed, now)).toEqual({ changes: [], dropped: 2 });
     // a job the app already has still checks in
     expect((await checkIn(sql.api, "job-7", "error", now)).map((c) => c.change)).toEqual(["failed"]);
     expect((await checkIn(sql.api, "one-too-many", "error", now, {}, OTHER)).map((c) => c.change)).toEqual(["failed"]);
@@ -727,6 +733,49 @@ describe("sweepMonitors: runs that take too long", () => {
     expect(sql.rows("SELECT status, ms FROM monitor_runs")).toEqual([{ status: "ok", ms: 2_400_000 }]);
   });
 
+  it("a run that hangs is told although 30 newer runs of the job came after it; so is one when every run hangs", async () => {
+    for (const all of [false, true]) {
+      const sql = d1();
+      const start = t("2026-12-05T12:00:00Z");
+      const told: string[] = [];
+      for (let m = 0; m <= 40; m++) {
+        const id = (m + 1).toString(16).padStart(32, "c");
+        await checkIn(sql.api, "tick", "in_progress", plus(start, m), { id, config: { schedule: cron("* * * * *") } });
+        // the other runs end 10 s later
+        if (!all && m > 0) await checkIn(sql.api, "tick", "ok", new Date(plus(start, m).getTime() + 10_000), { id });
+        for (const c of await sweepMonitors(sql.api, new Date(plus(start, m).getTime() + 20_000))) told.push(`${m} ${c.change} ${c.detail.slice(24, 44)}`);
+      }
+      expect(told[0]).toBe("30 timed-out 2026-12-05 12:00 UTC");
+      if (!all) expect(told).toHaveLength(1);
+      else expect(told.length).toBeGreaterThanOrEqual(10);
+      expect(sql.rows("SELECT COUNT(*) AS n FROM monitor_runs")).toEqual([{ n: RUNS_KEPT }]);
+    }
+  });
+
+  it("one failed run counts once, sent twice or timed out before its end; the next failed run counts again", async () => {
+    const sql = d1();
+    const ID = "0123456789abcdef0123456789abcdef";
+    const fails = () => sql.rows("SELECT fails FROM monitors")[0]!.fails;
+    await checkIn(sql.api, "nightly", "error", "2026-12-05T03:00:00Z", { id: ID });
+    const again = await recordCheckIns(sql.api, TOK, batchOf([{ slug: "nightly", status: "error", id: ID, ts: t("2026-12-05T03:00:00Z").getTime() }], t("2026-12-05T03:00:11Z")), t("2026-12-05T03:00:11Z"));
+    expect(again.map((c) => [c.was, c.detail])).toEqual([["failing", "The job reported an error."]]);
+    expect(fails()).toBe(1);
+    // with no id: the same time is the same run
+    for (let i = 0; i < 2; i++) await checkIn(sql.api, "nightly", "error", "2026-12-05T04:00:00Z");
+    expect(fails()).toBe(2);
+    await checkIn(sql.api, "nightly", "in_progress", "2026-12-05T05:00:00Z", { id: "b".repeat(32), config: { maxRuntimeMin: 1 } });
+    expect((await sweepMonitors(sql.api, t("2026-12-05T05:01:00Z"))).map((c) => c.change)).toEqual(["timed-out"]);
+    await checkIn(sql.api, "nightly", "error", "2026-12-05T05:02:00Z", { id: "b".repeat(32) });
+    expect(fails()).toBe(3);
+    // another run passes, then the timed-out one ends with an error after all: failing is at least one failed run
+    await checkIn(sql.api, "nightly", "in_progress", "2026-12-05T06:00:00Z", { id: "c".repeat(32) });
+    await sweepMonitors(sql.api, t("2026-12-05T06:01:00Z"));
+    await checkIn(sql.api, "nightly", "ok", "2026-12-05T06:02:00Z", { id: "d".repeat(32) });
+    expect(fails()).toBe(0);
+    await checkIn(sql.api, "nightly", "error", "2026-12-05T06:03:00Z", { id: "c".repeat(32) });
+    expect(sql.rows("SELECT state, fails FROM monitors")).toEqual([{ state: "failing", fails: 1 }]);
+  });
+
   it("the default longest run time is 30 minutes", async () => {
     const sql = d1();
     await checkIn(sql.api, "plain", "in_progress", "2026-12-05T03:00:00Z");
@@ -805,6 +854,8 @@ describe("sweepMonitors: uptime checks", () => {
     expect(f.calls[0]!.url).toBe("https://shop.example.com/health?x=1");
     expect(f.calls[0]!.init.method).toBe("GET");
     expect(f.calls[0]!.init.redirect).toBe("manual");
+    // never answered from Cloudflare's cache
+    expect(f.calls[0]!.init.cache).toBe("no-store");
     expect(f.calls[0]!.init.headers).toEqual({ "user-agent": UPTIME_UA });
     expect(f.calls[0]!.init.signal).toBeInstanceOf(AbortSignal);
     expect(sql.rows("SELECT state, due_at, last_status, last_ms FROM monitors")).toEqual([{ state: "ok", due_at: "2026-12-05T03:05:00.000Z", last_status: "ok", last_ms: 120 }]);
@@ -910,7 +961,7 @@ describe("sweepMonitors: uptime checks", () => {
     expect(sql.rows("SELECT status, code FROM monitor_runs")).toEqual([{ status: "error", code: 0 }]);
   });
 
-  it("sends at most maxProbes requests a sweep, all at once; the rest wait for the next sweep", async () => {
+  it("sends at most maxProbes requests a sweep, five at a time; the rest wait for the next sweep", async () => {
     const sql = d1();
     for (const token of [TOK, OTHER, "gc_monmonmonmonmonmonmon03"]) {
       for (let i = 0; i < UPTIME_MAX; i++) await upsertUptime(sql.api, token, { url: `https://shop.example.com/p${i}`, intervalMin: 5 }, HOSTS, NOW);
@@ -928,7 +979,8 @@ describe("sweepMonitors: uptime checks", () => {
     };
     await sweepMonitors(sql.api, NOW, { fetchFn });
     expect(urls).toHaveLength(20);
-    expect(most).toBe(20);
+    expect(PROBES_AT_ONCE).toBe(5);
+    expect(most).toBe(PROBES_AT_ONCE);
     await sweepMonitors(sql.api, NOW, { fetchFn, maxProbes: 4 });
     expect(urls).toHaveLength(24);
     await sweepMonitors(sql.api, NOW, { fetchFn, maxProbes: 1000 });
@@ -937,6 +989,145 @@ describe("sweepMonitors: uptime checks", () => {
     expect(await sweepMonitors(sql.api, NOW, { fetchFn })).toEqual([]);
     expect(urls).toHaveLength(30);
     expect(await sweepMonitors(sql.api, NOW, { fetchFn, maxProbes: 0 })).toEqual([]);
+  });
+});
+
+describe("sweepMonitors: one app never spoils another's checks and alerts", () => {
+  const NOW = t("2026-12-29T12:00:00Z");
+  const EVIL = "gc_monmonmonmonmonmonevil";
+
+  /** Cloudflare's rule: six requests of one invocation may wait for an answer, a seventh waits until one of them is done. */
+  function sixConnections(answer: (url: string) => number | "hang") {
+    let open = 0;
+    const waiting: (() => void)[] = [];
+    const next = (): void => {
+      while (open < 6 && waiting.length) {
+        open++;
+        waiting.shift()!();
+      }
+    };
+    const fetchFn: SweepOptions["fetchFn"] = (url, init) =>
+      new Promise((resolve, reject) => {
+        let sent = false;
+        let over = false;
+        const end = (): void => {
+          if (over) return;
+          over = true;
+          if (sent) open--;
+          next();
+        };
+        init.signal.addEventListener("abort", () => (reject(init.signal.reason), end()), { once: true });
+        waiting.push(() => {
+          if (over) return void open--;
+          sent = true;
+          const a = answer(url);
+          if (a !== "hang") setTimeout(() => (resolve({ status: a, body: null }), end()), 5);
+        });
+        next();
+      });
+    return fetchFn;
+  }
+
+  it("checks that hang never make a healthy one fail: a request's time starts when it is sent", async () => {
+    const sql = d1();
+    for (let i = 0; i < 9; i++) await upsertUptime(sql.api, EVIL, { url: `https://shop.example.com/slow${i}`, intervalMin: 1 }, HOSTS, NOW);
+    for (let i = 0; i < 5; i++) await upsertUptime(sql.api, `gc_monmonmonmonmonmonzz${i}`, { url: "https://shop.example.com/ok", intervalMin: 1 }, HOSTS, NOW);
+    const changes: string[] = [];
+    for (let m = 0; m < 3; m++) {
+      for (const c of await sweepMonitors(sql.api, plus(NOW, m), { fetchFn: sixConnections((u) => (u.includes("slow") ? "hang" : 200)), timeoutMs: 60 })) changes.push(`${c.token === EVIL ? "slow" : "healthy"} ${c.change}`);
+    }
+    expect(changes).toEqual(Array.from({ length: 9 }, () => "slow down"));
+    expect(sql.rows("SELECT state, COUNT(*) AS n FROM monitors WHERE token <> ? GROUP BY state", EVIL)).toEqual([{ state: "ok", n: 5 }]);
+  });
+
+  it("the jobs' changes are handed over before the first uptime request; the uptime checks' after the last", async () => {
+    const sql = d1();
+    await checkIn(sql.api, "backup", "ok", plus(NOW, -10), { config: { schedule: { type: "interval", value: 1, unit: "minute" }, marginMin: 1 } });
+    await upsertUptime(sql.api, TOK, { url: "https://shop.example.com/", intervalMin: 1 }, HOSTS, NOW);
+    sql.db.exec("UPDATE monitors SET fails = 2 WHERE kind = 'uptime'");
+    const log: string[] = [];
+    const all = await sweepMonitors(sql.api, NOW, {
+      fetchFn: async () => (log.push("request"), { status: 500, body: null }),
+      onChanges: async (cs) => {
+        log.push(cs.map((c) => c.change).join());
+        throw new Error("the alert engine failed");
+      },
+    });
+    expect(log).toEqual(["missed", "request", "down"]);
+    expect(all.map((c) => c.change)).toEqual(["missed", "down"]);
+    // nothing changed: nothing is handed over
+    log.length = 0;
+    await sweepMonitors(sql.api, NOW, { onChanges: async () => void log.push("called") });
+    expect(log).toEqual([]);
+  });
+
+  it("starts dated a week back never hide another app's run that hangs", async () => {
+    const sql = d1();
+    await checkIn(sql.api, "backup", "in_progress", NOW, { id: "a".repeat(32), config: { maxRuntimeMin: 1 } });
+    let n = 0;
+    for (let m = 1; m <= 5; m++) {
+      const now = plus(NOW, m);
+      for (let r = 0; r < 4; r++) {
+        const list = Array.from({ length: 20 }, () => ({ slug: `j${n % 4}`, status: "in_progress", id: (++n).toString(16).padStart(32, "f"), ts: now.getTime() - 7 * 86_400_000 + 5000, config: { maxRuntimeMin: 1 } }));
+        await recordCheckIns(sql.api, EVIL, batchOf(list, now), now);
+      }
+      const told = (await sweepMonitors(sql.api, now)).filter((c) => c.token === TOK);
+      expect(told.map((c) => c.change)).toEqual(m === 1 ? ["timed-out"] : []);
+    }
+    expect(sql.rows("SELECT COUNT(*) AS n FROM monitor_runs WHERE deadline < ?", plus(NOW, 1).toISOString())).toEqual([{ n: 0 }]);
+  });
+
+  it("jobs whose check-ins are dated days back never hide another app's missed run", async () => {
+    const sql = d1();
+    const every = (marginMin: number) => ({ schedule: { type: "interval", value: 1, unit: "minute" }, marginMin });
+    await checkIn(sql.api, "backup", "ok", NOW, { config: every(1) });
+    const base = NOW.getTime() - 6 * 86_400_000;
+    for (let m = 1; m <= 2; m++) {
+      const now = plus(NOW, m);
+      for (const token of [EVIL, `${EVIL}2`, `${EVIL}3`]) {
+        for (let r = 0; r < 5; r++) await recordCheckIns(sql.api, token, batchOf(Array.from({ length: 20 }, (_, i) => ({ slug: `j${r * 20 + i}`, status: "ok", ts: base + m * 1000, config: every(1 + (m % 2)) })), now), now);
+      }
+      expect(sql.rows("SELECT COUNT(*) AS n FROM monitors WHERE due_at < ?", now.toISOString())).toEqual([{ n: 0 }]);
+      const told = (await sweepMonitors(sql.api, now)).filter((c) => c.token === TOK);
+      expect(told.map((c) => c.change)).toEqual(m === 2 ? ["missed"] : []);
+    }
+  });
+});
+
+describe("sweepMonitors: after GenClass itself was away", () => {
+  const at = (time: string): Date => t(`2026-12-29T${time}Z`);
+
+  it("jobs expected while it was away are not reported; the next expected run is watched, and one expected before is told", async () => {
+    const sql = d1();
+    const cfg = (value: string, marginMin: number) => ({ config: { schedule: cron(value), marginMin } });
+    for (let i = 0; i < 600; i++) await checkIn(sql.api, "every5", "ok", at("12:00:00"), cfg("*/5 * * * *", i % 2 ? 1 : 5), `gc_away${String(i).padStart(20, "0")}`);
+    // expected at 12:02, with 5 minutes of margin: its check-in could still arrive when the last sweep worked, and did not
+    await checkIn(sql.api, "before", "ok", at("11:02:00"), cfg("2 * * * *", 5));
+    expect(await sweepMonitors(sql.api, at("12:04:00"), { lastSweep: at("12:03:00").getTime() })).toEqual([]);
+    // away from 12:04 to 12:12: the check-ins of 12:05 and 12:10 were answered with an error
+    const first = await sweepMonitors(sql.api, at("12:12:00"), { lastSweep: at("12:04:00").getTime() });
+    expect(first.map((c) => [c.slug, c.change, c.at])).toEqual([["before", "missed", "2026-12-29T12:02:00.000Z"]]);
+    expect(sql.rows("SELECT next_at, COUNT(*) AS n FROM monitors WHERE slug = 'every5' GROUP BY next_at")).toEqual([{ next_at: "2026-12-29T12:15:00.000Z", n: 600 }]);
+    // back: a run that does not start is told again
+    expect((await sweepMonitors(sql.api, at("12:16:00"), { lastSweep: at("12:15:00").getTime() })).filter((c) => c.at === "2026-12-29T12:15:00.000Z").length).toBe(200);
+  });
+
+  it("one late minute run, or a last run that is not known, changes nothing", async () => {
+    for (const lastSweep of [at("12:04:00").getTime(), null, undefined]) {
+      const sql = d1();
+      await checkIn(sql.api, "every5", "ok", at("12:00:00"), { config: { schedule: cron("*/5 * * * *"), marginMin: 1 } });
+      expect((await sweepMonitors(sql.api, at("12:06:00"), { lastSweep })).map((c) => c.change)).toEqual(["missed"]);
+    }
+  });
+
+  it("noteSweep says when it was called before; null the first time and without its table", async () => {
+    const sql = d1();
+    sql.db.exec("DROP TABLE IF EXISTS platform_marks");
+    expect(await noteSweep(sql.api, at("12:00:00"))).toBeNull();
+    sql.db.exec("CREATE TABLE platform_marks (name TEXT NOT NULL PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID");
+    expect(await noteSweep(sql.api, at("12:00:00"))).toBeNull();
+    expect(await noteSweep(sql.api, at("12:01:00"))).toBe(at("12:00:00").getTime());
+    expect(await noteSweep(sql.api, at("12:09:00"))).toBe(at("12:01:00").getTime());
   });
 });
 

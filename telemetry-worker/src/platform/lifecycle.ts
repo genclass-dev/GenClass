@@ -11,7 +11,7 @@
 //   lines 7, metrics 30, page speed, request timings, releases and the runs of jobs and uptime checks 90; a source map
 //   90 days after it was last used.
 // - Bounded work per run: a sweep that says it has more is called again at most SWEEP_ROUNDS times; the rest waits
-//   for the next run. The sweeps with a cap per call across every app (traces, log lines, metric points, source maps:
+//   for the next run. The sweeps with a cap per call across every app (traces, log lines, metric points, session ids, source maps:
 //   platformSweeps) run every hour as well as daily (src/index.ts): 25 runs a day can delete 12.5 million log lines,
 //   5 million traces and 5 million metric point rows, what about 60 apps write at their own caps all day (logs.ts
 //   LOG_QUOTA, traces.ts TRACE_BUDGET). Past that the oldest rows wait for the next run.
@@ -22,9 +22,9 @@ import { forgetAlerts } from "./alert-rows.js";
 import { forgetIssues, sweepIssues } from "./issues.js";
 import { forgetLogs, sweepLogs } from "./logs.js";
 import { forgetMetrics, sweepMetrics } from "./metrics.js";
-import { forgetMonitors, sweepMonitorRows, sweepMonitors, type MonitorChange } from "./monitors.js";
+import { forgetMonitors, noteSweep, sweepMonitorRows, sweepMonitors, type MonitorChange } from "./monitors.js";
 import { forgetPerf, sweepPerf } from "./perf.js";
-import { forgetReleases, sweepReleases } from "./releases.js";
+import { forgetReleases, sweepReleases, sweepSessionState } from "./releases.js";
 import { forgetSourceMaps, sweepSourceMaps } from "./sourcemaps.js";
 import { forgetTraces, sweepTraces } from "./traces.js";
 import { forgetPlatformSettings } from "./upstream.js";
@@ -41,12 +41,14 @@ export const SWEEP_ROUNDS = 10;
 
 /**
  * The most rows one call of a capped sweep deletes: traces (traces.ts SWEEP_MAX), log lines (logs.ts LOG_SWEEP_MAX)
- * and metric point rows (metrics.ts METRIC_SWEEP_MAX) when not given. Tests pass small ones.
+ * and metric point rows (metrics.ts METRIC_SWEEP_MAX), session ids (releases.ts SESSION_SWEEP_MAX), when not given.
+ * Tests pass small ones.
  */
 export interface SweepMax {
   traces?: number;
   logs?: number;
   metrics?: number;
+  sessions?: number;
 }
 
 const quiet = <T>(p: Promise<T>): Promise<T | undefined> => p.catch(() => undefined);
@@ -60,17 +62,18 @@ async function rounds(sweep: () => Promise<{ more: boolean }>): Promise<void> {
 
 /**
  * The minute run: jobs whose check-in is late, runs that never ended, and uptime checks that are due
- * (monitors.ts sweepMonitors). What changed goes to `onChanges` (the alert engine). Never throws.
+ * (monitors.ts sweepMonitors), which hands what changed to `onChanges` (the alert engine) itself: the jobs' before the
+ * first uptime request. The run is noted (noteSweep), so that after GenClass was away no job is told as missed. Never
+ * throws.
  */
 export async function platformMinute(db: D1Like, now: Date, onChanges?: (changes: MonitorChange[]) => Promise<void>): Promise<MonitorChange[]> {
-  const changes = (await quiet(sweepMonitors(db, now))) ?? [];
-  if (changes.length && onChanges) await quiet(onChanges(changes));
-  return changes;
+  const lastSweep = await noteSweep(db, now);
+  return (await quiet(sweepMonitors(db, now, { lastSweep, ...(onChanges ? { onChanges } : {}) }))) ?? [];
 }
 
 /**
  * The sweeps that delete at most a fixed number of rows per call across every app: traces, log lines, metric point
- * rows and, with a bucket, source maps unused for 90 days, each called again while it has more, at most SWEEP_ROUNDS
+ * rows, session ids and, with a bucket, source maps unused for 90 days, each called again while it has more, at most SWEEP_ROUNDS
  * times. Run every hour (src/index.ts, REPORT_CRON) and by the daily retention. Never throws.
  */
 export async function platformSweeps(db: D1Like, bucket: BucketLike | undefined, now: Date, max: SweepMax = {}): Promise<void> {
@@ -78,6 +81,7 @@ export async function platformSweeps(db: D1Like, bucket: BucketLike | undefined,
     rounds(() => sweepTraces(db, now, KEEP_DAYS.traces, max.traces)),
     rounds(() => sweepLogs(db, now, KEEP_DAYS.logs, max.logs)),
     rounds(() => sweepMetrics(db, now, KEEP_DAYS.metrics, max.metrics)),
+    rounds(() => sweepSessionState(db, now, max.sessions)),
     bucket ? rounds(() => sweepSourceMaps(db, bucket, now)) : Promise.resolve(),
   ]);
 }
@@ -108,8 +112,8 @@ export async function platformRetention(db: D1Like, bucket: BucketLike | undefin
     quiet(sweepPerf(db, now, KEEP_DAYS.perf)),
     quiet(sweepReleases(db, now, KEEP_DAYS.releases)),
     quiet(sweepMonitorRows(db, now, KEEP_DAYS.monitorRuns)),
-    quiet(sweepUsage(db, now)),
-    quiet(forgetOrphans(db, bucket)),
+    // one after the other: the usage rows say which apps wrote something, for apps that no longer exist too
+    quiet(forgetOrphans(db, bucket)).then(() => quiet(sweepUsage(db, now))),
   ]);
 }
 

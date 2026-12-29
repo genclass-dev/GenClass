@@ -10,13 +10,17 @@ import {
   listReleases,
   markDeploy,
   MIN_SESSIONS,
+  NEW_RELEASES_DAY,
   NONE,
   recordRelease,
   recordSessions,
   releaseOrder,
   RELEASES_MAX,
+  SESSION_IDS_DAY,
   sweepReleases,
+  sweepSessionState,
 } from "../src/platform/releases.js";
+import { usedToday } from "../src/platform/usage.js";
 import { d1 } from "./d1.js";
 
 const TOK = "gc_relrelrelrelrelrelrel01";
@@ -124,11 +128,11 @@ describe("recordRelease", () => {
     expect(await releaseOrder(sql.api, TOK)).toEqual([name]);
   });
 
-  it("is one batch of 4 statements", async () => {
+  it("is one batch of 5 statements", async () => {
     const sql = d1();
     const { api, s } = counting(sql.api);
     await recordRelease(api, TOK, "web@1", NOW);
-    expect(s).toEqual({ trips: 1, batches: [4], maxParams: 6 });
+    expect(s).toEqual({ trips: 1, batches: [5], maxParams: 8 });
   });
 });
 
@@ -221,7 +225,8 @@ describe(`at most ${RELEASES_MAX} releases per app`, () => {
   it("a new release replaces the one seen longest ago, with its sessions; one it has does not", async () => {
     const sql = d1();
     await recordSessions(sql.api, TOK, sessions("r0", [["ok", 7, NOW.getTime()]]), NOW);
-    for (let i = 1; i < RELEASES_MAX; i++) await recordRelease(sql.api, TOK, `r${i}`, at(i * MIN));
+    // the app's releases of the weeks before (a day takes at most NEW_RELEASES_DAY new names)
+    for (let i = 1; i < RELEASES_MAX; i++) sql.db.prepare("INSERT INTO releases (token, release, first_seen, last_seen) VALUES (?, ?, ?, ?)").run(TOK, `r${i}`, at(i * MIN).toISOString(), at(i * MIN).toISOString());
     await recordRelease(sql.api, OTHER, "elsewhere", NOW);
     expect(sql.rows("SELECT COUNT(*) AS n FROM releases WHERE token = ?", TOK)).toEqual([{ n: RELEASES_MAX }]);
     // full: noting one it has evicts nothing
@@ -239,6 +244,75 @@ describe(`at most ${RELEASES_MAX} releases per app`, () => {
     expect(sql.rows("SELECT COUNT(*) AS n FROM releases WHERE token = ?", TOK)).toEqual([{ n: RELEASES_MAX }]);
     // another app is not affected
     expect(sql.rows("SELECT release FROM releases WHERE token = ?", OTHER)).toEqual([{ release: "elsewhere" }]);
+  });
+});
+
+describe(`at most ${NEW_RELEASES_DAY} new release names per app and day (a project key is public)`, () => {
+  const names = (sql: ReturnType<typeof d1>, like: string) => sql.rows("SELECT release FROM releases WHERE token = ? AND release LIKE ? ORDER BY release", TOK, like).length;
+
+  it("200 made-up names, one after another or all at once, leave the app's own releases and their sessions as they were", async () => {
+    for (const together of [false, true]) {
+      const sql = d1();
+      for (let i = 0; i < 5; i++) await recordSessions(sql.api, TOK, sessions(`shop@1.${i}`, [["ok", 1000, NOW.getTime()]]), NOW);
+      const flood = Array.from({ length: 200 }, (_, i) => () => recordRelease(sql.api, TOK, `zz${i}`, at(1000 + i)));
+      if (together) await Promise.all(flood.map((f) => f()));
+      else for (const f of flood) await f();
+      expect(names(sql, "shop%")).toBe(5);
+      expect(names(sql, "zz%")).toBe(NEW_RELEASES_DAY - 5);
+      expect(sql.rows("SELECT SUM(count) AS n FROM release_sessions WHERE release LIKE 'shop%'")).toEqual([{ n: 5000 }]);
+      // the next day has room again; an app that has 200 loses at most a day's worth
+      await recordRelease(sql.api, TOK, "shop@1.9", at(DAY));
+      expect(names(sql, "shop%")).toBe(6);
+    }
+  });
+
+  it(`sessions past it count under ${NONE}; a release the app has, and a deploy mark, are always taken`, async () => {
+    const sql = d1();
+    await recordRelease(sql.api, TOK, "own", NOW);
+    for (let i = 0; i < 40; i++) await recordRelease(sql.api, TOK, `zz${i}`, at(i));
+    const n = NOW.getTime();
+    expect(await recordSessions(sql.api, TOK, sessions("late", [["ok", 3, n]]), NOW)).toBe(3);
+    const b = emptyBatch("node", { release: "late" });
+    b.sessions = [{ status: "ok", count: 1, ts: n, sid: "a".repeat(32) }];
+    expect(await recordSessions(sql.api, TOK, b, NOW)).toBe(1);
+    // its crash moves it where it was counted
+    await recordSessions(sql.api, TOK, { ...b, sessions: [{ status: "crashed", count: 1, ts: n, sid: "a".repeat(32), update: true }] }, NOW);
+    await recordSessions(sql.api, TOK, sessions("own", [["ok", 2, n]]), NOW);
+    expect(sql.rows("SELECT release, status, count FROM release_sessions WHERE count <> 0 ORDER BY release, status")).toEqual([
+      { release: NONE, status: "crashed", count: 1 },
+      { release: NONE, status: "ok", count: 3 },
+      { release: "own", status: "ok", count: 2 },
+    ]);
+    expect(sql.rows("SELECT release, SUM(count) AS n FROM release_hours GROUP BY release ORDER BY release")).toEqual([{ release: NONE, n: 4 }, { release: "own", n: 2 }]);
+    expect(names(sql, "late")).toBe(0);
+    expect(await markDeploy(sql.api, TOK, "late", NOW)).toBe("late");
+    expect(names(sql, "late")).toBe(1);
+    // the counter stops one past the limit: a refused name writes nothing more
+    expect(await usedToday(sql.api, TOK, NOW, "releases")).toBe(NEW_RELEASES_DAY + 1);
+    // another app is not affected
+    await recordRelease(sql.api, OTHER, "elsewhere", NOW);
+    expect(await releaseOrder(sql.api, OTHER)).toEqual(["elsewhere"]);
+  });
+
+  it("a release with a deploy mark is never replaced before one without", async () => {
+    const sql = d1();
+    await markDeploy(sql.api, TOK, "deployed-long-ago", at(-60 * DAY));
+    for (let i = 1; i < RELEASES_MAX; i++) sql.db.prepare("INSERT INTO releases (token, release, first_seen, last_seen) VALUES (?, ?, ?, ?)").run(TOK, `r${i}`, at(-DAY + i).toISOString(), at(-DAY + i).toISOString());
+    await recordRelease(sql.api, TOK, "new", NOW);
+    expect(names(sql, "deployed-long-ago")).toBe(1);
+    expect(names(sql, "r1")).toBe(0);
+    expect(sql.rows("SELECT COUNT(*) AS n FROM releases")).toEqual([{ n: RELEASES_MAX }]);
+  });
+
+  it("a database without the counters (before migration 0061) keeps every record", async () => {
+    const sql = d1();
+    sql.db.exec("DROP TABLE platform_usage");
+    expect(await recordRelease(sql.api, TOK, "web@1", NOW)).toBe(true);
+    const b = emptyBatch("node", { release: "web@1" });
+    b.sessions = [{ status: "ok", count: 1, ts: NOW.getTime(), sid: "a".repeat(32) }];
+    expect(await recordSessions(sql.api, TOK, b, NOW)).toBe(1);
+    expect((await listReleases(sql.api, TOK, { now: NOW }))[0]).toMatchObject({ release: "web@1", sessions: 1 });
+    expect(sql.rows("SELECT COUNT(*) AS n FROM session_state")).toEqual([{ n: 1 }]);
   });
 });
 
@@ -463,26 +537,106 @@ describe("sessions with an id (a Sentry SDK's single sessions; releases.ts \"Ses
     await expect(forgetReleases(sql.api, TOK)).resolves.toBeUndefined();
   });
 
-  it("50 records with ids are 1 read and 1 batch of at most 12 statements, at most 96 values each", async () => {
+  it("a session whose start and crash arrive at once counts once, as crashed; so does a crash that is sent twice at once", async () => {
+    const sql = d1();
+    const n = NOW.getTime();
+    for (let i = 1; i <= 20; i++) {
+      await Promise.all([recordSessions(sql.api, TOK, byId("load", [["ok", SID(i), n]]), NOW), recordSessions(sql.api, TOK, byId("load", [["crashed", SID(i), n, true]]), NOW)]);
+    }
+    for (let i = 21; i <= 50; i++) {
+      await recordSessions(sql.api, TOK, byId("twice", [["errored", SID(i), n]]), NOW);
+      const crash = () => recordSessions(sql.api, TOK, byId("twice", [["crashed", SID(i), n, true]]), NOW);
+      await Promise.all([crash(), crash()]);
+    }
+    const list = await listReleases(sql.api, TOK, { now: NOW });
+    expect(list.find((r) => r.release === "load")).toMatchObject({ sessions: 20, counts: { ok: 0, errored: 0, crashed: 20, abnormal: 0 }, crashFree: 0 });
+    expect(list.find((r) => r.release === "twice")).toMatchObject({ sessions: 30, counts: { ok: 0, errored: 0, crashed: 30, abnormal: 0 }, crashFree: 0, errored: 0 });
+    expect(sql.rows("SELECT release, SUM(count) AS n FROM release_hours GROUP BY release ORDER BY release")).toEqual([{ release: "load", n: 20 }, { release: "twice", n: 30 }]);
+  });
+
+  it("no count is ever shown below zero, whatever the table holds", async () => {
+    const sql = d1();
+    await recordRelease(sql.api, TOK, "web@7", NOW);
+    for (const [status, count] of [["ok", 5], ["errored", -30], ["crashed", 25], ["abnormal", -1]] as const) sql.db.prepare("INSERT INTO release_sessions (token, release, day, status, count) VALUES (?, 'web@7', '2026-12-05', ?, ?)").run(TOK, status, count);
+    const [r] = await listReleases(sql.api, TOK, { now: NOW });
+    expect(r).toMatchObject({ sessions: 30, counts: { ok: 5, errored: 0, crashed: 25, abnormal: 0 }, errored: 0 });
+    expect(r!.crashFree).toBeGreaterThanOrEqual(0);
+  });
+
+  it(`keeps at most ${SESSION_IDS_DAY} new ids per app and day; past it sessions still count, and an id kept still moves`, async () => {
+    const sql = d1();
+    const n = NOW.getTime();
+    await recordSessions(sql.api, TOK, byId("web@8", [["ok", SID(1), n]]), NOW);
+    expect(await usedToday(sql.api, TOK, NOW, "session_ids")).toBe(1);
+    sql.db.prepare("UPDATE platform_usage SET session_ids = ?").run(SESSION_IDS_DAY - 10);
+    // 10 of the 50 are kept, all 50 count
+    expect(await recordSessions(sql.api, TOK, byId("web@8", Array.from({ length: 50 }, (_, i) => ["ok", SID(100 + i), n] as [PSession["status"], string, number])), NOW)).toBe(50);
+    expect(sql.rows("SELECT COUNT(*) AS n FROM session_state")).toEqual([{ n: 11 }]);
+    // full: more requests keep no id, and every session still counts
+    for (let r = 0; r < 4; r++) await recordSessions(sql.api, TOK, byId("web@8", Array.from({ length: 50 }, (_, i) => ["ok", SID(1000 + r * 50 + i), n] as [PSession["status"], string, number])), NOW);
+    expect(sql.rows("SELECT COUNT(*) AS n FROM session_state")).toEqual([{ n: 11 }]);
+    // a crash of an id that is kept, and one of an id that is not (the Updates rule)
+    await recordSessions(sql.api, TOK, byId("web@8", [["crashed", SID(1), n, true], ["crashed", SID(1000), n, true]]), NOW);
+    expect((await listReleases(sql.api, TOK, { now: NOW }))[0]).toMatchObject({ sessions: 251, counts: { ok: 249, errored: 0, crashed: 2, abnormal: 0 } });
+    // another app and the next day have their own room
+    await recordSessions(sql.api, OTHER, byId("web@8", [["ok", SID(1), n]]), NOW);
+    await recordSessions(sql.api, TOK, byId("web@8", [["ok", SID(5000), n + DAY]]), at(DAY));
+    expect(sql.rows("SELECT COUNT(*) AS n FROM session_state")).toEqual([{ n: 13 }]);
+  });
+
+  it("a healthy later record of an id that is kept writes nothing", async () => {
+    const sql = d1();
+    const n = NOW.getTime();
+    await recordSessions(sql.api, TOK, byId("web@9", [["errored", SID(1), n]]), NOW);
+    const c = counting(sql.api);
+    expect(await recordSessions(c.api, TOK, byId("web@9", [["ok", SID(1), n, true]]), NOW)).toBe(0);
+    expect(c.s.batches).toEqual([]);
+  });
+
+  it("the sweep of ids deletes at most `max` a call, the oldest first, and says whether more are left", async () => {
+    const sql = d1();
+    const n = NOW.getTime();
+    for (let r = 0; r < 3; r++) await recordSessions(sql.api, TOK, byId("web@6", Array.from({ length: 40 }, (_, i) => ["ok", SID(1000 + r * 40 + i), n - 4 * DAY] as [PSession["status"], string, number])), at(-4 * DAY + r));
+    await recordSessions(sql.api, TOK, byId("web@6", [["ok", SID(8), n]]), NOW);
+    expect(await sweepSessionState(sql.api, NOW, 50)).toEqual({ more: true });
+    expect(sql.rows("SELECT COUNT(*) AS n FROM session_state")).toEqual([{ n: 71 }]);
+    expect(await sweepSessionState(sql.api, NOW, 50)).toEqual({ more: true });
+    expect(await sweepSessionState(sql.api, NOW, 50)).toEqual({ more: false });
+    expect(sql.rows("SELECT sid FROM session_state")).toEqual([{ sid: SID(8) }]);
+    sql.db.exec("DROP TABLE session_state");
+    expect(await sweepSessionState(sql.api, NOW)).toEqual({ more: false });
+  });
+
+  it("looks every session up by its id: no statement reads all of an app's ids", async () => {
+    const sql = d1();
+    const asked = new Set<string>();
+    const api: D1Like = { prepare: (q) => (asked.add(q), sql.api.prepare(q)), batch: (stmts) => sql.api.batch(stmts) };
+    await recordSessions(api, TOK, byId("web@5", [["ok", SID(1), NOW.getTime()]]), NOW);
+    const plans = [...asked].flatMap((q) => sql.rows(`EXPLAIN QUERY PLAN ${q}`).map((r) => String(r.detail))).filter((x) => /session_state/.test(x));
+    expect(plans.length).toBeGreaterThanOrEqual(5);
+    for (const plan of plans) expect(plan).toMatch(/\(token=\? AND sid=\?\)/);
+  });
+
+  it("50 records with ids are 2 reads and 1 batch of at most 12 statements, at most 96 values each", async () => {
     const sql = d1();
     const c = counting(sql.api);
     const n = NOW.getTime();
     const list = Array.from({ length: 50 }, (_, i): [PSession["status"], string, number] => [(["ok", "errored", "crashed", "abnormal"] as const)[i % 4], SID(100 + i), n - (i % 3) * DAY - (i % 2) * HOUR]);
     expect(await recordSessions(c.api, TOK, byId("web@5", list), NOW)).toBe(50);
-    expect(c.s.trips).toBe(2);
+    expect(c.s.trips).toBe(3);
     expect(c.s.batches).toHaveLength(1);
     expect(c.s.batches[0]).toBeLessThanOrEqual(12);
     expect(c.s.maxParams).toBeLessThanOrEqual(96);
     expect(sql.rows("SELECT COUNT(*) AS n FROM session_state")).toEqual([{ n: 50 }]);
   });
 
-  it(`sweepReleases drops ids counted more than ${3} days ago; forgetReleases drops an app's ids`, async () => {
+  it(`sweepSessionState drops ids counted more than ${3} days ago; forgetReleases drops an app's ids`, async () => {
     const sql = d1();
     const n = NOW.getTime();
     await recordSessions(sql.api, TOK, byId("web@6", [["ok", SID(7), n - 4 * DAY]]), at(-4 * DAY));
     await recordSessions(sql.api, TOK, byId("web@6", [["ok", SID(8), n - HOUR]]), at(-HOUR));
     await recordSessions(sql.api, OTHER, byId("web@6", [["ok", SID(9), n - HOUR]]), at(-HOUR));
-    await sweepReleases(sql.api, NOW, 30);
+    expect(await sweepSessionState(sql.api, NOW)).toEqual({ more: false });
     expect(sql.rows("SELECT sid FROM session_state ORDER BY sid")).toEqual([{ sid: SID(8) }, { sid: SID(9) }]);
     await forgetReleases(sql.api, TOK);
     expect(sql.rows("SELECT sid FROM session_state")).toEqual([{ sid: SID(9) }]);
