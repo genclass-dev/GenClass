@@ -3,7 +3,7 @@
 // so the limiter per address (ingest.ts) does not bound what one app can make D1 hold or write; this does.
 //
 // The day's budget (takeRoom, before the stores): each request adds the rows and bytes its cleaned records are
-// estimated to write; what the trace and log stores then refuse is given back. Past DAY_WRITES or DAY_BYTES an app's
+// estimated to write; what the trace and log stores then refuse is given back, but for what a refused span still costs. Past DAY_WRITES or DAY_BYTES an app's
 // spans, logs, metrics, page speed and sessions of that UTC day are dropped and counted as dropped. Its errors go on
 // until ERRORS_UNTIL times that, and its check-ins until CHECKINS_UNTIL times: a dropped check-in would be told to its
 // owner as a job that did not run, and the check-ins kept per app are few (monitors.ts). Past that, nothing more is
@@ -35,7 +35,7 @@ import type { PBatch } from "./model.js";
 /** Rows one app's records may write in a UTC day, by the estimate below. */
 export const DAY_WRITES = 5_000_000;
 /** Bytes one app's records may take in a UTC day, by the estimate below. */
-export const DAY_BYTES = 150_000_000;
+export const DAY_BYTES = 250_000_000;
 /** Errors are kept until this many times the day's budget, check-ins until that many. */
 export const ERRORS_UNTIL = 1.25;
 export const CHECKINS_UNTIL = 2;
@@ -55,6 +55,8 @@ export const USAGE_DAYS = 3;
 type Kind = "errors" | "spans" | "logs" | "metrics" | "checkins" | "sessions" | "vitals";
 /** Rows one record of a kind writes, index rows included (measured on D1's own rows_written, small batches). */
 const WRITES: Record<Kind, number> = { errors: 7, spans: 3, logs: 2, metrics: 4, checkins: 4, sessions: 3, vitals: 5 };
+/** What a refused span still writes: its part in the request timings (perf.ts), which count every request. */
+const REFUSED_WRITES: Partial<Record<Kind, number>> = { spans: 0.5 };
 /** What a stored span or log line takes besides its text; the other kinds mostly add to rows that are there. */
 const ROW_BYTES: Partial<Record<Kind, number>> = { spans: 120, logs: 120 };
 const KINDS = Object.keys(WRITES) as Kind[];
@@ -128,6 +130,8 @@ interface Cost {
   bytes: number;
 }
 
+const utf8 = new TextEncoder();
+
 /** What each kind of these batches is estimated to cost, from the records as model.ts cleaned them. */
 function costs(batches: PBatch[]): Record<Kind, Cost> {
   const out = {} as Record<Kind, Cost>;
@@ -138,7 +142,7 @@ function costs(batches: PBatch[]): Record<Kind, Cost> {
       if (!n) continue;
       c.records += n;
       c.writes += n * WRITES[k];
-      c.bytes += JSON.stringify(b[k]).length + n * (ROW_BYTES[k] ?? 0);
+      c.bytes += utf8.encode(JSON.stringify(b[k])).length + n * (ROW_BYTES[k] ?? 0);
     }
     out[k] = c;
   }
@@ -231,9 +235,10 @@ export async function takeRoom(db: D1Like, token: string, batches: PBatch[], now
     const back = { writes: 0, bytes: 0 };
     for (const k of ["spans", "logs"] as const) {
       const c = cost[k];
-      const share = c.records ? Math.min(whole(refused[k]), c.records) / c.records : 0;
-      back.writes += Math.floor(c.writes * share);
-      back.bytes += Math.floor(c.bytes * share);
+      if (!c.records) continue;
+      const n = Math.min(whole(refused[k]), c.records);
+      back.writes += Math.floor(n * (WRITES[k] - (REFUSED_WRITES[k] ?? 0)));
+      back.bytes += Math.floor((c.bytes * n) / c.records);
     }
     if (!back.writes) return;
     await db

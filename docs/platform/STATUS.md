@@ -292,7 +292,7 @@ The details, and the smaller ones:
 
 - D1 queries: Cloudflare allows 1,000 per invocation on Workers Free and 10,000 on Paid, and a batch counts as one
   (its limits page, read 2026-12-29). No ingest request comes near either.
-- The day's budget (`src/platform/usage.ts`): 5,000,000 rows and 150 MB per app and UTC day, the same on every plan, and
+- The day's budget (`src/platform/usage.ts`): 5,000,000 rows and 250 MB per app and UTC day, the same on every plan, and
   one such budget for every app with no account together. At D1's price per row written an app that uses all of it
   costs about US$5 that day. A number per plan is the owner's to set.
 - A database of its own for the platform (`env.PLATFORM_DB`): the only thing that keeps the platform's queries from

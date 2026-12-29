@@ -131,10 +131,18 @@ describe("takeRoom: one app's budget of the day", () => {
     const r = await takeRoom(sql.api, TOK, [b], NOW);
     const before = row(sql)!;
     await r.giveBack({ spans: 5, errors: 1 });
-    expect(row(sql)!.writes).toBe(before.writes - 15);
+    // a refused span still counted in the request timings: half a row of its three stays charged
+    expect(row(sql)!.writes).toBe(before.writes - 12);
     expect(row(sql)!.bytes).toBeLessThan(before.bytes);
     await r.giveBack({});
-    expect(row(sql)!.writes).toBe(before.writes - 15);
+    expect(row(sql)!.writes).toBe(before.writes - 12);
+    // so a flood of spans that are all refused reaches the budget too
+    clearUsageCache();
+    const all500 = { ...emptyBatch("node", {}), spans: Array.from({ length: 500 }, () => b.spans[0]!) };
+    sql.db.exec("DELETE FROM platform_usage");
+    await (await takeRoom(sql.api, TOK, [all500], NOW)).giveBack({ spans: 500 });
+    expect(row(sql)!.writes).toBe(250);
+    expect(row(sql)!.bytes).toBe(0);
   });
 
   it("small records count by the rows they write, whatever their bytes; another app has its own budget", async () => {
