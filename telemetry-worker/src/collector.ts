@@ -88,7 +88,7 @@ import { PLATFORM_STORES } from "./platform/stores.js";
 import { platformAlerts } from "./platform/alerts.js";
 import { readItems, sentryRateLimitHeader, sentryToBatch } from "./platform/sentry-items.js";
 import { routePlatform } from "./platform/api.js";
-import { teeUpstream } from "./platform/upstream.js";
+import { carryBefore, teeUpstream } from "./platform/upstream.js";
 import { dashboardPage, notFoundPage, openSourcePage, ownEndpoint, securityHeaders, setupCommand, setupPage, startPage } from "./pages.js";
 import { lockedLink } from "./locked.js";
 import { querySource, sourceParams, withSource } from "./source.js";
@@ -575,6 +575,8 @@ async function sentryIngest(request: Request, url: URL, store: boolean, env: Env
   if (read.events.length) {
     // per app and client address: an app stuck in an error loop is told to back off (the SDK reads Retry-After)
     if (!(await allowed(env.SESSION_LIMIT, `err:${(await sha256Hex(`${token}:${ip}`)).slice(0, 32)}`))) return slow();
+    // the errors this app had before the platform kept issues, so none of them is announced as new
+    await carryBefore(db, token, now);
     try {
       await aggregate(db, token, { sid: id, runtime: "sentry", model: null, events: read.events, errors: true }, now);
     } catch {

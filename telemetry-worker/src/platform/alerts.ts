@@ -308,6 +308,9 @@ async function spikeCounts(db: D1Like, token: string, ids: string[], now: Date):
       "SELECT c.id AS id, SUM(CASE WHEN c.bucket >= ?2 THEN c.events ELSE 0 END) AS recent, SUM(CASE WHEN c.bucket < ?2 THEN c.events ELSE 0 END) AS base " +
         "FROM issue_counts c JOIN issues i ON i.token = c.token AND i.id = c.id " +
         "WHERE c.token = ?1 AND i.status = 'open' AND i.first_seen < ?5 AND (i.regressed_at IS NULL OR i.regressed_at < ?5) " +
+        // an app whose old errors were carried over within the hours compared (upstream.ts carryBefore): how often they
+        // came before that is not known, so their usual rate is no spike
+        "AND NOT EXISTS (SELECT 1 FROM platform_settings s WHERE s.token = ?1 AND s.backfilled >= ?3 || ':00:00.000Z') " +
         `AND length(c.bucket) = 13 AND c.bucket >= ?3 AND c.bucket <= ?4 AND c.id IN (${marks(6, ids.length)}) GROUP BY c.id`,
     )
     .bind(token, recentFrom, hourKey(t - (SPIKE_BASE_HOURS + 1) * HOUR_MS), hourKey(t), `${recentFrom}:00:00.000Z`, ...ids)
