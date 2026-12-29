@@ -97,7 +97,7 @@ describe("request body summary (CONTRACT §5: values are redacted)", () => {
     const host = { redact: () => defaultRedact, uniqueId: () => "u1" };
     const of = (body: unknown) => bodyInfo(JSON.stringify(body), host).summary;
     expect(of({ current: PASSWORD })).toBe("{current: [redacted]}");
-    for (const body of [{ qty: 2, sku: "A-1", price: 4999.5, gift: false, note: null }, [5000], [{ id: 7 }, { id: 8 }], ["a", "b"], { q: "hunter", tags: ["x", "y"], at: { x: 1200 } }, { password: "x", token: "t" }, {}, []])
+    for (const body of [{ qty: 2, sku: "A-1", price: 4999.5, gift: false, note: null }, [5000], [{ id: 7 }, { id: 8 }], ["a", "b"], { q: "hunter", tags: ["x", "y"], at: { x: 1200 } }, { password: "x", token: "t" }, { id: 1, toString: "x" }, {}, []])
       expect(of(body), JSON.stringify(body)).toBe(summary(body, "body", defaultRedact, 60));
     expect(bodyInfo("not json", host).summary).toBe("8 bytes");
   });

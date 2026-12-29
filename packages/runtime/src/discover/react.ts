@@ -468,7 +468,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
    * outlives the input, or is made in the commit that takes the input away.
    */
   const held = new Set<string>();
-  const wasHeld = (discoveryRegistry.held = (v) => (typeof v === "string" || (v as number) > 999) && held.has(keyOf(v)));
+  const wasHeld = (discoveryRegistry.held = (v) => (typeof v === "string" || (typeof v === "number" && v > 999)) && held.has(keyOf(v)));
   const hold = (v: string): string => {
     const k = keyOf(v);
     if (held.size > 999) held.clear();
