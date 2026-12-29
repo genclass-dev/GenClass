@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.32
 
 - **`genclass sessions` reads every recorded visit at once.** Where visits end and the last thing people did there, clicks
   after which nothing changed, what visitors ran into, every page, the ways through the site; one page in full
