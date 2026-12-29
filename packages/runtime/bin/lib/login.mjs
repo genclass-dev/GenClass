@@ -14,6 +14,7 @@
 // creating an app or writing a file is asked first. A private dashboard link is only ever sent to the host it belongs
 // to: with GENCLASS_HOST set to another host, a genclass.dev link in .genclass.local stays on this computer.
 
+import { saysNothing } from "./detect.mjs";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { relative } from "node:path";
@@ -67,7 +68,8 @@ dashboard
   --open           dashboard: also open the link in your browser
   --no-connect     login: do not offer to connect the app in this folder
   --app <id|name>  use this app of your account
-  --name <name>    create a new app with this name (default: package.json's name)
+  --name <name>    create a new app with this name (default: package.json's name, or
+                   the repository's or folder's when a starter chose that one)
   --dry-run        connect: show what would change; it reads your app list, and creates and writes nothing
   --no-install     do not run the package manager (when connect sets GenClass up)
   --no-watch       login, connect: leave Live Watch out (it comes on with the app's first key; init --help says what it
@@ -303,7 +305,8 @@ async function connectApp(o, creds, st, me) {
     }
   } else if (o.name) pick = apps.length;
   else {
-    const same = apps.findIndex((a) => a.name === pkgName);
+    // a name a starter gives every project says nothing: another app of that name is not taken for this one
+    const same = saysNothing(pkgName) ? -1 : apps.findIndex((a) => a.name === pkgName);
     const def = same >= 0 ? same : apps.length;
     pick = def;
     if (apps.length && !o.yes && interactive()) {

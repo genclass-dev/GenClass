@@ -122,7 +122,7 @@ running `init` again repairs an app that was set up before. By hand, the line is
 ## How does `init` create a token and a dashboard?
 
 New in `0.3.0`; `init` in `0.2.x` creates no token. On a new setup, once you approve the diff (or pass `--yes`),
-`init` also creates a project for your app at genclass.dev: it sends `package.json`'s `name` to
+`init` also creates a project for your app at genclass.dev: it sends the app's name (`package.json`'s, or the repository's or the folder's when a starter chose that one) to
 `https://genclass.dev/api/projects`, writes the token it gets back into what it adds (the diff shows
 `gc_new-token-created-when-you-apply` in its place until then), and prints your private dashboard link:
 

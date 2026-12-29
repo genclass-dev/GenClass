@@ -163,6 +163,25 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     expect(plan(dir)!.why).toContain("comes from elsewhere");
   });
 
+  it("the config file the build script names is the one that gets them, and remove finds it there", () => {
+    const scripts = (s: Record<string, string>) => JSON.stringify({ name: "a", scripts: s, devDependencies: { vite: "^7.0.0" } });
+    const files = { "config/vite.prod.js": MULTI, "vite.config.js": MULTI };
+    const dir = app("^7.0.0", files);
+    write(dir, { "package.json": scripts({ dev: "vite", build: "tsc && vite build --config config/vite.prod.js" }) });
+    const ch = plan(dir)!.change!;
+    expect(ch).toMatchObject({ file: "config/vite.prod.js", kind: "modify" });
+    writeFileSync(ch.path, ch.after);
+    expect(plan(dir)).toBeNull();
+    expect(planViteRemoval(dir)).toMatchObject({ file: "config/vite.prod.js", after: MULTI });
+    // more than one, or one that is not there: named, and nothing is created beside them
+    write(dir, { "package.json": scripts({ a: "vite build -c a.js", b: "vite build --config=b.js" }) });
+    expect(plan(dir)).toMatchObject({ why: "your build reads a.js and b.js" });
+    expect(plan(dir)!.change).toBeUndefined();
+    // a second build of a library beside the app's own is no reason to leave the app's config
+    write(dir, { "package.json": scripts({ build: "vite build", lib: "vite build --config lib.js" }) });
+    expect(plan(dir)!.change!.file).toBe("vite.config.js");
+  });
+
   it.each([
     ["GenClass's Astro integration, in the config itself", { "astro.config.mjs": 'import genclass from "@genclass/astro";\nexport default {\n  integrations: [genclass()],\n};\n' }, "astro.config.mjs"],
     ["a page's module script", { "index.html": '<script type="module">import "@genclass/runtime/auto";</script>\n' }, "index.html"],

@@ -16,6 +16,8 @@ import { keepFormat, rewriteJson } from "../../bin/lib/json-text.mjs";
 // @ts-expect-error plain ESM module without types
 import { decode, encode, encodingOf, keepBytes } from "../../bin/lib/text.mjs";
 // @ts-expect-error plain ESM module without types
+import { writeChanges } from "../../bin/lib/init.mjs";
+// @ts-expect-error plain ESM module without types
 import { headStart } from "../../bin/lib/html.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -273,6 +275,20 @@ describe("files are written all or none (bin/lib/text.mjs keepBytes)", () => {
     expect(putBack()).toEqual([]);
     expect(bytes(dir)).toEqual(before);
     expect(readdirSync(dir)).toEqual(["a.html", "b.html"]);
+  });
+
+  it("a file somebody saved after the preview is not written over, and then nothing is written", () => {
+    const dir = project({ "a.js": "a\n", "b.js": "b\n" });
+    const ch = (name: string) => ({ file: join(dir, name), rel: name, kind: "modify", before: `${name[0]}\n`, after: "new\n" });
+    writeFileSync(join(dir, "b.js"), "saved meanwhile\n");
+    const made = { file: join(dir, "c.js"), rel: "c.js", kind: "create", before: "", after: "c\n" };
+    expect(writeChanges([ch("a.js"), ch("b.js"), made])).toBe("b.js was changed after the preview was made, so nothing was written");
+    expect(bytes(dir)).toEqual({ "a.js": Buffer.from("a\n").toString("latin1"), "b.js": Buffer.from("saved meanwhile\n").toString("latin1") });
+    writeFileSync(join(dir, "c.js"), "theirs\n");
+    expect(writeChanges([made])).toContain("c.js was changed after the preview");
+    rmSync(join(dir, "c.js"));
+    expect(writeChanges([ch("a.js"), made])).toBeNull();
+    expect(readFileSync(join(dir, "a.js"), "utf8")).toBe("new\n");
   });
 
   it("says which file it could not put back, and where a copy is", () => {

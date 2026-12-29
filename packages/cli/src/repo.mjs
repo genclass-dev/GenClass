@@ -31,7 +31,7 @@ const OWN_RANGE = /^[\^~]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const isObject = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 
 /** package.json in `dir`: { path, text, json }, or null when there is none that can be read. */
-function readPackage(dir) {
+export function readPackage(dir) {
   const path = join(dir, "package.json");
   try {
     const text = readText(path) ?? "";

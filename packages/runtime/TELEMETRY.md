@@ -606,7 +606,8 @@ or at https://genclass.dev/start.
   GenClass dashboard.`
 - `init` creates a token (a "project") only on a new setup and only after the developer
   approved its changes (or passed `--yes`): it sends one request, `POST https://genclass.dev/api/projects` with
-  `{ "name": <package.json name, at most 80 characters> }`. The collector keeps one record per project: the token,
+  `{ "name": <the app's name, at most 80 characters> }`: `package.json`'s name or, when a starter chose that one
+  (`vite-project`, `my-app`) or it only names a part (`web`), the repository's or the folder's. The collector keeps one record per project: the token,
   that name, the creation time, the times of the first and the last batch, a SHA-256 hash of the dashboard secret
   (never the secret itself) and, when the app belongs to a genclass.dev account, that account; with interaction
   analytics on, also its funnels, the pages its owner marked, and the firsts and round numbers it reached (its first

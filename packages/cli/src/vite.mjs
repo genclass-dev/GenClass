@@ -234,12 +234,33 @@ function editConfig(before, key, path) {
   return { after };
 }
 
-/** The config file of a project's Vite settings and where in it they go: { home, path (null: no such file) }. */
+/**
+ * The config files the app's production build names (`vite build --config config/vite.prod.js`), from the script called
+ * "build", else from every script that builds. Empty when one of them reads the config in the folder, as most do.
+ */
+function namedConfigs(cwd) {
+  const scripts = readJson(join(cwd, "package.json"))?.scripts ?? {};
+  const builds = (list) => list.filter((s) => typeof s === "string").flatMap((s) => s.split(/&&|\|\|?|;/)).filter((s) => /(?:^|[\s/])vite\s+build\b/.test(s));
+  const own = builds([scripts.build]);
+  const names = (own.length ? own : builds(Object.values(scripts))).map((s) => /\s(?:--config|-c)(?:=|\s+)["']?([^\s"']+)/.exec(s)?.[1] ?? null);
+  return names.includes(null) ? [] : [...new Set(names.map((n) => n.replace(/^\.\//, "")))];
+}
+
+/**
+ * The config file of a project's Vite settings and where in it they go: { home, path (null: no such file) }; with
+ * `why`, they go in by hand.
+ */
 function configOf(cwd, project) {
   const electron = firstFile(cwd, ELECTRON.files);
   if (electron) return { home: ELECTRON, path: electron };
   const home = HOME[project?.framework];
   if (!home || (project.framework === "remix" && !project.details?.vite)) return null;
+  const named = namedConfigs(cwd);
+  if (named.length) {
+    const path = join(cwd, named[0]);
+    const there = named.length === 1 && !relative(cwd, path).startsWith("..") && existsSync(path);
+    return { home: { ...home, key: undefined }, path, ...(there ? {} : { why: `your build reads ${named.join(" and ")}` }) };
+  }
   // `vite build client` reads client/vite.config
   const root = project.details?.root;
   const path = firstFile(cwd, home.files) ?? (root && root !== cwd ? firstFile(root, home.files) : null);
@@ -263,6 +284,7 @@ export function planViteSettings(cwd, project) {
   const file = path ? relative(cwd, path).split(sep).join("/") : (home.create?.[0] ?? home.files[0]);
   const lines = home.key ? [`${home.key}: {`, `  ${WORKER},`, `  ${DEPS},`, "},"] : [`${WORKER},`, `${DEPS},`];
   const byHand = (why) => ({ major, file, lines, why, note: `Vite ${major} needs two settings for GenClass's model worker, or "vite build" fails. Add ${WORKER} and ${DEPS} to your Vite config (${why}).` });
+  if (where.why) return byHand(where.why);
   if (!path) return home.create ? { major, change: { file, path: join(cwd, file), kind: "create", before: "", after: home.create[1] } } : byHand(`there is no ${home.files[0]} yet`);
   const before = read(path) ?? "";
   if (before.startsWith(FILE_HEAD)) return null;
@@ -283,9 +305,9 @@ export function planViteSettings(cwd, project) {
  */
 export function planViteRemoval(cwd) {
   const names = [...new Set([...Object.values(HOME), ELECTRON].flatMap((h) => h.files))];
-  const found = names.map((n) => join(cwd, n)).filter((p) => existsSync(p));
-  // a config in the folder Vite's root is (`vite build client`)
-  if (!found.some((p) => (read(p) ?? "").includes(VITE_MARK))) found.push(...walkSources(cwd, 4000).filter((f) => /[\\/]vite\.config\.[cm]?[jt]s$/.test(f)));
+  const found = [...names, ...namedConfigs(cwd)].map((n) => join(cwd, n)).filter((p) => existsSync(p));
+  // a config in the folder Vite's root is (`vite build client`), or one a script named
+  if (!found.some((p) => (read(p) ?? "").includes(VITE_MARK))) found.push(...walkSources(cwd, 4000).filter((f) => /vite[^\\/]*\.[cm]?[jt]s$/.test(f)));
   for (const path of found) {
     const text = read(path) ?? "";
     if (!text.includes(VITE_MARK)) continue;

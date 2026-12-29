@@ -168,12 +168,15 @@ function repoOf(dir) {
   return null;
 }
 
+/** Whether a name says nothing about which app it is: a starter gives it to every project, or it only names a part. */
+export const saysNothing = (n) => !n || STARTER_NAMES.test(n) || PART_NAMES.test(n);
+
 /**
  * What to call the app: package.json's name, unless a starter wrote it or it only names a part ("web"): then the
  * repository's at its root, else the folder's, and the two together where the folder only names a part ("storefront web").
  */
 export function projectName(dir, pkg) {
-  const says = (n) => !!n && !STARTER_NAMES.test(n) && !PART_NAMES.test(n);
+  const says = (n) => !saysNothing(n);
   const own = typeof pkg?.name === "string" ? pkg.name.trim() : "";
   if (says(own)) return own;
   const folder = basename(dir);

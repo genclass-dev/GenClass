@@ -70,7 +70,8 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
   --mode <m>       observe (default: reports, never changes anything), guard or heal
   --token <gc_...> use this app token (no new app is made). By default, on a new setup and only once you
                    approve the changes (or pass --yes), init creates one at genclass.dev (sending
-                   package.json's name), writes it into what it adds, and saves the token and your
+                   the app's name: package.json's, or the repository's or folder's when a starter
+                   chose that one), writes it into what it adds, and saves the token and your
                    private dashboard link in ${LOCAL_FILE} (the dashboard is free, and \`dashboard\`
                    prints the link again; what each plan shows: ${PRICING_URL}). Signed in
                    (\`login\`), init first asks whether the new app goes into your GenClass account
@@ -397,10 +398,13 @@ function writeChange(ch) {
 
 /**
  * Writes `changes`, all of them or none. Null when it is done; else what a person is told: which file could not be
- * written and why, and that every file is as it was, or which are not and where a copy of each is.
+ * written and why, and that every file is as it was, or which are not and where a copy of each is. A file somebody saved
+ * since the preview (while it asked, or during the install) is not written over: then nothing is.
  */
 export function writeChanges(changes) {
   let at = null;
+  const saved = changes.find((ch) => !ch.edit && (ch.kind === "create" ? existsSync(ch.file) : typeof ch.before === "string" && readText(ch.file) !== ch.before));
+  if (saved) return `${saved.rel} was changed after the preview was made, so nothing was written`;
   const putBack = [];
   try {
     for (at of changes) putBack.push(keepBytes([at.file]));

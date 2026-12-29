@@ -164,6 +164,7 @@ export async function remove(args, deps = {}) {
   const plan = planLeftovers(dir, { ...deps, keepPackage: o.noInstall || o.keepPackage });
   // one preview and one question for all of it: what this command's other steps wrote is listed with the runtime's
   // own changes, and goes on the same yes
+  const was = new Map(plan.changes.map((ch) => [ch.path, read(ch.path)]));
   const ctx = { also: plan, applied: undefined };
   const code = await runtime(ctx);
   if (code !== 0 || !ctx.applied) return code;
@@ -171,6 +172,8 @@ export async function remove(args, deps = {}) {
   const done = [];
   for (const ch of plan.changes) {
     try {
+      // a file somebody saved while the question was open is theirs (package.json is edited as it is now)
+      if (ch.file !== "package.json" && !ch.command && read(ch.path) !== was.get(ch.path)) throw new Error("it was changed after the preview was made. Run remove again");
       if (ch.kind === "delete") {
         // one folder is removed whole: GenClass's own, by its exact name in the project's folder
         rmSync(ch.path, ch.file === ".genclass/" ? { recursive: true } : {});

@@ -20,7 +20,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { pollDeviceLogin, readCredentials, saveCredentials, startDeviceLogin } from "../../runtime/bin/lib/account.mjs";
-import { detectProject } from "../../runtime/bin/lib/detect.mjs";
+import { detectProject, saysNothing } from "../../runtime/bin/lib/detect.mjs";
 import { apiHost, hostConfig, hostUrl } from "../../runtime/bin/lib/host.mjs";
 import { rewriteJson } from "../../runtime/bin/lib/json-text.mjs";
 import { readText, writeText } from "../../runtime/bin/lib/text.mjs";
@@ -34,7 +34,7 @@ import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, WORKFLO
 import { agree, bad, clean, good, note, planCard, PROMPT, spinner, typed, warn } from "./tui.mjs";
 import { nameKey } from "./name.mjs";
 import { lookAtSite, publicUrl, siteOf, siteWords } from "./live-site.mjs";
-import { addArgs, keepCommand, mayKeep, ownRange, packageManager, repoCommand } from "./repo.mjs";
+import { addArgs, keepCommand, mayKeep, ownRange, packageManager, readPackage, repoCommand } from "./repo.mjs";
 import { saveNotes } from "./store.mjs";
 import { planViteSettings } from "./vite.mjs";
 
@@ -384,6 +384,7 @@ function alongside(state, o) {
     vite = null;
   }
   const command = !o.noInstall && mayKeep() && repoCommand(state.cwd).possible && repoCommand(state.cwd).version === null;
+  if (command && !readPackage(state.cwd)?.json?.scripts?.genclass) notes.push('package.json also gets a "genclass" script, for everyone who works on the project.');
   return {
     changes: vite ? [{ rel: vite.change.file, file: vite.change.path, kind: vite.change.kind, before: vite.change.before, after: vite.change.after, why: `Vite ${vite.major} needs these two settings with GenClass in the app: without them your build fails.` }] : [],
     notes,
@@ -431,10 +432,16 @@ export async function sameApp(state, o = {}) {
     old = !!app;
   }
   if (!app) return null;
+  // two projects a starter gave the same name are not one app: asked about, and never joined with --yes
+  const common = !made && saysNothing(app.name);
+  if (common && o.yes) {
+    note(`Your account has another app named ${clean(app.name, 40)}. This one gets its own dashboard.`);
+    return null;
+  }
   if (!o.yes) {
     if (!interactive()) return null;
     out();
-    if (!(await agree(`${made ? `Is this ${clean(app.name, 60)}, the app you made on genclass.dev?` : `Your account already has an app named ${clean(app.name, 40)}. Is this it?`} ${c.gray("(No makes a new one)")}`, !old))) return null;
+    if (!(await agree(`${made ? `Is this ${clean(app.name, 60)}, the app you made on genclass.dev?` : `Your account already has an app named ${clean(app.name, 40)}. Is this it?`} ${c.gray("(No makes a new one)")}`, !old && !common))) return null;
   } else note(`Using ${clean(app.name, 60)}, the app ${made ? "you made on genclass.dev" : "of that name in your account"}. A different project? Give it its own dashboard: npx genclass connect --name "Another name" --yes`);
   const { args } = runtimeArgs(state, o);
   const creds = readCredentials();
@@ -530,10 +537,10 @@ export async function addViteSettings(state, o = {}) {
       return "skipped";
     }
   }
-  try {
-    writeText(plan.change.path, plan.change.after);
-  } catch (e) {
-    bad(`Could not write ${plan.change.file}: ${e?.message ?? e}`);
+  const { writeChanges } = await import("../../runtime/bin/lib/init.mjs");
+  const failed = writeChanges([{ ...plan.change, file: plan.change.path, rel: plan.change.file }]);
+  if (failed) {
+    bad(`${failed}.`);
     return "failed";
   }
   good(`${plan.change.kind === "create" ? "Wrote" : "Updated"} ${c.bold(plan.change.file)} ${c.gray("(your build and dev server now take GenClass's worker)")}`);
@@ -836,6 +843,7 @@ async function linkApp(state, o) {
 /** Adds the MCP server to the project's agent configuration after showing the change, and the skill next to it. */
 async function writeAgentConfig(state, o = {}) {
   const plan = planAgentConfig(state.cwd);
+  const was = plan.path ? readText(plan.path) : null;
   if (!plan.change) {
     warn(`${plan.reason}, so it was left alone. Add this to its "mcpServers" by hand:`);
     out(`    ${c.cyan(`"genclass": ${JSON.stringify(mcpServer())}`)}`);
@@ -857,6 +865,7 @@ async function writeAgentConfig(state, o = {}) {
     if (!(await agree(`Write ${plan.file} and the skill?`))) return "skipped";
   }
   try {
+    if (readText(plan.path) !== was) throw new Error("it was changed after the preview was made. Run this again");
     mkdirSync(dirname(plan.path), { recursive: true });
     writeText(plan.path, plan.change.after);
   } catch (e) {
