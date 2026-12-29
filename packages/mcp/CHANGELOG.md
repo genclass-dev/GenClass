@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `genclass_races` takes `range: "180d"` and `"1y"` for production, the ranges the dashboard has on plans with that much history.
+- `genclass_analytics` takes `range: "180d"` and `"1y"`, the ranges the dashboard has on plans with that much history.
 
 ## 0.2.8 (2026-12-27)
 
