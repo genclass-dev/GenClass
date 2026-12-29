@@ -333,8 +333,10 @@ FIR is on simulated apps; on held-out real apps it was 0.00% for every profile. 
   stale-typeahead runs (none in 7 of those 11 layers), with 49 false findings in 880 correct-app runs. The 0.2.0
   report gate was fitted on dev data to keep false detections at or below 2% (real apps) / 3% (simulated) of clean
   decisions, and met that on held-out test; the exact rate is not published (RESULTS.md §11; model 0.1.0's exact rates:
-  §1). One recurring pattern in your app can produce many more; `policy.thresholds.report` raises the bar (set
-  `detect: "possible"` with it, or old answers your page ignores are reported as likely again). With the
+  §1). One recurring pattern in your app can produce many more; `aggressiveness: "cautious"` raises the bar, for the
+  whole app or for one page (`routes`). `policy.thresholds.report` puts one number in place of every limit: with
+  GenClass 1 that raises some and lowers others (`rt.gates(trigger)` shows them). Set `detect: "possible"` with it, or
+  old answers your page ignores are reported as likely again. With the
   possible tier, the fit held false detections to at most 5% / 6%; the share of possible ones that are false is not
   measured. Three 0.3.0 runtime fixes (overwritten writes decided in observe on slow devices, the body wait, the idle
   unload) can add likely reports, false ones included, at a rate not measured yet; `detect: "likely"` does not turn them
@@ -507,7 +509,8 @@ observing with no download and no worker.
   and in observe mode make some false flags ([Model quality](#model-quality)).
 - **GenClass 1 cannot read names or text** (but for a few words on a button that is pressed twice). It cannot tell an order from an add-to-cart by its name, and what plugins add as
   text (`facts()`, `describe`, `requests.labelsToModel`) does not reach it. Use `requests.protect` for endpoints where a
-  repeat is deliberate. It is not a substitute for tests. Watch observe mode
+  repeat is deliberate. A protected request is still
+  reported; `requests.ignore` keeps one out of the reports. It is not a substitute for tests. Watch observe mode
   before turning on `guard` or `heal`.
 - **Browsers.** Every browser measurement here ran in Chromium (headless or Playwright); model latency, the perf
   tests and the simulated apps ran in Node. Firefox and Safari are not tested. Layout shifts and failed CSS
@@ -1182,8 +1185,9 @@ right before `/auto`:
 - **Activation**: `enabled` (a boolean, a predicate or a feature flag; while false the model is never downloaded),
   `rt.disable({ undo: true })` (remote kill that also rolls back recent actions), `sample` (the share of sessions
   allowed to act).
-- **Scope**: `routes` (per-route mode, which can only be lowered), `requests.ignore`, `requests.protect` (endpoints
-  never held, retried, cached or discarded), `requests.labels`, `requests.crossOrigin` (requests to
+- **Scope**: `routes` (per-route mode, which can only be lowered; `mode: "off"` also ends the reports for that
+  page), `requests.ignore` (never judged or reported, and no longer seen as a cause), `requests.protect` (endpoints
+  never held, retried, cached or discarded, still reported), `requests.labels`, `requests.crossOrigin` (requests to
   another origin are never acted on; `{ own: ["api.example.com"] }`, `1.0.0`, names the hosts that are your own API).
 - **Safety**: `breaker` (automatic downgrade after undos or errors), `shadow` (records what a higher mode would have
   done), `onBeforeAction` (a synchronous veto), `policy.actionLimits`, `policy.holdBudgetMs`.

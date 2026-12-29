@@ -169,10 +169,12 @@ store field), with no model involved:
   user actions.
 
 A witness is a fact, not a diagnosis: some overwrites are intended, and many are repaired a moment later. The report
-keeps them in their own group, shows no confidence for them and says so in its footer. They need state the runtime
-can see: stores registered with the runtime, or found by automatic state discovery (React component state, Redux,
+keeps them in their own group, shows no confidence for them and says so in its footer. `overwrote-newer` needs state the
+runtime can see: stores registered with the runtime, or found by automatic state discovery (React component state, Redux,
 and Zustand stores whose devtools middleware is enabled, `devtools(..., { enabled: true })`; at its default the
-middleware is off outside development builds and the store is not found), which the fixture turns on.
+middleware is off outside development builds and the store is not found), which the fixture turns on. Pinia
+stores and Vue refs are not found: register them with `rt.guard`, which reaches the fixture's runtime only in an app that
+loads GenClass with the script tag.
 
 With `model: "load"` the runtime downloads its model (about 13 MB with onnxruntime-web's wasm). Each Playwright test
 gets a fresh browser context, so in practice every test downloads it again. The model comes from jsDelivr unless
@@ -229,6 +231,8 @@ Limits, as they are today:
   that say they hold a secret), not by yours.
 
 ### What could not be checked
+
+Not in 0.1.1 yet ([the list](#not-in-011-yet)): there, such a test is among the ones with nothing flagged.
 
 A page GenClass did not start on, or could not record everything on, is never counted as clean. The report and the
 command's summary count such tests apart from the ones with nothing flagged, and say how many files that is and why:
@@ -540,7 +544,8 @@ Playwright run (no browser).
 The reporter never changes the run's status and never throws into Playwright: a report it cannot write is one line
 on stderr. It reads files; it does not inject anything (the fixture does that), and Playwright is not imported by
 it: the reporter implements Playwright's reporter interface by shape, and the summariser is a pure function you can
-call from any script.
+call from any script. To fail the build, exit 1 from a script of your own when `buildSummary(...).totals.reproducible`
+is above 0 ([From code](#without-the-reporter-or-with-shards)), or use the GitHub App with `check.fail_on: reproducible`.
 
 ### Without the reporter, or with shards
 

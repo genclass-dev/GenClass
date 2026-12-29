@@ -93,6 +93,8 @@ run `npx genclass setup`. A version or a script you wrote yourself is never repl
 warning, and a page without a `package.json` is left as it is. The project's copy changes only when you update it:
 when a newer one is out it says so, at most once a day, with the line to run (`npm install -D genclass@latest`).
 `npx genclass remove` takes both out again, and `GENCLASS_NO_INSTALL=1` keeps setup from adding them.
+`remove` also takes out the runtime, GenClass's entry in your MCP file, the skill, `.genclass/`, and the test workflow
+while it is exactly the file setup wrote. `.genclass.local` and the dashboard on genclass.dev stay.
 
 **Just `genclass`.** Outside a project that has it, `npx` runs the command without installing it, so the first
 `npx genclass` or `npx genclass setup` on a terminal installs it (`npm install -g genclass`, said on screen;
@@ -429,7 +431,9 @@ Options: `--app <name>`, `--range 24h|7d|30d|90d|1y` (recordings are kept 30 day
 `30d`), `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
 
 Exit codes: 0 when the command did its work, 1 when it failed (`scan`: when it found problems), 2 for a command, an
-option or a value it cannot use, and for a scan that could not run.
+option or a value it cannot use, and for a scan that could not run. Signed out, a command that needs the
+account exits 1; with `--json` it prints
+`{ "ok": false, "error": "not signed in", "signed_in": false, "run": "genclass login" }`.
 
 ## For coding agents
 

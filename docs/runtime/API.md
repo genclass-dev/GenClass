@@ -331,7 +331,9 @@ Opt out with `autoState: false` or
 ```ts reference
 rt.atom<T>(name: string, initial: T, opts?: StoreOptions<T>): Atom<T>
 rt.guard<T>(name: string, io: { get(): T; set(v: T): void; subscribe?(fn: () => void): () => void }, opts?): Guarded<T>
-rt.expect(name: string, predicate: () => boolean): () => void   // developer invariant, checked at settled points
+rt.expect(name: string, predicate: () => boolean): () => void   // developer invariant, checked at settled points.
+  // When it breaks, rt.on("decide") gets a decision with subjectRef.invariant = name, in every mode. A report or an
+  // action follows only when the model does not answer `expected`: run your own code from "decide".
 
 interface Atom<T> {
   readonly name: string;
