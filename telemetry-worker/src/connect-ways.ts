@@ -108,6 +108,17 @@ export interface WaysView {
   glass?: boolean;
 }
 
+/**
+ * The three steps of the setup, the one the person is on lifted out: on Get started, and over the card on the app's own
+ * dashboard while it waits (step 2 there: the app has a name and no visit yet).
+ */
+export function setupRail(step: 1 | 2 | 3): string {
+  return `<ol class="wz-rail gl pill" aria-label="Setup">${["Name your app", "Add GenClass", "See your first visit"].map((t, i) => {
+    const k = i + 1 < step || step === 3 ? "done" : i + 1 === step ? "now" : "todo";
+    return `<li class="${k}"${k === "now" ? ' aria-current="step"' : ""}><span class="wz-n" aria-hidden="true">${k === "done" ? "✔" : i + 1}</span><span>${t}</span></li>`;
+  }).join("")}</ol>`;
+}
+
 /** How long a person waits before the card says what may be in the way (Sentry's own waiting page takes as long). */
 export const WAIT_WHY_MS = 120_000;
 
@@ -121,7 +132,7 @@ function waitWhy(appId: string | null): string {
 <li id="wz-gpc" hidden>This browser tells sites not to share your data (Global Privacy Control), so GenClass sends nothing from it. Open your site in another browser.</li>
 <li>Your change is published. Visits on localhost are not sent.</li>
 <li>No ad blocker is on when you open your live site. Your phone is a quick way to check.</li>
-</ul><p><a href="/dashboard/sample" target="_blank" rel="noopener">See a sample dashboard</a></p></div>`;
+</ul></div>`;
 }
 
 /** The card and the wait card under it. */
@@ -137,11 +148,10 @@ export function connectWays(v: WaysView): string {
   const gl = v.glass ? " gl" : "", go = v.glass ? " gl-btn" : "";
   return `<section class="wz${gl}" aria-labelledby="wz-h">
 <h2 id="wz-h" data-dev>Add GenClass to ${esc(v.name)}</h2><h2 data-vibe>Paste this into your AI.</h2>
-<p class="wz-sub" data-dev>Pick the way that suits you. It takes about a minute.</p>
-<div class="wz-ways" role="tablist" aria-label="How to add GenClass">${tab("agent", "My coding agent", "Claude Code, Cursor, Codex", true)}${tab("cli", "A terminal", "One command in your app's folder", false)}${tab("tag", "A script tag", "Plain HTML, WordPress, Webflow", false)}${tab("shop", "A Shopify store", "Two lines in your theme", false)}</div>
+<div class="wz-ways" role="tablist" aria-label="How to add GenClass">${tab("agent", "My coding agent", "Claude Code, Cursor, Codex", true)}${tab("cli", "A terminal", "One command", false)}${tab("tag", "A script tag", "HTML, WordPress", false)}${tab("shop", "A Shopify store", "Two lines in your theme", false)}</div>
 <div data-genclass-block>
 <div class="wz-panel" role="tabpanel" id="wz-p-agent" aria-labelledby="wz-t-agent">
-<p data-dev>Open your coding agent in your app's folder and paste this. It adds GenClass, checks that your app still works and helps you publish it.</p><p data-vibe>Claude Code, Cursor or Codex. It adds GenClass to ${esc(v.name)} and helps you publish it.</p>
+<p data-dev>Paste this into your coding agent, in your app's folder. It adds GenClass and helps you publish it.</p><p data-vibe>Claude Code, Cursor or Codex. It adds GenClass to ${esc(v.name)} and helps you publish it.</p>
 <pre class="wz-code" id="wz-prompt" tabindex="0">${esc(prompt)}</pre>
 <button class="wz-go${go}" type="button" data-copy="${esc(prompt)}" data-target="wz-prompt" aria-label="Copy the prompt for your coding agent">Copy prompt</button>
 </div>
@@ -158,8 +168,8 @@ ${line("wz-tag", tag, `the script tag for ${v.name}`)}
 ${shopifySteps(v.token, "wz-shop")}
 </div>
 </div>
-<p class="wz-fine wz-mode"><span class="wz-first">At first GenClass only watches.</span> Visits from the EU, the UK, Switzerland and Quebec are never recorded.</p>
-<p class="wz-fine wz-rec">Live Watch comes on, so you can watch and replay visits. What people type is hidden. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p>
+<div class="wz-fine wz-mode"><p><span class="wz-first">At first GenClass only watches.</span> Live Watch comes on and records visits, with what people type hidden. Say so in your privacy page.</p>
+<details><summary>About recordings</summary><p>Visits from the EU, the UK, Switzerland and Quebec are never recorded. To turn Live Watch off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p></details></div>
 <button class="vb-ways" type="button" data-vibe data-allways>No AI? Three other ways</button>
 </section>
 <section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p>${waitWhy(v.appId)}<p>${helpLine("Not connecting?")}</p></div></section>${v.after ?? ""}`;
@@ -190,8 +200,10 @@ export const WAYS_CSS = `
 .wz-copy{flex:none;min-width:84px;padding:0 16px;border:0;border-left:1px solid var(--rule2);background:var(--accent);color:var(--on-green);font:700 14px var(--sans);cursor:pointer}
 .wz-copy:hover{filter:brightness(1.1)}
 .wz-fine{color:var(--ink3);font-size:13.5px}
-.wz-mode,.wz-rec{margin-top:18px;line-height:1.55;max-width:78ch}
-.wz-mode+.wz-rec{margin-top:8px}
+.wz-mode{margin-top:16px;line-height:1.5}
+.wz-mode summary{display:inline-block;cursor:pointer;list-style:none;text-decoration:underline;text-underline-offset:3px}
+.wz-mode summary::-webkit-details-marker{display:none}
+.wz-mode summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 /* a Shopify store fixes from the start, so the card does not say it only watches */
 .wz:has(#wz-t-shop[aria-selected="true"]) .wz-first{display:none}
 .shp{--n:26px;color:var(--ink2);font-size:14.5px;line-height:1.55}
@@ -260,6 +272,74 @@ export const WAYS_CSS = `
 @keyframes wz-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.wz-spin{animation:none}}
 @media (max-width:640px){.wz{padding:20px 16px 22px}.wz-ways{grid-template-columns:minmax(0,1fr)}.wz-wait{padding:18px 16px}}
+`;
+
+/**
+ * The same card as Liquid Glass (src/glass.ts), inside a .gs column: Get started, and the app's own dashboard while it
+ * waits (the owner, 2026-12-29: "Project Overview on unfinished onboarded apps is the core problem why people can't get
+ * to setting it up. It looks ugly, unlike the get started"). Sized so the steps, the prompt, its Copy button and the
+ * wait's first line fit a laptop's window (1440 by 741) without scrolling: the four ways are one row, and the prompt is
+ * cut at a few lines where the window is short (it is there to be copied, and it scrolls).
+ */
+export const WAYS_GLASS_CSS = `
+.gs{max-width:800px;padding-top:26px;color:var(--gl-ink);--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.4 8.5l3 3 6.2-7'/%3E%3C/svg%3E");--cross:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M4.4 4.4l7.2 7.2M11.6 4.4l-7.2 7.2'/%3E%3C/svg%3E")}
+/* the check: a thin drawn line, never the font's own (a heavy one on most machines) */
+.gs :is(.wz-rail li.done .wz-n,.wz-ok,.ob-row.done .ob-g,.ob-row.blocked .ob-g){font-size:0;place-content:center}
+.gs :is(.wz-rail li.done .wz-n,.wz-ok,.ob-row.done .ob-g,.ob-row.blocked .ob-g)::before{content:"";width:16px;height:16px;background:currentColor;-webkit-mask:var(--tick) center/contain no-repeat;mask:var(--tick) center/contain no-repeat}
+.gs .ob-row.blocked .ob-g::before{-webkit-mask-image:var(--cross);mask-image:var(--cross)}
+/* the three steps: one long pane, the step you are on lifted out of it */
+.wz-rail{display:flex;list-style:none;margin:16px 0 10px;padding:4px;gap:4px}
+.wz-rail li{flex:1;display:flex;align-items:center;gap:9px;min-width:0;min-height:36px;padding:0 14px 0 8px;border-radius:999px;font-size:14px;font-weight:500;color:var(--gl-ink2)}
+.wz-rail li>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wz-rail li.now{color:var(--gl-ink);font-weight:600;background:var(--gl-t2);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line),0 8px 20px -12px rgba(0,0,0,.5)}
+.wz-rail li.done{color:var(--gl-ink)}
+.wz-n{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font:600 12px/1 var(--sans)}
+.wz-rail li.now .wz-n{background:var(--gl-btn);color:var(--gl-btn-t);box-shadow:none}
+.wz-rail li.done .wz-n{color:var(--gl-ok);background:none;box-shadow:none}
+/* the card for the step you are on */
+.gs .wz{border:0;padding:20px 26px 18px;background:linear-gradient(140deg,var(--gl-t2),transparent 44%),var(--gl-t);text-align:left}
+.gs .wz+.wz{margin-top:10px}
+.gs .wz h2{font-size:clamp(20px,2.2vw,24px);line-height:1.2;letter-spacing:-.022em;font-weight:600;color:var(--gl-ink)}
+.gs .wz-sub,.gs .wz-panel>p{color:var(--gl-ink2);font-size:15px;line-height:1.5;margin-inline:0;max-width:none}
+.gs .wz-sub{margin-top:6px}
+.gs .wz-ways{display:flex;gap:8px;margin-top:14px}
+.gs .wz-way{flex:1 1 auto;gap:2px;padding:9px 13px;border:0;border-radius:12px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);font-size:14px;transition:background-color .15s}
+.gs .wz-way b{color:var(--gl-ink);font-size:15px}
+.gs .wz-way span{color:var(--gl-ink2);font-size:13px;white-space:nowrap}
+.gs .wz-way:hover{background:var(--gl-t2)}
+.gs .wz-way[aria-selected="true"]{background:var(--gl-t2);box-shadow:inset 0 0 0 1.5px var(--gl-ink)}
+.gs .wz-panel{margin-top:14px}
+.gs .wz-panel>*+*{margin-top:10px}
+.gs .wz-code,.gs .wz-line{border:0;border-radius:12px;background:var(--gl-in);color:var(--gl-ink);box-shadow:inset 0 1px 2px rgba(0,0,0,.16),inset 0 0 0 1px var(--gl-line)}
+.gs .wz-code{padding:12px 16px;font-size:13px}
+/* a short window: a few lines, the last of them fading out, and the rest by scrolling */
+@media (max-height:899px){:is(.gs,:root[data-mode="vibe"] .gs) .wz-code{max-height:104px;padding:12px 16px}.gs .wz-code::after{content:"";display:block;position:sticky;bottom:-12px;height:34px;margin:-22px -16px -12px;pointer-events:none;background:linear-gradient(transparent,var(--gl-solid));opacity:.9}}
+.gs .wz-line{align-items:center;padding:5px 5px 5px 2px}
+.gs .wz-line code{color:var(--gl-ink);font-size:14px}
+.gs .wz-copy{min-height:36px;padding:0 16px;border:0;border-radius:9px;background:var(--gl-btn);color:var(--gl-btn-t);font-weight:600;font-size:14px}
+.gs :is(.wz-fine,.hint,.shp-fine,.shp,.shp-h>span){color:var(--gl-ink2)}
+.gs .wz-panel .wz-go{min-height:42px}
+.gs .wz-mode{display:flex;flex-wrap:wrap;gap:4px 24px;margin-top:12px;font-size:13px}
+.gs .wz-mode>p{flex:1 1 300px}
+.gs .wz-mode details[open]{flex-basis:100%}
+.gs .wz-mode details p{margin-top:4px}
+.gs :is(.shp-code,.shp-mock){border:0;border-radius:12px;background:var(--gl-in);box-shadow:inset 0 0 0 1px var(--gl-line);overflow:hidden}
+.gs .shp-n{border-radius:50%}.gs .shp-btn{border-radius:999px}
+.gs .wz-wait{display:flex;gap:14px;align-items:flex-start;padding:14px 26px}
+.gs .wz-wait h2{font-size:16px;letter-spacing:-.012em}
+.gs .wz-wait :is(p,li){color:var(--gl-ink2);font-size:14px}
+.gs .wz-why{color:var(--gl-ink2);margin:4px 0 10px}
+.gs .wz-why b,.gs .wz-wait a{color:var(--gl-ink)}
+/* the line of links under the panes, on the painting itself */
+.gs-help{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:16px;font-size:14px}
+.gs-help :is(a,button){all:unset;cursor:pointer;color:var(--gl-ink);text-decoration:underline;text-underline-offset:4px;text-shadow:0 1px 10px var(--gl-solid)}
+.gs-help :is(a,button):focus-visible{outline:2px solid var(--gl-ink);outline-offset:3px}
+.gs .wz-spin{margin:0;width:20px;height:20px;border-width:2px;border-color:var(--gl-ok);border-right-color:transparent}
+@media (max-width:767px){
+  .gs{padding-top:26px}.wz-rail{margin:18px 0 10px}.gs .wz-rail{border-radius:18px}
+  .wz-rail li{flex-direction:column;justify-content:flex-start;gap:5px;padding:8px 4px;border-radius:13px;font-size:13px;line-height:1.2;text-align:center}.wz-rail li>span:last-child{white-space:normal}
+  .gs .wz{padding:18px 16px 18px}.gs .wz-ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.gs .wz-way span{white-space:normal}.gs .wz-way{padding:9px 12px}.gs .wz-panel .wz-go{width:100%}
+}
 `;
 
 /**

@@ -17,7 +17,8 @@ import { demoData } from "./demo.js";
 import { embed, esc } from "./escape.js";
 import { HELP_URL, helpLine } from "./help.js";
 import { IMPACT, RAGE_FEW, URGENT } from "./impact.js";
-import { connectWays, shopifySteps, WAYS_CSS, WAYS_JS } from "./connect-ways.js";
+import { connectWays, setupRail, shopifySteps, WAYS_CSS, WAYS_GLASS_CSS, WAYS_JS } from "./connect-ways.js";
+import { GLASS_BACK, GLASS_CSS, GLASS_JS } from "./glass.js";
 import { siteCheckCard, SITE_CHECK_CSS, SITE_CHECK_JS } from "./site-check.js";
 import type { Install } from "./installs.js";
 import { markSvg } from "./mark.js";
@@ -3077,7 +3078,7 @@ export interface DashboardOptions {
   link?: { locked: boolean } | null;
   /** Account mode, no data yet: what init reported of the app's install (src/installs.ts); the wait card says so. */
   install?: Install | null;
-  /** The app's website (src/site-check.ts): its site check shows above the ways to add GenClass while no data came. */
+  /** The app's website (src/site-check.ts): its site check shows under the ways to add GenClass while no data came. */
   site?: string | null;
 }
 
@@ -3124,7 +3125,7 @@ export function analyticsPrompt(token: string, where: string, endpoint: string |
   return [
     "Turn on GenClass visitor analytics in this web app: page views, visits, where visitors come from, devices and funnels, on the app's GenClass dashboard.",
     "",
-    `1. Install or upgrade the runtime to the newest beta with the project's package manager: npm install ${RUNTIME_PKG} (or pnpm add / yarn add / bun add). 0.2.x has no analytics. If GenClass is not set up in this app yet, run npx ${RUNTIME_PKG} init first.`,
+    `1. Install or upgrade the runtime to the newest release with the project's package manager: npm install ${RUNTIME_PKG} (or pnpm add / yarn add / bun add). 0.2.x has no analytics. If GenClass is not set up in this app yet, run npx ${RUNTIME_PKG} init first.`,
     `2. Turn analytics on where GenClass is configured, with this app's token ${token}:`,
     `   - GenClass.init({ ... }) in code: add analytics: true, for example GenClass.init({ token: "${token}", analytics: true }).`,
     "   - The config object in genclass.config.ts or genclass.config.js (which init writes): add analytics: true to it.",
@@ -3400,12 +3401,33 @@ function mcpView(acct: boolean, privateLink: boolean, member = false): string {
 </div>`;
 }
 
-/** The dashboard's waiting state around the card: the links under it. */
+/**
+ * The dashboard of an app that waits for its first visit looks like Get started (the owner, 2026-12-29): the painting,
+ * the steps and the same glass card, in the same column, with the page's title over it. All of it follows #nodata: a
+ * view that does not show it (Live Watch, Settings), the tour's sample and the app's first visit take the painting away
+ * and give the header its own look back.
+ *
+ * No z-index on the page here (glass.ts gives it one): the dialogs in it (Connect) must stay over the sidebar.
+ */
+const ND_ON = "#main:has(#nodata.gs:not(.hidden):not(.vh))";
 const ND_CSS = `
-.nd{display:grid;gap:12px}
-.nd>.wz+.wz{margin-top:0}
-.nd-also{color:var(--ink3);font-size:14px}
-.nd-also .lnk,.nd .fine .lnk{color:var(--ink2);text-decoration:underline;text-underline-offset:3px}
+.nd.gs{max-width:712px;margin-inline:auto;padding:0}
+.gl-bg{display:none}
+.gl-bg~*{z-index:auto}
+.nd-sub{display:none}
+${ND_ON}>.gl-bg{display:block}
+${ND_ON}>.sb-page{padding-top:26px}
+${ND_ON} .phead{display:block;max-width:712px;margin:0 auto}
+${ND_ON} .phead h1{font-size:clamp(28px,3.2vw,38px);line-height:1.08;color:var(--gl-ink)}
+${ND_ON} .phead :is(.ov-meta,.tools){display:none}
+${ND_ON} .nd-sub{display:block;margin-top:8px;color:var(--gl-ink);font-size:16px;line-height:1.45}
+.gs .sck{margin-top:10px;padding:16px 26px;border:0;background:linear-gradient(140deg,var(--gl-t2),transparent 44%),var(--gl-t)}
+.gs .sck-b{margin-top:8px}
+.gs .sck :is(.sck-top h2 span,.sck-line,.sck-full,.sck-score span,.sck-score small,.sck-sev,.sck-note){color:var(--gl-ink2)}
+.gs .sck .sck-sev:is(.critical,.serious){color:var(--gl-ink);font-weight:600}
+.gs .sck .btn{border:0;border-radius:999px;background:var(--gl-t2);color:var(--gl-ink);box-shadow:inset 0 1px 0 var(--gl-hi),inset 0 0 0 1px var(--gl-line)}
+.gs .sck .btn:hover{background:var(--gl-btn);color:var(--gl-btn-t)}
+@media (max-width:767px){.gs .sck{padding:16px}}
 `;
 
 export function dashboardPage(
@@ -3433,10 +3455,11 @@ export function dashboardPage(
   const dsn = esc(`${opts.endpoint ? opts.endpoint.replace(/\/v1\/events$/, "") : "https://genclass.dev"}/1`.replace("://", `://${project.token}@`));
   const keep = opts.keepDays ?? 90;
   const where = acct && opts.id ? `this app's GenClass dashboard, under Visitors (${ORIGIN_OF(opts)}/account/apps/${opts.id}#visits)` : "this app's GenClass dashboard (the private link I opened it from), under Visitors";
-  // what a new app's dashboard says first: Get started's own card (src/connect-ways.ts: the coding agent's prompt, the
-  // command, the script tag, and the wait), so a person who left Get started finds the same prompt here; a
-  // self-hosted collector (no CLI, its own endpoint) keeps the steps that open the Connect dialog
-  const sentryLine = `<p class="fine">No web page (a desktop app, a server, a script)? Give its Sentry SDK this project's DSN, under <a class="lnk" href="#keys" data-goto="keys">API keys</a>: its errors are listed on this dashboard.</p>`;
+  // what a new app's dashboard says first: Get started's own steps and card (src/connect-ways.ts: the coding agent's
+  // prompt, the command, the script tag, and the wait), in Get started's own look, so a person who left Get started
+  // finds the same thing here. The site check comes after them: it used to push the prompt off the first screen. A
+  // self-hosted collector (no CLI, its own endpoint) keeps the steps that open the Connect dialog.
+  const glass = waiting && !opts.endpoint;
   const nodata = opts.endpoint
     ? `<section id="nodata" class="blk first hidden" data-v="overview problems pages activity visitors health loop">
   <h2>Connect your app</h2>
@@ -3446,13 +3469,12 @@ export function dashboardPage(
     <li><span class="no">3</span><div><b>Connect your agent</b></div><a class="btn sm ghost" href="#mcp" data-goto="mcp">Set up MCP</a></li>
     <li><span class="no">4</span><div><b>Turn on analytics</b></div><button class="btn sm ghost" type="button" data-open="m-connect" data-tab="ana">Copy prompt</button></li>
   </ol>
-  ${sentryLine}
   <p class="fine">${helpLine("Not connecting?")}</p>
 </section>`
-    : `<section id="nodata" class="nd first hidden" data-v="overview problems pages activity visitors health loop">
-${acct && opts.site ? siteCheckCard(opts.site) : ""}${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null })}
-<p class="nd-also">More: <button class="lnk" type="button" data-open="m-connect" data-tab="fw">every framework and option</button><span aria-hidden="true"> · </span><a class="lnk" href="#mcp" data-goto="mcp">your coding agent's tools (MCP)</a><span aria-hidden="true"> · </span><button class="lnk" type="button" data-open="m-connect" data-tab="ana">visitor analytics</button></p>
-${sentryLine}
+    : `<section id="nodata" class="nd first${glass ? " gs" : " hidden"}" data-v="overview problems pages activity visitors health loop">
+${glass ? setupRail(2) : ""}${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null, glass })}
+${acct && opts.site ? siteCheckCard(opts.site, glass) : ""}
+<p class="gs-help"><a href="/dashboard/sample" target="_blank" rel="noopener">See a sample dashboard</a><button type="button" data-open="m-connect" data-tab="fw">Every framework</button><a href="#mcp" data-goto="mcp">Coding agent tools (MCP)</a><button type="button" data-open="m-connect" data-tab="ana">Visitor analytics</button></p>
 </section>`;
   const connect = connectDialog({
     token: project.token,
@@ -3565,7 +3587,7 @@ ${
       ],
     },
   ];
-  const body = `
+  const body = `${glass ? GLASS_BACK : ""}
 <script type="application/json" id="project">${embed(data)}</script>
 <div class="sb-page" id="mc" tabindex="-1">
 <header class="phead" id="top">
@@ -3573,7 +3595,8 @@ ${
     <h1 id="pname" data-v="overview"></h1>
     <div class="verdict hidden" id="verdict" data-v="overview" role="status" data-tour="10|How your app is doing|One line sums up your app right now, from Healthy to Critical." data-tour-view="top"><b id="verdictt"></b><span id="verdicts"></span></div>
     <h1 id="vtitle" class="hidden"></h1>
-    <p id="vdesc" class="hidden"></p>
+    <p id="vdesc" class="hidden"></p>${glass ? `
+    <p class="nd-sub">Add GenClass and this page fills in by itself. It takes about a minute.</p>` : ""}
     <div class="ov-meta" data-v="overview"><span class="live" id="status"><i></i><span id="statust">Loading</span></span><span>Project key <code data-genclass-mask>${t}</code></span></div>
   </div>
   <div class="tools" data-v="overview problems pages activity visitors health loop"><span id="updated"></span><div id="period"${waiting ? ' class="hidden"' : ""}><div class="seg" role="group" aria-label="Time range">${rangeButtons(opts.ranges ?? ["24h", "7d", "30d"])}</div></div><button class="btn sm ghost" id="refresh" type="button">Refresh</button><button class="btn sm ghost hidden" id="mdcopy" type="button" aria-label="Copy this period as Markdown">Copy as Markdown</button></div>
@@ -3722,10 +3745,12 @@ ${opts.extra?.html ?? ""}
       ...(acct ? [{ group: "Actions", label: "New app", href: "/account/new", icon: "plus" as const }] : []),
       { group: "Help", label: "Dashboard guide", href: "https://genclass.dev/docs/dashboard", icon: "book" },
     ],
-    css: DASH_CSS + WAYS_CSS + ND_CSS + WATCH_CSS + SHARE_CSS + HEAT_CSS + CYBER_CSS + (acct && opts.site ? SITE_CHECK_CSS : ""),
+    css: DASH_CSS + WAYS_CSS + WATCH_CSS + SHARE_CSS + HEAT_CSS + CYBER_CSS + (acct && opts.site ? SITE_CHECK_CSS : "") + (glass ? GLASS_CSS + WAYS_GLASS_CSS + ND_CSS : ""),
+    glass,
     body,
-    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS + (opts.site ? SITE_CHECK_JS : "") : DASH_JS) + WAYS_JS + WATCH_JS + (acct && !member ? SHARE_JS : "") + HEAT_JS,
-    tour: "dashboard",
+    script: (acct ? DASH_JS + CONNECT_JS + (opts.extra?.script ?? "") + CYBER_JS + (opts.site ? SITE_CHECK_JS : "") : DASH_JS) + WAYS_JS + WATCH_JS + (acct && !member ? SHARE_JS : "") + HEAT_JS + (glass ? GLASS_JS : ""),
+    // the tour opens by itself once there is data: before that it covered the setup with sample data (Help still has it)
+    ...(glass ? {} : { tour: "dashboard" }),
     ...(acct?.current ? { cluksInsights: `/api/account/projects/${acct.current}/cluks/insights` } : {}),
     link: acct ? null : (opts.link ?? null),
   });

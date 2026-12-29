@@ -322,6 +322,13 @@ page text."), both READMEs, `packages/runtime/CHANGELOG.md`, `docs/runtime/API.m
 
 ## 7. genclass.dev adopting it
 
+**Done 2026-12-29**, with the runtime 1.0.0 the pages already ran, for GenClass's own app. Point 4's rule holds: no banner,
+so nobody is counted from the EU, the EEA, the UK or Switzerland, and since Live Watch also not from Quebec or a place
+Cloudflare cannot tell (`CONSENT_COUNTRIES`, `telemetry-worker/src/watch.ts`). The pages are built with analytics off;
+`data-analytics="on"` is added to the script tag per request, by the site's worker on the public pages
+(`site/src/visitor-counts.js` in genclass-site) and by `telemetry-worker/src/self.ts` (`selfCounts`) on the dashboard and
+account pages. The list below is the plan as written on 2026-10-17.
+
 The site pins runtime 0.2.2, so this needs a runtime release through `release.yml` (asked separately; never by hand).
 Then:
 
