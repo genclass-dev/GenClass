@@ -13,7 +13,7 @@
 //   through src/sentry.ts filePath; a route's parts that name one thing become `:id`; a database statement loses its
 //   literals. Never kept, whatever an SDK sent: local variables, source lines, request and response bodies, headers,
 //   cookies, IP addresses, a user's identity, any span attribute that is not in SPAN_ATTRS, and any log attribute or
-//   metric tag whose name PRIVATE_KEY matches (cleanPairs, for every dialect).
+//   metric tag whose name says it is private (privateName, in cleanPairs, for every dialect).
 // - The work per record is bounded: every string is read through `line` (TEXT_MAX characters), every list has a
 //   limit, and every pattern here has bounded repeats.
 // - Pure and synchronous: no clock but the `now` passed in, no storage, no network. Same input, same output.
@@ -164,16 +164,30 @@ export const OTEL_ATTRS: Record<string, SpanAttr> = {
   "faas.coldstart": "cold",
 };
 
+/** Words that make an attribute's name private wherever they stand in it (PRIVATE_KEY, privateName). */
+const PRIVATE_WORD =
+  "ip|ip_?addr(?:ess)?|remote_?addr(?:ess)?|client_?ip|(?:x_?)?forwarded(?:_?for)?|user_?(?:id|name|e_?mail|agent)|(?:first|last|full)_?name|email|e_?mail|phone|cookies?|password|passwd|pwd|passcode|passphrase|otp|secret|token|jwt|bearer|api_?key|access_?key|private_?key|authorization|auth|credentials?|signature|session_?id|sid|card_?(?:number|no)|cvv|cvc|iban|ssn";
 /**
  * Names of a log line's attributes and a metric's tags that are never kept, from any SDK (cleanPairs): Sentry's own,
  * a user's identity, the client, headers, cookies and bodies, an address (a peer's or a socket's too, as OpenTelemetry
  * names them, and as Node apps and proxies name them: remoteAddress, clientIp, x-forwarded-for), the machine, and
  * settings whose name says they are secret. A best effort: a name that does not say what it holds is kept (its value
- * is scrubbed as text, and a bare IP address in it is not). Anchored alternatives and fixed words with no nested
- * repeat, tried on a name of at most 100 characters (cleanPairs' are at most 40): bounded work.
+ * is scrubbed as text). Anchored alternatives and fixed words with no nested repeat, tried on a name of at most 100
+ * characters (cleanPairs' are at most 40): bounded work. Ask privateName, which reads accessToken as access_token.
  */
-export const PRIVATE_KEY =
-  /^(?:sentry|user|user_agent|enduser|client|session|host|os|browser|device|process|thread|cookie)[._]|^(?:server\.address|url\.full|url\.query|network\.(?:peer|local)\.|net\.(?:peer|host|sock)\.|http\.(?:request|response)\.(?:header|cookies?|body))|(?:^|[._-])(?:ip|ip_?addr(?:ess)?|remote_?addr(?:ess)?|client_?ip|(?:x_?)?forwarded(?:_?for)?|user_?(?:id|name|e_?mail)|email|e_?mail|phone|cookies?|password|passwd|pwd|secret|token|api_?key|access_?key|private_?key|authorization|auth|credentials?|signature|session_?id)(?:$|[._-])/i;
+export const PRIVATE_KEY = new RegExp(
+  "^(?:sentry|user|user_agent|enduser|client|session|host|os|browser|device|process|thread|cookie)[._]|" +
+    "^(?:server\\.address|url\\.full|url\\.query|network\\.(?:peer|local)\\.|net\\.(?:peer|host|sock)\\.|http\\.(?:request|response)\\.(?:header|cookies?|body))|" +
+    `(?:^|[._-])(?:user|session)$|(?:^|[._-])(?:${PRIVATE_WORD})(?:$|[._-])`,
+  "i",
+);
+const PRIVATE_PART = new RegExp(`(?:^|[._-])(?:${PRIVATE_WORD})(?:$|[._-])`, "i");
+/**
+ * Whether an attribute with this name is never kept: PRIVATE_KEY on the name as it is, and its words on the name taken
+ * apart at its capitals, so accessToken, clientIPAddress and userPassword count as access_token does. userCount stays.
+ */
+export const privateName = (name: string): boolean =>
+  PRIVATE_KEY.test(name) || (/[a-z0-9][A-Z]/.test(name) && PRIVATE_PART.test(name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")));
 
 export interface PSpan {
   /** 32 hex characters. */
@@ -329,10 +343,40 @@ export const cleanName = (v: unknown, max = NAME_MAX): string | undefined => {
   return (s && cut(scrubName(s), max)) || undefined;
 };
 
-/** Text the app wrote as it is kept: one line, scrubbed on a best effort, cut. */
+/** An IPv4 address, not a part of a longer dotted number or of a name (v1.2.3.4). */
+const IPV4 = /(?<![0-9A-Za-z_.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![0-9A-Za-z_]|\.\d)/g;
+/** What may be an IPv6 address (hex digits and colons, an IPv4 address at the end): one try per run of them. */
+const IPV6_LIKE = /(?<![0-9A-Za-z_:.])(?=[0-9A-Fa-f]{0,4}:)[0-9A-Fa-f:]{2,45}(?:\.\d{1,3}){0,3}(?![0-9A-Za-z_:])/g;
+/** An IPv6 address written in full or with `::`, also with a port behind it (uvicorn writes no brackets). */
+const IPV6 = /^(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?::\d{1,5})?|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?::\d{5})?)$/i;
+/** `<ip>` for each IP address in a text. A time (12:30:45) or a name with `::` and no digit in it (add::bee) is none. */
+const noIps = (s: string): string => {
+  const t = s.includes(":") ? s.replace(IPV6_LIKE, (m) => (/\d/.test(m) && IPV6.test(m.replace(/:\d{1,3}(?:\.\d{1,3}){3}$/, ":0")) ? "<ip>" : m)) : s;
+  return t.includes(".") ? t.replace(IPV4, "<ip>") : t;
+};
+
+/** How much of a text is looked at for a traceback. */
+const TRACE_READ = 8000;
+/**
+ * A Python traceback's `File "...", line 3, in charge` with the lines under it that are the app's source (indented
+ * further, up to the next File line), also with its line breaks written as `\n` (a log line that is JSON).
+ */
+const PY_SOURCE =
+  /(File \\{0,3}"[^"\n]{1,500}", line \d{1,9}(?:(?!\\n)[^\n]){0,300})(?:(?:\n|\\n)(?![ \t]{0,200}File \\{0,3}")[ \t]{4,200}(?:(?!\\n)[^\n]){0,2000}){1,40}/g;
+/** A text without the source lines of a Python traceback in it; anything else as it is. */
+const noSource = (v: unknown): unknown => {
+  if (typeof v !== "string") return v;
+  const at = v.indexOf('", line ');
+  if (at < 0 || at > TRACE_READ) return v;
+  // a longer text ends at a line break, so no half of a word is left at its end
+  const head = v.length > TRACE_READ ? v.slice(0, v.lastIndexOf("\n", TRACE_READ) + 1 || TRACE_READ) : v;
+  return head.replace(PY_SOURCE, "$1");
+};
+
+/** Text the app wrote as it is kept: one line, scrubbed on a best effort, IP addresses and source lines out, cut. */
 export const cleanText = (v: unknown, max: number): string | undefined => {
-  const s = line(v, windowFor(max));
-  return (s && cut(scrub(s), max)) || undefined;
+  const s = line(noSource(v), windowFor(max));
+  return (s && cut(noIps(scrub(s)), max)) || undefined;
 };
 
 /** A trace id (32 hex) or a span id (16 hex) in lower case; undefined for anything else, all zeros included. */
@@ -362,12 +406,31 @@ export const cleanTime = (v: unknown, now: number): number => {
   return t !== undefined && t >= now - PAST_MS && t <= now + AHEAD_MS ? t : now;
 };
 
-/** A part of a path that names one thing, not a kind of thing (a number, an id, a token, an address). */
-const ID_PART = /^(?:\d+|[0-9a-f]{8,}|[0-9a-f-]{32,}|[a-z0-9_-]{24,}|.*(?:@|%40).*)$/i;
+/** A part of a path that names one thing, not a kind of thing (a number, an id, an address, a phone number). */
+const ID_PART = /^(?:\d+|[0-9a-f]{8,}|[0-9a-f-]{32,}|[a-z0-9_-]{24,}|.*(?:@|%40).*|(?:\+|%2B)\d{5,}|\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})$/i;
+/** `v1` and the V2 of getOrdersV2: a version, not a part of an id. */
+const VERSION_PART = /(?<![A-Za-z0-9])v\d{1,3}(?![A-Za-z0-9])|(?<=[a-z])V\d{1,2}(?![a-z0-9])/g;
+/** A file that a page loads by name: its build's hash is a part of the name, not an id. */
+const ASSET_PART = /\.(?:m?js|cjs|css|map|json|html?|wasm|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf)$/i;
+/**
+ * A part of 16 characters or more that mixes its characters as a random one does: small letters, capitals and digits
+ * change at least once in four (cus_NffrFeUfNV2Hib, a nanoid, a token with dots). The words of a method's or a file's
+ * name are longer than that (shop.v1.OrderService, getUserProfile).
+ */
+const looksRandom = (p: string): boolean => {
+  const s = p.slice(0, 200).replace(/%[0-9a-f]{2}/gi, "");
+  if (s.length < 16 || ASSET_PART.test(s)) return false;
+  const t = s.replace(/^[a-z]{2,8}_/, "").replace(VERSION_PART, "");
+  return (t.match(/[a-z](?=[A-Z0-9])|[0-9](?=[A-Za-z])|[A-Z](?=[0-9])/g)?.length ?? 0) * 4 >= t.length;
+};
+/** A part as it is kept: `:id` for one that names one thing, a signed token (eyJ...) and a setting (`token=...`) included. */
+const routePart = (p: string): string =>
+  !/^[:{[*<]/.test(p) && (ID_PART.test(p) || (p.length >= 16 && p.startsWith("eyJ")) || (p.includes("=") && !p.includes("(")) || looksRandom(p)) ? ":id" : cut(p, 60);
 
 /**
- * A route as it is kept: the path only (no host, query or fragment), at most 12 parts of at most 60 characters, a
- * part that names one thing as `:id`. A route template (`/users/:id`, `/users/{id}`, `/users/[id]`) stays as it is.
+ * A route as it is kept: the path only (no host, query, fragment or `;` parameters), at most 12 parts of at most 60
+ * characters, a part that names one thing as `:id`. A route template (`/users/:id`, `/users/{id}`, `/users/[id]`)
+ * stays as it is.
  */
 export const cleanRoute = (v: unknown): string | undefined => {
   let s = line(v);
@@ -375,25 +438,122 @@ export const cleanRoute = (v: unknown): string | undefined => {
   s = s.replace(/^[a-z][a-z0-9+.-]{0,30}:\/\/[^/?#]{0,300}/i, "");
   const end = s.search(/[?#]/);
   if (end >= 0) s = s.slice(0, end);
-  if (!s.startsWith("/")) s = `/${s}`;
   const parts = s
     .split("/")
+    .map((p) => p.split(";", 1)[0]!)
     .filter(Boolean)
     .slice(0, 12)
-    .map((p) => (/^[:{[*<]/.test(p) ? cut(p, 60) : ID_PART.test(p) ? ":id" : cut(p, 60)));
+    .map(routePart);
   return `/${parts.join("/")}`;
 };
 
+/** A word between double quotes that can be a table's or a column's name ("orders"). */
+const QUOTED_NAME = /^"[A-Za-z_][A-Za-z0-9_.]{0,62}"$/;
+/** Databases whose statements write text between double quotes (MySQL's default, BigQuery, MongoDB's JSON). */
+const QUOTES_TEXT = /mysql|mariadb|tidb|mongo|couch|elastic|opensearch|neo4j|bigquery|hive|spark/i;
+/** Stores whose statement is a command and its arguments: what follows the command is a key or a value. */
+const COMMANDS = /redis|valkey|keydb|dragonfly|memcache/i;
+/** What stands before a value and not before a name: a comparison, a JSON key's colon (not a `::` cast), a bracket. */
+const BEFORE_VALUE = /(?:[=<>[]|(?<!:):|\b(?:like|ilike|regexp|rlike))$/i;
+/** How a PostgreSQL dollar quote opens and closes: `$$` or `$tag$`. */
+const DOLLAR_QUOTE = /\$(?:[A-Za-z_][A-Za-z0-9_]{0,62})?\$/y;
+
+/** Whether the quoted word `q` names something: `before` is the statement up to it, `after` what follows it. */
+const namesColumn = (q: string, before: string, after: string, quotesText: boolean): boolean => {
+  if (!QUOTED_NAME.test(q)) return false;
+  const next = after.trimStart();
+  if (next[0] === ":" && next[1] !== ":") return true; // a JSON key
+  return !quotesText && (next[0] === "." || !BEFORE_VALUE.test(before.trimEnd()));
+};
+
 /**
- * A database statement without its literals: quoted text and numbers become `?`, a list of them one `?`, cut to 300
- * characters. What is left names tables and columns, never a row's values.
+ * A statement without its comments and with `?` for each quoted value. It is read once from the start, so a quote
+ * inside a comment or inside the other kind of quote opens nothing, and a value with no end (a statement cut short)
+ * goes up to the end. Databases differ on whether `\'` ends a value: it is read as MySQL reads it, and when the quotes
+ * then do not come out even, everything from the first such value on is one `?`. Quoted names stay (namesColumn).
  */
-export const sqlShape = (v: unknown): string | undefined => {
-  const s = line(v);
+function withoutValues(s: string, db: string): string {
+  const n = s.length;
+  const quotesText = QUOTES_TEXT.test(db) || s.includes("`") || /^\s{0,200}[[{]/.test(s);
+  let out = "";
+  let from = 0;
+  /** Where `out` stood at the first thing that may have been read wrongly; -1 for none. */
+  let doubt = -1;
+  for (let i = 0; i < n; ) {
+    const c = s[i]!;
+    const next = s[i + 1];
+    let end: number;
+    let put = "?";
+    if (c === "'" || c === '"' || c === "`") {
+      let sure = true;
+      let j = i + 1;
+      while (j < n && (s[j] !== c || s[j + 1] === c)) {
+        const escape = s[j] === "\\" && c !== "`";
+        if (escape && s[j + 1] === c) sure = false;
+        j += escape || s[j] === c ? 2 : 1;
+      }
+      out += s.slice(from, i);
+      if (!sure && doubt < 0) doubt = out.length;
+      if (j >= n && doubt >= 0) return `${out.slice(0, doubt)}?`;
+      end = Math.min(j + 1, n);
+      const q = s.slice(i, end);
+      if (j < n && (c === "`" ? q.length <= 130 && !/['"?]/.test(q) : c === '"' && namesColumn(q, out.slice(-40), s.slice(end, end + 40), quotesText))) put = q;
+    } else if ((c === "-" && next === "-") || (c === "#" && (next === " " || next === "\t"))) {
+      const eol = s.slice(i).search(/[\r\n]/);
+      if (eol < 0 && doubt < 0 && !out.trim() && !s.slice(from, i).trim()) {
+        // a comment in front and no line break: the statement was put on one line, so where the comment ends is not known
+        doubt = 0;
+        i += 2;
+        continue;
+      }
+      out += s.slice(from, i);
+      end = eol < 0 ? n : i + eol;
+      put = " ";
+    } else if (c === "/" && next === "*") {
+      out += s.slice(from, i);
+      const close = s.indexOf("*/", i + 2);
+      end = close < 0 ? n : close + 2;
+      put = " ";
+    } else {
+      DOLLAR_QUOTE.lastIndex = i;
+      const tag = c === "$" && !(i > 0 && /[A-Za-z0-9_$]/.test(s[i - 1]!)) ? DOLLAR_QUOTE.exec(s)?.[0] : undefined;
+      if (!tag) {
+        i++;
+        continue;
+      }
+      out += s.slice(from, i);
+      const close = s.indexOf(tag, i + tag.length);
+      end = close < 0 ? n : close + tag.length;
+    }
+    out += put;
+    i = from = end;
+  }
+  return out + s.slice(from);
+}
+
+/**
+ * A command of a key-value store: its name, and of its first argument the word before a colon (`GET cart:?`), which
+ * says what kind of key it is. No argument of a command that signs in or sets the server up is read.
+ */
+function commandShape(s: string): string {
+  const m = /^\s{0,200}([A-Za-z][A-Za-z0-9._-]{0,40})(?:$|\s{1,200}(\S{0,200}))/.exec(s);
+  if (!m) return "";
+  if (!m[2]) return m[1]!;
+  const kind = /^(?:auth|hello|acl|config|migrate|echo)$/i.test(m[1]!) ? undefined : /^[A-Za-z][A-Za-z_-]{0,30}:/.exec(m[2])?.[0];
+  return `${m[1]} ${kind ?? ""}?`;
+}
+
+/**
+ * A database statement without its values: comments go, quoted text and numbers become `?`, a list of them one `?`,
+ * cut to 300 characters. What is left names tables and columns, never a row's values. `db`: the database's name when
+ * it is known, for what double quotes mean there. packages/node/src/db.ts has the same rules: change both.
+ */
+export const sqlShape = (v: unknown, db = ""): string | undefined => {
+  if (typeof v !== "string") return undefined;
+  const raw = v.slice(0, TEXT_MAX);
+  const s = line(COMMANDS.test(db) || /^\s{0,200}(?:auth|hello)\s/i.test(raw) ? commandShape(raw) : withoutValues(raw, db));
   if (!s) return undefined;
   const shaped = s
-    .replace(/'(?:[^'\\]|\\.|''){0,2000}'/g, "?")
-    .replace(/"(?:[^"\\]|\\.){0,2000}"/g, (m) => (/^"[A-Za-z_][A-Za-z0-9_.]{0,62}"$/.test(m) ? m : "?"))
     .replace(/\b0x[0-9a-f]{1,64}\b/gi, "?")
     // a placeholder ($1) before the numbers, so "$12" is one "?", not "$?" or "??"
     .replace(/\$\d{1,4}\b/g, "?")
@@ -402,12 +562,35 @@ export const sqlShape = (v: unknown): string | undefined => {
   return cut(scrub(shaped), 300) || undefined;
 };
 
-/** A short selector for an element (tag, #id, [data-testid], .classes): no text, no attribute values but a test id. */
+/** One piece of a selector: ` > `, a tag, `#id`, `.class`, a test id, or a child's number. */
+const TARGET_PIECE = / ?> ?| ?[#.][A-Za-z0-9_-]{1,100}|[A-Za-z][A-Za-z0-9_-]{0,99}|\[data-testid=(["']?)[A-Za-z0-9_ .:/#-]{1,100}\1\]|:nth-(?:child|of-type)\(\d{1,4}\)/y;
+
+/**
+ * A short selector for an element (tags, #id, [data-testid], .classes, `>`): no text, no attribute values but a test
+ * id. An attribute is passed over up to the bracket that closes it, not one inside its quotes; words behind a space
+ * are text, not a selector, so reading stops there.
+ */
 export const cleanTarget = (v: unknown): string | undefined => {
   const s = line(v);
   if (!s) return undefined;
-  const kept = s.replace(/\[(?!data-testid=)[^\]]{0,200}\]/g, "").replace(/[^A-Za-z0-9_\-#.>\s[\]="':()]/g, "");
-  return cut(kept.replace(/\s+/g, " "), 100) || undefined;
+  let out = "";
+  for (let i = 0; i < s.length && out.length <= 100; ) {
+    TARGET_PIECE.lastIndex = i;
+    const piece = TARGET_PIECE.exec(s)?.[0];
+    if (piece) {
+      // a tag stands first or behind a `>`; a word anywhere else is not one
+      if (!/^[A-Za-z]/.test(piece) || !out || /> ?$/.test(out)) out += piece;
+      i += piece.length;
+    } else if (s[i] === "[") {
+      let quote = "";
+      for (i++; i < s.length && (quote || s[i] !== "]"); i++) {
+        if (quote ? s[i] === quote : s[i] === '"' || s[i] === "'") quote = quote ? "" : s[i]!;
+      }
+      i++;
+    } else if (s[i] === " ") break;
+    else i++;
+  }
+  return cut(out, 100) || undefined;
 };
 
 const LEVEL_ALIASES: Record<string, Level> = { warn: "warning", critical: "fatal", err: "error", log: "info", notice: "info" };
@@ -503,12 +686,12 @@ export function cleanError(raw: unknown, now: number): PError | null {
 }
 
 /** A span attribute's value as it is kept, by its short name. */
-function attrValue(key: SpanAttr, v: unknown): string | number | boolean | undefined {
+function attrValue(key: SpanAttr, v: unknown, db = ""): string | number | boolean | undefined {
   switch (key) {
     case "route":
       return cleanRoute(v);
     case "db.query":
-      return sqlShape(v);
+      return sqlShape(v, db);
     case "status":
       return int(typeof v === "string" ? Number(v) : v, 0, 999);
     case "rows":
@@ -520,7 +703,8 @@ function attrValue(key: SpanAttr, v: unknown): string | number | boolean | undef
     case "host": {
       const s = line(v);
       const host = s && /^[A-Za-z0-9.-]{1,253}/.exec(s.replace(/^[a-z][a-z0-9+.-]{0,30}:\/\//i, "").replace(/^[^@/]{0,200}@/, ""));
-      return host ? host[0].toLowerCase() : undefined;
+      // a host's name only: an IP address is never kept
+      return host && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host[0]) ? host[0].toLowerCase() : undefined;
     }
     case "method": {
       const s = line(v);
@@ -531,8 +715,17 @@ function attrValue(key: SpanAttr, v: unknown): string | number | boolean | undef
   }
 }
 
-/** The attributes of a span that are kept: SPAN_ATTRS names (or the OpenTelemetry names in OTEL_ATTRS), cleaned. */
-export function cleanAttrs(v: unknown): PSpan["attrs"] {
+/** The database an attribute list names, for its statement's rules; "" when it names none. */
+const dbOf = (o: Obj): string => {
+  for (const x of [o.db, o["db.system.name"], o["db.system"]]) if (typeof x === "string" && x) return x.slice(0, 40);
+  return "";
+};
+
+/**
+ * The attributes of a span that are kept: SPAN_ATTRS names (or the OpenTelemetry names in OTEL_ATTRS), cleaned. For a
+ * server's or a consumer's span (`kind`) net.peer.name is the client, not the server's host: it is dropped.
+ */
+export function cleanAttrs(v: unknown, kind?: unknown): PSpan["attrs"] {
   const out: Partial<Record<SpanAttr, string | number | boolean>> = {};
   let seen = 0;
   let address: unknown;
@@ -541,8 +734,8 @@ export function cleanAttrs(v: unknown): PSpan["attrs"] {
     // own names only: "__proto__" or "constructor" is no attribute of ours
     const key = (SPAN_ATTRS as readonly string[]).includes(k) ? (k as SpanAttr) : Object.hasOwn(OTEL_ATTRS, k) ? OTEL_ATTRS[k] : undefined;
     if (Object.hasOwn(ADDRESS_ATTRS, k) && (address === undefined || k === "url.template")) address = val;
-    if (!key || out[key] !== undefined) continue;
-    const kept = attrValue(key, val);
+    if (!key || out[key] !== undefined || (k === "net.peer.name" && (kind === "server" || kind === "consumer"))) continue;
+    const kept = attrValue(key, val, key === "db.query" ? dbOf(obj(v)) : "");
     if (kept !== undefined && kept !== "") out[key] = kept;
   }
   // a client span that names only its address (an OpenTelemetry fetch span: url.full): its route and host from it
@@ -564,12 +757,15 @@ export function cleanSpan(raw: unknown, now: number): PSpan | null {
   const s = obj(raw);
   const traceId = hexId(s.traceId, 32);
   const spanId = hexId(s.spanId, 16);
-  const attrs = cleanAttrs(s.attrs);
+  const attrs = cleanAttrs(s.attrs, s.kind);
   // a short operation class, as the Sentry and OTLP adapters keep it: the first part of a dotted op ("http.server" is "http")
   const op = cleanName(typeof s.op === "string" ? s.op.split(".", 1)[0].toLowerCase() : s.op, 24);
   // an HTTP span's name is its method and route when it has them: a name an SDK built from a raw address is not kept
   const http = attrs?.method && attrs.route ? `${attrs.method} ${attrs.route}` : undefined;
-  const name = http ?? (attrs?.["db.query"] && (op === "db" || attrs.db) ? String(attrs["db.query"]) : cleanText(s.name, NAME_MAX));
+  // a database span's is its statement's shape; without a statement its name may be one, so it is read as one
+  const db = op === "db" || attrs?.db !== undefined;
+  const dbName = (): string | undefined => (typeof s.name === "string" && s.name.trim() ? (sqlShape(s.name, dbOf(obj(s.attrs))) ?? String(attrs?.db ?? "db")) : undefined);
+  const name = http ?? (db ? ((attrs?.["db.query"] as string | undefined) ?? dbName()) : cleanText(s.name, NAME_MAX));
   if (!traceId || !spanId || !name) return null;
   const parentId = hexId(s.parentId, 16);
   const l = obj(s.link);
@@ -594,8 +790,8 @@ export function cleanSpan(raw: unknown, now: number): PSpan | null {
 }
 
 /**
- * A small set of named values (a log's attributes, a metric's tags): short keys, scrubbed or numeric values. A name
- * PRIVATE_KEY matches is dropped, whichever SDK sent it.
+ * A small set of named values (a log's attributes, a metric's tags): short keys, scrubbed or numeric values. One
+ * that says it holds something private (privateName) is dropped, whichever SDK sent it.
  */
 function cleanPairs(v: unknown, max: number, textOnly: boolean): Record<string, string | number | boolean> | undefined {
   const out: Record<string, string | number | boolean> = {};
@@ -603,7 +799,7 @@ function cleanPairs(v: unknown, max: number, textOnly: boolean): Record<string, 
   let seen = 0;
   for (const [k, val] of Object.entries(obj(v))) {
     if (seen++ >= 200 || kept >= max) break;
-    if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,39}$/.test(k) || PRIVATE_KEY.test(k)) continue;
+    if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,39}$/.test(k) || privateName(k)) continue;
     let x: string | number | boolean | undefined;
     if (typeof val === "string") x = cleanText(val, textOnly ? 60 : 200);
     else if (!textOnly && typeof val === "number" && Number.isFinite(val)) x = val;
@@ -638,10 +834,13 @@ export function cleanMetric(raw: unknown, now: number): PMetric | null {
   return { name, type: oneOf(m.type, METRIC_TYPES) ?? "counter", value, ...(unit ? { unit } : {}), ...(tags ? { tags } : {}), ts: cleanTime(m.ts, now) };
 }
 
+/** Characters of a job's name that are read, of which 50 are kept: the patterns that shape it never see a longer text. */
+const SLUG_READ = 200;
+
 /** One check-in as it is kept; null without a valid slug or status. */
 export function cleanCheckIn(raw: unknown, now: number): PCheckIn | null {
   const c = obj(raw);
-  const slug = typeof c.slug === "string" ? c.slug.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) : "";
+  const slug = typeof c.slug === "string" ? c.slug.slice(0, SLUG_READ).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) : "";
   const status = oneOf(c.status, CHECKIN_STATUSES);
   if (!slug || !status) return null;
   const id = typeof c.id === "string" && /^[0-9a-f-]{8,36}$/i.test(c.id) ? c.id.toLowerCase().replace(/-/g, "") : undefined;

@@ -1,6 +1,6 @@
 // The platform's record model (src/platform/model.ts): what is kept of a record, whatever dialect sent it.
 import { describe, expect, it } from "vitest";
-import { addRecords, batchSize, cleanAttrs, cleanCheckIn, cleanError, cleanFrames, cleanLog, cleanMetric, cleanRoute, cleanSession, cleanSpan, cleanTarget, cleanTime, cleanVital, emptyBatch, hexId, INGEST_SCHEMA, LIMITS, PAST_MS, PRIVATE_KEY, readIngest, sidDigest, sqlShape } from "../src/platform/model.js";
+import { addRecords, batchSize, cleanAttrs, cleanCheckIn, cleanError, cleanFrames, cleanLog, cleanMetric, cleanRoute, cleanSession, cleanSpan, cleanTarget, cleanTime, cleanVital, emptyBatch, hexId, INGEST_SCHEMA, LIMITS, PAST_MS, PRIVATE_KEY, privateName, readIngest, sidDigest, sqlShape } from "../src/platform/model.js";
 import { otlpToBatches } from "../src/platform/otlp.js";
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
@@ -393,3 +393,139 @@ describe("platform model: log attributes and metric tags that name a person, a c
   });
 });
 
+describe("platform model: what never stays in a kept text, and how long the cleaners take", () => {
+  const span = (o: Record<string, unknown>) => cleanSpan({ traceId: TRACE, spanId: SPAN, start: NOW, ms: 1, ...o }, NOW)!;
+
+  it("reads a job's name to a limit: a million dashes cost nothing", () => {
+    const slug = `a${"-".repeat(1_000_000)}a`;
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) expect(cleanCheckIn({ slug, status: "ok" }, NOW)!.slug).toBe("a");
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(cleanCheckIn({ slug: "  --Nightly Export--  ", status: "ok" }, NOW)!.slug).toBe("nightly-export");
+  });
+
+  it("a statement's values go when it is cut short, in double quotes, in dollar quotes, and behind a quote in a comment", () => {
+    // cut before the value ends, by the SDK or by the collector's own limit
+    expect(sqlShape("INSERT INTO notes (author, body) VALUES (7, 'My name is Alice Smith and")).toBe("INSERT INTO notes (author, body) VALUES (?, ?");
+    expect(sqlShape(`INSERT INTO notes (body) VALUES ('${"Alice Smith ".repeat(400)}')`)).toBe("INSERT INTO notes (body) VALUES (?");
+    // a word in double quotes: a value behind a comparison, and everywhere in a database that writes text that way
+    expect(sqlShape('SELECT * FROM users WHERE last_name = "Smith"')).toBe("SELECT * FROM users WHERE last_name = ?");
+    expect(sqlShape('INSERT INTO users (last_name, city) VALUES ("Smith", "Oslo")', "mysql")).toBe("INSERT INTO users (last_name, city) VALUES (?)");
+    expect(sqlShape('INSERT INTO `users` (`last_name`) VALUES ("Smith")')).toBe("INSERT INTO `users` (`last_name`) VALUES (?)");
+    expect(sqlShape('{"find":"users","filter":{"name":"Alice","tags":["Bob","Carol"]}}', "mongodb")).toBe('{"find":?,"filter":{"name":?,"tags":[?,?]}}');
+    // a quote inside a comment or inside the other kind of quote opens nothing
+    expect(sqlShape("/* it's */ SELECT * FROM users WHERE name = 'Alice Smith'")).toBe("SELECT * FROM users WHERE name = ?");
+    expect(sqlShape("SELECT * -- it's the owner\nFROM users WHERE name = 'Alice Smith'")).toBe("SELECT * FROM users WHERE name = ?");
+    expect(sqlShape(`SELECT "it's", name FROM users WHERE name = 'Alice Smith'`)).toBe("SELECT ?, name FROM users WHERE name = ?");
+    expect(sqlShape("SELECT $$Alice Smith$$, $tag$it's Bob$tag$ FROM t WHERE a = $1")).toBe("SELECT ?, ? FROM t WHERE a = ?");
+    // a value with an escaped quote; when the quotes do not come out even, nothing behind the first such value is trusted
+    expect(sqlShape("INSERT INTO t (a, b) VALUES ('it\\'s Alice', 'x')")).toBe("INSERT INTO t (a, b) VALUES (?)");
+    expect(sqlShape("SELECT * FROM files WHERE dir = 'C:\\' AND owner = 'Alice Smith'")).toBe("SELECT * FROM files WHERE dir = ?");
+    // a key-value store's statement is a command, and the kind of key
+    expect(sqlShape("AUTH hunter2")).toBe("AUTH ?");
+    expect(sqlShape("AUTH alice:hunter2", "redis")).toBe("AUTH ?");
+    expect(sqlShape("SET cart:48213 opaquevalue EX 60", "redis")).toBe("SET cart:?");
+    expect(sqlShape("GET opaquekey", "redis")).toBe("GET ?");
+    // each through a span, whatever order the attributes come in
+    expect(span({ name: "q", op: "db", attrs: { "db.statement": 'SELECT * FROM u WHERE n IN ("Smith", "Jones")', "db.system": "mysql" } }).attrs).toEqual({ db: "mysql", "db.query": "SELECT * FROM u WHERE n IN (?)" });
+  });
+
+  it("a statement keeps its shape: names, placeholders, operators and casts", () => {
+    for (const q of [
+      'SELECT "a"."id", "b"."name" AS "n" FROM "a" JOIN "b" ON "a"."id" = "b"."a_id" WHERE "b"."x" = ?',
+      'INSERT INTO "User" ("id", "email") VALUES (?) RETURNING "id"',
+      'UPDATE "t" SET "status" = ?::"OrderStatus" WHERE "id" = ?',
+      "SELECT data->>? FROM events WHERE tags @> ? AND data #>> ? IS NOT NULL",
+      "SELECT `id` FROM `shop`.`orders` WHERE `ref` = ?",
+      "SELECT a - b, c / d FROM t WHERE e = ANY(?)",
+    ]) {
+      expect(sqlShape(q)).toBe(q);
+      // the shape of a shape is itself: an SDK sends one, and the collector reads it again
+      expect(sqlShape(sqlShape(q))).toBe(q);
+    }
+    // sqlc puts the query's name in front; on one line where the comment ends is not known, and the statement stays
+    expect(sqlShape("-- name: GetUser :one\nSELECT * FROM users WHERE id = $1")).toBe("SELECT * FROM users WHERE id = ?");
+    expect(sqlShape("-- name: GetUser :one SELECT * FROM users WHERE name = 'Alice Smith'")).toBe("-- name: GetUser :one SELECT * FROM users WHERE name = ?");
+    expect(sqlShape("-- it's one SELECT * FROM users WHERE name = 'Alice Smith'")).toBe("?");
+    expect(sqlShape("-- only a comment\n")).toBeUndefined();
+  });
+
+  it("a database span with no statement and one as its name loses its values too", () => {
+    expect(span({ name: "SELECT * FROM users WHERE name = 'Alice Smith' AND id = 42", op: "db.sql.active_record" }).name).toBe("SELECT * FROM users WHERE name = ? AND id = ?");
+    expect(span({ name: "INSERT INTO u VALUES ('Alice", attrs: { "db.system": "postgresql" } }).name).toBe("INSERT INTO u VALUES (?");
+    for (const name of ["pg.query", "redis-GET", "SELECT shop.orders", "prisma:engine:query", "Order.findMany"]) expect(span({ name, op: "db" }).name).toBe(name);
+    // a name that is all comment still leaves a span
+    expect(span({ name: "/* Alice */", op: "db" }).name).toBe("db");
+    expect(cleanSpan({ traceId: TRACE, spanId: SPAN, op: "db", attrs: { db: "mysql" } }, NOW)).toBeNull();
+  });
+
+  it("a statement is read once, however its quotes stand", () => {
+    const worst = ["'\\", "'", "\\'", "$$", "$a$", "$a", "--", "-- \n", "/*", "/* */", "# ", "`", '"a" ', "(?,", "a'\"`", "1.", " "];
+    const t0 = performance.now();
+    for (const w of worst) for (let i = 0; i < 100; i++) sqlShape(w.repeat(Math.ceil(4000 / w.length)));
+    // 1,700 statements of the longest text read
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+
+  it("IP addresses go from log lines, messages and attributes; times, versions and code names stay", () => {
+    const body = (s: string) => cleanLog({ body: s }, NOW)!.body;
+    expect(body('::ffff:203.0.113.7 - - [29/Dec/2026:10:00:00 +0000] "POST /login HTTP/1.1" 200 12')).toBe('<ip> - - [29/Dec/2026:10:00:00 +0000] "POST /login HTTP/1.1" 200 12');
+    expect(body('INFO: 203.0.113.7:52344 - "GET /users HTTP/1.1" 200 OK')).toBe('INFO: <ip>:52344 - "GET /users HTTP/1.1" 200 OK');
+    expect(body('Started POST "/login" for 203.0.113.7 at 10:00')).toBe('Started POST "/login" for <ip> at 10:00');
+    for (const ip of ["2001:db8:85a3::8a2e:370:7334", "2001:0db8:85a3:0000:0000:8a2e:0370:7334", "fe80::1", "::1", "2001:db8::1:52344"]) expect(body(`from ${ip}, ok`), ip).toBe("from <ip>, ok");
+    expect(body("[2001:db8::1]:443 and /198.51.100.4:80.")).toBe("[<ip>]:443 and /<ip>:80.");
+    for (const s of ["at 12:30:45 took 00:01:02", "2026-12-29 10:00:00.123", "app v1.2.3.4", "Chrome/131.0.6778.86", "oid 1.3.6.1.4.1", "Foo::Bar and std::dec and add::bee", "a:b:c 1:2", "id::int, 5::text", "sha ab:cd:ef:01:23:45"]) expect(body(s), s).toBe(s);
+    expect(cleanError({ message: "connect ETIMEDOUT 203.0.113.7:5432" }, NOW)!.message).toBe("connect ETIMEDOUT <ip>:5432");
+    expect(cleanLog({ body: "x", attrs: { peer: "203.0.113.7" } }, NOW)!.attrs).toEqual({ peer: "<ip>" });
+    expect(cleanMetric({ name: "x", value: 1, tags: { peer: "2001:db8::1" } }, NOW)!.tags).toEqual({ peer: "<ip>" });
+    const t0 = performance.now();
+    for (const w of ["1.", "1:", "::", "a:", "255.255.255.", "f", "1:1.1", ":1.1.1"]) for (let i = 0; i < 200; i++) body(w.repeat(2000));
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+
+  it("a span's host is a name: no IP address, and never the client's name on a server's span", () => {
+    expect(cleanAttrs({ "server.address": "203.0.113.7", method: "GET" })).toEqual({ method: "GET" });
+    expect(cleanAttrs({ "url.full": "http://203.0.113.7:8080/orders" })).toEqual({ route: "/orders" });
+    expect(span({ name: "GET /", kind: "server", attrs: { "net.peer.name": "cpe-203-0-113-7.isp.example" } }).attrs).toBeUndefined();
+    expect(span({ name: "GET /", kind: "client", attrs: { "net.peer.name": "api.example.com" } }).attrs).toEqual({ host: "api.example.com" });
+    expect(span({ name: "GET /", kind: "server", attrs: { "net.peer.name": "cpe-203-0-113-7.isp.example", "http.host": "shop.example.com" } }).attrs).toEqual({ host: "shop.example.com" });
+  });
+
+  it("a private attribute is private however its name is written", () => {
+    const gone = ["accessToken", "access_token", "refreshToken", "idToken", "csrfToken", "userPassword", "newPassword", "clientSecret", "apiSecret", "stripeApiKey", "APIKey", "phoneNumber", "customerPhone", "remoteIp", "sourceIp", "requestIP", "clientIPAddress", "userAgent", "firstName", "last_name", "user", "req.user", "session", "sid", "jwt", "bearer", "otp", "passcode", "cardNumber", "card_number"];
+    for (const k of gone) expect(privateName(k), k).toBe(true);
+    for (const k of ["orderId", "retryCount", "durationMs", "userCount", "users", "sessions", "tokens", "promptTokens", "tokenizer", "shipping", "zipCode", "tip", "hostGroup", "phoneme", "cardType", "side", "inside", "statusCode", "authorName", "footprint"]) expect(privateName(k), k).toBe(false);
+    expect(cleanLog({ body: "signed in", attrs: Object.fromEntries([...gone.slice(0, 20).map((k) => [k, "opaque99"]), ["orderId", "A7"]]) }, NOW)!.attrs).toEqual({ orderId: "A7" });
+  });
+
+  it("a route loses tokens, phone numbers, addresses and ids of any spelling, and keeps the names of things", () => {
+    expect(cleanRoute("/reset/ImpvIg.Z3Fw1A.3kF0sig9QwE7rTy2UiOp5LkJ8hGf/done")).toBe("/reset/:id/done");
+    for (const p of ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc", "+14165550123", "%2B14165550123", "cus_NffrFeUfNV2Hib", "V1StGXR8_Z5jdHi6B-myT", "Jx3Kq9TbW2mZp7RfLd4S", "203.0.113.7", "2001:db8::1", "token=abc"]) expect(cleanRoute(`/a/${p}/b`), p).toBe("/a/:id/b");
+    expect(cleanRoute("/cart;jsessionid=ABC123DEF456/items")).toBe("/cart/items");
+    for (const r of ["/shop.v1.OrderService/GetOrder", "/google.pubsub.v1beta1.Publisher/Publish", "/api/trpc/orders.getUserProfileById", "/rpc/getUserProfileV2ById", "/api/v2/order-items", "/admin/api/2024-10/orders", "/blog/2026-12-05-hello", "/assets/index-4f3a2b1c.js", "/%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B/list", "/oauth2/callback", "/.well-known/security.txt", "/odata/Products(Id=5)"]) expect(cleanRoute(r), r).toBe(r);
+    const t0 = performance.now();
+    for (const w of ["aA1", "eyJ", "=", ";", "%", "@", ":", "1."]) for (let i = 0; i < 200; i++) cleanRoute(`/${w.repeat(1000)}`);
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+
+  it("a selector never holds an attribute's text or the page's", () => {
+    expect(cleanTarget(`button[title="Send 40 dollars to Alice Smith ${"x".repeat(300)}"].pay`)).toBe("button.pay");
+    expect(cleanTarget('a[aria-label="Hi ] Alice Smith"][data-testid="go"]')).toBe('a[data-testid="go"]');
+    expect(cleanTarget('a[title="Alice Smith')).toBe("a");
+    expect(cleanTarget("button Alice Smith")).toBe("button");
+    expect(cleanTarget('p"Alice Smith"')).toBe("p");
+    for (const s of ["body > main > img.hero", 'li:nth-child(3) > a#buy.primary[data-testid="pay"]', "nav .menu", "my-element#x"]) expect(cleanTarget(s)).toBe(s);
+  });
+
+  it("a Python traceback in a log line keeps its places and its error, not its source lines", () => {
+    const trace = 'failed\nTraceback (most recent call last):\n  File "/app/pay.py", line 3, in charge\n    charge(card=SOURCELINE)\n    ~~~~~~^^^^^^^^\n  File "/app/bank.py", line 9, in send\n    raise ValueError(SOURCELINE)\nValueError: no funds';
+    const kept = cleanLog({ body: trace }, NOW)!.body;
+    expect(kept).toBe('failed Traceback (most recent call last): File "/app/pay.py", line 3, in charge File "/app/bank.py", line 9, in send ValueError: no funds');
+    // the same inside a log line that is JSON
+    expect(cleanLog({ body: JSON.stringify({ event: "failed", exception: trace }) }, NOW)!.body).not.toContain("SOURCELINE");
+    expect(cleanError({ message: trace }, NOW)!.message).not.toContain("SOURCELINE");
+    const t0 = performance.now();
+    for (const w of ['File "a", line 1\n    ', 'File "', '", line 1\n     ', "\\n    "]) for (let i = 0; i < 100; i++) cleanLog({ body: `File "a", line 1${w.repeat(3000)}` }, NOW);
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+});

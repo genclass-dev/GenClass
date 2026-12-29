@@ -721,6 +721,11 @@ describe("sentry items: sessions, check-ins, logs and metrics", () => {
       { status: "ok", count: 5, ts: Date.UTC(2026, 11, 4, 23, 59) },
     ]);
     expect([batch.release, batch.environment]).toEqual(["api@1.4.2", "production"]);
+    expect(batch.dropped).toEqual({});
+    // past the hundred read, the rest are counted as dropped, not left out in silence
+    const many = map(pyEnvelope({}, [[{ type: "sessions" }, { aggregates: Array.from({ length: 150 }, () => ({ started: "2026-12-05T11:58:00Z", exited: 1 })) }]])).batch;
+    expect(many.sessions).toEqual([{ status: "ok", count: 100, ts: at }]);
+    expect(many.dropped).toEqual({ sessions: 50 });
   });
 
   it("check-ins: a start with its monitor's config, an end with its duration; a year's interval as 12 months; nothing of the owner", () => {
