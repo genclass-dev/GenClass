@@ -1967,7 +1967,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     expect(p).toContain(`npx ${RUNTIME_PKG} fetch-model public/genclass-model`);
     expect(p).toContain('run fetch-model public/genclass-model --variant q8 --ort wasm instead and add device: "wasm" to the model option (data-device="wasm" on the script tag');
     // the model served by the app: no jsDelivr download for it to mention
-    expect(p).not.toContain("is part of the package");
+    expect(p).not.toContain("downloads its model");
     expect(p).toContain("Deploy it, as chosen");
     expect(p).toMatch(/\n11\. Tell me what you changed and where it is deployed/);
     // neither mode choice is observe, with no mode flag; heal only with guard
