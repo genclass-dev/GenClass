@@ -62,7 +62,8 @@ That is the whole setup. Open the page: the browser's console says `[GenClass] M
 Network traffic, user actions, errors and timing are observed, and so is your app's state:
 React component state, Redux and Redux Toolkit stores, and Zustand stores with `devtools` are found automatically
 ([Automatic state discovery](#automatic-state-discovery)). Pinia, Svelte stores, signals and a plain HTML page's DOM
-are not: there, stale responses are reported only for stores you register (double submits need no state).
+are not: there, GenClass 1 can name a stale response only when the page shows it, and registering your store helps
+(double submits need no state).
 
 **Versions:** this README describes `1.0.0`. From `1.0.0` the
 built-in decisions, GenClass 1 (called Reflex in the code and the options), are the default; the text model `@genclass/runtime-model@0.2.0`, which decides everything up

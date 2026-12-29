@@ -54,7 +54,7 @@ NODE_OPTIONS=--expose-gc npx vitest run --exclude "test/browser/**" --exclude te
 NODE_OPTIONS=--expose-gc npx vitest run test/review-perf.test.ts --retry=2   # timing budgets; reported, not blocking
 ```
 
-The docs are checked too (`test/docs-samples.test.ts`): a
+The docs are checked too, against the source of this branch (`test/docs-samples.test.ts`): a
 `` ```ts `` block in a README or in `docs/runtime/` is a sample and must compile, a `` ```ts reference `` block lists
 types whose names must exist, and a command may only be shown with flags it takes.
 

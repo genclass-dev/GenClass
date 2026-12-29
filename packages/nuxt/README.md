@@ -87,7 +87,8 @@ only for the short options (`mode`, `sinks`, `visual`, ...; not `policy`, `route
 ## What it sees in a Nuxt app
 
 Automatic state discovery covers React, Redux and Zustand, not Vue refs or Pinia yet, so in a Nuxt app GenClass works
-from the network and user input: duplicate submits, failure storms, retries and stalls.
+from the network, user input and what the page shows: stale typeahead responses, duplicate submits, failure storms,
+retries and stalls.
 Decisions that compare a late response with newer data already in your state need that state registered
 (`genclass.atom(...)` / `genclass.guard(...)`, see
 [State it can protect](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#state-it-can-protect)).

@@ -89,7 +89,9 @@ requests are compared with the page's text, open shadow roots included
 ([reflex/late.ts](../../packages/runtime/src/reflex/late.ts)), and the numbers the page showed at the last 16 writes that
 presses sent ([observe/page.ts](../../packages/runtime/src/observe/page.ts)). With Reflex, the bodies of
 recent requests stay as well (residual 9 below; [reflex/writes.ts](../../packages/runtime/src/reflex/writes.ts),
-[visit/notes.ts](../../packages/runtime/src/visit/notes.ts)), until newer ones replace them.
+[visit/notes.ts](../../packages/runtime/src/visit/notes.ts)), until newer ones replace them, and for the checks of a
+visit so do the answers of up to 40 reads (64 KB each) and the last 40 values typed in each of up to 60 fields, never of
+a field that may hold a secret (`isSensitiveField`).
 
 **Residual.** Inside the origin there is no isolation from a hostile script. A script can raise the mode with
 `setMode("heal")` and then rely on the model to act; it could equally perform those effects itself.
@@ -459,7 +461,9 @@ carry personal data, and in some jurisdictions the collection needs the visitor'
 and without them records nothing. Every telemetry opt-out and Global Privacy Control turn it off;
 `rt.analytics.stop()` turns it off and drops the counts not sent yet. It sends counts per page view, never element
 text, input values, mouse coordinates, the order of clicks or the query string. Since 0.3.0-beta.2 it also sends a
-random visit id, the referring site's host and three campaign values (`utm_source`, `utm_medium`, `utm_campaign`), and
+random visit id, the referring site's host, three campaign values (`utm_source`, `utm_medium`, `utm_campaign`), the kind
+of device, the browser and operating system family, whether the browser visited before, the key of the first element used
+and the visit's path of up to 10 routes, and
 keeps the visit id, a time and a visited-before flag in `localStorage` (`genclass.analytics.<token>`); no cookies.
 Element keys come from markup only, and each part read from an attribute is dropped when it looks like data (an e-mail
 address, a URL, 4 or more digits in a row, 12 or more hex digits;
@@ -546,7 +550,8 @@ tools ([AGENT.md](AGENT.md) section 6).
    `localStorage.genclass` raise the mode, so a production app served that way (an Electron app with an embedded
    server, a self-hosted local tool) can have its mode raised by a link (T8).
 9. `serve_cached` ignores cookies (cross-user responses in a long-lived SPA session, heal only). The bodies of recent
-   requests (up to 40 writes and 40 reads) stay in the page's memory, unredacted, until newer ones replace them (T1).
+   requests (up to 40 writes and 40 reads), the answers of those reads and what was typed in up to 60 fields (none that
+   may hold a secret) stay in the page's memory, unredacted, until newer ones replace them (T1).
 10. Telemetry and sink routes keep path segments that are neither id-like nor hold an `@` (usernames, names, search
     terms in the path), and forwarded records carry the same routes to the destinations an account owner turned on;
     app tokens are public, so anyone can post forged batches to an app's dashboard, raise its counts and an alert with

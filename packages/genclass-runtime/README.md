@@ -50,13 +50,13 @@ a project, `npx genclass-runtime` downloads this deprecated package.
 `@genclass/runtime` sends **anonymous diagnostics by default** on public hosts: GenClass's decisions and counts, no
 text from your page unless the app opts in, to the GenClass maintainers to improve the model; with an app token the same
 diagnostics also feed your app's private dashboard. Live Watch is separate: `init` turns it on with a new app and says so
-first (`--no-watch` leaves it out). It records visits, page text included, for that app's dashboard only, never to train
-a model. The diagnostics are off on `localhost` and other local hosts from `0.2.2`; earlier
-versions (`0.1.0-beta.3` to `0.2.1`) send from them too, and `0.1.0-beta.3` to `0.2.0` include the redacted situation
-text by default. Opt out with `telemetry: false` in the options GenClass starts with, `?genclass=no-telemetry`,
-`localStorage.setItem("genclass.telemetry", "off")` or `init --no-telemetry` (which also skips the token); browsers
-sending Global Privacy Control are never collected. Details:
-[TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md).
+first (`--no-watch` leaves it out). It records visits, page text included, for that app's dashboard, never to train a
+model; for the dashboard's suggestions, a text summary of the recordings goes to OpenAI's API. The diagnostics are off
+on `localhost` and other local hosts from `0.2.2`; earlier versions (`0.1.0-beta.3` to `0.2.1`) send from them too, and
+`0.1.0-beta.3` to `0.2.0` include the redacted situation text by default. Opt out with `telemetry: false` in the
+options GenClass starts with, `?genclass=no-telemetry`, `localStorage.setItem("genclass.telemetry", "off")` or
+`init --no-telemetry` (which also skips the token); browsers sending Global Privacy Control are never collected.
+Details: [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md).
 
 <!-- Maintainers: npmjs.com shows the README and package.json fields of the published version. On 2026-10-27 npm has
 genclass-runtime 0.1.0-beta.3 (latest, published 2026-10-09) with its older README and description ("Short alias for

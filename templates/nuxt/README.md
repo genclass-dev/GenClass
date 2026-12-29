@@ -22,8 +22,8 @@ npm run build && node .output/server/index.mjs  # production build
 
 Type a city quickly in the search box. The API route (`server/api/search.get.ts`) answers in a random 50-900 ms, so an
 older answer can overwrite a newer one: the classic stale typeahead. Open the browser console:
-`[GenClass] Model ready` says that it is running, and every finding is one plain-English `[GenClass]` line. A stale answer
-is reported only when your app's state is registered ("What it sees" below).
+`[GenClass] Model ready` says that it is running, and every finding is one plain-English `[GenClass]` line. It does not
+name every stale answer: registering your app's state helps ("What it sees" below).
 
 ## The one line
 
@@ -40,9 +40,9 @@ WebSocket, EventSource, user input and timers. `npx @genclass/runtime init` inst
 project without the module (a `plugins/genclass.client.ts` with the same line).
 
 **What it sees in a Nuxt app.** Automatic state discovery covers React, Redux and Zustand, not Vue refs or Pinia
-yet, so in a Nuxt app GenClass works from the network and user input: duplicate submits, failure storms, retries and
-stalls. Decisions that compare a late response with newer data already in your state need that state registered
-(`genclass.atom(...)` / `genclass.guard(...)`, see
+yet, so in a Nuxt app GenClass works from the network, user input and what the page shows: stale typeahead responses,
+duplicate submits, failure storms, retries and stalls. Decisions that compare a late response with newer data already
+in your state need that state registered (`genclass.atom(...)` / `genclass.guard(...)`, see
 [State it can protect](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#state-it-can-protect)).
 
 ## Observe, then guard
