@@ -798,15 +798,17 @@ export class TelemetryClient implements TelemetryStatus {
     }
   }
 
-  /** Final summary and flush (runtime destroyed). */
-  stop(): void {
+  /** Final summary and flush (runtime destroyed); with `drop` (turned off while running) nothing more is sent. */
+  stop(drop?: boolean): void {
     if (this.stopped) return;
-    try {
-      this.summary("destroy");
-      void this.flush(false);
-    } catch {
-      /* ignore */
-    }
+    if (drop) this.queue = [];
+    else
+      try {
+        this.summary("destroy");
+        void this.flush(false);
+      } catch {
+        /* ignore */
+      }
     this.stopped = true;
     if (this.timer !== null) {
       try {

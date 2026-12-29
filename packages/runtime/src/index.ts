@@ -10,7 +10,7 @@ import { ReflexProvider } from "./reflex/start.js";
 import { situationCode, type SituationCode } from "./situation/index.js";
 import { deviceEnv, evalLoadIf } from "./model/device.js";
 import { startTelemetry } from "./telemetry/index.js";
-import { telemetryOff } from "./telemetry/client.js";
+import { telemetryOff, type TelemetryClient } from "./telemetry/client.js";
 import { resolveToken } from "./token.js";
 import { protect, setProtectResolver } from "./protect.js";
 import { devHost } from "./devhost.js";
@@ -190,11 +190,13 @@ let warnedIgnored: Runtime | null = null;
 
 export const GenClass = {
   /**
-   * Install GenClass (idempotent: a second call returns the same runtime and ignores its options; asking for another
-   * mode then logs one warning). Never throws.
+   * Install GenClass (idempotent: a second call returns the same runtime and ignores its options, except
+   * `telemetry: false`, which turns the diagnostics off from then on; asking for another mode then logs one warning).
+   * Never throws.
    */
   init(options: InitOptions = {}): Runtime {
     if (current) {
+      if (options.telemetry === false) endTelemetry(current);
       if (warnedIgnored !== current) {
         try {
           warnIgnored(current, options);
@@ -229,7 +231,29 @@ export const GenClass = {
 setProtectResolver(() => (current instanceof RuntimeImpl ? current : null));
 
 /**
- * GenClass.init on a running runtime ignores its options: one console warning per runtime when the call asks for a
+ * GenClass.init({ telemetry: false }) on a running runtime (the zero-code entries start it before app code runs):
+ * nothing more is sent, what was waiting is dropped, and what needs telemetry (analytics, Live Watch) stops with it.
+ */
+function endTelemetry(rt: Runtime): void {
+  const t = rt.telemetry;
+  if (!t?.enabled) return;
+  (rt as RuntimeImpl).telemetry = telemetryOff("option");
+  for (const end of [() => (t as TelemetryClient).stop(true), () => rt.analytics?.stop(), () => rt.watch?.stop()]) {
+    try {
+      end();
+    } catch {
+      /* the next one still stops */
+    }
+  }
+  try {
+    (globalThis as { console?: Console }).console?.info?.("[GenClass] Diagnostics are off.");
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * GenClass.init on a running runtime ignores its other options: one console warning per runtime when the call asks for a
  * different mode, token or scope, saying where each can be set instead (the zero-code entries start GenClass before
  * app code runs, so a later GenClass.init({ token, scope }) cannot reach them).
  */
@@ -242,7 +266,7 @@ function warnIgnored(rt: Runtime, options: InitOptions): void {
   warnedIgnored = rt;
   const g = globalThis as unknown as Record<string, unknown>;
   const parts = [
-    `[GenClass] Already running in ${rt.mode} mode (started by @genclass/runtime/auto, the script tag or an earlier GenClass.init()), so this call's options are ignored.`,
+    `[GenClass] Already running in ${rt.mode} mode (started by @genclass/runtime/auto, the script tag or an earlier GenClass.init()), so this call's ${options.telemetry === false ? "other " : ""}options are ignored.`,
   ];
   if (mode) parts.push(`To change the mode: GenClass.runtime.setMode("${options.mode}"), or re-run \`npx @genclass/runtime init --mode ${options.mode}\`.`);
   if (token || scope) {

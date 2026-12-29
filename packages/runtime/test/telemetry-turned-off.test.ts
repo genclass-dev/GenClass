@@ -1,0 +1,177 @@
+// @vitest-environment happy-dom
+// Diagnostics turned off while GenClass runs (TELEMETRY.md "Opting out"): GenClass.init({ telemetry: false }) after the
+// one-line import, the script tag or an earlier init. Nothing more is sent, what was waiting is dropped, what needs
+// telemetry stops with it, and nothing else about a second init changes.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { VISIT_KEY } from "../src/analytics/index.js";
+import { GenClass } from "../src/index.js";
+import type { RuntimeImpl } from "../src/runtime.js";
+import type { TelemetryClient } from "../src/telemetry/client.js";
+import type { InitOptions } from "../src/types.js";
+import { STORE_KEY } from "../src/watch/index.js";
+import { watchRegistry } from "../src/watch/start.js";
+import { FakeClock, ScriptedDecider } from "./helpers.js";
+
+const TOKEN = "gc_abcdefghijklmnopqrstuv";
+const OFF = { fetch: false, xhr: false, user: false, errors: false, nav: false, storage: false, perf: false, websocket: false, timers: false };
+const w = window as unknown as Record<string, unknown> & { crypto?: { getRandomValues?: unknown } };
+if (typeof w.crypto?.getRandomValues !== "function") Object.defineProperty(window, "crypto", { value: globalThis.crypto, configurable: true });
+Object.defineProperty(window, "requestIdleCallback", { value: undefined, configurable: true, writable: true });
+
+type Ev = Record<string, unknown>;
+let refuse = false;
+function start(o: InitOptions = {}) {
+  const clock = new FakeClock();
+  const sent: Ev[][] = [];
+  const transport = {
+    send(_url: string, body: string) {
+      sent.push((JSON.parse(body) as { events: Ev[] }).events);
+      return refuse ? Promise.reject(Object.assign(new Error("HTTP 429"), { status: 429 })) : Promise.resolve();
+    },
+  };
+  const more = { clock, global: window, decider: new ScriptedDecider(), report: "silent", observe: { ...OFF } };
+  const rt = GenClass.init({ ...more, telemetry: { transport }, token: TOKEN, ...o } as InitOptions) as RuntimeImpl;
+  return { clock, sent, rt };
+}
+const settle = () => new Promise((r) => setTimeout(r, 5));
+const info = () => vi.mocked(console.info).mock.calls.map((c) => String(c[0]));
+const off = "[GenClass] Diagnostics are off.";
+
+beforeEach(() => {
+  refuse = false;
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  Object.defineProperty(window.navigator, "webdriver", { value: false, configurable: true });
+});
+afterEach(() => {
+  GenClass.destroy();
+  watchRegistry.senders = undefined;
+  document.body.innerHTML = "";
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  vi.restoreAllMocks();
+});
+
+describe("GenClass.init({ telemetry: false }) while GenClass runs (TELEMETRY.md, Opting out)", () => {
+  it("drops what was waiting and sends nothing more: no flush, no page exit, no destroy", async () => {
+    const { clock, sent, rt } = start();
+    expect(rt.telemetry).toMatchObject({ enabled: true, token: TOKEN });
+    expect(GenClass.init({ telemetry: false })).toBe(rt);
+    expect(rt.telemetry).toMatchObject({ enabled: false, reason: "option" });
+    expect(rt.telemetry?.token).toBeUndefined();
+    rt.setMode("guard");
+    await clock.advance(120_000);
+    await rt.telemetry!.flush();
+    window.dispatchEvent(new Event("pagehide"));
+    GenClass.destroy();
+    await settle();
+    expect(sent).toEqual([]);
+  });
+
+  it("after batches were sent, and for one the collector asked to send again", async () => {
+    const { clock, sent, rt } = start();
+    await clock.advance(10_000);
+    expect(sent).toHaveLength(1);
+    refuse = true;
+    rt.setMode("guard");
+    await clock.advance(10_000);
+    expect(sent).toHaveLength(2);
+    rt.setMode("observe");
+    GenClass.init({ telemetry: false });
+    await clock.advance(600_000);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(sent).toHaveLength(2);
+  });
+
+  it("a batch on its way when it is turned off does not come back into the queue", async () => {
+    const { clock, sent, rt } = start();
+    refuse = true;
+    const client = rt.telemetry as TelemetryClient;
+    const going = client.flush();
+    GenClass.init({ telemetry: false });
+    await going;
+    await clock.advance(600_000);
+    await client.flush(true);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("interaction analytics stop with it, their visit entry goes, and start() stays off", async () => {
+    const { clock, sent, rt } = start({ analytics: true });
+    await vi.waitFor(() => expect((rt.telemetry as TelemetryClient).pre).toBeTypeOf("function"));
+    const kept = () => Object.keys(window.localStorage).filter((k) => k.startsWith(VISIT_KEY));
+    expect(kept()).toHaveLength(1);
+    GenClass.init({ telemetry: false });
+    expect(rt.analytics?.enabled).toBe(false);
+    expect(kept()).toEqual([]);
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await clock.advance(120_000);
+    expect(rt.analytics?.start()).toBe(false);
+    expect(rt.analytics?.reason).toBe("telemetry-off");
+    expect(sent).toEqual([]);
+  });
+
+  it("Live Watch stops with it: also a part that was being packed is not sent, and start() stays off", async () => {
+    const posted: string[] = [];
+    const fetch = async (u: string) => {
+      if (u.includes("/ok?")) return new Response(JSON.stringify({ rec: true, live: false }));
+      posted.push(u);
+      return new Response(JSON.stringify({ ok: true, live: false }), { status: 202 });
+    };
+    watchRegistry.senders = { fetch: fetch as unknown as typeof globalThis.fetch, beacon: () => (posted.push("beacon"), true) };
+    // packing waits until the test lets it end
+    let packed = () => {};
+    let packing = 0;
+    class Held {
+      arrayBuffer = () => new Promise<ArrayBuffer>((r) => (packing++, (packed = () => r(new ArrayBuffer(8)))));
+    }
+    const real = w.Response;
+    Object.defineProperty(window, "Response", { value: Held, configurable: true, writable: true });
+    try {
+      document.body.innerHTML = "<p>hello</p>";
+      const { clock, rt } = start({ watch: true });
+      for (let i = 0; i < 40 && !packing; i++) {
+        await settle();
+        await clock.advance(20);
+      }
+      expect(packing).toBe(1);
+      expect(window.sessionStorage.getItem(STORE_KEY + TOKEN)).not.toBeNull();
+      GenClass.init({ telemetry: false });
+      packed();
+      await settle();
+      await clock.advance(120_000);
+      window.dispatchEvent(new Event("pagehide"));
+      await settle();
+      expect(posted).toEqual([]);
+      expect(rt.watch).toMatchObject({ enabled: false, recording: null });
+      expect(window.sessionStorage.getItem(STORE_KEY + TOKEN)).toBeNull();
+      expect(rt.watch?.start()).toBe(false);
+      expect(rt.watch?.reason).toBe("telemetry-off");
+    } finally {
+      Object.defineProperty(window, "Response", { value: real, configurable: true, writable: true });
+    }
+  });
+
+  it("says so once; without it a second init leaves diagnostics alone, and the rest of its options is still ignored", async () => {
+    const { rt } = start();
+    for (const o of [{}, { telemetry: true }, { telemetry: { sample: 0 } }, { telemetry: undefined }] as InitOptions[]) GenClass.init(o);
+    expect(rt.telemetry?.enabled).toBe(true);
+    expect(info()).not.toContain(off);
+    GenClass.init({ telemetry: false, mode: "guard" });
+    GenClass.init({ telemetry: false });
+    expect(info().filter((l) => l === off)).toHaveLength(1);
+    expect(rt.mode).toBe("observe");
+    expect(vi.mocked(console.warn).mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/Already running in observe mode.*so this call's other options are ignored\. To change the mode/)]);
+    // it does not come back on
+    GenClass.init({ telemetry: true });
+    expect(rt.telemetry).toMatchObject({ enabled: false, reason: "option" });
+  });
+
+  it("off for another reason stays off for that reason, without a line", () => {
+    window.localStorage.setItem("genclass.telemetry", "off");
+    const { rt } = start();
+    GenClass.init({ telemetry: false });
+    expect(rt.telemetry).toMatchObject({ enabled: false, reason: "localStorage" });
+    expect(info()).not.toContain(off);
+  });
+});
