@@ -438,10 +438,10 @@ rows and 837,623 real-browser rows (§6). Recall is the open problem.
   decisions whose diagnosis is not `expected`, from `1.0.0` at most 30 a minute; routine decisions one in four, at most
   200 per page load; the summary counts all; `0.2.2` and earlier send every decision). The collector adds a
   coarse country (two letters) and stores no IP address or user agent.
-- **Opt out:** `npx @genclass/runtime init --no-telemetry`, or `telemetry: false` in the options GenClass starts with:
-  `window.GENCLASS_CONFIG = { telemetry: false }` before the `/auto` import, `data-telemetry="off"` on the script tag, `telemetry=off`
-  in the meta tag, or your own `GenClass.init()` when that is what starts it (once `/auto` or the tag has, a later call changes
-  nothing). For one browser: `?genclass=no-telemetry` or `localStorage.setItem("genclass.telemetry", "off")`. Browsers
+- **Opt out:** `npx @genclass/runtime init --no-telemetry` where `init` added GenClass. By hand: with the one line (`/auto`),
+  `<meta name="genclass" content="telemetry=off">` in `<head>`; with the script tag, `data-telemetry="off"`; with your own start,
+  `GenClass.init({ telemetry: false })`, which does nothing once `/auto` or the script tag has started GenClass. For one browser:
+  `localStorage.setItem("genclass.telemetry", "off")`; for one page load: `?genclass=no-telemetry`. Browsers
   sending Global Privacy Control are never collected.
 - **The situation text (what the text model reads) is sent only if you opt in** (`telemetry: { include: { situation:
   true } }`;
