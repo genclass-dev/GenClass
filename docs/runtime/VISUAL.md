@@ -8,15 +8,15 @@ pixels. In `@genclass/runtime` 0.3.0-beta.0 they are on by default on developmen
 narrow runtime fixes run only when the app opts in and the mode is guard or heal, and the measurements are in
 RESULTS.md, [section 13](RESULTS.md#visual-checks) and [section 14](RESULTS.md#visual-bench).
 
-Status: v1 shipped in 0.3.0-beta.0 and is in npm's `latest` since 0.3.0. Design written 2026-10-13 and implemented the
-same day on branch `wave2/visual` (`packages/runtime/src/visual/`), with the differences listed in [section
-19](#19-v1-implementation-notes); measured the same day by the bench of section 15, which tightened four checks; then a
-review of the checks (section 19, "Review of 2026-10-13") found correct pages that looked broken and costs outside the
-slices, and the code changed again (measured as run 5). The open owner decisions are in [section
-17](#17-owner-decisions-and-open-questions). [CONTRACT.md](CONTRACT.md) section 14, [API.md](API.md),
-[OPTIONS-SPEC.md](OPTIONS-SPEC.md) section 4.20 and the CHANGELOG have the matching entries. Two checks were added on
-2026-10-25 at the owner's request for "strange sites": `ad-heavy` (section 3.25) and `text-warped` (section 3.26), with
-their implementation notes at the end of section 19.
+Status: v1 shipped in 0.3.0-beta.0 (npm `beta`). Design written 2026-10-13 and implemented the same day on branch
+`wave2/visual` (`packages/runtime/src/visual/`), with the differences listed in
+[section 19](#19-v1-implementation-notes); measured the same day by the bench of section 15, which tightened four
+checks; then a review of the checks (section 19, "Review of 2026-10-13") found correct pages that looked broken and
+costs outside the slices, and the code changed again (measured as run 5). The open owner decisions are in
+[section 17](#17-owner-decisions-and-open-questions). [CONTRACT.md](CONTRACT.md) section 14,
+[API.md](API.md), [OPTIONS-SPEC.md](OPTIONS-SPEC.md) section 4.20 and the CHANGELOG have the matching entries.
+Two checks were added on 2026-10-25 at the owner's request for "strange sites": `ad-heavy` (section 3.25) and
+`text-warped` (section 3.26), with their implementation notes at the end of section 19.
 
 The owner asked on 2026-10-13 for GenClass to find visual and CSS bugs that never throw an error (white text on a
 white background, broken images, "so much more") and to fix them. Many generated ("vibecoded") sites and company

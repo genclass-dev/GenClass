@@ -415,18 +415,15 @@ nothing else. What they bring back is what the dashboard shows you under your ap
 page paths, element names and labels, timings; never a password, a card number or what a visitor typed, which the
 recorder does not keep). `genclass_scan` loads the page the
 agent names (that is the page's own traffic) in a local browser; only with `hosted: true` is the URL sent to the
-genclass.dev page check, and when the project has no `@genclass/runtime` newer than 0.3.4, npx downloads the version
-this release pins, `@genclass/runtime@1.0.0`, from npm. The address is handed to Node as one argument, never to a shell
-or to npx, and one with a control character in it is refused. With `GENCLASS_REPORT` set (off by default) the server
-also mirrors its log of the loop to that dashboard, in small batches: the id, kind and page path of each finding, when
-its evidence was read, each replay armed and its verdict, when a regression test was written, each explore report (page
-loads compared, races found) and each clear, so the dashboard's Closed-loop development view draws every issue's path
-(found, reproduced, fix proven, closed, or round again) and lists what the agent did; never a title, an evidence line,
-a snapshot or any page text, and nothing it sends feeds a decision.
+genclass.dev page check, and when the project has no `@genclass/runtime` with `scan`, npx downloads the version this release pins, `@genclass/runtime@1.0.0`, from npm. The address is handed to Node as one argument, never to a shell or to npx, and one with a control character in it is refused. With `GENCLASS_REPORT` set (off by
+default) the server also mirrors its log of the loop to that dashboard, in small batches: the id, kind and page path of
+each finding, when its evidence was read, each replay armed and its verdict, when a regression test was written, each
+explore report (page loads compared, races found) and each clear, so the dashboard's Closed-loop development view
+draws every issue's path (found, reproduced, fix proven, closed, or round again) and lists what the agent did; never a
+title, an evidence line, a snapshot or any page text, and nothing it sends feeds a decision.
 
-The lines above start the runtime in development builds only. On a local or private address it sends no diagnostics.
-Running it in production is a separate choice this server does not need (`init` in an app without GenClass offers it, see
-above; `--no-link` leaves it out):
+The lines above start the runtime in development builds only. On a local or private address it sends no diagnostics (it
+does fetch its on-device model from jsDelivr). Running it in production is a separate choice this server does not need:
 outside the check `GenClass.init()` runs for every visitor and sends its disclosed anonymous diagnostics from public
 hosts by default ([PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md)), which
 `GenClass.init({ telemetry: false })` turns off; the agent link is not part of them.

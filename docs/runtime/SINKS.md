@@ -2,7 +2,7 @@
 
 How to send GenClass's detections, interventions and other records to your own side: the `console-json` and
 `webhook` adapters, sinks by name in the zero-code setups, a sink of your own, what a record holds and what the webhook
-sends. For `@genclass/runtime` 0.3.0 and later. The option reference is in
+sends. For `@genclass/runtime` 0.3.0 (from `0.3.0-beta.0`). The option reference is in
 [API.md](API.md#see-it-where-you-already-look) and [OPTIONS-SPEC.md](OPTIONS-SPEC.md) (§4.11).
 
 ## Which versions have sinks?

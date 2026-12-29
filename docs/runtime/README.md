@@ -1,11 +1,12 @@
 # GenClass documentation
 
 This is the index of the GenClass Runtime documentation: which document answers which question, how current each one
-is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs the
-1.0 line; its [CHANGELOG](../../packages/runtime/CHANGELOG.md) names the newest release) and the text model
-`@genclass/runtime-model` 0.2.0. Items marked 0.3.0 are in the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x;
-items marked 1.0.0 are new in the current release. The [glossary](#glossary) at the end defines the terms the other
-documents use.
+is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs the 0.3 line;
+its [CHANGELOG](../../packages/runtime/CHANGELOG.md) names the newest release) and the text model
+`@genclass/runtime-model` 0.2.0. Items marked 0.3.0 are in
+the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x; items marked 1.0.0 are new in the current release.
+The [glossary](#glossary) at the end defines the terms the
+other documents use.
 
 ## What is GenClass Runtime?
 
@@ -30,7 +31,7 @@ false-intervention rate next to each recall figure.
 
 | document | the question it answers | status | on genclass.dev |
 |---|---|---|---|
-| [Package README](../../packages/runtime/README.md) | What does it do, and how do I install and use it? | current (1.0.0) | [/docs](https://genclass.dev/docs), [npm](https://www.npmjs.com/package/@genclass/runtime) |
+| [Package README](../../packages/runtime/README.md) | What does it do, and how do I install and use it? | current (0.3.0) | [/docs](https://genclass.dev/docs), [npm](https://www.npmjs.com/package/@genclass/runtime) |
 | [FAQ](../../FAQ.md) | Short answers to the common questions, with links to the details | current | |
 | [INSTALL.md](INSTALL.md) | Every `init` and `remove` flag, the app token, the tested project setups | reference (0.3.0) | |
 | [DASHBOARD.md](DASHBOARD.md) | How do I see my app's reports on genclass.dev, and what do `login`, `connect`, `whoami`, `logout` and `dashboard` do? | reference (0.3.0) | [/docs/dashboard](https://genclass.dev/docs/dashboard) |
@@ -52,8 +53,7 @@ false-intervention rate next to each recall figure.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How do the parts fit together, and why are they built this way? | design | [/docs/architecture](https://genclass.dev/docs/architecture) |
 | [VISUAL.md](VISUAL.md) | How the measured visual checks work: every check, threshold and exclusion | design; v1 built in 0.3.0 | [/visual](https://genclass.dev/visual) |
 | [EXPECTATIONS.md](EXPECTATIONS.md) | How flow expectations learn what each user action usually does | design; built in 0.3.0, opt-in, false-report rate not measured | |
-| [ANALYTICS.md](ANALYTICS.md) | How interaction analytics count page views, time on page, scrolls and clicks | design; built in 0.3.0 | |
-| [LIVE-WATCH.md](LIVE-WATCH.md) | What Live Watch and recordings record, what they leave out, and where it goes | design; built in 0.3.0, off in the library, turned on by `init` with an app's first token | |
+| [ANALYTICS.md](ANALYTICS.md) | How interaction analytics count page views, time on page, scrolls and clicks | design; built in 0.3.0-beta.1 (npm dist-tag `beta`) | |
 | [QUERY-CACHE-ADAPTERS.md](QUERY-CACHE-ADAPTERS.md) | Should GenClass ship TanStack Query and SWR adapters? | proposal, not built | |
 | [CONTRACT.md](CONTRACT.md) | The rules for people changing the runtime and its training pipeline | binding, for contributors | |
 | [CHANGELOG](../../packages/runtime/CHANGELOG.md) | What changed in each release | current | |

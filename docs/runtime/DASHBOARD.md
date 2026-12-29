@@ -2,7 +2,7 @@
 
 How an app's diagnostics reach a dashboard at genclass.dev: the app token (project key), the private dashboard link,
 GenClass accounts, the CLI's `login`, `connect`, `whoami`, `logout` and `dashboard`, and the `.genclass.local` file. For
-`@genclass/runtime` 0.3.0 and later (first in `0.3.0-beta.0`); `0.2.x` ignores a token and has none of these
+`@genclass/runtime` 0.3.0 (from `0.3.0-beta.0`); `0.2.x` ignores a token and has none of these
 commands. What is sent is in [TELEMETRY.md](../../packages/runtime/TELEMETRY.md); the privacy policy for the
 diagnostics and for accounts (what is collected and stored, how long it is kept, your rights) is
 [PRIVACY.md](../../PRIVACY.md).

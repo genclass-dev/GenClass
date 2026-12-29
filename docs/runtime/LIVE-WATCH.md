@@ -10,11 +10,10 @@ recorder in `@genclass/runtime`, off by default in the library and turned on by 
 
 Status: built 2026-11-29 on branch `feat/live-watch` (the owner's request that day: "a tab called God's Eye View ...
 call it Live Watch", a beta, with a Recordings tab where Free keeps 5 recordings and Live Watch is paid with the 7-day
-trial). Released in 0.3.0-beta.8 (2026-11-30). Widening what telemetry sends needs the owner's OK (AGENTS.md rule 8);
-section 8 lists what this sends for that OK. The heatmap, the stories and the terminal and agent reads were built
-2026-12-02 on branch `feat/heatmap` (the owner's request that day: "a HeatMap page ... where they click the most, and
-exact LCP and FCP ... and tells your AI how to fix it", "LCP and FCP should be done on every page"). Released in
-0.3.0-beta.11 (2026-12-03).
+trial). Not released, not deployed. Widening what telemetry sends needs the owner's OK (AGENTS.md rule 8); section 8
+lists what this sends for that OK. The heatmap, the stories and the terminal and agent reads were built 2026-12-02 on
+branch `feat/heatmap` (the owner's request that day: "a HeatMap page ... where they click the most, and exact LCP and
+FCP ... and tells your AI how to fix it", "LCP and FCP should be done on every page"). Not released, not deployed.
 
 | | Free | Solo Dev | Startup | Enterprise |
 |---|---|---|---|---|
