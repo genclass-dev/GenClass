@@ -27,7 +27,7 @@ public enum GenClass {
     /// Crashes, with the reason and the line.
     public var crashes = true
     /// Moments when the screen froze for longer than this many seconds; 0 turns it off.
-    public var hangSeconds: Double = 2
+    public var freezeSeconds: Double = 2
     /// Requests made with URLSession: method, path, status and time. Never a header, a body or a query.
     public var requests = true
     /// Which screens were shown and which controls were used (UIKit), as names from your code. Never their text.
@@ -107,13 +107,49 @@ public enum GenClass {
     }
   }
 
-  /// Crashes the app, to see a crash arrive. Does nothing in a release build that was not asked to with `inRelease`.
+  /// Starts timing a piece of work that does not fit in one block: it begins in one callback and ends in another.
+  ///
+  ///     let t = GenClass.begin("Find a time")
+  ///     ...
+  ///     t.end()
+  public static func begin(_ name: String) -> Timing { Timing(Client.shared, name) }
+
+  /// Records a request made with something other than URLSession, when it is over. `status` is 0 when no answer came.
+  public static func request(_ method: String, _ url: URL, status: Int, ms: Double) {
+    Client.shared?.request(method.uppercased(), url, status: status, error: nil, ms: ms, server: nil)
+  }
+
+  /// Crashes the app, to see a crash arrive. Does nothing before GenClass has started, or in a release build that was
+  /// not asked to with `inRelease`.
   public static func testCrash(inRelease: Bool = false) {
+    guard Client.shared != nil else { return print("GenClass: no test crash, GenClass has not started") }
     #if !DEBUG
-      guard inRelease else { return }
+      guard inRelease else { return print("GenClass: no test crash in a release build, call testCrash(inRelease: true) if you mean it") }
     #endif
     let nothing: Int? = ProcessInfo.processInfo.arguments.isEmpty ? 1 : nil
     print(nothing!)
+  }
+}
+
+/// A piece of work being timed, from `GenClass.begin`.
+public final class Timing: @unchecked Sendable {
+  private let client: Client?
+  private let span: Span?
+  private let lock = NSLock()
+  private var over = false
+
+  init(_ c: Client?, _ name: String) {
+    client = c
+    span = c?.begin(name)
+  }
+
+  /// The work is over. Only the first call counts.
+  public func end(failed: Bool = false) {
+    lock.lock()
+    let first = !over
+    over = true
+    lock.unlock()
+    if first, let span { client?.end(span, ok: !failed) }
   }
 }
 

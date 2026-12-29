@@ -22,11 +22,11 @@ final class Hangs: @unchecked Sendable {
     limit = UInt64(max(0.5, seconds) * 1e9)
     self.file = file
     let busy: CFRunLoopActivity = [.entry, .afterWaiting]
-    observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.entry, .afterWaiting, .beforeWaiting, .exit]).rawValue, true, 0) { _, a in
+    // the last of all to hear that the main thread is about to rest: layout and drawing are done by one before
+    observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.entry, .afterWaiting, .beforeWaiting, .exit]).rawValue, true, CFIndex.max) { _, a in
       gcc_busy_set(busy.contains(a) ? gcc_awake() : 0)
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-    resume()
   }
 
   func resume() {
@@ -43,10 +43,12 @@ final class Hangs: @unchecked Sendable {
   }
 
   func pause() {
+    // the main thread says so itself: whatever held it has ended, and people leave an app that does not answer
+    let main = Thread.isMainThread, now = gcc_awake()
     q.async { [self] in
       timer?.cancel()
       timer = nil
-      over(reported: false)
+      over(reported: main || gcc_busy_get() != seen, until: now)
     }
   }
 
@@ -74,9 +76,9 @@ final class Hangs: @unchecked Sendable {
     try? text.write(to: file, atomically: true, encoding: .utf8)
   }
 
-  private func over(reported: Bool, until now: UInt64 = 0) {
+  private func over(reported: Bool, until now: UInt64) {
     guard seen > 0 else { return }
-    if reported, let c = Client.shared {
+    if reported, now > seen, let c = Client.shared {
       let s = Double(now - seen) / 1e9
       let (f, ids) = Symbols().frames(frames, exact: true)
       var e: [String: Any] = ["type": "Screen froze", "message": "The screen did not respond for \(String(format: "%.0f", s)) seconds", "level": "error", "handled": true, "ts": ts, "frames": f]

@@ -252,13 +252,16 @@ bool gcc_crash_install(const char *path) {
   g_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (g_fd < 0) return false;
   if (!g_main) g_main = pthread_main_np() ? pthread_self() : 0;
-  // a stack of its own, so that running out of stack can be reported (the calling thread's; others have none)
+#if !TARGET_OS_TV
+  // a stack of its own, so that running out of stack can be reported (the calling thread's; others have none, and an
+  // Apple TV does not let an app ask for one)
   stack_t have;
   if (sigaltstack(NULL, &have) == 0 && (have.ss_flags & SS_DISABLE)) {
     stack_t ss = {.ss_size = 128 * 1024, .ss_flags = 0};
     ss.ss_sp = malloc(ss.ss_size);
     if (ss.ss_sp) sigaltstack(&ss, NULL);
   }
+#endif
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
   sa.sa_sigaction = on_signal;

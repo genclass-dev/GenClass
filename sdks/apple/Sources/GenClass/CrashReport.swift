@@ -77,8 +77,10 @@ struct EndedRun {
     var r = gcc_run()
     guard gcc_run_read(dir.appendingPathComponent("run").path, &r) else { return nil }
     run = r
-    crash = (try? String(contentsOf: dir.appendingPathComponent("crash"), encoding: .utf8)).flatMap(CrashReport.init)
-    hang = (try? String(contentsOf: dir.appendingPathComponent("hang"), encoding: .utf8)).flatMap(CrashReport.init)
+    // what the handler wrote is cut by bytes, and can end inside a character
+    func left(_ name: String) -> CrashReport? { (try? Data(contentsOf: dir.appendingPathComponent(name))).flatMap { CrashReport(String(decoding: $0, as: UTF8.self)) } }
+    crash = left("crash")
+    hang = left("hang")
   }
 
   var sid: String { withUnsafePointer(to: run) { String(cString: gcc_run_sid($0)) } }
@@ -134,6 +136,11 @@ struct EndedRun {
     if run.mem_warned > 0, at >= run.mem_warned, at - run.mem_warned < 60_000 {
       return ("abnormal", error("Out of memory", "The system closed the app while memory was short", nil, ts: at, exact: true))
     }
-    return ("abnormal", nil)
+    #if os(macOS)
+      // an app that allows sudden termination is ended without a word when it is quit
+      return (nil, nil)
+    #else
+      return ("abnormal", nil)
+    #endif
   }
 }

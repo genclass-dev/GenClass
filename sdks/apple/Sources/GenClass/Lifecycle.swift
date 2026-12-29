@@ -32,6 +32,7 @@ enum Lifecycle {
   static func install() {
     guard !on else { return }
     on = true
+    DispatchQueue.main.async { begin() }
     let n = NotificationCenter.default
     func when(_ name: Notification.Name, _ f: @escaping @Sendable (Client) -> Void) {
       n.addObserver(forName: name, object: nil, queue: nil) { _ in if let c = Client.shared { f(c) } }
@@ -43,25 +44,41 @@ enum Lifecycle {
       }
       when(UIApplication.willResignActiveNotification) { $0.inactive() }
       when(UIApplication.didEnterBackgroundNotification) { $0.background() }
-      when(UIApplication.willTerminateNotification) { $0.run.pointee.ended = 1 }
+      when(UIApplication.willTerminateNotification) { $0.quit() }
       when(UIApplication.didReceiveMemoryWarningNotification) { $0.memoryWarning() }
       if Client.shared?.options.screens ?? true { DispatchQueue.main.async { watchScreens() } }
     #elseif canImport(AppKit)
       when(NSApplication.didFinishLaunchingNotification) { launched($0) }
       when(NSApplication.didBecomeActiveNotification) { $0.active() }
-      when(NSApplication.willResignActiveNotification) { $0.beat() }
-      when(NSApplication.willTerminateNotification) { $0.run.pointee.ended = 1 }
+      when(NSApplication.willResignActiveNotification) { $0.unwatched() }
+      when(NSApplication.willTerminateNotification) { $0.quit() }
     #endif
   }
 
   private static var measured = false
+  private static var ready: UInt64 = 0
+
+  /// The main thread's first free moment. When GenClass was started later than that, after a question about consent for
+  /// one, the app is on screen already and no notification will say so.
+  @MainActor private static func begin() {
+    ready = nowMs()
+    #if canImport(UIKit)
+      // not by its name: an extension may not ask for it, and has none
+      if Bundle.main.bundlePath.hasSuffix(".appex") { return }
+      let app = (UIApplication.self as AnyObject).perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? UIApplication
+      if app?.applicationState == .active, let c = Client.shared, c.run.pointee.active == 0 { c.active() }
+    #elseif canImport(AppKit)
+      if Client.hasScreens, NSApplication.shared.isActive, let c = Client.shared, c.run.pointee.active == 0 { c.active() }
+    #endif
+  }
 
   /// From the start of the process to the first screen. Not when the system started the app ahead of time.
   private static func launched(_ c: Client) {
     if measured { return }
     measured = true
     let from = gcc_process_start(), now = nowMs()
-    guard from > 0, now > from, now - from < 60_000, ProcessInfo.processInfo.environment["ActivePrewarm"] != "1", !gcc_debugged() else { return }
+    // one that the system had started in the background, for a push message, was not being opened all that time
+    guard from > 0, now > from, now - from < 60_000, ready == 0 || now < ready + 5000, ProcessInfo.processInfo.environment["ActivePrewarm"] != "1", !gcc_debugged() else { return }
     var s = c.begin("Opening the app")
     s.sampled = true
     s.start = Double(from)

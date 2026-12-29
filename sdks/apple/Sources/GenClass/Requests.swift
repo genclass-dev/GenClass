@@ -43,6 +43,9 @@ enum Requests {
 
   private static func changed(_ t: URLSessionTask, _ state: Int) {
     // a task sets its state while it is being made, too: only these two say something
+    // and only of these two kinds: a download of a film for later raises when it is asked for its request, and a socket
+    // that stays open is no request that took two hours
+    guard t is URLSessionDataTask || t is URLSessionDownloadTask else { return }
     guard state == URLSessionTask.State.running.rawValue || state == URLSessionTask.State.completed.rawValue, let c = Client.shared, c.options.requests else { return }
     if state == URLSessionTask.State.running.rawValue {
       if objc_getAssociatedObject(t, &began) == nil { objc_setAssociatedObject(t, &began, NSNumber(value: ProcessInfo.processInfo.systemUptime), .OBJC_ASSOCIATION_RETAIN) }

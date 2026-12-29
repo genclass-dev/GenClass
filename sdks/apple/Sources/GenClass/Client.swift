@@ -6,7 +6,8 @@
 //   10 seconds of its start, `start` waits up to 2 seconds for that report to leave, because an app that crashes while
 //   it starts would otherwise never get to send it.
 // - Records are written to a file before they are sent and the file goes when the collector has them, so a crash report
-//   survives a phone with no signal. Files older than 7 days or past FILES_MAX are dropped, unsent.
+//   survives a phone with no signal. What waits to be sent is in the run's own folder within 2 seconds, for a crash that
+//   comes before it is: the next start sends it.
 
 import Foundation
 import GenClassCore
@@ -59,6 +60,26 @@ final class Client: @unchecked Sendable {
   private var flushAt = DispatchTime.distantFuture
   private var failed: [String: UInt64] = [:]
   private var leftAt: UInt64 = 0
+  private var visited = false
+  private var saving = false
+  private var told: [String: (minute: UInt64, count: Int)] = [:]
+  private let toldLock = NSLock()
+
+  /// Whether this program has screens, which come and go: an app, not an extension's or a command's own process.
+  #if canImport(UIKit)
+    static let hasScreens = true
+  #else
+    static let hasScreens = Bundle.main.bundlePath.hasSuffix(".app")
+  #endif
+
+  /// A folder of ours, readable also while the device is locked: an app that keeps everything from then would have its
+  /// run's file, which is in memory, taken away under it.
+  static func folder(_ u: URL) {
+    try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+    #if os(iOS) || os(tvOS) || os(visionOS)
+      try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: u.path)
+    #endif
+  }
 
   // ---- starting and stopping
 
@@ -95,7 +116,8 @@ final class Client: @unchecked Sendable {
     let name = (info["CFBundleName"] as? String) ?? ProcessInfo.processInfo.processName
     let version = (info["CFBundleShortVersionString"] as? String) ?? "0"
     let build = info["CFBundleVersion"] as? String
-    release = options.release ?? "\(name)@\(version)" + (build.map { "+\($0)" } ?? "")
+    // the same product can be an app for Android too, with the same name and version
+    release = options.release ?? "\(name) \(Client.system)@\(version)" + (build.map { "+\($0)" } ?? "")
     environment = options.environment ?? Client.buildName
     service = options.service ?? (info["CFBundleDisplayName"] as? String) ?? name
     #if os(tvOS)
@@ -107,9 +129,7 @@ final class Client: @unchecked Sendable {
     dir = root.appendingPathComponent("dev.genclass/\(Bundle.main.bundleIdentifier ?? name)/\(key.suffix(8))", isDirectory: true)
     let sid = Span.hex(16)
     runDir = dir.appendingPathComponent("runs/\(sid)", isDirectory: true)
-    do {
-      try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
-    } catch { return nil }
+    Client.folder(runDir)
     lockFd = gcc_lock(runDir.appendingPathComponent("lock").path)
     guard lockFd >= 0, let r = gcc_run_open(runDir.appendingPathComponent("run").path) else { return nil }
     run = r
@@ -149,14 +169,27 @@ final class Client: @unchecked Sendable {
       // making a session to look at takes 10 ms: what the app asks for in its first moments is not timed
       if options.requests { Requests.install() }
       collectEnded()
-      sessions.append(["sid": sid, "status": "ok", "ts": nowMs()])
-      flush { sent.signal() }
+      transport.send(ended: true) { _ in sent.signal() }
+      // a start for a push message in the background is no visit: that one begins when the app is first on screen
+      #if !canImport(UIKit)
+        visit(sid)
+      #endif
+      flush()
     }
     atexit { Client.shared?.run.pointee.ended = 1 }
     Lifecycle.install()
-    if options.hangSeconds > 0, Thread.isMainThread { hangs = Hangs(seconds: options.hangSeconds, file: runDir.appendingPathComponent("hang")) }
+    if options.freezeSeconds > 0, Thread.isMainThread {
+      hangs = Hangs(seconds: options.freezeSeconds, file: runDir.appendingPathComponent("hang"))
+      if !Client.hasScreens { hangs?.resume() }
+    }
     if early { _ = sent.wait(timeout: .now() + 2) }
     say("started in \((DispatchTime.now().uptimeNanoseconds - from) / 1000) us, \(release), \(environment)")
+  }
+
+  private func visit(_ sid: String) {
+    if visited { return }
+    visited = true
+    sessions.append(["sid": sid, "status": "ok", "ts": nowMs()])
   }
 
   private func end() {
@@ -164,7 +197,7 @@ final class Client: @unchecked Sendable {
     gcc_crash_uninstall()
     run.pointee.ended = 1
     q.async { [self] in
-      flush {}
+      flush()
       gcc_unlock(lockFd)
       try? FileManager.default.removeItem(at: runDir)
     }
@@ -190,9 +223,10 @@ final class Client: @unchecked Sendable {
         var body = head(release: e.release, environment: e.environment)
         if let x = how.error { body["errors"] = [x] }
         if let s = how.status { body["sessions"] = [["sid": e.sid, "status": s, "ts": e.crash?.ts ?? max(e.run.beat, e.run.started)] as [String: Any]] }
-        if how.error != nil || how.status != nil { transport.keep(body) }
+        if how.error != nil || how.status != nil { transport.keep(body, end: how.error != nil) }
         if let x = how.error { say("the last run ended with: \(x["type"] ?? ""), \(x["message"] ?? "")") }
       }
+      transport.adopt(d.appendingPathComponent("waiting.gz"))
       try? FileManager.default.removeItem(at: d)
       gcc_unlock(fd)
     }
@@ -216,7 +250,21 @@ final class Client: @unchecked Sendable {
     crumb(GCC_NAV, n)
   }
 
+  /// The same place for the eleventh time this minute: looked at no further.
+  private func enough(_ place: String) -> Bool {
+    let minute = gcc_awake() / 60_000_000_000
+    toldLock.lock()
+    defer { toldLock.unlock() }
+    if told[place]?.minute != minute {
+      if told.count > 200 { told = [:] }
+      told[place] = (minute, 0)
+    }
+    told[place]?.count += 1
+    return (told[place]?.count ?? 0) > 10
+  }
+
   func report(_ error: any Error, level: GenClass.Level, frames: [UInt64], file: String, line: Int, function: String) {
+    if enough("\(Swift.type(of: error)) \(file):\(line)") { return }
     let ns = error as NSError
     let swift = !(type(of: error) is NSError.Type)
     let type = swift ? String(describing: Swift.type(of: error)) : ns.domain
@@ -267,11 +315,12 @@ final class Client: @unchecked Sendable {
     for (k, v) in values.prefix(16) {
       switch v {
       case let b as Bool: attrs[k] = b
-      case let n as NSNumber: attrs[k] = n
+      // one that is no number cannot be sent, and would keep everything else from being sent
+      case let n as NSNumber: attrs[k] = n.doubleValue.isFinite ? n : n.stringValue
       default: attrs[k] = String(String(describing: v).prefix(2000))
       }
     }
-    var o: [String: Any] = ["ts": nowMs(), "level": level.rawValue, "body": String(message.prefix(2000)), "attrs": attrs]
+    var o: [String: Any] = ["ts": nowMs(), "level": level.rawValue, "body": ""]
     if let s = Span.current {
       o["traceId"] = s.traceId
       o["spanId"] = s.spanId
@@ -279,7 +328,12 @@ final class Client: @unchecked Sendable {
     if level == .error || level == .fatal || level == .warning { crumb(GCC_LOG, message) }
     let line = o
     q.async { [self] in
-      if logs.count < 500 { logs.append(line) }
+      guard logs.count < 500 else { return }
+      // cleaned here, on no thread of the app's: an app may log or count in the middle of its busiest work
+      var l = line
+      l["body"] = Scrub.text(message, max: 1000)
+      l["attrs"] = Scrub.values(attrs)
+      logs.append(l)
       flush(within: 30)
     }
   }
@@ -289,8 +343,8 @@ final class Client: @unchecked Sendable {
     let key = "\(type) \(name) \(unit ?? "") \(tags.sorted { $0.key < $1.key })"
     let ts = nowMs()
     q.async { [self] in
-      var m = metrics[key] ?? ["name": name, "type": type, "value": 0.0, "tags": tags]
       if metrics[key] == nil, metrics.count >= 500 { return }
+      var m = metrics[key] ?? ["name": Scrub.text(name, max: 100), "type": type, "value": 0.0, "tags": Scrub.values(tags)]
       if let unit { m["unit"] = unit }
       m["value"] = type == "counter" ? (m["value"] as? Double ?? 0) + value : value
       m["ts"] = ts
@@ -305,7 +359,7 @@ final class Client: @unchecked Sendable {
     let up = Span.current
     return Span(
       traceId: up?.traceId ?? Span.hex(16), spanId: Span.hex(8), parentId: up?.spanId,
-      sampled: up?.sampled ?? (Double.random(in: 0..<1) < options.sampleRate), name: Scrub.text(name, max: 100), start: Date().timeIntervalSince1970 * 1000)
+      sampled: up?.sampled ?? (Double.random(in: 0..<1) < options.sampleRate), name: name, start: Date().timeIntervalSince1970 * 1000)
   }
 
   func end(_ s: Span, ok: Bool, kind: String = "internal", op: String = "function", attrs: [String: Any] = [:], link: [String: String]? = nil, ms: Double? = nil) {
@@ -317,8 +371,10 @@ final class Client: @unchecked Sendable {
     if let p = s.parentId { o["parentId"] = p }
     if !attrs.isEmpty { o["attrs"] = attrs }
     if let link { o["link"] = link }
-    let span = o
+    let made = o
     q.async { [self] in
+      var span = made
+      span["name"] = Scrub.text(s.name, max: 100)
       if spans.count < 500 { spans.append(span) }
       flush(within: 30)
     }
@@ -365,21 +421,30 @@ final class Client: @unchecked Sendable {
     run.pointee.active = 1
     run.pointee.beat = nowMs()
     hangs?.resume()
+    let sid = String(cString: gcc_run_sid(run))
     q.async { [self] in
+      visit(sid)
       // back after half an hour is a new session
       if leftAt > 0, nowMs() - leftAt > 30 * 60_000 {
         let sid = Span.hex(16)
         gcc_run_set_sid(run, sid)
         run.pointee.errored = 0
         sessions.append(["sid": sid, "status": "ok", "ts": nowMs()])
-        flush(within: 1)
       }
       leftAt = 0
+      transport.opened()
+      flush(within: 1)
     }
   }
 
   func inactive() {
     run.pointee.active = 0
+    run.pointee.beat = nowMs()
+    hangs?.pause()
+  }
+
+  /// A Mac app behind others: still on screen, but nobody waits for it.
+  func unwatched() {
     run.pointee.beat = nowMs()
     hangs?.pause()
   }
@@ -398,9 +463,20 @@ final class Client: @unchecked Sendable {
           _ = done.wait(timeout: .now() + 5)
         }
       #else
-        flush {}
+        flush()
       #endif
     }
+  }
+
+  /// The app is being quit: what waits is written to its file before it is.
+  func quit() {
+    run.pointee.ended = 1
+    let done = DispatchSemaphore(value: 0)
+    q.async { [self] in
+      take()
+      done.signal()
+    }
+    _ = done.wait(timeout: .now() + 1)
   }
 
   func beat() { run.pointee.beat = nowMs() }
@@ -412,44 +488,54 @@ final class Client: @unchecked Sendable {
   // ---- sending (on q)
 
   private func flush(within seconds: Double) {
+    if !saving {
+      saving = true
+      q.asyncAfter(deadline: .now() + 2) { [self] in
+        saving = false
+        if let b = body(), let z = Transport.zip(b) { try? z.write(to: saved, options: .atomic) }
+      }
+    }
     let at = DispatchTime.now() + seconds
     if flushing != nil, flushAt <= at { return }
     flushing?.cancel()
-    let w = DispatchWorkItem { [weak self] in self?.flush {} }
+    let w = DispatchWorkItem { [weak self] in self?.flush() }
     flushing = w
     flushAt = at
     q.asyncAfter(deadline: at, execute: w)
   }
 
-  private func flush(done: @escaping @Sendable () -> Void) {
+  private var saved: URL { runDir.appendingPathComponent("waiting.gz") }
+
+  /// Everything that waits; nil when nothing does.
+  private func body() -> [String: Any]? {
+    if errors.isEmpty && spans.isEmpty && logs.isEmpty && metrics.isEmpty && sessions.isEmpty { return nil }
+    var body = head(release: release, environment: environment)
+    if !errors.isEmpty { body["errors"] = errors }
+    if !spans.isEmpty { body["spans"] = spans }
+    if !logs.isEmpty { body["logs"] = logs }
+    if !metrics.isEmpty { body["metrics"] = Array(metrics.values) }
+    if !sessions.isEmpty { body["sessions"] = Array(sessions.prefix(50)) }
+    return body
+  }
+
+  /// Puts what waits with the files to send.
+  private func take() {
+    guard let b = body() else { return }
+    transport.keep(b)
+    try? FileManager.default.removeItem(at: saved)
+    (errors, spans, logs, metrics, sessions) = ([], [], [], [:], [])
+  }
+
+  private func flush(done: @escaping @Sendable () -> Void = {}) {
     flushing?.cancel()
     flushing = nil
-    if !(errors.isEmpty && spans.isEmpty && logs.isEmpty && metrics.isEmpty && sessions.isEmpty) {
-      var body = head(release: release, environment: environment)
-      if !errors.isEmpty { body["errors"] = errors }
-      if !spans.isEmpty { body["spans"] = spans }
-      // cleaned here, on no thread of the app's: an app may count in the middle of its busiest work
-      if !logs.isEmpty {
-        body["logs"] = logs.map { l in
-          var l = l
-          l["body"] = Scrub.text(l["body"] as? String ?? "", max: 1000)
-          l["attrs"] = Scrub.values(l["attrs"] as? [String: Any] ?? [:])
-          return l
-        }
-      }
-      if !metrics.isEmpty {
-        body["metrics"] = metrics.values.map { m in
-          var m = m
-          m["name"] = Scrub.text(m["name"] as? String ?? "", max: 100)
-          m["tags"] = Scrub.values(m["tags"] as? [String: Any] ?? [:])
-          return m
-        }
-      }
-      if !sessions.isEmpty { body["sessions"] = Array(sessions.prefix(50)) }
-      transport.keep(body)
-      (errors, spans, logs, metrics, sessions) = ([], [], [], [:], [])
+    take()
+    transport.send { [weak self] wait in
+      done()
+      guard wait > 0, let self else { return }
+      // while nobody uses the app, what could not be sent waits in its file: trying costs the battery
+      q.async { if !Client.hasScreens || self.run.pointee.active != 0 { self.flush(within: max(1, wait)) } }
     }
-    transport.send(then: done)
   }
 
   // ---- what this is
@@ -467,6 +553,18 @@ final class Client: @unchecked Sendable {
     guard sysctlbyname("kern.osproductversion", &s, &n, nil, 0) == 0 else { return platform }
     return "\(platform) \(String(cString: s))"
   }()
+  static var system: String {
+    #if os(iOS)
+      return "iOS"
+    #elseif os(tvOS)
+      return "tvOS"
+    #elseif os(visionOS)
+      return "visionOS"
+    #else
+      return "macOS"
+    #endif
+  }
+
   static var platform: String {
     #if os(iOS)
       return "ios"

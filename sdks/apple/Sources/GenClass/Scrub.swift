@@ -15,9 +15,10 @@ enum Scrub {
     (re(#"\?[^\s'"`<>?=]{1,100}=[^\s'"`<>]*"#), #"?[query]"#),
     (re(#"[^\s'"`<>()@,;:=&?/\\%]{1,64}(?:@|%40)[^\s'"`<>()@,;:=&?/\\%]{1,255}\.[a-z]{2,24}"#), #"[email]"#),
     // a file: its ending says enough. Its name may have spaces, so it runs to its ending, or to the colon after it
-    (re(#"/(?:data/(?:user(?:_de)?/\d{1,4}|data)|storage/(?:emulated/\d{1,4}|[0-9A-F]{4}-[0-9A-F]{4})|sdcard|(?:private/)?var/mobile|Users|home)/(?:[^'"`<>:(]{0,300}?(\.[a-z0-9]{1,5})(?![\w./])|[^'"`<>:(]{1,300}(?=: )|[^\s'"`<>:]{1,300})"#), #"~$1"#),
+    (re(#"/(?:data/(?:user(?:_de)?/\d{1,4}|data)|storage/(?:emulated/\d{1,4}|[0-9A-F]{4}-[0-9A-F]{4})|sdcard|(?:private/)?var/mobile|Users|home)/[^'"`<>:(]{0,300}?(\.[a-z0-9]{1,5})(?![\w./])"#), #"~$1"#),
+    (re(#"/(?:data/(?:user(?:_de)?/\d{1,4}|data)|storage/(?:emulated/\d{1,4}|[0-9A-F]{4}-[0-9A-F]{4})|sdcard|(?:private/)?var/mobile|Users|home)/(?:[^'"`<>:(]{1,300}(?=: )|[^\s'"`<>:]{1,300})"#), #"~"#),
     // nine digits or more, also in groups: phones, cards, insurance numbers; not a date with its time
-    (re(#"(?<![\w.:])(?!\d{4}-\d\d-\d\d(?!\d))\+?\(?\d(?:[ ().-]{0,2}\d){8,18}(?!\w)|\b\d{9,}\b"#), #"[number]"#),
+    (re(#"(?<![\w.:-])(?!\d{4}-\d\d-\d\d(?!\d))\+?\(?\d(?:[ ()-]{0,2}\d){8,18}(?![\w:]|[.-]\w)|(?<![\w.-])\d{3}\.\d{3}\.\d{4}(?![\w.-])|\b\d{9,}\b"#), #"[number]"#),
     // what the system's own errors repeat without quotes, which is often what a person typed
     // numbers and dates that are none; all of it, because what was typed may have quotes of its own
     (re(#"(\b(?:for input string|unparseable date|invalid (?:int|long|float|double|URL host|URL port)): ).*"#), #"$1[text]"#),
@@ -26,7 +27,7 @@ enum Scrub {
     (re(#"(\bat character \d+ of ).*"#), #"$1[text]"#),
     (re(#"\bValue .* of type (\S+) cannot be converted to "#), #"Value [text] of type $1 cannot be converted to "#),
     (re(#"(\bJSON input: ).*"#), #"$1[text]"#),
-    (re(#"(\bbut was ).*( at path )"#), #"$1[text]$2"#),
+    (re(#"(\bbut was )(?!(?-i:BEGIN_\w+|END_\w+|NAME|STRING|NUMBER|BOOLEAN|NULL) at path ).*( at path )"#), #"$1[text]$2"#),
     // identifiers, addresses, headers, patterns, keys and enums
     (re(#"(\binvalid UUID string: ).*"#), #"$1[text]"#),
     (re(#"(\b(?:no|unknown) protocol: ).*"#), #"$1[text]"#),

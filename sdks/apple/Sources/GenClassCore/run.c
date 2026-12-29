@@ -26,7 +26,9 @@ gcc_run *gcc_run_open(const char *path) {
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (fd < 0) return NULL;
   void *p = MAP_FAILED;
-  if (ftruncate(fd, sizeof(gcc_run)) == 0) p = mmap(NULL, sizeof(gcc_run), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  // written, not only made longer: room on the disk is asked for here, where a full one is an answer and not a signal
+  static const gcc_run nothing;
+  if (write(fd, &nothing, sizeof nothing) == (ssize_t)sizeof nothing) p = mmap(NULL, sizeof(gcc_run), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   close(fd);
   if (p == MAP_FAILED) return NULL;
   gcc_run *r = p;
