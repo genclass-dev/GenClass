@@ -115,7 +115,7 @@ export function usage(cols = width()) {
     }
   }
   lines.push("");
-  text("Options: --app <name>  --range 24h|7d|30d|90d|1y  --all  --json  --cwd <dir>  --yes  --no-browser  --help  --version", "  ");
+  text("Options: --app <name>  --range 24h|7d|30d|90d|180d|1y  --all  --json  --cwd <dir>  --yes  --no-browser  --help  --version", "  ");
   lines.push("");
   text('Run it in your web app\'s folder. Setup keeps the command in your project (package.json), so npx genclass runs it for everyone who installs it; "npm install -g genclass" makes it just "genclass". Every part GenClass sets up is listed by "npx genclass status --all". Docs: https://genclass.dev/docs/cli', "  ");
   return lines.join("\n");
@@ -132,7 +132,7 @@ export function usageOf(cmd, cols = width()) {
   const rows = HELP.flatMap(([, r]) => r).filter(([line]) => line.split(" ").slice(2)[0] === cmd);
   if (!cmd || !rows.length) return usage(cols);
   const w = Math.max(40, cols - 2);
-  return [...rows.flatMap(([line, what]) => [`  ${line}`, ...wrap(what, w - 6).map((l) => `      ${l}`)]), "", ...wrap("Options: --app <name>  --range 24h|7d|30d|90d|1y  --all  --json  --cwd <dir>. Every command: npx genclass help", w - 2).map((l) => `  ${l}`)].join("\n");
+  return [...rows.flatMap(([line, what]) => [`  ${line}`, ...wrap(what, w - 6).map((l) => `      ${l}`)]), "", ...wrap("Options: --app <name>  --range 24h|7d|30d|90d|180d|1y  --all  --json  --cwd <dir>. Every command: npx genclass help", w - 2).map((l) => `  ${l}`)].join("\n");
 }
 
 const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", "no-watch": "noWatch", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };

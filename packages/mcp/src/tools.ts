@@ -127,7 +127,7 @@ export const TOOLS: ToolDef[] = [
       "What GenClass measured about the app. local: per-endpoint request counts, median and p95 latency, error rates and failure streaks; per-page runs, errors and overwritten fields; learned relations between fields and learned flows, from pages on this machine. production: the GenClass dashboard's sessions, detections by diagnosis and page, and latest decisions (needs GENCLASS_DASHBOARD, the dashboard's private link; \"sample\" reads the public sample).",
     inputSchema: {
       type: "object",
-      properties: { source: { type: "string", enum: ["local", "production", "both"] }, route: { type: "string" }, range: { type: "string", enum: ["24h", "7d", "30d", "90d"] } },
+      properties: { source: { type: "string", enum: ["local", "production", "both"] }, route: { type: "string" }, range: { type: "string", enum: ["24h", "7d", "30d", "90d", "180d", "1y"] } },
       additionalProperties: false,
     },
     annotations: { title: "GenClass analytics", readOnlyHint: true, destructiveHint: false, openWorldHint: true },

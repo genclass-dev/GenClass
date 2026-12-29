@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `genclass_races` takes `range: "180d"` and `"1y"` for production, the ranges the dashboard has on plans with that much history.
+
 ## 0.2.8 (2026-12-27)
 
 - **Likely detections, possible ones, and those about a response the page ignored are separate findings.** The first one

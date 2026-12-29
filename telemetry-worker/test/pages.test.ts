@@ -384,10 +384,9 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
       note: "1 of 3 apps",
       action: { label: "Plans and billing", href: "/account/billing", primary: false },
       steps: [
-        { key: "account", done: true },
+        { key: "app", done: true },
         { key: "runtime", done: true },
         { key: "dashboard", done: false },
-        { key: "plan", done: true },
       ],
     });
     const r = await render(sampleStats("7d", NOW), { account: acct, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true }, { glance });
@@ -405,7 +404,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     expect(r.text("#sbp-p")).toBe("1 of 3 apps");
     const a = r.doc.getElementById("sbp-a")!;
     expect([a.textContent, a.getAttribute("href"), a.className]).toEqual(["Plans and billing", "/account/billing", "btn sm ghost"]);
-    expect(r.text("#gs-n")).toBe("3/4");
+    expect(r.text("#gs-n")).toBe("2/3");
     expect(r.doc.getElementById("gs-n")!.classList.contains("done")).toBe(false);
     await r.close();
   });
@@ -1199,6 +1198,29 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(p.text(".sb-org .nm")).toBe("Private link");
     expect(p.doc.querySelector('.sb-right a[href="/login"]')!.textContent).toBe("Sign in");
     await r.close();
+    await p.close();
+  });
+
+  it("the command menu finds setup, privacy, plans and help from any page, by the words people type", async () => {
+    const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
+    const box = r.doc.getElementById("m-cmd")!, q = box.querySelector("input")! as unknown as HTMLInputElement;
+    const found = (typed: string) => {
+      q.value = typed;
+      q.dispatchEvent(new (r.doc.defaultView as unknown as { Event: typeof Event }).Event("input", { bubbles: true }));
+      return [...box.querySelectorAll("li:not(.grp):not(.hidden) a")].map((a) => a.getAttribute("href"));
+    };
+    expect(found("install")).toContain("https://genclass.dev/docs#start");
+    expect(found("localhost")).toContain("https://genclass.dev/docs#localhost");
+    expect(found("privacy")).toEqual(expect.arrayContaining(["https://genclass.dev/docs/telemetry", "https://genclass.dev/privacy"]));
+    expect(found("gdpr")).toContain("https://genclass.dev/privacy");
+    expect(found("billing")).toContain("/account/billing");
+    expect(found("support")).toContain("https://genclass.dev/help");
+    expect(found("zzqx")).toEqual([]);
+    await r.close();
+    // a private link has no account: the plans are not offered there
+    const p = await render(sampleStats("7d", NOW));
+    expect(p.doc.querySelector('#m-cmd a[href="/account/billing"]')).toBeNull();
+    expect(p.doc.querySelector('#m-cmd a[href="https://genclass.dev/help"]')).not.toBeNull();
     await p.close();
   });
 

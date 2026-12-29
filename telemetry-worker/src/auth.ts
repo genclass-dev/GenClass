@@ -2057,8 +2057,8 @@ export interface Glance {
   apps: { used: number; of: number | null };
   note: string | null;
   action: { label: string; href: string; primary: boolean } | null;
-  /** The four that count for the sidebar's Get started (n/4): the account, the runtime in an app, its first page, a plan. */
-  steps: { key: "account" | "runtime" | "dashboard" | "plan"; done: boolean }[];
+  /** The three steps Get started draws (connect-ways.ts setupRail), which the sidebar counts (n/3): an app, GenClass in it, its first visit. */
+  steps: { key: "app" | "runtime" | "dashboard"; done: boolean }[];
   /** The genclass command's setup, step by step as `npx genclass` shows it (packages/cli/src/state.mjs), with what this
    *  server can see of each: Get started draws it and follows it live while the command runs in the visitor's terminal. */
   setup: SetupStep[];
@@ -2201,10 +2201,9 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
     note: access.source === "open" || team ? null : apps,
     action: buy && plan && start ? { label: days ? `Start ${days}-day free trial` : `Upgrade to ${plan.name}`, href: start, primary: own.length > 0 && !paid } : { label: "Plans and billing", href: "/account/billing", primary: false },
     steps: [
-      { key: "account", done: true },
+      { key: "app", done: mine.length > 0 },
       { key: "runtime", done: runtime },
       { key: "dashboard", done: live },
-      { key: "plan", done: paid },
     ],
     setup,
     first: first ? { id: first.id!, name: first.name, token: first.token, live: !!first.first_event } : null,

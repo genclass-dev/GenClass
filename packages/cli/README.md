@@ -417,7 +417,7 @@ The first run on a terminal also installs it on your machine, so you can type ju
 | `npx genclass remove` | take GenClass out of the app again, this command with it |
 | `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
-Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
+Options: `--app <name>`, `--range 24h|7d|30d|90d|180d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
 
 ## For coding agents
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **`--range 180d`**, for the 180 days of history Solo Dev keeps. An app on a shorter history gets the longest it has, as before.
+
 ## 0.3.32
 
 - **`genclass brief`: what goes wrong for visitors of your live site, the worst first, with the file and line behind each.**

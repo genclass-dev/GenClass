@@ -1248,8 +1248,8 @@ const DASH_JS = `
   var nf = new Intl.NumberFormat("en-US"), MCP = "${MCP_PKG}", shownS = null, sampling = false, gcShow = null, realS = null, loading = null;
   function fmt(n){ return nf.format(Math.round(n || 0)); }
   function plural(n, one, many){ return fmt(n) + " " + (Math.round(n) === 1 ? one : many); }
-  var RANGE = { "24h": "In the last 24 hours", "7d": "In the last 7 days", "30d": "In the last 30 days", "90d": "In the last 90 days", "1y": "In the last year" };
-  var PREV = { "24h": "the 24 hours before", "7d": "the previous 7 days", "30d": "the previous 30 days", "90d": "the previous 90 days", "1y": "the year before" };
+  var RANGE = { "24h": "In the last 24 hours", "7d": "In the last 7 days", "30d": "In the last 30 days", "90d": "In the last 90 days", "180d": "In the last 180 days", "1y": "In the last year" };
+  var PREV = { "24h": "the 24 hours before", "7d": "the previous 7 days", "30d": "the previous 30 days", "90d": "the previous 90 days", "180d": "the previous 180 days", "1y": "the year before" };
   var TYPES = {
     duplicate: { name: "Double submits", c: "--t1",
       what: "The same request was sent again with no new intent behind it. Usually a second click on a button that stays enabled while the first request is still running.",
@@ -3082,9 +3082,9 @@ export interface DashboardOptions {
   site?: string | null;
 }
 
-const RANGE_LABELS: Record<string, string> = { "24h": "24 h", "7d": "7 days", "30d": "30 days", "90d": "90 days", "1y": "1 year" };
+const RANGE_LABELS: Record<string, string> = { "24h": "24 h", "7d": "7 days", "30d": "30 days", "90d": "90 days", "180d": "180 days", "1y": "1 year" };
 /** Short labels when a plan shows more than three ranges (five buttons fit the toolbar only this way). */
-const RANGE_SHORT: Record<string, string> = { "24h": "24h", "7d": "7d", "30d": "30d", "90d": "90d", "1y": "1y" };
+const RANGE_SHORT: Record<string, string> = { "24h": "24h", "7d": "7d", "30d": "30d", "90d": "90d", "180d": "180d", "1y": "1y" };
 
 function rangeButtons(ranges: string[]): string {
   const short = ranges.length > 3;
@@ -3472,7 +3472,7 @@ export function dashboardPage(
   <p class="fine">${helpLine("Not connecting?")}</p>
 </section>`
     : `<section id="nodata" class="nd first${glass ? " gs" : " hidden"}" data-v="overview problems pages activity visitors health loop">
-${glass ? setupRail(2) : ""}${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null, glass })}
+${glass ? setupRail(2, !!opts.install) : ""}${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null, glass })}
 ${acct && opts.site ? siteCheckCard(opts.site, glass) : ""}
 <p class="gs-help"><a href="/dashboard/sample" target="_blank" rel="noopener">See a sample dashboard</a><button type="button" data-open="m-connect" data-tab="fw">Every framework</button><a href="#mcp" data-goto="mcp">Coding agent tools (MCP)</a><button type="button" data-open="m-connect" data-tab="ana">Visitor analytics</button></p>
 </section>`;

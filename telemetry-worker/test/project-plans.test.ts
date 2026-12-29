@@ -859,7 +859,7 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     expect(made).toContain('<a href="/dashboard/sample" target="_blank" rel="noopener">See a sample dashboard</a>');
     expect(made).toContain('<details class="gs-other gs-more gl" data-dev><summary>');
     expect(made).toContain('<button class="ob-go gl-btn" type="button" id="ob-make"><span>Get my command</span></button>');
-    expect(made).toContain('<span class="gs-prog" id="gs-prog"><b>2</b> of 4 done</span>');
+    expect(made).toContain('<span class="gs-prog" id="gs-prog"><b>1</b> of 3 done</span>');
     expect(rows(made)).toEqual([
       ["account", "done", "✔", "Account"],
       ["runtime", "next", "●", "Runtime"],
@@ -888,13 +888,13 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     expect(live).not.toContain('id="wz-wait"');
     expect(live).toContain('<details class="gs-other gs-more gl" open data-dev><summary>');
     expect(rows(live).map((r) => r.slice(0, 2))).toEqual([["account", "done"], ["runtime", "done"], ["dashboard", "done"], ["workflow", "auto"], ["github", "auto"], ["agent", "auto"], ["plan", "done"], ["suggestions", "auto"]]);
-    expect(live).toContain('<span class="gs-prog" id="gs-prog"><b>4</b> of 4 done</span>');
+    expect(live).toContain('<span class="gs-prog" id="gs-prog"><b>3</b> of 3 done</span>');
     expect(live).toContain("signed in, here and in your terminal");
     expect(live).toContain(`<a class="ob-a" href="/account/apps/${shop.id}">Open</a>`);
     // on Pro: four of four, the plan's row named after it
     paidPro(t.sql, t.account.id);
     const pro = await page();
-    expect(pro).toContain('<span class="gs-prog" id="gs-prog"><b>4</b> of 4 done</span>');
+    expect(pro).toContain('<span class="gs-prog" id="gs-prog"><b>3</b> of 3 done</span>');
     expect(rows(pro).find((r) => r[0] === "plan")!.slice(1, 4)).toEqual(["done", "✔", "Solo Dev"]);
     // the script that draws the run the command reports
     expect(pro).toContain('fetch("/api/account/onboard"');
@@ -926,10 +926,9 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
       note: "0 of 3 apps",
       action: { label: "Start 7-day free trial", href: start, primary: false },
       steps: [
-        { key: "account", done: true },
+        { key: "app", done: false },
         { key: "runtime", done: false },
         { key: "dashboard", done: false },
-        { key: "plan", done: true },
       ],
       setup: expect.any(Array),
       first: null,
@@ -944,14 +943,14 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
     const shop = await createApp(t.env, t.cookie, "Shop");
     const made = await glance(t.env, t.cookie);
     // an app made on the website, with no terminal signed in yet: the command still has to add GenClass to its code
-    expect(made.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: true }]);
+    expect(made.steps).toEqual([{ key: "app", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }]);
     expect(made.setup.find((x: any) => x.key === "runtime")).toMatchObject({ state: "next", detail: "Shop is in your account: the command adds GenClass to its code" });
     expect(made.first).toEqual({ id: shop.id, name: "Shop", token: shop.token, live: false });
     expect([made.apps, made.note, made.action.primary]).toEqual([{ used: 1, of: 3 }, "1 of 3 apps", false]);
     // after the first event: connected
     await sendBatch(t.env, shop.token, [{ t: "session", host: "shop.example", route: "/" }]);
     const live = await glance(t.env, t.cookie);
-    expect(live.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }, { key: "plan", done: true }]);
+    expect(live.steps).toEqual([{ key: "app", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }]);
     expect(states(live)).toEqual([["account", "done"], ["runtime", "done"], ["dashboard", "done"], ["workflow", "auto"], ["github", "auto"], ["agent", "auto"], ["plan", "done"], ["suggestions", "auto"]]);
     expect(live.setup.find((x: any) => x.key === "plan").link).toBeNull();
     expect(live.first.live).toBe(true);
@@ -985,7 +984,7 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
     expect((await call(t.env, "POST", "/api/team/join", { body: { code: inv.url.split("/").pop() }, cookie: bob.cookie })).status).toBe(200);
     const g = await glance(t.env, bob.cookie);
     expect(g).toMatchObject({ plan: "Startup", status: "with your team", note: null, action: { label: "Plans and billing", href: "/account/billing", primary: false } });
-    expect(g.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }, { key: "plan", done: true }]);
+    expect(g.steps).toEqual([{ key: "app", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }]);
     expect(g.setup.find((x: any) => x.key === "plan")).toMatchObject({ state: "done", detail: "with your team", link: null });
     expect(g.first).toMatchObject({ id: t.apps[0]!.id, name: "Shop", live: true });
   });
@@ -995,14 +994,13 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
     paidPro(t.sql, t.account.id);
     const pro = await glance(t.env, t.cookie);
     expect(pro).toMatchObject({ plan: "Solo Dev", status: "plan", trial: false, apps: { used: 1, of: 10 }, note: "1 of 10 apps", action: { label: "Plans and billing", href: "/account/billing", primary: false } });
-    expect(pro.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: true }]);
+    expect(pro.steps).toEqual([{ key: "app", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }]);
     setPlan(t.sql, t.account.id, "team", { subscription_status: "trialing", current_period_end: "2026-10-15T12:00:00.000Z" });
     expect(await glance(t.env, t.cookie)).toMatchObject({ plan: "Solo Dev trial", status: "2 days left", trial: true });
     const g = await withApps(["Shop"]);
     setPlan(g.sql, g.account.id, "free", { comp_until: "9999-12-31T00:00:00.000Z" });
     const comp = await glance(g.env, g.cookie);
     expect(comp).toMatchObject({ status: "from GenClass", trial: false, action: { label: "Plans and billing", href: "/account/billing", primary: false } });
-    expect(comp.steps.find((s: { key: string }) => s.key === "plan").done).toBe(true);
   });
 });
 

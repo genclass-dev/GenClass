@@ -147,11 +147,11 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(planByLookupKey("genclass_business_yearly")?.id).toBe("business");
     // Individual (until 2026-10-22) and the plans before it name no plan any more
     for (const k of ["genclass_individual_monthly", "genclass_pro_monthly"]) expect(planByLookupKey(k), k).toBeNull();
-    // Free and Solo Dev show every range up to 90 days (Solo Dev keeps 180 days); Startup and Enterprise the year too
+    // each plan shows every range up to the history it keeps: Free 90 days, Solo Dev 180, Startup and Enterprise a year
     expect(viewRanges(free!)).toEqual(["24h", "7d", "30d", "90d"]);
-    expect(viewRanges(team!)).toEqual(["24h", "7d", "30d", "90d"]);
-    expect(viewRanges(business!)).toEqual(["24h", "7d", "30d", "90d", "1y"]);
-    expect(viewRanges(enterprise!)).toEqual(["24h", "7d", "30d", "90d", "1y"]);
+    expect(viewRanges(team!)).toEqual(["24h", "7d", "30d", "90d", "180d"]);
+    expect(viewRanges(business!)).toEqual(["24h", "7d", "30d", "90d", "180d", "1y"]);
+    expect(viewRanges(enterprise!)).toEqual(["24h", "7d", "30d", "90d", "180d", "1y"]);
     expect((PLANS_JSON as any).version).toBe(10);
     expect((PLANS_JSON as any).footer).toBe("Questions about a plan, Enterprise, a custom model, self-hosting or invoices? Contact sales.");
     expect((PLANS_JSON as any).grant_plan).toBe("enterprise");
@@ -535,9 +535,9 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
     };
     const billing = async () => (await (await call(t.env, "GET", "/api/billing", { cookie: a.cookie })).json()) as any;
     expect(await apply(sub())).toEqual({ plan: "team", seats: null });
-    // Solo Dev holds one developer, and shows every range up to 90 days of its 180
+    // Solo Dev holds one developer, and shows its 180 days
     expect(await billing()).toMatchObject({ plan: "team", access: "paid", seats: 1 });
-    expect(((await (await call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=1y`, { cookie: a.cookie })).json()) as any).range).toBe("90d");
+    expect(((await (await call(t.env, "GET", `/api/account/projects/${app.id}/stats?range=1y`, { cookie: a.cookie })).json()) as any).range).toBe("180d");
     // the 4 developers a version-5 subscription pays for stay in, renewal after renewal
     expect(await apply(sub("active", 4))).toEqual({ plan: "team", seats: 4 });
     expect(await billing()).toMatchObject({ plan: "team", access: "paid", seats: 4 });

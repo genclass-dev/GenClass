@@ -86,7 +86,7 @@ describe("Free on version 10: what Solo Dev had, from the website and the termin
     expect(await json(call(t.env, "GET", "/api/billing/pro", { cookie: me.cookie, origin: null }))).toEqual({ ok: true, pro: true, via: "plan", trial_days: null });
   });
 
-  it("a new app on Free goes straight to its setup, its plan page says Free covers it, and Get started counts the plan step done", async () => {
+  it("a new app on Free goes straight to its setup, its plan page says Free covers it, and Get started counts its three steps, none of them a plan", async () => {
     const t = setup(LIVE);
     const me = await signedIn(t.env);
     const r = await call(t.env, "POST", "/start", { cookie: me.cookie, form: {} });
@@ -100,7 +100,7 @@ describe("Free on version 10: what Solo Dev had, from the website and the termin
     expect(page).not.toContain('id="free">Skip</a>');
     expect((await call(t.env, "POST", `/api/billing/projects/${id}/continue`, { cookie: me.cookie, body: {} })).status).toBe(200);
     const g = await json(call(t.env, "GET", "/api/account/glance", { cookie: me.cookie }));
-    expect(g.steps.find((s: any) => s.key === "plan")).toEqual({ key: "plan", done: true });
+    expect(g.steps.map((s: any) => s.key)).toEqual(["app", "runtime", "dashboard"]);
     expect(g.setup.find((s: any) => s.key === "plan")).toMatchObject({ title: "Free", state: "done", detail: "every feature, up to 3 apps", link: null });
     expect(g.action.primary).toBe(false);
   });
