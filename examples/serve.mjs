@@ -35,7 +35,8 @@ const api = {
 };
 
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url, "http://localhost");
+  const url = URL.canParse(req.url, "http://localhost") ? new URL(req.url, "http://localhost") : null;
+  if (!url) return res.writeHead(404).end("Not found");
   const answer = api[`${req.method} ${url.pathname}`];
   if (answer) {
     const body = await answer(url);

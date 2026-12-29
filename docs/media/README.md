@@ -6,7 +6,7 @@ The pictures in the repository's [README](../../README.md), and how each one was
 |---|---|---|
 | `charged-twice.gif` | the playground's "Charged twice", with GenClass off, then on | 1232 px wide, 14.3 s, 0.3 MB |
 | `claude-code.gif` | Claude Code finding, fixing and proving a stale response with `@genclass/mcp` | 1200 px wide, 20.7 s, 2.4 MB |
-| `live-watch.gif` | the Live Watch wall (beta) on a real store | 1000 px wide, 5.8 s, 1.7 MB |
+| `live-watch.gif` | the Live Watch wall (beta) on a real store | 1000 px wide, 4.2 s, 0.5 MB |
 | `icon.png` | the GenClass icon, readable on light and dark pages | |
 
 **`charged-twice.gif`** was recorded on 2026-12-29 from [genclass.dev/playground](https://genclass.dev/playground)'s own files in headless
@@ -20,5 +20,5 @@ recording and not a rate; the rates are in [RESULTS.md](../runtime/RESULTS.md).
 one stale-response bug. A script typed in the store's search box. Waiting is cut out and the picture is cropped to the window that
 matters; nothing was added.
 
-**`live-watch.gif`** is the first 5.8 s of the wall clip on [genclass.dev/live-watch](https://genclass.dev/live-watch): a real online
-store with 30 scripted visitors, in dark mode. The blue pointer is the person using GenClass, the green dots are the visitors.
+**`live-watch.gif`** is 4.2 s of the wall clip on [genclass.dev/live-watch](https://genclass.dev/live-watch): a real online
+store with 30 scripted visitors, in dark mode. The blue pointer is the person using GenClass, the green dots are the visitors. The labels show only the device.

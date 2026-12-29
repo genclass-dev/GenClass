@@ -65,7 +65,7 @@ Every other way to install it is in the [install guide](docs/runtime/INSTALL.md)
 
 | Bug | What your user sees | How GenClass does today |
 |---|---|---|
-| Double submit | They pressed Pay twice, so they paid twice | **What it's best at.** With fixing on, it stopped 70 of 70 double orders in test apps (six frameworks and plain HTML), and 59% of the accidental second presses in a harder test. Presses more than 0.3 seconds apart always count as meant. Of all repeated requests, second press or not, it names only 21% |
+| Double submit | They pressed Pay twice, so they paid twice | **What it's best at.** With fixing on, it stopped 70 of 70 double orders in test apps (six frameworks and plain HTML) and changed none of the 439 correct runs. In a harder test it held back 59% of the accidental second presses, and 3% of the ones that were meant (6 of 176). Presses more than 0.3 seconds apart always count as meant. Of all repeated requests, second press or not, it names only 21% |
 | Failed and slow requests | The page gave up when the server had a bad moment | Names 83% of the requests that keep failing, 56% of those that fail for a moment and 97% of the slow ones. `heal` retries failed ones when that's safe, and rarely helps a slow one |
 | Old answer on top of a new one | They searched for "mint" and got the results for "mi" | Hard to see from inside the page: it names only 6% of them. Your [coding agent](#have-your-coding-agent-fix-it-for-good) can find these with it |
 | Uncaught error | Something broke | You get the error with the click and the request that came before it |
@@ -84,7 +84,7 @@ To see it on your own computer, clone this repository and run `node examples/ser
 GenClass gives Claude Code, Cursor and other agents the exact order of events behind a bug. The agent can replay that
 order, fix the code, replay it again to prove the fix, and write a Playwright test so the bug stays gone. It's the best way
 to catch old answers that land late. In two small apps we wrote for the test it found the planted one in 32 of 32 runs, with 0
-false alarms in 36. On four real apps it raised a false alarm in 24 of 466 runs.
+false alarms in 36. On four real apps it raised a false alarm in 24 of 466 correct runs.
 
 ```bash
 claude mcp add genclass -- npx -y @genclass/mcp@0.2.8
