@@ -3436,7 +3436,6 @@ export function dashboardPage(
   // what a new app's dashboard says first: Get started's own card (src/connect-ways.ts: the coding agent's prompt, the
   // command, the script tag, and the wait), so a person who left Get started finds the same prompt here; a
   // self-hosted collector (no CLI, its own endpoint) keeps the steps that open the Connect dialog
-  const sentryLine = `<p class="fine">No web page (a desktop app, a server, a script)? Give its Sentry SDK this project's DSN, under <a class="lnk" href="#keys" data-goto="keys">API keys</a>: its errors are listed on this dashboard.</p>`;
   const nodata = opts.endpoint
     ? `<section id="nodata" class="blk first hidden" data-v="overview problems pages activity visitors health loop">
   <h2>Connect your app</h2>
@@ -3446,13 +3445,11 @@ export function dashboardPage(
     <li><span class="no">3</span><div><b>Connect your agent</b></div><a class="btn sm ghost" href="#mcp" data-goto="mcp">Set up MCP</a></li>
     <li><span class="no">4</span><div><b>Turn on analytics</b></div><button class="btn sm ghost" type="button" data-open="m-connect" data-tab="ana">Copy prompt</button></li>
   </ol>
-  ${sentryLine}
   <p class="fine">${helpLine("Not connecting?")}</p>
 </section>`
     : `<section id="nodata" class="nd first hidden" data-v="overview problems pages activity visitors health loop">
 ${acct && opts.site ? siteCheckCard(opts.site) : ""}${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null })}
 <p class="nd-also">More: <button class="lnk" type="button" data-open="m-connect" data-tab="fw">every framework and option</button><span aria-hidden="true"> · </span><a class="lnk" href="#mcp" data-goto="mcp">your coding agent's tools (MCP)</a><span aria-hidden="true"> · </span><button class="lnk" type="button" data-open="m-connect" data-tab="ana">visitor analytics</button></p>
-${sentryLine}
 </section>`;
   const connect = connectDialog({
     token: project.token,

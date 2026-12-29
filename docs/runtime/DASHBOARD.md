@@ -171,9 +171,8 @@ What was tested: the runtime 1.0.0 in a macOS webview at `capacitor://localhost`
 `guard`, stopped a double order, and its diagnostics arrived at a collector
 ([RESULTS.md section 36](RESULTS.md)). Not tested: a finished Capacitor, Tauri or Electron app, a phone, and Live Watch there.
 
-An app with no web page (a native mobile or desktop app, a server, a script) cannot run the runtime. It can list its
-errors on a dashboard through its own Sentry SDK
-([how](../../telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)).
+An app with no web page (a native mobile or desktop app, a server, a script) cannot run the runtime.
+GenClass's own SDKs for those apps are not released yet.
 
 ## Which version do I need?
 

@@ -106,11 +106,11 @@ describe("the waiting pages say what init reported", () => {
       expect(after, path).toContain('id="wz-wh">Installed. Now publish it<');
       expect(after, path).toContain("GenClass is in your code (Vite + React). Visits from localhost are not sent");
     }
-    // the dashboard keeps its way to the Connect dialog's other tabs, the agent's tools and the Sentry DSN
+    // the dashboard keeps its way to the Connect dialog's other tabs, the agent's tools, and no other vendor's SDK
     const dash = await (await call(env, "GET", `/account/apps/${app.id}`, { cookie: s.cookie })).text();
     expect(dash).toContain('data-open="m-connect" data-tab="fw"');
     expect(dash).toContain('data-open="m-connect" data-tab="ana"');
-    expect(dash).toContain("Give its Sentry SDK this project's DSN");
+    expect(dash).not.toContain("Give its Sentry SDK");
   });
 
   it("a self-hosted collector's dashboard keeps its own steps (no genclass.dev command or prompt there)", () => {

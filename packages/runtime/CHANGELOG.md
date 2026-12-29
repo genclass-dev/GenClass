@@ -6,7 +6,8 @@
   described the text model as the default and asked for `'wasm-unsafe-eval'` and a worker. It now says first that the
   default engine needs no change, and gives those steps for the text model only.
 - **Docs.** The README says where GenClass runs: web pages, web apps packaged with Capacitor, Tauri or Electron (with
-  `telemetry: true` for the dashboard), and, for an app with no web page, its errors through its own Sentry SDK.
+  `telemetry: true` for the dashboard), and not yet an app with no web page. A new app's empty dashboard no longer sends
+  such an app to another vendor's SDK.
 
 ## 1.0.0 (2026-12-27)
 

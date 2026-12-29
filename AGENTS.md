@@ -20,8 +20,9 @@ Default mode is `observe` (report only); `guard` is opt-in; `heal` is experiment
   (`src/telemetry/config.ts`) keeps default telemetry off at their local addresses, so the dashboard, analytics and Live
   Watch stay empty without `telemetry: true`; `devHost` (`src/devhost.ts`) leaves these hosts out on purpose. Tested in a
   macOS webview only (RESULTS.md section 36).
-- Apps with no web page (native mobile and desktop, servers, scripts): errors only, through their own Sentry SDK
-  (rule 14). There is no GenClass SDK for React Native, iOS, Android, Node, Python or any other platform on `main` or on a
+- Apps with no web page (native mobile and desktop, servers, scripts): not yet. Each platform gets GenClass's own SDK.
+  Owner's rule, 2026-12-29: setup, prompts, newcomers' docs and site copy never use or name Sentry's or another vendor's
+  SDK as the way to join (rule 14 describes what the collector accepts, not a way to set an app up). There is no GenClass SDK for React Native, iOS, Android, Node, Python or any other platform on `main` or on a
   package registry: never write that there is. `packages/runtime` in Node, SSR and workers installs nothing.
 
 ## Repo map

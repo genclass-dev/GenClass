@@ -30,12 +30,9 @@ token if you want the dashboard to fill. We tested the runtime in a macOS webvie
 use, not yet in a finished app or on a phone.
 
 A native app (Swift, Kotlin, React Native, Flutter), a server or a script has no web page, so the runtime does not run
-there, and there is no GenClass SDK for those platforms. Such an app can still list its errors on a GenClass dashboard:
-give its own Sentry SDK your project's address, `https://<project key>@genclass.dev/1`. That covers errors only, with no
-fixing and no replay, and it was checked end to end with the Python SDK only.
+there yet. Those platforms get GenClass's own SDKs, and none is released yet.
 
-Details: [packaged apps](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/DASHBOARD.md#does-it-work-in-a-capacitor-tauri-or-electron-app),
-[errors from apps with no web page](https://github.com/genclass-dev/GenClass/blob/main/telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks).
+Details: [packaged apps](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/DASHBOARD.md#does-it-work-in-a-capacitor-tauri-or-electron-app).
 
 ## How do I find race conditions in a React app?
 

@@ -21,9 +21,8 @@ endpoint that starts failing at 2 a.m. Stale responses are reported for state it
 
 **It needs a web page.** It runs in web apps and sites on computers and phones, and in web apps packaged with Capacitor,
 Tauri or Electron ([one setting to know](#web-apps-packaged-for-phones-and-desktops)). During server rendering and in Node, `/auto`
-installs nothing. A native mobile or desktop app, a server or a script has no page: it can list its errors on a GenClass
-dashboard through its own Sentry SDK, with no fixing and no replay
-([how](https://github.com/genclass-dev/GenClass/blob/main/telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)).
+installs nothing. A native mobile or desktop app, a server or a script has no page, and
+GenClass's own SDKs for those are not released yet.
 
 [Docs](https://genclass.dev/docs) · [Questions](https://github.com/genclass-dev/GenClass/blob/main/FAQ.md) ·
 [Measured results](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) ·

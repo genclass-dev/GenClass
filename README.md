@@ -34,7 +34,7 @@ GenClass needs a web page. What it does depends on whether your app has one:
 |---|---|
 | **A web app or website**, in any framework or plain HTML, on a computer or a phone | everything: findings, fixing once you turn it on, the dashboard, session replay and heatmaps |
 | **A web app packaged for phones or desktops** (Capacitor, Tauri, an Electron window) | the same library runs in the app's page. These apps serve it from a local address, where diagnostics are off by default, so also pass `telemetry: true` to fill the dashboard ([how](docs/runtime/DASHBOARD.md#does-it-work-in-a-capacitor-tauri-or-electron-app)) |
-| **An app with no web page**: a native mobile or desktop app, a server, a script | a list of its errors on your GenClass dashboard, sent by the app's own Sentry SDK ([how](telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)). The runtime does not run there, so no fixing and no replay |
+| **An app with no web page**: a native mobile or desktop app, a server, a script | not yet: the library needs a page to run in, and GenClass's own SDKs for these apps are not released |
 
 What was tested: `1.0.0` in seven apps (React, Next.js, Vue, SvelteKit, Angular, Solid and plain HTML) in Chromium
 ([RESULTS.md §31](docs/runtime/RESULTS.md)), after the larger
@@ -367,11 +367,7 @@ very heavy page can cause a long task, which the runtime records as a `perf` eve
   situations inside the page, decides on the user's device and reports what it saw. It does not replace an error
   tracker: from `0.3.0` its reports can go to your own logging through `sinks` ([SINKS.md](docs/runtime/SINKS.md)),
   and for apps in a genclass.dev account, on every plan, the collector can forward likely detections to
-  Sentry, PostHog, Datadog, Slack or a signed webhook. An app with no web page for the runtime to run in (a native
-  mobile or desktop app, a server, a script) can list its errors on its GenClass dashboard instead: give its Sentry SDK the project's
-  DSN, `https://<project key>@genclass.dev/1`. Only each error's type, message, place and stack frames are kept, and
-  no traces, replays or attachments
-  ([how](telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)). Side by side, with Sentry's
+  Sentry, PostHog, Datadog, Slack or a signed webhook. Side by side, with Sentry's
   documentation cited cell by cell: [GenClass and Sentry](https://genclass.dev/compare/sentry).
 - **Product analytics.** Analytics count what users do; GenClass reports what the app got wrong while they did it.
 - **Tests and linters.** These bugs depend on response order and user timing. A test on a fast, ordered network can
