@@ -73,8 +73,10 @@ files on disk with their hashes. `genclass-runtime info <dir>` verifies a direct
    then retries once in a fresh WASM-only worker (it also does so after any failed load that involved WebGPU, and
    when a loading worker is silent for 180 s).
 6. Downloads: Cache Storage `genclass-runtime-v1` (`cacheName`), keyed by URL; an entry is valid when its recorded
-   sha256 (or tag: card id / ORT version) matches; streamed with progress; size + sha256 checked (WebCrypto, pure-TS
-   fallback for insecure contexts); quota errors, opaque responses and missing Cache Storage fall back to the network.
+   sha256 (or tag: card id / ORT version) matches; the ORT wasm of the pinned onnxruntime-web version is checked like
+   a model file, against `ORT_WASM_PINS` (an entry cached before the pin is hashed once); streamed with progress;
+   size + sha256 checked (WebCrypto, pure-TS fallback for insecure contexts); quota errors, opaque responses and
+   missing Cache Storage fall back to the network.
 7. Threads: `min(4, hardwareConcurrency)` only in the worker of a crossOriginIsolated page, else 1. `proxy = false`,
    `logLevel = "error"`.
 

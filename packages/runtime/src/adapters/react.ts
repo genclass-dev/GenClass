@@ -9,6 +9,10 @@
 // GenClass.init()). Without any runtime (not initialised, server rendering) useGenClassState behaves exactly like
 // React's useState, so the app keeps working. Writes go through the runtime's pipeline: a write GenClass holds
 // (a salient async write waiting for a decision) shows up in React when it is applied, and never if it is dropped.
+// A mounted component never loses its value to a runtime change: when the runtime goes away (GenClass.destroy())
+// it keeps using that runtime's atoms (a destroyed runtime's atom still reads, writes and notifies; a name change
+// reaches that name's atom, never the old name's), and an atom it creates on a runtime that arrived or changed after
+// mount starts from the value it shows.
 
 import {
   createContext,
@@ -16,6 +20,7 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type Dispatch,
@@ -72,22 +77,31 @@ export function getGenClassAtom<T>(runtime: Runtime, name: string): Atom<T> | un
 }
 
 const noop = (): void => {};
+const NONE = {};
 let warned = false;
 
 /**
  * useState backed by a named runtime atom: the value is shared by every component using the same name, writes
  * are traced (with their causes) and go through GenClass's guard pipeline. `initial` (or a lazy initializer) is
- * used when the atom is created; `opts` (resync, hold, describe) too.
+ * used when the atom is created; `opts` (resync, hold, describe) too. A runtime that goes away or arrives after
+ * mount never resets the value the component shows.
  */
 export function useGenClassState<T>(name: string, initial: T | (() => T), opts?: StoreOptions<T>): [T, Dispatch<SetStateAction<T>>] {
   const rt = useRuntimeOrNull();
-  const atom = rt ? atomFor(rt, name, initial, opts) : null;
-  if (!rt && !warned) {
+  // Without a runtime at mount this is plain React state (initialised only then).
+  const [local, setLocal] = useState<unknown>(() => (rt ? NONE : typeof initial === "function" ? (initial as () => T)() : initial));
+  // The runtime and atom this component used last: kept when the runtime goes away (the name's atom on that runtime,
+  // so a name change still reaches that name's value), the start of a new runtime's atom.
+  const kept = useRef<[Runtime, Atom<T>] | null>(null);
+  const k = kept.current?.[1];
+  const seed = k ? (k.name === name ? () => k.get() : initial) : local !== NONE ? () => local as T : initial;
+  const from = rt ?? kept.current?.[0];
+  const atom = from ? atomFor(from, name, seed, opts) : null;
+  if (from) kept.current = [from, atom!];
+  if (!atom && !warned) {
     warned = true;
     (globalThis as { console?: Console }).console?.info?.(`[GenClass] useGenClassState("${name}"): no runtime (GenClass.init() not called); using plain React state.`);
   }
-  // Without a runtime this is plain React state (initialised only then).
-  const [local, setLocal] = useState<T>(() => (atom ? (undefined as T) : typeof initial === "function" ? (initial as () => T)() : initial));
   const subscribe = useCallback((cb: () => void) => (atom ? atom.subscribe(() => cb()) : noop), [atom]);
   const get = useCallback(() => (atom ? atom.get() : undefined), [atom]);
   const value = useSyncExternalStore(subscribe, get, get);
@@ -98,7 +112,7 @@ export function useGenClassState<T>(name: string, initial: T | (() => T), opts?:
     },
     [atom],
   );
-  return [atom ? (value as T) : local, set];
+  return [atom ? (value as T) : (local as T), set];
 }
 
 /** Subscribe to any Atom<T> (from runtime.atom or runtime.guard): [value, set], like useState. */

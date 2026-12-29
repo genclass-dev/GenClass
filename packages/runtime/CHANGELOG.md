@@ -2,8 +2,13 @@
 
 ## Unreleased
 
-- The text model with `ortWasmPaths` on your own server and one thread, on a cross-origin isolated page, takes ONNX
-  Runtime's loader file from there too. It asked jsDelivr for it, and failed where jsDelivr is blocked.
+- React: `useGenClassState` keeps its value when GenClass is destroyed or starts later.
+- Text model: with `ortWasmPaths` on your own server and one thread, on a cross-origin isolated page, ONNX Runtime's
+  loader file comes from there too. It was asked of jsDelivr, and the model failed where jsDelivr is blocked.
+- Text model: ONNX Runtime's wasm is checked by size and sha256, so a wrong file is never cached.
+- Text model: `model.unloadAfterIdleMs` no longer counts the time a load takes, so a slow download can finish.
+- Text model: a failed load is no longer blamed on an unrelated blocked request of the page.
+- Visual checks: a hidden tab no longer queues checks. One runs when it is visible again.
 
 ## 1.0.0 (2026-12-27)
 

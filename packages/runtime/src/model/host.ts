@@ -317,7 +317,7 @@ class Host implements ModelHost {
       const b = blockedFetch(s.error, this.violations, pageOrigin());
       if (b) s = { ...s, blocked: b };
     }
-    if (s.state === "ready" || s.state === "skipped") this.stopCspWatch();
+    if (s.state !== "loading") this.stopCspWatch(); // ready, skipped or error: the page's later violations are not ours
     this.st = s;
     this.notify();
     if (s.state === "ready") this.settleReady(null);

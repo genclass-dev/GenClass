@@ -2,12 +2,13 @@
 // Scheduling and budgets of the measured visual checks (docs/runtime/VISUAL.md sections 2.2, 2.3 and 8;
 // src/visual/engine.ts) on the injected FakeClock: no layout engine means zero findings and nothing installed; slices
 // end at budgetMs; a pass ends as partial at passBudgetMs; one slow read backs off; the session budget stops
-// incremental checks; GenClass's own attribute writes are not app mutations; a hidden tab waits; the settle wait
-// ends after 500 ms with nothing in flight and no DOM change, or at its 10 s cap on a page animating inline styles
-// (unless the animation is inside [data-genclass-ignore]) or with a request that never ends, and both the quiet
-// window and the cap start after the fonts wait; page-blank looks three times before it reports. Text checks: the
-// first-pass schedule in VISUAL.md, API.md and the README names the delays and caps src/visual/start.ts and engine.ts
-// use (each text is found by its heading or bold lead; the rest of the wording is not pinned).
+// incremental checks; GenClass's own attribute writes are not app mutations; a hidden tab waits, and DOM updates
+// while it is hidden queue one re-check, not one per update; a full pass already queued counts for the 30 s spacing;
+// the settle wait ends after 500 ms with nothing in flight and no DOM change, or at its 10 s cap on a page animating
+// inline styles (unless the animation is inside [data-genclass-ignore]) or with a request that never ends, and both
+// the quiet window and the cap start after the fonts wait; page-blank looks three times before it reports. Text
+// checks: the first-pass schedule in VISUAL.md, API.md and the README names the delays and caps src/visual/start.ts and
+// engine.ts use (each text is found by its heading or bold lead; the rest of the wording is not pinned).
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -215,6 +216,66 @@ describe("visual scheduling (VISUAL.md 8)", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await drain();
     expect(done).toBe(true);
+    v.stop();
+  });
+
+  it("DOM updates in a hidden tab queue no backlog: one full pass when it is shown again, not one per update", async () => {
+    withLayout();
+    const clock = new FakeClock();
+    const v = new Visual(host(clock), { on: true }, [], false);
+    const i = v as unknown as Internals & { lastFull: number };
+    i.settledAt = clock.now();
+    i.lastFull = clock.now();
+    let full = 0;
+    let sub = 0;
+    const orig = i.pass.bind(v);
+    i.pass = (roots, manual) => {
+      if (roots) sub++;
+      else full++;
+      return orig(roots, manual);
+    };
+    document.body.innerHTML = "<p>Hi</p>";
+    const p = document.querySelector("p")!;
+    const rec = (target: Node, attributeName: string) =>
+      ({ type: "attributes", attributeName, target, addedNodes: [] as unknown as NodeList, removedNodes: [] as unknown as NodeList }) as unknown as MutationRecord;
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    // a dashboard re-rendering once a minute for 30 minutes while the tab sits in the background
+    for (let n = 0; n < 30; n++) {
+      await clock.advance(60_000);
+      i.onMutations([rec(document.body, "class"), rec(p, "title")]);
+      await clock.advance(1500);
+    }
+    expect(full + sub).toBeLessThanOrEqual(1);
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    for (let n = 0; n < 400; n++) await clock.advance(100);
+    expect(full).toBe(1);
+    expect(sub).toBe(0);
+    v.stop();
+  });
+
+  it("a full pass waiting behind other work counts for the 30 s spacing: later updates do not queue a second one", async () => {
+    withLayout();
+    const clock = new FakeClock();
+    const v = new Visual(host(clock), { on: true }, [], false);
+    const i = v as unknown as Internals & { lastFull: number; enqueue(fn: () => Promise<unknown>): Promise<unknown> };
+    i.settledAt = clock.now();
+    let full = 0;
+    const orig = i.pass.bind(v);
+    i.pass = (roots, manual) => {
+      if (!roots) full++;
+      return orig(roots, manual);
+    };
+    let release!: () => void;
+    void i.enqueue(() => new Promise<void>((r) => (release = r)));
+    const rec = { type: "attributes", attributeName: "class", target: document.body, addedNodes: [] as unknown as NodeList, removedNodes: [] as unknown as NodeList } as unknown as MutationRecord;
+    for (let n = 0; n < 5; n++) {
+      i.onMutations([rec]);
+      await clock.advance(1500);
+    }
+    release();
+    for (let n = 0; n < 100; n++) await clock.advance(100);
+    expect(full).toBe(1);
     v.stop();
   });
 });

@@ -34,10 +34,13 @@ function originOf(u: string, base?: string): string | null {
   }
 }
 
-/** Keeps the fields we use; ignores events about inline code (blockedURI "inline", "eval", ...). */
+/**
+ * Keeps the fields we use; ignores events about inline code (blockedURI "inline", "eval", ...) and report-only ones
+ * (a policy in report-only mode blocks nothing, so it never explains a failed load).
+ */
 export function violationOf(ev: unknown): CspViolation | null {
-  const e = ev as { blockedURI?: unknown; effectiveDirective?: unknown; violatedDirective?: unknown } | null;
-  const uri = typeof e?.blockedURI === "string" ? e.blockedURI : "";
+  const e = ev as { blockedURI?: unknown; effectiveDirective?: unknown; violatedDirective?: unknown; disposition?: unknown } | null;
+  const uri = typeof e?.blockedURI === "string" && e.disposition !== "report" ? e.blockedURI : "";
   if (!/^https?:/i.test(uri)) return null;
   const d = typeof e?.effectiveDirective === "string" && e.effectiveDirective ? e.effectiveDirective : typeof e?.violatedDirective === "string" ? e.violatedDirective : "";
   return { blockedURI: uri, directive: d.split(/\s/)[0] ?? "" };
@@ -45,16 +48,17 @@ export function violationOf(ev: unknown): CspViolation | null {
 
 /**
  * The blocked download behind a load error, or null when the error is something else (an HTTP status, a bad
- * checksum, a WebGPU failure, a same-origin URL that failed). A CSP violation whose origin appears in the error (or
- * any violation, when the error names no URL) wins; otherwise a network-type error on a cross-origin URL counts as
- * a probable block.
+ * checksum, a WebGPU failure, a worker crash, a same-origin URL that failed). A CSP violation whose origin appears in
+ * the error wins (a blocked redirect too: CSP reports it under the request's original URL); else, when the error names
+ * no URL, a blocked worker script (worker-src). The page's other violations (an analytics beacon, a third-party
+ * script) never explain it. Otherwise a network-type error on a cross-origin URL counts as a probable block.
  */
 export function blockedFetch(error: string | undefined, violations: readonly CspViolation[], pageOrigin?: string | null): BlockedFetch | null {
   const msg = String(error ?? "");
   const urls = msg.match(URL_RE) ?? [];
   const origins = new Set(urls.map((u) => originOf(u)).filter((o): o is string => !!o));
   const vs = violations.filter((v) => !!originOf(v.blockedURI) && originOf(v.blockedURI) !== pageOrigin);
-  const v = vs.find((x) => origins.has(originOf(x.blockedURI)!)) ?? (origins.size === 0 || NETWORK_RE.test(msg) ? vs[0] : undefined);
+  const v = vs.find((x) => origins.has(originOf(x.blockedURI)!)) ?? vs.find((x) => !origins.size && x.directive === "worker-src");
   if (v) return { url: v.blockedURI, origin: originOf(v.blockedURI)!, csp: true, ...(v.directive ? { directive: v.directive } : {}) };
   if (!NETWORK_RE.test(msg)) return null;
   // the URL the network error was about: the one right before it ("... failed for <url>: Failed to fetch")

@@ -1,14 +1,17 @@
 // Model card, plan order, cached downloads (Cache Storage + sha256 + progress) and the backend load sequence,
 // with an in-memory model directory, Cache Storage and onnxruntime.
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { browserClock } from "../../src/clock.js";
 import { ROUND_TRIP_MS, TYPICAL_TOKENS, typicalLatency } from "../../src/decide/decider.js";
 import { HOLD_MAX_MS, holdBudget, policyConfig } from "../../src/decide/policy.js";
-import { ModelBackend, ORT_GLUE_FILES, ORT_SESSION_LOG, ORT_WASM_FILES, type ModelHostStatus, type OrtBuild } from "../../src/model/backend.js";
+import { ModelBackend, ORT_GLUE_FILES, ORT_SESSION_LOG, ORT_WASM_FILES, ORT_WASM_PINS, type ModelHostStatus, type OrtBuild } from "../../src/model/backend.js";
 import type { OrtLike } from "../../src/model/engine.js";
 import { ModelIntegrityError, ModelLoadError, ModelNotReadyError, ModelUnsupportedError } from "../../src/model/errors.js";
-import { fetchCard, fetchFile, parseCard, planOrder, type GpuInfo } from "../../src/model/loader.js";
+import { DEFAULT_CACHE_NAME, fetchCard, fetchFile, parseCard, planOrder, type GpuInfo } from "../../src/model/loader.js";
 import { bytesToUnicode } from "../../src/model/tokenizer.js";
 import type { Clock } from "../../src/types.js";
 import { FakeClock } from "../helpers.js";
@@ -40,6 +43,19 @@ class FakeCacheStorage {
 
 const sha = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
 const enc = new TextEncoder();
+
+/** The installed onnxruntime-web's dist/ (its exports hide ./package.json; tsup.config.ts finds it the same way). */
+const ORT_DIR = (() => {
+  const main = createRequire(import.meta.url).resolve("onnxruntime-web");
+  return main.slice(0, main.lastIndexOf(`${sep}onnxruntime-web${sep}`) + `${sep}onnxruntime-web`.length);
+})();
+const ortWasmFiles = new Map<string, Uint8Array>();
+/** The real .wasm file of the pinned onnxruntime-web (what jsDelivr serves for that version), read once. */
+function ortWasm(file: string): Uint8Array {
+  let b = ortWasmFiles.get(file);
+  if (!b) ortWasmFiles.set(file, (b = new Uint8Array(readFileSync(join(ORT_DIR, "dist", file)))));
+  return b;
+}
 
 /** An in-memory model directory served by a fake fetch that logs every request. */
 function modelDir(opts: { onnxBytes?: number; v01?: boolean; gate?: unknown } = {}) {
@@ -87,20 +103,19 @@ function modelDir(opts: { onnxBytes?: number; v01?: boolean; gate?: unknown } = 
         files: { tokenizer: spec("tokenizer.json"), calibration: spec("calibration.json"), meta: spec("meta.json") },
       };
   files["model.json"] = enc.encode(JSON.stringify(card));
-  const wasm = new Uint8Array(5000).fill(9);
   const log: string[] = [];
   let down = false;
   const fetchFn = (async (input: RequestInfo | URL) => {
     const url = String(input);
     log.push(url);
     if (down) throw new TypeError("network down");
-    if (url.endsWith(ORT_WASM_FILES.webgpu) || url.endsWith(ORT_WASM_FILES.wasm)) return new Response(wasm, { status: 200 });
+    for (const f of Object.values(ORT_WASM_FILES)) if (url.endsWith(f)) return new Response(ortWasm(f), { status: 200 });
     const name = url.replace("https://cdn.test/model/", "");
     const body = files[name];
     if (!body) return new Response("not found", { status: 404 });
     return new Response(body, { status: 200, headers: { "content-length": String(body.byteLength) } });
   }) as typeof fetch;
-  return { files, card, fetch: fetchFn, log, wasm, setDown: (v: boolean) => (down = v) };
+  return { files, card, fetch: fetchFn, log, setDown: (v: boolean) => (down = v) };
 }
 
 /**
@@ -490,5 +505,82 @@ describe("ModelBackend load (CONTRACT §10)", () => {
     await b.load({ baseUrl: "https://cdn.test/model/", ortWasmPaths: "https://app.test/genclass-model/ort/", warmup: false });
     expect(statuses.at(-1)).toMatchObject({ state: "ready", threads: 1 });
     expect(ort.env.wasm.wasmPaths).toBeUndefined();
+  });
+});
+
+// ------------------------------------------------------------------------------------------- ORT wasm pin
+
+describe("the ORT wasm is verified by its size and sha256, not its version tag alone (CONTRACT §10: verified, cached downloads)", () => {
+  const CDN = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/";
+  const WASM_URL = `${CDN}${ORT_WASM_FILES.wasm}`;
+  const HTML = "<!doctype html><html><head><title>Shop</title></head><body><div id=root></div></body></html>";
+
+  /** One page load on WASM: what ORT was handed as wasmBinary when the session was created, and the final status. */
+  async function load(caches: FakeCacheStorage, fetchFn: typeof fetch) {
+    const ort = fakeOrt();
+    const handed: unknown[] = [];
+    const create = ort.InferenceSession.create;
+    ort.InferenceSession.create = async (bytes: Uint8Array, o?: Record<string, unknown>) => {
+      handed.push(ort.env.wasm.wasmBinary);
+      return create(bytes, o);
+    };
+    const statuses: ModelHostStatus[] = [];
+    const b = new ModelBackend({ ort: async () => ort, fetch: fetchFn, caches: caches as unknown as CacheStorage, clock: browserClock, emit: (s) => statuses.push(s), probeGpu: async () => NO_GPU, inWorker: true });
+    await b.load({ baseUrl: "https://cdn.test/model/", warmup: false });
+    return { ort, handed, status: statuses.at(-1) as ModelHostStatus };
+  }
+  const cachedWasm = async (caches: FakeCacheStorage) => (await caches.open(DEFAULT_CACHE_NAME)).store.get(WASM_URL);
+
+  it("a wrong 200 body (an SPA's index.html for a missing file) is never cached or handed to ORT; the next load fetches the real file", async () => {
+    const d = modelDir();
+    const caches = new FakeCacheStorage();
+    let html = true;
+    const f = (async (input: RequestInfo | URL) =>
+      html && String(input) === WASM_URL ? new Response(HTML, { status: 200, headers: { "content-type": "text/html" } }) : d.fetch(input)) as typeof fetch;
+    const first = await load(caches, f);
+    expect(first.handed).toEqual([undefined]); // not the page's HTML: ORT is told to fetch its wasm itself
+    expect(first.ort.env.wasm.wasmPaths).toBe(CDN);
+    expect(await cachedWasm(caches)).toBeUndefined();
+
+    html = false; // the developer deploys the files
+    d.log.length = 0;
+    const second = await load(caches, f);
+    expect(d.log).toContain(WASM_URL);
+    expect(second.handed.length).toBe(1);
+    expect(sha(second.handed[0] as Uint8Array)).toBe(sha(ortWasm(ORT_WASM_FILES.wasm)));
+    const entry = await cachedWasm(caches);
+    expect(sha(new Uint8Array(await entry!.clone().arrayBuffer()))).toBe(sha(ortWasm(ORT_WASM_FILES.wasm)));
+  });
+
+  it("another version's wasm cached under this version's tag (a self-hosted path not refreshed after an upgrade) is replaced", async () => {
+    const d = modelDir();
+    const caches = new FakeCacheStorage();
+    const stale = new Uint8Array(ortWasm(ORT_WASM_FILES.wasm).byteLength - 1000).fill(7);
+    stale.set([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]); // real wasm magic: it would compile, then fail to link with this ORT
+    (await caches.open(DEFAULT_CACHE_NAME)).store.set(WASM_URL, new Response(stale, { headers: { "x-genclass-tag": "onnxruntime-web@1.30.0" } }));
+    const { handed } = await load(caches, d.fetch);
+    expect(d.log).toContain(WASM_URL);
+    expect(sha(handed[0] as Uint8Array)).toBe(sha(ortWasm(ORT_WASM_FILES.wasm)));
+    expect((await cachedWasm(caches))!.headers.get("x-genclass-sha256")).toBe(sha(ortWasm(ORT_WASM_FILES.wasm)));
+  });
+
+  it("the right file cached before it was pinned (tag only) is hashed once and kept: no second download", async () => {
+    const d = modelDir();
+    const caches = new FakeCacheStorage();
+    (await caches.open(DEFAULT_CACHE_NAME)).store.set(WASM_URL, new Response(ortWasm(ORT_WASM_FILES.wasm), { headers: { "x-genclass-tag": "onnxruntime-web@1.30.0" } }));
+    const { handed, status } = await load(caches, d.fetch);
+    expect(status.state).toBe("ready");
+    expect(d.log).not.toContain(WASM_URL);
+    expect(sha(handed[0] as Uint8Array)).toBe(sha(ortWasm(ORT_WASM_FILES.wasm)));
+    expect((await cachedWasm(caches))!.headers.get("x-genclass-sha256")).toBe(sha(ortWasm(ORT_WASM_FILES.wasm))); // stored with it now
+  });
+
+  it("ORT_WASM_PINS are the installed onnxruntime-web's own files, for the version package.json pins", () => {
+    const pkg = JSON.parse(readFileSync(join(__dirname, "..", "..", "package.json"), "utf8")) as { dependencies: Record<string, string> };
+    expect(ORT_WASM_PINS.version).toBe(pkg.dependencies["onnxruntime-web"]);
+    for (const build of ["wasm", "webgpu"] as const) {
+      const bytes = ortWasm(ORT_WASM_FILES[build]);
+      expect(ORT_WASM_PINS[build], `${build}: update ORT_WASM_PINS in src/model/backend.ts`).toEqual({ bytes: bytes.byteLength, sha256: sha(bytes) });
+    }
   });
 });

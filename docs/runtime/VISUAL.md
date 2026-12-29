@@ -1123,7 +1123,8 @@ All timers are Clock timers; idle callbacks come from the injected global (secti
    `class`, `style`, `hidden`, `src`, `srcset`, `width`, `height`, `open`) collects dirty roots, dropping a root when an
    ancestor is already queued. After 1,000 ms of quiet and an idle callback, only those subtrees are re-checked. A
    class or style change on `html` or `body`, a dirty root larger than `maxElements`, or a route change schedules a full
-   pass, at most one every 30 s. Image `load`/`error` queue that image. A `resize`, debounced 1,000 ms, queues the
+   pass, at most one every 30 s (counted from when it is queued and from when it ends). While the tab is hidden nothing
+   is queued: the dirty roots and a wanted full pass are kept, and one re-check runs when it is visible again. Image `load`/`error` queue that image. A `resize`, debounced 1,000 ms, queues the
    overflow check. `pageshow` with `persisted` queues one re-check. Mutations of `data-genclass-fix` and anything
    inside `[data-genclass-ignore]` (the devtools host) are ignored. More than 3,000 records in a second (an animation
    library writing inline styles on every frame) rest the observer for 5 s, then one full pass runs.

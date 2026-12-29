@@ -317,3 +317,96 @@ describe("react + the real runtime", () => {
     S.rt.destroy();
   });
 });
+
+describe("useGenClassState when the runtime goes away or arrives after mount (CONTRACT §2 adapters)", () => {
+  function make(name: string, initial: string[]) {
+    const api: { set?: (v: string[]) => void } = {};
+    function List() {
+      const [items, set] = useGenClassState(name, initial);
+      api.set = set;
+      return createElement("span", { id: "v" }, items.join(","));
+    }
+    return { List, api };
+  }
+
+  it("keeps the value (and shared state) after GenClass.destroy()", () => {
+    const rt = new MockRuntime();
+    const { List, api } = make("results", ["a", "b"]);
+    const two = () => createElement("div", null, createElement(List), createElement(Other));
+    function Other() {
+      const [items] = useGenClassState("results", ["a", "b"]);
+      return createElement("i", { id: "o" }, items.join(","));
+    }
+    render(withRt(rt, two()));
+    act(() => api.set!(["c"]));
+    expect(text("#v")).toBe("c");
+    act(() => root!.render(withRt(null, two()))); // the runtime is gone (destroy(), or an explicit null)
+    expect(text("#v")).toBe("c");
+    act(() => api.set!(["d"]));
+    expect(text("#v")).toBe("d");
+    expect(text("#o")).toBe("d"); // components that shared the name still share it
+  });
+
+  it("starts the atom from what the component shows when a runtime arrives after mount", () => {
+    const rt = new MockRuntime();
+    const { List, api } = make("q", []);
+    render(withRt(null, createElement(List)));
+    act(() => api.set!(["typed by the user"]));
+    act(() => root!.render(withRt(rt, createElement(List)))); // GenClass.init() after the first render
+    expect(text("#v")).toBe("typed by the user");
+    expect(getGenClassAtom<string[]>(rt, "q")?.get()).toEqual(["typed by the user"]);
+    act(() => api.set!(["more"]));
+    expect(getGenClassAtom<string[]>(rt, "q")?.get()).toEqual(["more"]);
+
+    const rt2 = new MockRuntime(); // destroy() then init() again: the new runtime's atom continues from it
+    act(() => root!.render(withRt(rt2, createElement(List))));
+    expect(text("#v")).toBe("more");
+    expect(getGenClassAtom<string[]>(rt2, "q")?.get()).toEqual(["more"]);
+  });
+
+  it("after GenClass.destroy(), a name change reaches that name's value, never writing into the old name's", () => {
+    for (const rt of [new MockRuntime(), setup({ mode: undefined }).rt as Runtime]) {
+      const api: { set?: (v: string) => void } = {};
+      function Chat({ id }: { id: string }) {
+        const [draft, set] = useGenClassState(`draft.${id}`, "");
+        api.set = set;
+        return createElement("span", { id: "v" }, draft);
+      }
+      function Side() {
+        const [a] = useGenClassState("draft.A", "");
+        const [b] = useGenClassState("draft.B", "");
+        return createElement("i", { id: "o" }, `${a}|${b}`);
+      }
+      const page = (r: Runtime | null, id: string) => withRt(r, createElement("div", null, createElement(Chat, { id }), createElement(Side)));
+      render(page(rt, "A"));
+      act(() => api.set!("hello A"));
+      act(() => {
+        rt.destroy(); // consent withdrawn: GenClass.destroy()
+        root!.render(page(null, "A"));
+      });
+      act(() => root!.render(page(null, "B"))); // then the user switches conversation
+      expect(text("#v")).toBe(""); // B's draft, as with the runtime alive
+      act(() => api.set!("typed on B"));
+      expect(text("#v")).toBe("typed on B");
+      expect(text("#o")).toBe("hello A|typed on B"); // A's draft is untouched; B's is shared by name
+      act(() => root!.render(page(null, "A")));
+      expect(text("#v")).toBe("hello A");
+      act(() => root?.unmount());
+      root = null;
+    }
+  });
+
+  it("a new name still starts from its initial value", () => {
+    const rt = new MockRuntime();
+    let set!: (v: number) => void;
+    function Row({ id }: { id: string }) {
+      const [n, s] = useGenClassState(`row.${id}`, 0);
+      set = s;
+      return createElement("span", { id: "v" }, String(n));
+    }
+    render(withRt(rt, createElement(Row, { id: "1" })));
+    act(() => set(5));
+    act(() => root!.render(withRt(rt, createElement(Row, { id: "2" }))));
+    expect(text("#v")).toBe("0");
+  });
+});
