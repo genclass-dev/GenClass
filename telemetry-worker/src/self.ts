@@ -33,7 +33,14 @@
 //   /api/account/self-watch, src/auth.ts; src/watch.ts pairRecording). That is all it sends, and only when a
 //   recording exists: an opt-out, a visit from a consent region or a blocked CDN means no id and no request.
 //   PRIVACY.md "GenClass on genclass.dev's own pages" says so; change the two together.
+// - Visitor analytics (docs/runtime/ANALYTICS.md section 7) are on in the tag only for a visitor who may be counted
+//   without asking first (selfCounts): these pages have no consent banner, and analytics keep a visit id in the browser,
+//   so the page itself must not start them elsewhere. The site's worker has the same rule for the public pages
+//   (genclass-site, site/src/visitor-counts.js). They name a clicked element from the page's markup and a link by its
+//   path, with ids and secrets as ":id"; test/self.test.ts reads every element of the pages as they do.
 // - Never throws into a response: any failure returns the page as it was.
+
+import { consentRegion } from "./watch.js";
 
 /** The runtime these pages load, with the script-tag file's SRI hash (`npx @genclass/runtime@<version> init --dry-run`
  * prints it) and the onnxruntime-web version that runtime depends on (its package.json). Change the three together.
@@ -86,6 +93,17 @@ function endpointOf(env: SelfEnv): URL | null {
 /** The signed-in pages, where a recording is paired with the account (never the sample dashboard, which has none). */
 const SIGNED_IN = /^\/account(\/|$)/;
 
+/**
+ * Whether this visit may be counted by visitor analytics without asking first: never from a place where Live Watch
+ * records nobody (consentRegion), nor from one Cloudflare does not name, a Canadian province included.
+ */
+export function selfCounts(request: Request): boolean {
+  const cf = (request as unknown as { cf?: { country?: unknown; regionCode?: unknown } }).cf;
+  if (typeof cf?.country !== "string" || !cf.country) return false;
+  if (cf.country.toUpperCase() === "CA" && !(typeof cf.regionCode === "string" && cf.regionCode)) return false;
+  return !consentRegion(request);
+}
+
 /** Where the recorder keeps its recording's id: the runtime's STORE_KEY (packages/runtime/src/watch/index.ts) + the app's key. */
 export const WATCH_STORE = "genclass.watch.";
 
@@ -108,14 +126,14 @@ export function selfPair(nonce: string, token: string): string {
 
 /**
  * The script tag (and, for a collector of your own, the line that names its endpoint; with `pair`, the lines that say
- * whose visit it is), ending in a newline.
+ * whose visit it is; with `count`, visitor analytics on), ending in a newline.
  */
-export function selfTag(nonce: string, token: string, endpoint: URL | null = null, pair = false): string {
+export function selfTag(nonce: string, token: string, endpoint: URL | null = null, pair = false, count = false): string {
   // JSON inside a script element: "<" written as \u003c, so the address can never close the element
   const cfg = endpoint ? `<script nonce="${nonce}">window.GENCLASS_CONFIG=${JSON.stringify({ telemetry: { endpoint: endpoint.href } }).replace(/</g, "\\u003c")}</script>\n` : "";
   return (
     `${cfg}<script nonce="${nonce}" src="${RUNTIME_DIR}dist/genclass.global.min.js" integrity="${SELF_RUNTIME_SRI}" crossorigin="anonymous" defer ` +
-    `data-mode="heal" data-visual="fix" data-watch="on" data-token="${token}"></script>\n` +
+    `data-mode="heal" data-visual="fix" data-watch="on"${count ? ' data-analytics="on"' : ""} data-token="${token}"></script>\n` +
     (pair ? selfPair(nonce, token) : "")
   );
 }
@@ -160,7 +178,7 @@ export async function selfPage(request: Request, env: SelfEnv, res: Response): P
     const at = html.indexOf(HEAD_START);
     if (at < 0) return page(html);
     const cut = at + HEAD_START.length;
-    return page(html.slice(0, cut) + selfTag(nonce, token, endpoint, SIGNED_IN.test(path)) + html.slice(cut), policy);
+    return page(html.slice(0, cut) + selfTag(nonce, token, endpoint, SIGNED_IN.test(path), selfCounts(request)) + html.slice(cut), policy);
   } catch {
     return html === null ? res : page(html);
   }
