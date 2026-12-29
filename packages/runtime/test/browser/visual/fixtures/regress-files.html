@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Files still to load</title>
+<script src="/dist/genclass.global.js" data-model="off" data-telemetry="off"></script>
+<style>
+  /* Files a lazy loader has not used yet (VISUAL.md 19, the hand check of 2026-12-25): their address waits in a data-
+     attribute, and until then src answers with something that is not a picture (/f/clean.html, a page: 200). Each is
+     next to a real fault: the same address on screen, without a waiting address, or answering 404. */
+  body { margin: 0; padding: 24px; font: 16px/1.5 system-ui, sans-serif; color: #111827; background: #fff; }
+  img, video { display: block; width: 240px; height: 120px; margin: 8px 0; }
+  .later { margin-top: 1600px; }
+  .thumb { width: 105px; height: 140px; }
+</style>
+</head>
+<body>
+<img src="/f/clean.html?on-screen" data-src="/img/240x120.png" alt="On screen, never swapped" data-k="on-screen" data-expect="image-broken">
+<img class="thumb" src="/img/10x10.png" alt="A placeholder file">
+<img class="thumb" src="/img/600x200.png" alt="A squashed photo" data-k="squashed" data-expect="image-distorted">
+<div class="later">
+  <img src="/f/clean.html?lazy" data-src="/img/240x120.png" alt="Loads when it is near the screen">
+  <img src="/f/clean.html?attr" data-media-pc="/img/240x120.png" alt="Loads for this size of screen">
+  <picture><source data-srcset="/img/240x120.png"><img src="/f/clean.html?picture" alt="Loads through its source"></picture>
+  <video muted><source data-src="/missing/clip.mp4" type="video/mp4"></video>
+  <img src="/f/clean.html?plain" alt="A page instead of a picture" data-k="plain" data-expect="image-broken">
+  <img src="/missing/photo.jpg" data-src="/img/240x120.png" alt="Not found" data-k="gone" data-expect="image-broken">
+  <img src="/f/clean.html?used" data-src="/f/clean.html?used" alt="The loader used its address" data-k="used" data-expect="image-broken">
+  <video muted data-k="video" data-expect="media-failed"><source src="/missing/clip.mp4" type="video/mp4"></video>
+</div>
+</body>
+</html>

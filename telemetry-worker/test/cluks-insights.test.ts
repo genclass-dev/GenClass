@@ -9,7 +9,7 @@ import { call, createApp, setup, signedIn } from "./account-helpers.js";
 const page = (route: string, i: number, t: number, extra: Record<string, unknown> = {}) => ({ i, t, ms: 20000, c: 0, sc: 0, route, load: 1, dev: "desktop", w: 1400, h: 800, clicks: 0, rage: 0, dead: 0, errors: 0, findings: 0, depth: 1200, ...extra });
 const row = (rec: string, pages: ReturnType<typeof page>[], clicks: Record<string, unknown>[] = [], steps: Record<string, unknown>[] = [], problems: Record<string, unknown>[] = []): InsightRow => ({
   rec, started: "2026-12-10T10:00:00.000Z", device: "desktop", country: "CA", dur_ms: 30000, pages: pages.length, clicks: clicks.length,
-  story: JSON.stringify({ v: 2, chunks: 1, ms: 30000, pages, steps: [{ t: 0, k: "open", s: `Opened ${pages[0]!.route}` }, ...steps], clicks, problems }),
+  story: JSON.stringify({ v: 3, chunks: 1, ms: 30000, pages, steps: [{ t: 0, k: "open", s: `Opened ${pages[0]!.route}` }, ...steps], clicks, problems }),
 });
 const click = (p: number, l: string, extra: Record<string, unknown> = {}) => ({ t: 1000, p, x: 1, y: 1, w: 1400, k: "k", g: "button", l, ...extra });
 
@@ -37,6 +37,24 @@ describe("Cluks suggestions: the digest of recordings", () => {
     expect(samples.some((x) => x.rec === "r4")).toBe(false); // no clicks, one page: not worth reading
     expect([...recs].sort()).toEqual(["r1", "r2", "r3", "r4"]);
     expect(insightDigest(ROWS).digest).toEqual(digest);
+  });
+
+  it("a story kept before version 3 counts an add to cart on a link or a div too, and its words stay out", () => {
+    // 20 visits see a product; 6 press a link, 3 a div and 1 a button, and all 10 of them reach the cart
+    const kept = (v: number, said = ""): InsightRow[] => Array.from({ length: 20 }, (_, i) => {
+      const buy = i < 6 ? { g: "a", l: `Add to cart${said}` } : i < 9 ? { g: "div", l: `Buy now${said}` } : { g: "button", l: "Add to cart" };
+      const r = i < 10 ? row(`o${i}`, [page("/product/:id", 0, 0), page("/cart", 1, 10000)], [click(0, "", buy)]) : row(`o${i}`, [page("/product/:id", 0, 0)], [click(0, `Winter sale${said}`, { g: "div" })]);
+      return { ...r, story: JSON.stringify({ ...JSON.parse(r.story), v }) };
+    });
+    const old = insightDigest(kept(2, " my private note"));
+    expect(old.digest.shop_funnel).toEqual({ visits: 20, saw_a_product: 20, clicked_add_to_cart: 10, reached_cart: 10, reached_checkout: 0, reached_order_done: 0 });
+    expect((old.digest.drop_offs as { step: string; stopped_pct: number }[]).map((x) => [x.step, x.stopped_pct])).toEqual([["saw a product -> clicked add to cart", 50], ["clicked add to cart -> opened the cart", 0], ["opened the cart -> started checkout", 100]]);
+    // the same funnel as when the stories are made again
+    const now = insightDigest(kept(3)).digest;
+    expect([old.digest.shop_funnel, old.digest.drop_offs]).toEqual([now.shop_funnel, now.drop_offs]);
+    // only the count is read from those words: they may be what a visitor wrote in an editor
+    expect(old.samples.length).toBeGreaterThan(0);
+    expect(JSON.stringify([old.digest, old.samples])).not.toMatch(/private note|Buy now|Winter sale/);
   });
 
   it("checks the model's answer: known recordings only, at most five, no em dashes", () => {

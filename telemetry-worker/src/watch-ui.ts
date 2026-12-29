@@ -47,15 +47,15 @@ export const WATCH_CSS = `
 .lw-tile:hover .lw-dev{border-color:var(--lw-cap)}
 .lw-tile:focus-visible .lw-dev{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent),var(--lw-shadow)}
 .lw-tile.small .lw-bar{display:none}
-.lw-tile[data-dev="mobile"] .lw-dev{border-radius:30px;padding:9px 7px}
+.lw-tile[data-device="mobile"] .lw-dev{border-radius:30px;padding:9px 7px}
 .lw-tile.hot .lw-dev{border-color:var(--warn-f);box-shadow:0 0 0 2px var(--warn-f),var(--lw-shadow)}
 .lw-tile.focus .lw-dev{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent),var(--lw-shadow)}
 .lw-tile.idle .lw-scr,.lw-tile.away .lw-scr{opacity:.5}
 .lw-bar{display:flex;justify-content:center;margin:0 0 6px}
 .lw-url{max-width:86%;height:20px;display:flex;align-items:center;padding:0 10px;border-radius:5px;background:var(--lw-bar);color:var(--lw-cap);font:11px/1 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lw-tile[data-dev="mobile"] .lw-url{border-radius:10px;max-width:80%}
+.lw-tile[data-device="mobile"] .lw-url{border-radius:10px;max-width:80%}
 .lw-scr{position:relative;overflow:hidden;border-radius:7px;background:#fff;transition:opacity .3s ease}
-.lw-tile[data-dev="mobile"] .lw-scr{border-radius:22px}
+.lw-tile[data-device="mobile"] .lw-scr{border-radius:22px}
 .lw-scr iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;pointer-events:none;background:#fff}
 .lw-tile.off .lw-scr iframe,.lw-tile.nosnap .lw-scr iframe{visibility:hidden}
 .lw-tile.nosnap .lw-scr{background:var(--lw-bar)}
@@ -107,6 +107,17 @@ export const WATCH_CSS = `
 .lw-card h2{font:600 20px/1.25 var(--sans);margin:6px 0 8px}
 .lw-card p{color:var(--ink2);font-size:14px;line-height:1.5}
 .lw-card .acts{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}
+/* Clips: the Share panel's preview and the public page */
+.cs-part{margin:0;min-width:0}
+.cs-part .lw-tile{width:max-content;margin:0 auto}
+.cs-part .lw-tile :is(.lw-dev,.lw-url,.lw-scr){border-radius:0}
+.cs-label{font:500 13px/1.3 var(--sans);color:#AEB4C2;text-align:center;margin:0 0 10px}
+.cs-cap{margin:12px auto 0;min-height:42px;max-width:52ch;font:500 15px/1.4 var(--sans);color:#E9EBF1;text-align:center;text-wrap:balance}
+.cs-part+.cs-part{margin-top:24px}
+.cs-side{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start;align-content:start}
+.cs-side .cs-part+.cs-part{margin-top:0}
+.cs-part .lw-dev.cs-problem{border-color:#FF6A4D;box-shadow:0 0 0 2px #FF6A4D,var(--lw-shadow)}
+.cs-part .lw-dev.cs-fix{border-color:#3DDC97;box-shadow:0 0 0 2px #3DDC97,var(--lw-shadow)}
 /* Recordings */
 .rc-meter{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink2)}
 .rc-meter .bar{width:120px;height:4px;background:var(--s300);position:relative;overflow:hidden;border-radius:2px}
@@ -148,6 +159,7 @@ tr.rc-r:hover .rc-play-l{color:var(--ink)}
 .rc-tl .mk{position:absolute;top:18px;width:2px;height:6px;margin-left:-1px;background:#5E6576}
 .rc-tl .mk.s{top:5px;height:6px;background:#AEB4C2}
 .rc-tl .mk.f{top:3px;height:22px;width:2px;background:#FF6A4D}
+.rc-tl .mk.g{top:3px;height:22px;width:2px;background:#3DDC97;z-index:1}
 .rc-speed{display:inline-flex;border:1px solid #2C323D}
 .rc-speed button{height:28px;min-width:34px;border:0;background:transparent;color:#8B92A2;font:12px var(--num);cursor:pointer}
 .rc-speed button+button{border-left:1px solid #2C323D}
@@ -197,7 +209,7 @@ export function watchSections(): string {
   <div id="rc-body"><p class="quiet">Loading recordings…</p></div>
 </section>
 <div class="rc-player" id="rc-player" role="dialog" aria-modal="true" aria-label="Recording">
-  <div class="rc-top"><b id="rc-title">Recording</b><span id="rc-meta"></span><span class="sp"></span><button class="btn sm ghost hidden" type="button" id="rc-del">Delete</button><button class="rc-x" type="button" id="rc-close" aria-label="Close (Esc)">${icon("x", 14)}</button></div>
+  <div class="rc-top"><b id="rc-title">Recording</b><span id="rc-meta"></span><span class="sp"></span><button class="btn sm ghost hidden" type="button" id="rc-share">Share</button><button class="btn sm ghost hidden" type="button" id="rc-del">Delete</button><button class="rc-x" type="button" id="rc-close" aria-label="Close (Esc)">${icon("x", 14)}</button></div>
   <div class="rc-stage" id="rc-stage"><div class="rc-skip" id="rc-skip">Skipping idle time</div></div>
   <div class="rc-ctl">
     <button class="rc-pp" type="button" id="rc-play" aria-label="Pause">${play}</button>
@@ -253,6 +265,12 @@ function watchClient(): void {
     const d = one(w.d, 40), about = one(w.w, 120);
     const name = d ? FOUND[d] || d : "";
     return name ? base + ": " + (w.p === "1" ? "possible " + name.toLowerCase() : name) + (about ? ": " + about : "") : base;
+  };
+  // a live fix in words: "Fixed live: Stale response"
+  const fixText = (e: any): string => {
+    const w = e[2] && typeof e[2] === "object" ? e[2] : {};
+    const d = one(w.d, 40);
+    return "Fixed live" + (d ? ": " + (FOUND[d] || d) : "");
   };
   // a recording's problems as its list row says them: "8\u00d7 TypeError: x is not a function (app.js:12)"
   const KIND_MANY: Record<string, [string, string]> = { error: ["JavaScript error", "JavaScript errors"], finding: ["GenClass finding", "GenClass findings"], rage: ["rage click", "rage clicks"] };
@@ -600,14 +618,14 @@ function watchClient(): void {
     px = -100;
     py = -100;
     onSize: (() => void) | null = null;
-    constructor(cls: string) {
+    constructor(cls: string, src: string = FRAME) {
       this.wrap = mk("div", cls);
       this.frame = document.createElement("iframe");
       this.frame.setAttribute("sandbox", "allow-same-origin");
       this.frame.setAttribute("tabindex", "-1");
       this.frame.setAttribute("aria-hidden", "true");
       this.frame.setAttribute("referrerpolicy", "no-referrer");
-      this.frame.src = FRAME;
+      this.frame.src = src;
       this.cur = mk("div", "lw-cur");
       this.wrap.appendChild(this.frame);
       this.wrap.appendChild(this.cur);
@@ -687,6 +705,8 @@ function watchClient(): void {
         case "F":
           if (!quick && e[2] === "rage") this.ring(this.px, this.py, true);
           return flagText(e);
+        case "G":
+          return fixText(e);
         case "H":
           return e[2] ? "Switched to another tab" : "Came back";
         case "X":
@@ -694,6 +714,127 @@ function watchClient(): void {
       }
       return null;
     }
+  }
+
+  // ------------------------------------------------------------------ clips (src/share-clip.ts): one or two, side by side
+  /** Plays clips together, over and over, each with what happens in it underneath. The Share panel's preview and the
+   *  public page (/s/<id>) are this same code, so one shows what the other will. */
+  class ClipShow {
+    box: any;
+    parts: { clip: any; says: any[]; screen: Screen; fig: any; dev: any; cap: any; i: number; said: number }[] = [];
+    t = 0;
+    ms = 0;
+    playing = true;
+    gone = false;
+    last = 0;
+    room: () => number;
+    tick: ((t: number, ms: number) => void) | null = null;
+    /** Called each time it has played to its end. */
+    ended: (() => void) | null = null;
+    fitted: () => void;
+    constructor(box: any, list: { label: string; clip: any; says: any[] }[], room: () => number) {
+      this.box = box;
+      this.room = room;
+      box.textContent = "";
+      for (const x of list) {
+        const fig = mk("figure", "cs-part");
+        if (x.label) fig.appendChild(mk("figcaption", "cs-label", x.label));
+        const holder = mk("div", "lw-tile");
+        holder.setAttribute("data-device", x.clip.dev || "desktop");
+        holder.style.position = "relative";
+        holder.style.cursor = "default";
+        const dev = mk("div", "lw-dev");
+        const scr = mk("div", "lw-scr");
+        const screen = new Screen("lw-screen", x.clip.images ? FRAME : FRAME + "?images=0");
+        screen.size(x.clip.w, x.clip.h);
+        scr.appendChild(screen.wrap);
+        dev.appendChild(scr);
+        holder.appendChild(dev);
+        fig.appendChild(holder);
+        const cap = mk("p", "cs-cap");
+        fig.appendChild(cap);
+        box.appendChild(fig);
+        screen.mirror.learn(x.clip.ev);
+        this.parts.push({ clip: x.clip, says: x.says || [], screen, fig, dev, cap, i: 0, said: -1 });
+        this.ms = Math.max(this.ms, x.clip.ms || 0);
+        screen.onSize = () => this.fit();
+      }
+      this.fitted = () => this.fit();
+      window.addEventListener("resize", this.fitted);
+      this.fit();
+      this.restart();
+      requestAnimationFrame((n) => {
+        this.last = n;
+        this.frame(n);
+      });
+    }
+    fit(): void {
+      const n = this.parts.length;
+      const W = this.box.clientWidth;
+      const H = this.room();
+      // what a clip takes besides its screen: its label, frame and caption
+      const over = Math.max(...this.parts.map((x) => x.fig.offsetHeight - x.screen.wrap.offsetHeight));
+      const most = (w: number, h: number): number => Math.min(...this.parts.map((x) => Math.min((w - 16) / x.screen.w, (h - over) / x.screen.h, 1)));
+      // next to each other or one above the other: whichever shows them larger
+      const beside = n > 1 ? most((W - 24) / 2, H) : 0;
+      const above = most(W, (H - 24 * (n - 1)) / n);
+      this.box.classList.toggle("cs-side", beside >= above);
+      const k = Math.max(beside, above);
+      for (const x of this.parts) x.screen.fit(Math.max(80, x.screen.w * k));
+    }
+    restart(): void {
+      this.t = 0;
+      for (const x of this.parts) {
+        x.i = 0;
+        x.said = -1;
+        x.cap.textContent = "";
+        x.dev.classList.remove("cs-problem", "cs-fix");
+      }
+      this.run(true);
+    }
+    run(first: boolean): void {
+      for (const x of this.parts) {
+        const ev = x.clip.ev;
+        while (x.i < ev.length && ev[x.i][1] <= this.t) {
+          const e = ev[x.i++];
+          x.screen.apply(e, first);
+        }
+        let k = -1;
+        for (let i = 0; i < x.says.length; i++) if (x.says[i].t <= this.t) k = i;
+        if (k !== x.said) {
+          x.said = k;
+          const y = x.says[k];
+          x.cap.textContent = y ? y.s : "";
+          x.dev.classList.remove("cs-problem", "cs-fix");
+          if (y) x.dev.classList.add(y.k === "fix" ? "cs-fix" : "cs-problem");
+        }
+      }
+      if (this.tick) this.tick(this.t, this.ms);
+    }
+    frame(n: number): void {
+      if (this.gone) return;
+      const dt = Math.min(250, n - this.last);
+      this.last = n;
+      if (this.playing) {
+        this.t += dt;
+        // its last picture stays a moment before it starts again
+        if (this.t > this.ms + 1600) {
+          if (this.ended) this.ended();
+          this.restart();
+        } else this.run(false);
+      }
+      requestAnimationFrame((x) => this.frame(x));
+    }
+    close(): void {
+      this.gone = true;
+      window.removeEventListener("resize", this.fitted);
+      this.box.textContent = "";
+    }
+  }
+  // the public page of a clip needs no more of this
+  if (P.share) {
+    (window as any).__gcWatch = { P, mk, ClipShow };
+    return;
   }
 
   // ------------------------------------------------------------------ data
@@ -850,7 +991,7 @@ function watchClient(): void {
       }
       return out;
     };
-    return { meta, recs, script, route, place: ["Toronto, CA", "Seattle, US", "Vancouver, CA", "London, GB", "Berlin, DE", "Calgary, CA"][seed % 6]! };
+    return { meta, recs, script, route, place: ["Toronto, CA", "Seattle, US", "Vancouver, CA", "Austin, US", "Chicago, US", "Calgary, CA"][seed % 6]! };
   }
 
   // ------------------------------------------------------------------ Live Watch
@@ -1098,7 +1239,8 @@ function watchClient(): void {
   }
   function makeTile(rec: string, dev: string, place: string, route: string): Tile {
     const el = mk("div", "lw-tile new nosnap");
-    el.setAttribute("data-dev", dev);
+    // never data-dev: src/mode.ts hides [data-dev] in Vibe Coder, and with it went every screen (2026-12-23)
+    el.setAttribute("data-device", dev);
     el.setAttribute("role", "listitem");
     el.setAttribute("tabindex", "0");
     const devEl = mk("div", "lw-dev");
@@ -1638,9 +1780,9 @@ function watchClient(): void {
       startSamples(9, "Sample visitors");
     } else if (!j || !j.plan || !j.plan.live_watch) lock(j);
     else {
-      if (!(j.recordings || []).length && !j.plan.used) {
-        $("lw-emptyt").textContent = "Recording is not on yet";
-        $("lw-emptys").textContent = "Turn it on in your app, then visitors appear here live.";
+      if (!(j.recordings || []).length && !j.plan.used_here) {
+        $("lw-emptyt").textContent = "No visits recorded yet";
+        $("lw-emptys").textContent = "Visitors appear here live once people open your site with recording on. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included.";
         $("lw-setup").classList.remove("hidden");
       }
       await refreshLive();
@@ -1681,7 +1823,7 @@ function watchClient(): void {
     if (j.sample) return renderSampleList();
     const plan = j.plan || {};
     const recs = j.recordings || [];
-    if (!recs.length && !plan.used) return renderSetup(j);
+    if (!recs.length && !plan.used_here) return renderSetup(j);
     if (j.upgrade) {
       const full = plan.limit !== null && plan.used >= plan.limit;
       const n = mk("div", "rc-note" + (full ? " warn" : ""));
@@ -1702,7 +1844,7 @@ function watchClient(): void {
       const fill = mk("i", plan.used >= plan.limit ? "full" : "");
       fill.style.width = Math.min(100, (plan.used / Math.max(1, plan.limit)) * 100) + "%";
       bar.appendChild(fill);
-      meter.appendChild(mk("span", "", Math.min(plan.used, plan.limit) + " of " + plan.limit.toLocaleString() + " this month"));
+      meter.appendChild(mk("span", "", Math.min(plan.used, plan.limit) + " of " + plan.limit.toLocaleString() + " this month" + (plan.used > plan.used_here ? ", all your apps" : "")));
       meter.appendChild(bar);
     } else meter.appendChild(mk("span", "", plan.used + (plan.used === 1 ? " recording" : " recordings") + " this month"));
     h.appendChild(meter);
@@ -1772,10 +1914,10 @@ function watchClient(): void {
     const runtime = j.runtime || "0.3.0";
     const box = mk("section", "blk first rc-setup");
     const h = mk("div", "blk-h");
-    h.appendChild(mk("h2", "", "Turn on recording"));
+    h.appendChild(mk("h2", "", "No visits recorded yet"));
     h.appendChild(mk("span", "aside", "One line in your app"));
     box.appendChild(h);
-    box.appendChild(mk("p", "", "Add watch: true next to your project key. Each visit is then recorded for Recordings and Live Watch, with typed text hidden."));
+    box.appendChild(mk("p", "", "Setup turns recording on, so visits show here once people open your live site (localhost is not recorded). Nothing after a visit? Add watch: true next to your project key. Typed text is hidden."));
     const acts = mk("div", "acts");
     // the prompt and the line carry the app's key: a box in a recording of this page (src/self.ts)
     acts.setAttribute("data-genclass-block", "");
@@ -1792,12 +1934,12 @@ function watchClient(): void {
     const line = mk("pre", "", code + "\n\n<!-- or on the script tag -->\ndata-watch=\"on\"");
     line.setAttribute("data-genclass-block", "");
     box.appendChild(line);
-    box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. GenClass records no visitor in the EU, the UK, Switzerland or Quebec."));
+    box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included."));
     body.appendChild(box);
   }
   function renderSampleList(): void {
     body.appendChild(mk("div", "rc-note", "Sample recordings, made up to show the player."));
-    const recs = [0, 1, 2, 3, 4].map((i) => ({ rec: "s" + i, started: new Date(Date.now() - (i + 1) * 3_600_000).toISOString(), entry: ["/", "/winter", "/products/:id", "/sale", "/"][i], device: i % 3 === 1 ? "mobile" : "desktop", country: ["CA", "US", "GB", "CA", "DE"][i], city: ["Toronto", "Chicago", "Manchester", "Montr\u00e9al", "Munich"][i], pages: 1 + (i % 3), dur_ms: 60000 + i * 17000, flags: i === 2 ? 1 : 0 }));
+    const recs = [0, 1, 2, 3, 4].map((i) => ({ rec: "s" + i, started: new Date(Date.now() - (i + 1) * 3_600_000).toISOString(), entry: ["/", "/winter", "/products/:id", "/sale", "/"][i], device: i % 3 === 1 ? "mobile" : "desktop", country: ["CA", "US", "US", "CA", "US"][i], city: ["Toronto", "Chicago", "Denver", "Halifax", "Portland"][i], pages: 1 + (i % 3), dur_ms: 60000 + i * 17000, flags: i === 2 ? 1 : 0 }));
     const blk = mk("section", "blk first");
     blk.appendChild(renderList(recs, (r: any) => openPlayer(r, Number(r.rec.slice(1)))));
     body.appendChild(blk);
@@ -1828,6 +1970,8 @@ function watchClient(): void {
     openRec = sample === null ? r.rec : null;
     const del = $("rc-del");
     del.classList.toggle("hidden", openRec === null);
+    // making a public link is the app's owner's (src/share.ts)
+    $("rc-share").classList.toggle("hidden", openRec === null || !P.account || !!P.member);
     del.removeAttribute("data-armed");
     del.textContent = "Delete";
     $("rc-title").textContent = r.entry || "/";
@@ -1838,7 +1982,7 @@ function watchClient(): void {
     scr.appendChild(screen.wrap);
     dev.appendChild(scr);
     const holder = mk("div", "lw-tile");
-    holder.setAttribute("data-dev", r.device || "desktop");
+    holder.setAttribute("data-device", r.device || "desktop");
     holder.style.position = "relative";
     holder.appendChild(dev);
     stage.appendChild(holder);
@@ -1908,11 +2052,12 @@ function watchClient(): void {
     box.textContent = "";
     if (!pl || !pl.dur) return;
     for (const e of pl.ev) {
-      const cls = e[0] === "C" ? "c" : e[0] === "S" ? (e[2] && e[2].again ? "" : "s") : e[0] === "F" ? "f" : "";
+      const cls = e[0] === "C" ? "c" : e[0] === "S" ? (e[2] && e[2].again ? "" : "s") : e[0] === "F" ? "f" : e[0] === "G" ? "g" : "";
       if (!cls) continue;
       const m = mk("div", "mk " + cls);
       m.style.left = (e[1] / pl.dur) * 100 + "%";
       if (cls === "f") m.title = flagText(e);
+      if (cls === "g") m.title = fixText(e);
       box.appendChild(m);
     }
   }
@@ -1964,6 +2109,7 @@ function watchClient(): void {
     requestAnimationFrame(tickPlayer);
   }
   function closePlayer(): void {
+    document.dispatchEvent(new (window as any).CustomEvent("gc:player-closed"));
     opened++;
     player.classList.remove("on");
     stage.querySelectorAll(".lw-tile").forEach((n: any) => n.remove());
@@ -2031,7 +2177,8 @@ function watchClient(): void {
     seek(((e.clientX - r.left) / r.width) * pl.dur);
   });
   document.addEventListener("keydown", (e: KeyboardEvent) => {
-    if (!player.classList.contains("on")) return;
+    // while its Share panel is open the keys are the panel's (src/share-ui.ts)
+    if (!player.classList.contains("on") || player.classList.contains("sharing")) return;
     if (e.key === "Escape") closePlayer();
     else if (e.key === " " && pl) {
       e.preventDefault();
@@ -2064,15 +2211,30 @@ function watchClient(): void {
   void list;
   // what the heatmap's client (src/heat-ui.ts, the next script) uses of this one: the same reads, the same script-free screen
   // another view asks for one visit at a moment (ms from its start): a problem on Overview, Health or the Heatmap
-  async function playAt(rec: string, at: number): Promise<void> {
+  async function playAt(rec: string, at: number, share = false): Promise<void> {
     const j = list && !list.sample && list.recordings ? list : await getJSON(API);
-    const r = j && (j.recordings || []).find((x: any) => x.rec === rec);
+    const find = (a: any): any => a && !a.sample && (a.recordings || []).find((x: any) => x.rec === rec);
+    // older than the list goes: asked for by name
+    const r = find(j) || find(await getJSON(API + "?rec=" + encodeURIComponent(rec)));
     if (r) await openPlayer(r, null, Number(at) || 0);
+    if (r && share) document.dispatchEvent(new (window as any).CustomEvent("gc:share", { detail: Number(at) || 0 }));
   }
-  (window as any).__gcWatch = { P, API, mk, getJSON, loadChunks, Screen, sampleSession, play: playAt };
-  // a link to one recording: <the app's dashboard>?rec=<id>#recordings opens it from its start
-  const linked = new URLSearchParams(location.search).get("rec");
-  if (linked && /^[0-9a-f]{16}$/.test(linked)) void playAt(linked, 0);
+  /** The recording in the player and the moment to share: the nearest live fix or problem to where it stands, else there. */
+  function current(): { rec: string; at: number } | null {
+    if (!openRec) return null;
+    const at = pl ? pl.cur : 0;
+    let best: any[] | null = null;
+    for (const kind of ["G", "F"]) for (const e of pl ? pl.ev : []) if (!best || best[0] === kind) if (e[0] === kind && (!best || Math.abs(e[1] - at) < Math.abs(best[1] - at))) best = e;
+    return { rec: openRec, at: Math.round(best && Math.abs(best[1] - at) < 60000 ? best[1] : at) };
+  }
+  const pause = (): void => {
+    if (pl && pl.playing) $("rc-play").click();
+  };
+  (window as any).__gcWatch = { P, API, mk, getJSON, loadChunks, Screen, sampleSession, play: playAt, ClipShow, current, pause };
+  // a link to one recording: <the app's dashboard>?rec=<id>#recordings opens it from its start, &at=<ms> at a moment
+  const asked = new URLSearchParams(location.search);
+  const linked = asked.get("rec");
+  if (linked && /^[0-9a-f]{16}$/.test(linked)) void playAt(linked, /^\d{1,8}$/.test(asked.get("at") || "") ? Number(asked.get("at")) : 0, asked.get("share") === "1");
 }
 
 /**

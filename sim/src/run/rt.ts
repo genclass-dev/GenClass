@@ -23,7 +23,8 @@ export interface SituationLike {
 
 export interface RuntimeLike {
   atom<T>(name: string, initial: T, opts?: { resync?: () => Promise<unknown> | unknown }): AtomLike<T>;
-  user<T>(action: { kind: string; target?: string; value?: string }, handler?: () => T): T | undefined;
+  /** `e`, `el`: the event it is, for a runtime that may keep it from the app (asksPresses). */
+  user<T>(action: { kind: string; target?: string; value?: string }, handler?: () => T, e?: Event, el?: unknown): T | undefined;
   reportError(error: unknown, info?: { source?: string }): void;
   situation(trigger?: string): SituationLike;
   on(type: string, fn: (v: unknown) => void): () => void;
@@ -55,6 +56,8 @@ export interface RuntimeOptions {
    * "explore" = summed permitted mass >= 0.5 for guard and heal (diagnosis gate kept), heal mode.
    */
   gate?: "shipping" | "explore";
+  /** A visit as a user of the library has it: its defaults, this mode and level, nothing forced (src/visits.ts). */
+  visit?: { mode: "observe" | "guard" | "heal"; aggressiveness?: string };
   app: () => { title?: string; route?: string };
 }
 
@@ -69,15 +72,23 @@ export function createOptions(o: RuntimeOptions): Record<string, unknown> {
     model: false,
     mode: "heal",
     report: "silent",
-    observe: { fetch: true, timers: true, websocket: true, storage: true, xhr: false, user: false, errors: false, nav: false, perf: false },
+    observe: { fetch: true, timers: true, websocket: true, storage: true, xhr: "XMLHttpRequest" in o.global, user: false, errors: false, nav: false, perf: false },
     triage: "salient",
+    // Labels force actions on purpose: a tripped breaker would silently skip them and score them as "no effect".
+    breaker: false,
     // Summed-mass gate (CONTRACT §8): the sim answers with probability 1 on the forced action, so the permitted
     // non-passive mass is 1 when a non-passive action is forced and 0 when passive is. A threshold of 0.5 runs exactly
     // the forced action (with 0, the gate would run the argmax non-passive action even when passive is forced).
-    policy: { thresholds: { report: 0, guard: 0.5, heal: 0.5 }, holdBudgetMs: 1e9, maxActionsPerMinute: 1e9, requireDiagnosis: false },
+    policy: { thresholds: { report: 0, guard: 0.5, heal: 0.5 }, holdBudgetMs: process.env.SIM_MODEL === "text" ? 1e9 : 800, actionLimits: { perMinute: 1e9, perSubject: 1e9, perSession: 1e9 }, requireDiagnosis: false },
     historySize: 500,
     app: o.app,
   };
+  if (o.visit) {
+    delete opts.policy;
+    delete opts.breaker;
+    opts.mode = o.visit.mode;
+    if (o.visit.aggressiveness) opts.aggressiveness = o.visit.aggressiveness;
+  }
   const vocabulary: Record<string, unknown> = {};
   if (o.diagnoses) vocabulary.diagnoses = o.diagnoses;
   if (o.actions) vocabulary.actions = o.actions;
@@ -92,7 +103,27 @@ export function createOptions(o: RuntimeOptions): Record<string, unknown> {
   return opts;
 }
 
+let senses: unknown = null;
+/** The senses of the runtime's Reflex chunk (npm run build:reflex): with them Reflex is asked about what no visible state shows. */
+export function setSenses(chunk: { SENSES?: unknown; Late?: unknown }): void {
+  senses = chunk.SENSES ?? (chunk.Late ? { Late: chunk.Late } : null);
+}
+export function sensesOf(): unknown {
+  return senses;
+}
+/** Install them on a runtime (builds before the other senses only know `useLate`). */
+export function installSenses(rt: unknown): void {
+  const r = rt as { useSenses?(s: unknown): void; useLate?(L: unknown): void };
+  const s = senses as { Late?: unknown } | null;
+  if (!s) return;
+  if (r.useSenses) r.useSenses(s);
+  else r.useLate?.(s.Late);
+}
+
 let cached: RuntimeFactory | null = null;
+let presses = false;
+/** The loaded runtime asks about second presses itself (its trigger `press`). */
+export const asksPresses = (): boolean => presses;
 
 /** Load the real runtime's createRuntime (throws if it is not available). */
 export async function realRuntimeFactory(): Promise<RuntimeFactory> {
@@ -102,6 +133,7 @@ export async function realRuntimeFactory(): Promise<RuntimeFactory> {
   const mod = (await import(spec)) as unknown as { createRuntime?: (o: Record<string, unknown>) => RuntimeLike };
   if (typeof mod.createRuntime !== "function") throw new Error("@genclass/runtime does not export createRuntime yet");
   const create = mod.createRuntime;
+  presses = "press" in ((mod as { TRIGGER_ACTIONS?: object }).TRIGGER_ACTIONS ?? {});
   // Until the runtime's default vocabulary has every contract label, pass the contract's defaults explicitly (same
   // wording and order), so default-vocabulary rows still offer every label.
   const defaults = (mod as unknown as { DEFAULT_DIAGNOSES?: Record<string, string> }).DEFAULT_DIAGNOSES;

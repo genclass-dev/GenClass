@@ -13,7 +13,8 @@
 //     flagged"; the command renders the same report from the same files.
 // Then the same page under a suite nobody edited (../e2e-unmodified, which imports only @playwright/test), run through
 // the command genclass-playwright-run: unmodified.mjs has what that half does and requires (the witness on the buggy
-// page in at least one of two seeds, nothing on the fixed page and nothing in the latency-only run).
+// page in at least one of two seeds, also under a strict Content-Security-Policy in a window the app opens, nothing on
+// the fixed page and nothing in the latency-only run).
 // Exit code 0 when all hold; the summary is printed as JSON, also when something does not (`failed` then says what
 // was expected and what was found).
 //

@@ -2,8 +2,10 @@
 // Everything is derived from a single seed through keyed RNG forks, so a scenario can be rebuilt identically for
 // every run (ideal, base, counterfactuals).
 
-import { FEATURES, FEATURE_WEIGHTS } from "../app/features/index.js";
+import { sightOf, type Sight } from "../run/sight.js";
+import { EXTRA_WEIGHTS, FEATURES, FEATURE_WEIGHTS, PAGE_WEIGHTS } from "../app/features/index.js";
 import { randomPersona, UserModel, type ExternalEvent, type FeatureCtx, type Persona, type UserStep } from "../app/feature.js";
+import { pressedAgain } from "../app/again.js";
 import { Naming, cased } from "../app/naming.js";
 import { DOMAINS as DOMAINS1, type Domain } from "../app/vocab.js";
 import { DOMAINS2 } from "../app/vocab2.js";
@@ -56,6 +58,10 @@ export interface Scenario {
   skewMs?: number;
   /** Tab switches: the page is hidden (blur) and shown again (focus). */
   windowEvents?: { t: number; type: "blur" | "focus" }[];
+  /** What the runtime sees of the app's stores (run/sight.ts); atoms when absent. */
+  sight?: Sight;
+  /** How the app sends its requests: 1 in 4 with XMLHttpRequest. Fetch when absent. */
+  transport?: "fetch" | "xhr";
   /** Clean run: calm network, no failures, no accidental clicks (non-passive answers there are false positives). */
   clean?: boolean;
 }
@@ -232,6 +238,8 @@ function makeNet(rng: Rng, chaosIn: Chaos, sigs: { sig: string; kind: string }[]
 // ----------------------------------------------------------------------------------------------- build
 
 export interface BuildOptions {
+  /** Share of the visits with one of the later feature kinds (EXTRA_WEIGHTS). Default none: old seeds keep their visit. */
+  extra?: number;
   /** Force feature kinds (tests). */
   kinds?: string[];
   /** Force a clean run (calm network, no failures, no accidental clicks, correct guards). */
@@ -239,6 +247,23 @@ export interface BuildOptions {
   chaos?: Chaos;
   duration?: number;
   domain?: string;
+}
+
+/**
+ * Seeds from here on are programs of the kinds in PAGE_WEIGHTS (messages with an order, changes shown before they are
+ * saved), often with one of the others beside it. Seeds below are what they always were.
+ */
+export const PAGE_SEEDS = 1_000_000_000;
+
+/** One or two of the new kinds, or one with an older one; in a third of them something else listens to the page being shown again. */
+function pageKinds(rk: Rng): string[] {
+  const pick = (from: Record<string, number>, not: string[]) => rk.weighted(Object.entries(from).filter(([k]) => k !== "benign" && !not.includes(k)));
+  const kinds = [pick(PAGE_WEIGHTS, [])];
+  const x = rk.next();
+  if (x < 0.3) kinds.push(pick(PAGE_WEIGHTS, kinds));
+  else if (x < 0.6) kinds.push(pick(FEATURE_WEIGHTS, kinds));
+  if (rk.bool(0.35)) kinds.push("watcher");
+  return kinds;
 }
 
 export function buildScenario(seed: number, opts: BuildOptions = {}): Scenario {
@@ -252,6 +277,7 @@ export function buildScenario(seed: number, opts: BuildOptions = {}): Scenario {
   // Features.
   let kinds: string[];
   if (opts.kinds) kinds = opts.kinds;
+  else if (seed >= PAGE_SEEDS) kinds = pageKinds(rP.fork("kinds"));
   else {
     const n = rP.weighted([[1, 35], [2, 45], [3, 20]] as const);
     kinds = [];
@@ -262,6 +288,8 @@ export function buildScenario(seed: number, opts: BuildOptions = {}): Scenario {
       kinds.push(k);
     }
     if (rk.bool(0.3)) kinds.push("benign");
+    const rx = R.fork("extra");
+    if (opts.extra && rx.next() < opts.extra) kinds = [rx.weighted(Object.entries(EXTRA_WEIGHTS)), ...kinds.slice(0, rx.int(0, 1))];
   }
   const clean = opts.clean ?? R.fork("clean").bool(0.05);
   const features: FeatureInst[] = [];
@@ -296,6 +324,8 @@ export function buildScenario(seed: number, opts: BuildOptions = {}): Scenario {
   // Collect endpoint signatures by registering routes on a scratch server.
   const sigs = scratchSignatures(features, idStyle);
   const net = makeNet(R.fork("net"), chaos, sigs, warmup, tUser);
+  net.gatewayCommitP = R.fork("gateway").float(0.05, 0.2);
+  net.oneGetPerUrl = R.fork("browser").bool(0.7);
   if (clean) {
     Object.assign(net, { spikeP: 0, transientP: 0, netErrP: 0, outages: [], slow: [], bugs: [], rateLimits: {} });
     delete net.capacity;
@@ -308,6 +338,7 @@ export function buildScenario(seed: number, opts: BuildOptions = {}): Scenario {
     if (!def.env || clean) return; // clean runs: no offline windows, socket drops or clock skew
     const e = def.env(f.spec, R.fork("feature-env", i), { t0: warmup, t1: tUser });
     if (e.offline?.length) net.offline = [...(net.offline ?? []), ...e.offline];
+    if (e.outages?.length) net.outages = [...net.outages, ...e.outages];
     if (e.socketDrops?.length) net.socketDrops = [...(net.socketDrops ?? []), ...e.socketDrops];
     if (e.skewMs) skewMs = e.skewMs;
   });
@@ -326,6 +357,7 @@ export function buildScenario(seed: number, opts: BuildOptions = {}): Scenario {
     steps.push(...mine);
     if (def.external) for (const ev of def.external(f.spec, R.fork("external", i), { t0: 0, t1: tUser }, mine)) external.push(ev);
   });
+  if (seed >= PAGE_SEEDS) steps.splice(0, steps.length, ...pressedAgain(steps, R.fork("again")));
   steps.sort((a, b) => a.t - b.t);
   external.sort((a, b) => a.t - b.t);
   // Tab switches (blur, then focus 0.5-20 s later).
@@ -362,10 +394,13 @@ export function buildScenario(seed: number, opts: BuildOptions = {}): Scenario {
     askTimes,
     diagnoses: diagVocab(R.fork("vocab")),
     actionWords: actionVocab(R.fork("action-vocab")),
-    modelMs: R.fork("model").float(6, 25),
+    // the Reflex model answers in the page in well under a millisecond (SIM_MODEL=text: the text model's latency)
+    modelMs: process.env.SIM_MODEL === "text" ? R.fork("model").float(6, 25) : R.fork("model").float(0.2, 2),
+    sight: process.env.SIM_SIGHT ? (process.env.SIM_SIGHT as Sight) : sightOf(seed),
     budget: R.fork("budget").weighted([[3200, 40], [2000, 30], [1000, 30]] as const),
     skewMs,
     windowEvents,
+    transport: R.fork("transport").bool(0.25) ? "xhr" : "fetch",
     clean,
   };
 }

@@ -90,7 +90,7 @@ describe("github app: its pages", () => {
     expect(desc).toContain("genclass-dev[bot] GitHub App comments on pull requests");
     expect(desc.length).toBeLessThanOrEqual(160);
     expect(html).toContain('<link rel="canonical" href="https://genclass.dev/github">');
-    expect(html).toContain('<meta property="og:title" content="GenClass for GitHub: genclass-dev[bot]">');
+    expect(html).toContain('<meta property="og:title" content="GenClass for GitHub: Catch Timing Bugs in Pull Requests">');
     expect(html).toContain('<meta property="og:image" content="https://genclass.dev/og-dark.jpg?v=3">');
     expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
     // the worker's other pages stay out of search: no description, no canonical
@@ -173,8 +173,8 @@ describe("github app: its pages", () => {
     const at = (t: string) => html.indexOf(t);
     expect(at("Continue with GitHub")).toBeLessThan(at("In short"));
     expect(at("In short")).toBeLessThan(at("The one step left, with no change to your tests"));
-    expect(at("The one step left, with no change to your tests")).toBeLessThan(at('<details class="gh-more mt-l">'));
-    expect(at('<details class="gh-more mt-l">')).toBeLessThan(at("Or in your own e2e job"));
+    expect(at("The one step left, with no change to your tests")).toBeLessThan(at('<details class="gh-more mt-l" data-dev>'));
+    expect(at('<details class="gh-more mt-l" data-dev>')).toBeLessThan(at("Or in your own e2e job"));
     // opening the page asks nobody anything and keeps nothing
     expect(sql.rows("SELECT * FROM challenges")).toEqual([]);
     // a server that reviews every repository says so; one that cannot ask GitHub who someone is has no button
@@ -1029,7 +1029,7 @@ describe("github app: the worker still bundles for Workers", () => {
     expect(inputs.some((i) => i.endsWith("packages/playwright/src/summarize.ts"))).toBe(true);
     for (const f of ["zip.ts", "yaml.ts", "handlers.ts", "review.ts"]) expect(inputs.some((i) => i.endsWith(`src/github/${f}`)), f).toBe(true);
     // nothing from the reporter that touches a file system or Playwright came with it
-    expect(inputs.filter((i) => i.includes("packages/playwright/")).map((i) => i.split("/").pop()).sort()).toEqual(["schema.ts", "summarize.ts", "types.ts"]);
+    expect(inputs.filter((i) => i.includes("packages/playwright/")).map((i) => i.split("/").pop()).sort()).toEqual(["loads.ts", "schema.ts", "summarize.ts", "types.ts"]);
     const { env } = githubSetup();
     const me = await signedIn(env);
     for (const path of ["/github", "/github/setup", "/account/github"]) {

@@ -3,6 +3,7 @@ import type { Env } from "../src/collector.js";
 import { resetTokenCache } from "../src/dashboard.js";
 import { checkConfig, detectionRecords, HOURLY_CAP, maskConfig, openConfig, parseSentryDsn, publicHttpsUrl, sealConfig, webhookSignature } from "../src/forward.js";
 import { resetOwnerCache } from "../src/paid.js";
+import { d1 } from "./d1.js";
 import { advance, call, createApp, detection, resetClock, sendBatch, setPlan, setup, signedIn, now, type Fetch } from "./account-helpers.js";
 
 // On the plans as they were before 2026-10-19 (test/fixtures/plans-two-paid.json), where Free has neither export nor
@@ -21,6 +22,7 @@ const SETTINGS: Record<string, Record<string, unknown>> = {
   posthog: { key: "phc_abcdefghijklmnop1234", host: "https://eu.i.posthog.com" },
   datadog: { api_key: "0123456789abcdef0123456789abcdef", site: "datadoghq.eu" },
   slack: { url: "https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXX" },
+  discord: { url: "https://discord.com/api/webhooks/123456789012345678/DISCORDSECRET_abcdefghijklmnopqrs" },
   webhook: { url: "https://receiver.example.net/in/genclass" },
 };
 
@@ -82,10 +84,11 @@ describe("forwarding settings: encrypted at rest, masked on the way out", () => 
     const list = await (await call(t.env, "GET", `/api/account/projects/${t.app.id}/integrations`, { cookie: t.cookie })).text();
     const html = await (await call(t.env, "GET", `/account/apps/${t.app.id}`, { cookie: t.cookie })).text();
     for (const out of [list, html]) {
-      for (const secret of ["0123456789abcdef0123456789abcdef", "phc_abcdefghijklmnop1234", "XXXXXXXXXXXX", "/in/genclass", "gcw_"]) expect(out, secret).not.toContain(secret);
+      for (const secret of ["0123456789abcdef0123456789abcdef", "phc_abcdefghijklmnop1234", "XXXXXXXXXXXX", "DISCORDSECRET", "/in/genclass", "gcw_"]) expect(out, secret).not.toContain(secret);
     }
     expect(JSON.parse(list).integrations.map((x: any) => x.summary)).toEqual([
       "datadoghq.eu, key ...cdef",
+      "discord.com, webhook ...nopqrs",
       "eu.i.posthog.com, key phc_...1234",
       "o12345.ingest.us.sentry.io, project 4504000000000001",
       "hooks.slack.com, webhook ...XXXXXX",
@@ -182,8 +185,24 @@ describe("forwarding: paid plans only", () => {
   });
 });
 
+describe("Discord as a destination (migration 0049)", () => {
+  it("takes Discord's own webhook addresses only", () => {
+    const at = (url: string) => checkConfig("discord", { url });
+    expect(at("https://ptb.discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwx/")).toEqual({ config: { url: "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwx" } });
+    for (const bad of ["https://evil.example/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwx", "https://discord.com.evil.example/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwx", "https://discord.com/channels/1/2", "http://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwx"])
+      expect(at(bad), bad).toMatchObject({ error: expect.stringContaining("Discord webhook URL") });
+  });
+  it("the table made again keeps every destination as it was", () => {
+    const row = { project_id: "0123456789abcdef", kind: "slack", config: "v1.sealed", enabled: 0, created: "2026-10-01T00:00:00.000Z", last_sent: "2026-10-02T00:00:00.000Z", last_error: "no" };
+    const sql = d1({ before: "0049", seed: (db) => db.prepare("INSERT INTO integrations (project_id, kind, config, enabled, created, last_sent, last_error) VALUES (?, ?, ?, ?, ?, ?, ?)").run(...Object.values(row)) });
+    expect(sql.rows("SELECT * FROM integrations").map((r) => ({ ...r }))).toEqual([row]);
+    expect(() => sql.db.exec("INSERT INTO integrations (project_id, kind, config, created) VALUES ('a', 'discord', 'x', 'y')")).not.toThrow();
+    expect(() => sql.db.exec("INSERT INTO integrations (project_id, kind, config, created) VALUES ('a', 'irc', 'x', 'y')")).toThrow();
+  });
+});
+
 describe("forwarding: one compact record per new detection, to each destination", () => {
-  it("Sentry, PostHog, Datadog, Slack and a signed webhook each get the record in their own format, and no page text", async () => {
+  it("Sentry, PostHog, Datadog, Slack, Discord and a signed webhook each get the record in their own format, and no page text", async () => {
     const t = await paidApp();
     let secret = "";
     for (const kind of Object.keys(SETTINGS)) {
@@ -200,6 +219,7 @@ describe("forwarding: one compact record per new detection, to each destination"
         "https://eu.i.posthog.com/capture/",
         "https://http-intake.logs.datadoghq.eu/api/v2/logs",
         "https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXX",
+        "https://discord.com/api/webhooks/123456789012345678/DISCORDSECRET_abcdefghijklmnopqrs",
         "https://receiver.example.net/in/genclass",
       ].sort(),
     );
@@ -237,6 +257,9 @@ describe("forwarding: one compact record per new detection, to each destination"
     expect(log.ddtags).toBe(`diagnosis:duplicate,route:/checkout,app:${t.app.id},runtime:0.3.0`);
 
     expect(JSON.parse(by("slack").body)).toEqual({ text: `GenClass found *duplicate* on \`/checkout\` in Acme shop (confidence 0.97). <${dashboard}|Open the dashboard>` });
+
+    // no name a page made up can ring anyone in the channel
+    expect(JSON.parse(by("discord.com").body)).toEqual({ username: "GenClass", content: `GenClass found **duplicate** on /checkout in Acme shop (confidence 0.97). [Open the dashboard](<${dashboard}>)`, allowed_mentions: { parse: [] } });
 
     const hook = by("receiver.example.net");
     const body = JSON.parse(hook.body);

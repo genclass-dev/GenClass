@@ -42,11 +42,12 @@ export function viteApp(dir: string, pkg: Record<string, unknown> = {}): void {
 export function isolate(): void {
   const saved: Record<string, string | undefined> = {};
   beforeEach(() => {
-    for (const k of ["XDG_CONFIG_HOME", "GENCLASS_HOST", "APPDATA", "CI"]) saved[k] = process.env[k];
+    for (const k of ["XDG_CONFIG_HOME", "GENCLASS_HOST", "APPDATA", "CI", "GENCLASS_NO_INSTALL"]) saved[k] = process.env[k];
     process.env.XDG_CONFIG_HOME = tempDir("genclass-cfg-");
     process.env.APPDATA = process.env.XDG_CONFIG_HOME;
     delete process.env.GENCLASS_HOST;
     process.env.CI = "1"; // no browser is opened by a test
+    process.env.GENCLASS_NO_INSTALL = "1"; // and nothing is installed (repo.test.ts turns it on, with its own installer)
   });
   afterEach(() => {
     for (const [k, v] of Object.entries(saved)) {

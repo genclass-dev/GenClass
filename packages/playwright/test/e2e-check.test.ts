@@ -32,7 +32,7 @@ interface Checker {
   summaryOf(out: string): string;
   notesOf(out: string): string[];
   latencyLines(): string[];
-  defaultsLines(n: number): string[];
+  defaultsLines(buggy: number, strict: number): string[];
 }
 interface ChildResult {
   status: number | null;
@@ -67,10 +67,10 @@ const WITNESS = { kind: "overwrote-newer", subject: "search.results", by: "GET /
 
 /**
  * Writes the race files of one run of the unmodified suite, as the register entry writes them: for each test and each
- * of the two seeds, a context with one page whose agent entry connected, one held search request, and the witnesses
- * `witnesses(test, seed)` says the page handed over.
+ * of the two seeds, a context with one page GenClass recorded (two for the strict page's test, unless `windows` says
+ * otherwise), one held search request, and the witnesses `witnesses(test, seed)` says the page handed over.
  */
-async function writeRunFiles(outDir: string, tests: string[], reorder: boolean, witnesses: (test: string, seed: number) => unknown[]): Promise<void> {
+async function writeRunFiles(outDir: string, tests: string[], reorder: boolean, witnesses: (test: string, seed: number) => unknown[], windows = 2): Promise<void> {
   const pw = fakePlaywright();
   let current: TestInfoLike | null = null;
   const wrapper = new Wrapper({ testInfo: () => current!, options: { runtimeDir, outDir, chaos: reorder ? true : { reorder: false } }, note: (l) => void expect.fail(l) });
@@ -78,9 +78,9 @@ async function writeRunFiles(outDir: string, tests: string[], reorder: boolean, 
   const browser = await pw.chromium.launch();
   for (const title of tests) {
     for (const repeat of [0, 1]) {
-      current = fakeTestInfo(root, { titlePath: ["search.spec.ts", "search", title], file: join(root, "search.spec.ts"), line: title.startsWith("buggy") ? 33 : 37, testId: `${title.slice(0, 5)}-${repeat}`, repeatEachIndex: repeat, project: { name: "", testDir: root, outputDir: join(root, "test-results") }, config: { configFile: join(root, "playwright.config.ts"), rootDir: root } });
+      current = fakeTestInfo(root, { titlePath: ["search.spec.ts", "search", title], file: join(root, "search.spec.ts"), line: title.startsWith("buggy") ? 33 : title.startsWith("fixed") ? 37 : 42, testId: `${title.slice(0, 5)}-${repeat}`, repeatEachIndex: repeat, project: { name: "", testDir: root, outputDir: join(root, "test-results") }, config: { configFile: join(root, "playwright.config.ts"), rootDir: root } });
       const context = await browser.newContext();
-      await context.newPage();
+      for (let i = 0; i < (title === STRICT ? windows : 1); i++) await context.newPage();
       // one search request goes through the chaos route (it is released when the context closes)
       const route = { fulfill: async () => undefined, fallback: async () => undefined, abort: async () => undefined };
       const request = { url: () => "http://127.0.0.1:47432/api/search?q=r", method: () => "GET", resourceType: () => "fetch", headers: () => ({}), frame: () => ({ url: () => "http://127.0.0.1:47432/" }) };
@@ -93,60 +93,65 @@ async function writeRunFiles(outDir: string, tests: string[], reorder: boolean, 
 
 const BUGGY = "buggy page: results of the last query";
 const FIXED = "fixed page: results of the last query";
+const STRICT = "strict page in a window of its own: results of the last query";
 
 describe.runIf(built || Boolean(process.env.CI))("e2e check: what the end-to-end run of the unmodified suite requires", () => {
   const load = async (): Promise<Checker> => (await import(join(here, "e2e", "unmodified.mjs"))) as Checker;
 
-  it("accepts the expected outcome: the witness on the buggy page under reordering, nothing on the fixed page, nothing in the latency-only run", async () => {
+  it("accepts the expected outcome: the witness on the buggy and the strict page under reordering, nothing on the fixed page, nothing in the latency-only run", async () => {
     const c = await load();
     const defaults = join(root, "test-results", "genclass");
     const latency = join(root, "races-latency-only");
-    await writeRunFiles(defaults, [BUGGY, FIXED], true, (test) => (test === BUGGY ? [WITNESS] : []));
+    await writeRunFiles(defaults, [BUGGY, FIXED, STRICT], true, (test) => (test === FIXED ? [] : [WITNESS]));
     await writeRunFiles(latency, [BUGGY], false, () => []);
+    const found = { staleSeeds: [1, 2], otherSignatures: [], evidence: Array(2).fill("The response of GET /api/search#1 wrote search.results over what newer GET /api/search#4, started 0.26s after GET /api/search#1, had written.") };
     expect(c.checkDefaults(c.readRaces(defaults))).toEqual({
-      files: 4,
-      seeds: { buggy: [1, 2], fixed: [1, 2] },
-      buggy: {
-        staleSeeds: [1, 2],
-        otherSignatures: [],
-        evidence: Array(2).fill("The response of GET /api/search#1 wrote search.results over what newer GET /api/search#4, started 0.26s after GET /api/search#1, had written."),
-      },
+      files: 6,
+      seeds: { buggy: [1, 2], fixed: [1, 2], strict: [1, 2] },
+      buggy: found,
       fixed: { signatures: [] },
-      tests: [`search.spec.ts > search > ${BUGGY}`, `search.spec.ts > search > ${FIXED}`],
-      locations: ["search.spec.ts:33", "search.spec.ts:37"],
+      strict: { ...found, recorded: [2, 2] },
+      tests: [BUGGY, FIXED, STRICT].map((t) => `search.spec.ts > search > ${t}`),
+      locations: ["search.spec.ts:33", "search.spec.ts:37", "search.spec.ts:42"],
     });
     expect(c.checkLatencyOnly(c.readRaces(latency))).toEqual({ files: 2, seeds: [1, 2], signatures: [] });
     // what the command prints for these files is what the run looks for in its output
     const print = (dir: string, shown: string): string => runSummary({ inputs: readRacesDirs([dir], root).files, dir: shown, notes: [], report: "node report" });
-    for (const line of c.defaultsLines(2)) expect(print(defaults, "test-results/genclass")).toContain(line);
+    for (const line of c.defaultsLines(2, 2)) expect(print(defaults, "test-results/genclass")).toContain(line);
     for (const line of c.latencyLines()) expect(print(latency, "races-latency-only")).toContain(line);
   });
 
   it("accepts the witness in one seed of two, and says so in the line it looks for", async () => {
     const c = await load();
     const defaults = join(root, "test-results", "genclass");
-    await writeRunFiles(defaults, [BUGGY, FIXED], true, (test, seed) => (test === BUGGY && seed === 2 ? [WITNESS] : []));
-    expect(c.checkDefaults(c.readRaces(defaults))).toMatchObject({ buggy: { staleSeeds: [2], otherSignatures: [] } });
+    await writeRunFiles(defaults, [BUGGY, FIXED, STRICT], true, (test, seed) => (test === STRICT || (test === BUGGY && seed === 2) ? [WITNESS] : []));
+    expect(c.checkDefaults(c.readRaces(defaults))).toMatchObject({ buggy: { staleSeeds: [2], otherSignatures: [] }, strict: { staleSeeds: [1, 2] } });
     const printed = runSummary({ inputs: readRacesDirs([defaults], root).files, dir: "test-results/genclass", notes: [], report: "node report" });
-    for (const line of c.defaultsLines(1)) expect(printed).toContain(line);
-    expect(c.defaultsLines(1)[0]).toContain("0 reproducible");
-    expect(c.defaultsLines(2)[0]).toContain("1 reproducible");
+    for (const line of c.defaultsLines(1, 2)) expect(printed).toContain(line);
+    expect(c.defaultsLines(1, 1)[0]).toContain("0 reproducible");
+    expect(c.defaultsLines(1, 2)).toHaveLength(3);
+    expect(c.defaultsLines(2, 2)[0]).toContain("2 reproducible");
   });
 
-  it("refuses: no witness on the buggy page, a signature on the fixed page, another signature, a missing seed or test", async () => {
+  it("refuses: no witness on the buggy or the strict page, a window GenClass did not record, a signature on the fixed page, another signature, a missing seed or test", async () => {
     const c = await load();
     const dir = (n: string): string => join(root, n);
-    await writeRunFiles(dir("none"), [BUGGY, FIXED], true, () => []);
+    const ALL = [BUGGY, FIXED, STRICT];
+    await writeRunFiles(dir("none"), ALL, true, () => []);
     expect(() => c.checkDefaults(c.readRaces(dir("none")))).toThrow("no overwrote-newer witness on the buggy page in either seed (expected witness|overwrote-newer|GET /api/search in at least 1 of 2 seeds; the buggy page's files hold no signature)");
-    await writeRunFiles(dir("false-report"), [BUGGY, FIXED], true, () => [WITNESS]);
+    await writeRunFiles(dir("strict"), ALL, true, (test) => (test === BUGGY ? [WITNESS] : []));
+    expect(() => c.checkDefaults(c.readRaces(dir("strict")))).toThrow("no overwrote-newer witness on the strict page in either seed");
+    await writeRunFiles(dir("window"), ALL, true, (test) => (test === FIXED ? [] : [WITNESS]), 1);
+    expect(() => c.checkDefaults(c.readRaces(dir("window")))).toThrow("GenClass recorded 1 and 1 pages of the strict page's test in its two seeds, expected 2 and 2 (the page it starts on and the window)");
+    await writeRunFiles(dir("false-report"), ALL, true, () => [WITNESS]);
     expect(() => c.checkDefaults(c.readRaces(dir("false-report")))).toThrow(/signatures on the fixed page \(false reports\): seed 1: witness\|overwrote-newer\|GET \/api\/search/);
-    await writeRunFiles(dir("other"), [BUGGY, FIXED], true, (test) => (test === BUGGY ? [WITNESS, { kind: "identical-in-flight", by: "GET /api/search#2", over: "GET /api/search#1", gapMs: 80 }] : []));
+    await writeRunFiles(dir("other"), ALL, true, (test) => (test === BUGGY ? [WITNESS, { kind: "identical-in-flight", by: "GET /api/search#2", over: "GET /api/search#1", gapMs: 80 }] : []));
     expect(() => c.checkDefaults(c.readRaces(dir("other")))).toThrow(/other signatures on the buggy page: seed 1: witness\|identical-in-flight\|GET \/api\/search/);
     await writeRunFiles(dir("one-test"), [BUGGY], true, () => [WITNESS]);
-    expect(() => c.checkDefaults(c.readRaces(dir("one-test")))).toThrow(/expected 4 race files \(2 tests × 2 seeds\), found buggy 2, fixed 0 of 2/);
-    expect(() => c.checkDefaults([])).toThrow(/found buggy 0, fixed 0 of 0: none/);
+    expect(() => c.checkDefaults(c.readRaces(dir("one-test")))).toThrow(/expected 6 race files \(3 tests × 2 seeds\), found buggy 2, fixed 0, strict 0 of 2/);
+    expect(() => c.checkDefaults([])).toThrow(/found buggy 0, fixed 0, strict 0 of 0: none/);
     // the latency-only settings where reordering was expected, and the reverse
-    await writeRunFiles(dir("fifo"), [BUGGY, FIXED], false, (test) => (test === BUGGY ? [WITNESS] : []));
+    await writeRunFiles(dir("fifo"), ALL, false, (test) => (test === BUGGY ? [WITNESS] : []));
     expect(() => c.checkDefaults(c.readRaces(dir("fifo")))).toThrow(/chaos settings missing or wrong: .*expected latency 0 to 600 ms, reorder true/);
     await writeRunFiles(dir("reordered"), [BUGGY], true, () => []);
     expect(() => c.checkLatencyOnly(c.readRaces(dir("reordered")))).toThrow(/expected latency 0 to 600 ms, reorder false/);

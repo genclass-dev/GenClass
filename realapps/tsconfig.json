@@ -1,0 +1,22 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "paths": {
+      "@genclass/runtime": ["../packages/runtime/src/index.ts"],
+      "@genclass/runtime/auto-start": ["../packages/runtime/src/cdn/auto-start.ts"],
+      "@genclass/runtime/react-adapter": ["../packages/runtime/src/adapters/react.ts"],
+      "@genclass/runtime/redux-adapter": ["../packages/runtime/src/adapters/redux.ts"],
+      "@genclass/runtime/zustand-adapter": ["../packages/runtime/src/adapters/zustand.ts"],
+      "@genclass/runtime/react": ["./apps/_shared/react.ts"],
+      "@rt/fields": ["../packages/runtime/src/state/fields.ts"],
+      "@rt/questions": ["../packages/runtime/src/situation/questions.ts"],
+      "@rt/reflex-features": ["../packages/runtime/src/reflex/features.ts"],
+      "@rt/reflex-senses": ["../packages/runtime/src/reflex/senses.ts"]
+    }
+  },
+  "include": ["src", "test", "apps/_shared/first.ts", "apps/_shared/redux.ts", "apps/_shared/zustand.ts", "apps/_shared/react-genclass-reducer.ts"]
+}

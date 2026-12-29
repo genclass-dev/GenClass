@@ -9,7 +9,9 @@
 //   the command works on the account's plan (no card: the setup comes first), and offers to connect this folder's app. `remove` is the runtime CLI's,
 //   followed by what this command's other steps wrote (remove.mjs). `dashboard` is this command's own view
 //   (app.mjs); signed out, in a folder with an app's private link, it prints that link (the runtime CLI's own).
-//   `recordings`, `recording`, `live` and `heatmap` are Live Watch, Recordings and the Heatmap in the terminal (watch.mjs).
+//   `recordings`, `recording`, `live` and `heatmap` are Live Watch, Recordings and the Heatmap in the terminal (watch.mjs);
+//   `brief` puts what goes wrong into one list with the code behind each (brief.mjs), and
+//   `sessions` reads every recorded visit at once (sessions.mjs), and `logout` deletes what it kept on this machine.
 // - Every command works with a free account since genclass.dev's plans.json version 10 (2026-12-04); plans differ in
 //   apps, history, model runs and team. SETUP_COMMANDS need only the sign-in (paywall.mjs requireSignIn), and every
 //   other command but FREE_COMMANDS passes paywall.mjs requirePro first (signed out: the sign-in, free; then the
@@ -36,17 +38,19 @@ import { width, wrap } from "./tui.mjs";
 const HELP = [
   [null, [
     ["npx genclass", "the command's prompt, for commands and questions (the first time in a folder, the setup first)"],
-    ["npx genclass setup", "the guided setup, any time, to add or change a part (--yes: no questions, for a coding agent; --no-analytics: add GenClass without visitor analytics, which are on otherwise)"],
+    ["npx genclass setup", "the guided setup, any time, to add or change a part (--yes: no questions, for a coding agent; --no-analytics, --no-watch: add GenClass without visitor analytics or without Live Watch, which are on otherwise)"],
     ["npx genclass onboard <code>", "the whole setup in one go, with the code from Get started on genclass.dev, which shows each step as it runs"],
     ["npx genclass status", "what is done, what is next (--all: every part; --json)"],
   ]],
   ["See", [
-    ["npx genclass dashboard", "your app, whole: problems found, checks, visitors, agent, GitHub App"],
+    ["npx genclass brief", "what goes wrong on your live site, the worst first, with the file and line behind each one: where a coding agent starts (brief 1: one in full, with what the visitor did; brief /page; --since <commit or day>: is it gone since the fix; --range, --all, --json)"],
+    ["npx genclass dashboard", "your app, whole: what to fix, what goes well, visitors, agent, GitHub App"],
     ["npx genclass problems", "every problem found, by kind and page, and what GenClass did about it"],
     ["npx genclass analytics", "visitors: visits, pages, time, where they come from, what they click (one part in full: analytics pages | sources | devices | clicks | paths | funnels; analytics on | off: count this app's visitors, or stop)"],
     ["npx genclass events", "the latest events, one per line (--all: each one's mode and trigger)"],
     ["npx genclass recordings", "recorded visits, newest first (recording <number or id>: one visit as a story, what they clicked and what did not answer)"],
-    ["npx genclass live", "who is on your site right now (Live Watch)"],
+    ["npx genclass sessions", 'every recorded visit read at once: where visits end, clicks that did nothing, what they ran into (sessions ends | dead | problems | pages | paths | list; sessions /page; sessions funnel /a /b; sessions find "words"; sessions read <id>; --page, --place, --device, --clicked, --with dead | rage | error | finding, --min-clicks, --from, --to, --only and --skip <file of visit ids>, --out visits.jsonl)'],
+    ["npx genclass live", "who is on your site right now (Live Watch; live on | off: record this app's visits for it, or stop)"],
     ["npx genclass heatmap", "where visitors click, and every page's FCP and LCP, with what to fix and the prompt for your coding agent (heatmap /page; --device phone; --range 24h | 7d | 30d; --print, --copy)"],
     ["npx genclass health", "how GenClass itself runs on your pages (--all: every breakdown)"],
     ["npx genclass report", "the period as Markdown (--out report.md)"],
@@ -56,9 +60,9 @@ const HELP = [
     ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini | grok)"],
     ["npx genclass fix <address>", "the page check's findings for one page, to your coding agent: no account needed, the three worst in full (signed in: all of them)"],
     ['npx genclass ask "..."', "ask about your app in plain words; the model answers from its numbers"],
-    ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all)"],
+    ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all; the site read's limits: --max-requests, --concurrency, --gap-ms)"],
     ["npx genclass scan <url>", "check one page on genclass.dev's page check: its score and the three worst problems, no account needed (signed in: all of them; --local: on this machine)"],
-    ["npx genclass site <address>", "the site check: your site's pages from that address, their links, buttons and accessibility, signed in with a test account if you like (--user, --login-page, --out)"],
+    ["npx genclass site <address>", "the site check: your site's pages from that address, their links, buttons and accessibility, signed in with a test account if you like (--user, --login-page, --out; --allow-writes=test-environment for a copy you marked a test environment)"],
   ]],
   ["Connect", [
     ["npx genclass connections", "where alerts go (Slack, Sentry, PostHog, Datadog, a webhook), GitHub, agent (connections add | test | on | off | remove <kind>)"],
@@ -91,6 +95,8 @@ export function usage(cols = width()) {
   };
   text("genclass: GenClass in your terminal. Set it up, see what it finds, have it fixed.");
   lines.push("");
+  text("Looking for a bug to fix, or a coding agent? Start with npx genclass brief: what goes wrong for visitors of the live site, the worst first, with the file and line behind each.", "  ");
+  lines.push("");
   text("Every command works with a free genclass.dev account; scan <url> and fix <url> need none. Plans differ in apps, history, model runs and team: https://genclass.dev/pricing.", "  ");
   const side = w >= 78;
   const col = 30;
@@ -111,15 +117,28 @@ export function usage(cols = width()) {
   lines.push("");
   text("Options: --app <name>  --range 24h|7d|30d|90d|1y  --all  --json  --cwd <dir>  --yes  --no-browser  --help  --version", "  ");
   lines.push("");
-  text('Run it in your web app\'s folder. npx runs it without installing; "npm install -g genclass" makes it just "genclass". Every part GenClass sets up is listed by "npx genclass status --all". Docs: https://genclass.dev/docs/cli', "  ");
+  text('Run it in your web app\'s folder. Setup keeps the command in your project (package.json), so npx genclass runs it for everyone who installs it; "npm install -g genclass" makes it just "genclass". Every part GenClass sets up is listed by "npx genclass status --all". Docs: https://genclass.dev/docs/cli', "  ");
   return lines.join("\n");
 }
 
 /** The help at the default width (80 columns), for tests and anything that wants it as one string. */
 export const USAGE = usage(80);
 
-const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
-const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device" };
+/**
+ * One command's part of the help, for `genclass <command> --help` and a wrong option: a coding agent that gets one
+ * option wrong should not have to read all of it. The whole help when the command is not in it.
+ */
+export function usageOf(cmd, cols = width()) {
+  const rows = HELP.flatMap(([, r]) => r).filter(([line]) => line.split(" ").slice(2)[0] === cmd);
+  if (!cmd || !rows.length) return usage(cols);
+  const w = Math.max(40, cols - 2);
+  return [...rows.flatMap(([line, what]) => [`  ${line}`, ...wrap(what, w - 6).map((l) => `      ${l}`)]), "", ...wrap("Options: --app <name>  --range 24h|7d|30d|90d|1y  --all  --json  --cwd <dir>. Every command: npx genclass help", w - 2).map((l) => `  ${l}`)].join("\n");
+}
+
+const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", "no-watch": "noWatch", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
+const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device", "max-requests": "maxRequests", concurrency: "concurrency", "gap-ms": "gapMs", "allow-writes": "allowWrites", page: "page", place: "place", clicked: "clicked", with: "with", "min-clicks": "minClicks", only: "only", skip: "skip", since: "since" };
+/** Flags only one command takes: given to another, they are an unknown option there. */
+const ONLY = { maxRequests: ["suggest", "--max-requests"], concurrency: ["suggest", "--concurrency"], gapMs: ["suggest", "--gap-ms"], allowWrites: ["site", "--allow-writes"], page: ["sessions", "--page"], place: ["sessions", "--place"], clicked: ["sessions", "--clicked"], with: ["sessions", "--with"], minClicks: ["sessions", "--min-clicks"], only: ["sessions", "--only"], skip: ["sessions brief", "--skip"], since: ["brief", "--since"] };
 
 /** The flags this file knows, and what is left ({ o, rest }); an unknown flag stays in `rest` for the command it is for. */
 export function parseArgs(argv) {
@@ -179,6 +198,7 @@ export async function run(argv, ctx = {}) {
     await (await import("./actions.mjs")).planNow({ ...po, announce: true }).catch(() => "none");
     return code;
   };
+  if (cmd === "logout" && !asksHelp) (await import("./sessions.mjs")).forgetVisits();
   if (["logout", "whoami"].includes(cmd)) return (await import("../../runtime/bin/lib/login.mjs")).run(cmd, args);
   if (cmd === "login") {
     // the sign-in only; then where the plan stands, in one line (paywall.mjs afterLogin: no card, the setup comes
@@ -206,10 +226,10 @@ export async function run(argv, ctx = {}) {
     }
     const words = args.filter((a, k) => !a.startsWith("-") && args[k - 1] !== "--cwd");
     if (words.length > 1) {
-      err(`genclass onboard: one code, from genclass.dev/account/get-started\n\n${usage()}`);
+      err(`genclass onboard: one code, from genclass.dev/account/get-started\n\n${usageOf(cmd)}`);
       return 2;
     }
-    return (await import("./setup.mjs")).onboard(words[0] ?? null, { cwd: po.cwd, noBrowser: po.noBrowser, noAnalytics: args.includes("--no-analytics") });
+    return (await import("./setup.mjs")).onboard(words[0] ?? null, { cwd: po.cwd, noBrowser: po.noBrowser, noAnalytics: args.includes("--no-analytics"), noWatch: args.includes("--no-watch") });
   }
   if (["connect", "init", "scan", "audit"].includes(cmd)) {
     // words the command does not take: its own usage error, before anything is asked of genclass.dev
@@ -238,7 +258,24 @@ export async function run(argv, ctx = {}) {
     }
   }
   if (cmd === "connect") return thenPlan(await (await import("../../runtime/bin/lib/login.mjs")).run(cmd, args));
-  if (cmd === "init") return thenPlan(await (await import("../../runtime/bin/lib/init.mjs")).run(cmd, args));
+  if (cmd === "init") {
+    const { inspectProject, run: init } = await import("../../runtime/bin/lib/init.mjs");
+    const here = () => {
+      try {
+        return inspectProject({ cwd: po.cwd });
+      } catch {
+        return null;
+      }
+    };
+    const fresh = !asksHelp && !!here()?.fresh;
+    const code = await init(cmd, args);
+    // a fresh app keeps the command, as with the setup (status names init for that step): asked, as init asks its own
+    if (code === 0 && fresh && !["--no-install", "--dry-run", "--no-network"].some((a) => args.includes(a))) {
+      const now = here();
+      if (now && !now.fresh) await (await import("./repo.mjs")).offerCommand(now.cwd, { yes: po.yes });
+    }
+    return thenPlan(code);
+  }
   if (cmd === "scan" || cmd === "audit") {
     // this command carries no copy of the runtime's script-tag build, so the page check runs on genclass.dev unless asked otherwise
     const withHost = args.includes("--local") || args.includes("--hosted") || args.includes("--help") ? args : [...args, "--hosted"];
@@ -247,8 +284,14 @@ export async function run(argv, ctx = {}) {
 
   const { o, rest, error } = parseArgs(args);
   if (error) {
-    err(`genclass: ${error}\n\n${usage()}`);
+    err(`genclass: ${error}\n\n${usageOf(cmd)}`);
     return 2;
+  }
+  for (const [key, [only, flag]] of Object.entries(ONLY)) {
+    if (o[key] !== undefined && !only.split(" ").includes(cmd)) {
+      err(`genclass: unknown option ${c.bold(flag)}${cmd ? ` for ${cmd}` : ""} (it is for npx genclass ${only.replace(" ", " and ")})\n\n${usageOf(cmd)}`);
+      return 2;
+    }
   }
   if (o.version || cmd === "version") {
     out(`genclass ${BUILD.version}`);
@@ -256,7 +299,7 @@ export async function run(argv, ctx = {}) {
     return 0;
   }
   if (o.help || cmd === "help") {
-    out(usage());
+    out(usageOf(cmd === "help" ? (rest[0] ?? null) : cmd));
     return 0;
   }
   const h = hostConfig();
@@ -281,42 +324,61 @@ export async function run(argv, ctx = {}) {
     const url = o.url ?? rest.find((a) => !a.startsWith("-")) ?? null;
     const unknown = rest.filter((a) => a.startsWith("-"));
     if (unknown.length) {
-      err(`genclass suggest: unknown option ${unknown[0]}\n\n${usage()}`);
+      err(`genclass suggest: unknown option ${unknown[0]}\n\n${usageOf(cmd)}`);
       return 2;
+    }
+    // the site read's limits (suggest/site.mjs SITE_LIMITS): whole numbers within its bounds, else a usage error
+    const { SITE_BOUNDS } = await import("./suggest/site.mjs");
+    const limits = {};
+    for (const [key, [flag, min, max]] of Object.entries(SITE_BOUNDS)) {
+      if (o[key] === undefined) continue;
+      const n = Number(o[key]);
+      if (!Number.isInteger(n) || n < min || n > max) {
+        err(`genclass suggest: ${flag} must be a whole number from ${min} to ${max}`);
+        return 2;
+      }
+      limits[key] = n;
     }
     const gate = await paid();
     if (gate !== 0) return gate;
-    return upsold(runSuggest({ ...o, url }));
+    return upsold(runSuggest({ ...o, url, ...(Object.keys(limits).length ? { limits } : {}) }));
   }
   if (cmd !== null && !COMMANDS.includes(cmd)) {
     const near = nearest(cmd);
-    err(`genclass: unknown command ${c.bold(cmd)}${near ? `. Did you mean ${c.cyan(`npx genclass ${near}`)}?` : ""}\n\n${usage()}`);
+    // the way on, not the whole help: a coding agent that mistypes a word reads (and pays for) every line of it
+    const ways = [[`npx genclass brief`, "what goes wrong on the live site, with the code behind it"], [`npx genclass ask "..."`, "a question about your app, in plain words"], [`npx genclass help`, "every command"]];
+    err(`genclass: unknown command ${c.bold(cmd.slice(0, 60))}${near ? `. Did you mean ${c.cyan(`npx genclass ${near}`)}?` : ""}\n\n${ways.map(([a, b]) => `  ${c.cyan(a.padEnd(24))}${b}`).join("\n")}`);
     return 2;
   }
   // the commands that take words after their name: sections, picks, subcommands, a question
   const words = rest.filter((a) => !a.startsWith("-"));
   const flags = rest.filter((a) => a.startsWith("-"));
-  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "heatmap"];
+  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "sessions", "brief", "live", "heatmap"];
   if (flags.length || (words.length && !WORDY.includes(cmd))) {
     const bad = flags[0] ?? words[0];
-    err(`genclass: unknown ${bad.startsWith("-") ? "option" : "command"} ${c.bold(bad)}\n\n${usage()}`);
+    err(`genclass: unknown ${bad.startsWith("-") ? "option" : "command"} ${c.bold(bad)}\n\n${usageOf(cmd)}`);
     return 2;
   }
   // the words of the commands that take them, before anything is asked of genclass.dev
   const { ANALYTICS_SECTIONS } = cmd === "analytics" ? await import("./views.mjs") : { ANALYTICS_SECTIONS: [] };
-  // `analytics on` and `analytics off`: the switch for this folder's app (actions.mjs switchAnalytics)
-  const toggle = cmd === "analytics" && (words[0] === "on" || words[0] === "off") ? words[0] : null;
+  // `analytics on | off` and `live on | off`: the switches for this folder's app (actions.mjs switchOption)
+  const toggle = (cmd === "analytics" || cmd === "live") && (words[0] === "on" || words[0] === "off") ? words[0] : null;
   if (cmd === "analytics" && words[0] && !toggle && !ANALYTICS_SECTIONS.includes(words[0])) {
     err(`genclass analytics: there is no part ${c.bold(words[0])}. The parts: ${ANALYTICS_SECTIONS.join(", ")}; and ${c.cyan("analytics on")} or ${c.cyan("analytics off")}`);
     return 2;
   }
+  if (cmd === "live" && words.length && !toggle) {
+    err(`genclass live: there is no ${c.bold(words[0])}. Try ${c.cyan("npx genclass live")}, or ${c.cyan("live on")} and ${c.cyan("live off")} for this folder's app`);
+    return 2;
+  }
+  const flip = async (on) => (await import("./actions.mjs"))[cmd === "live" ? "switchWatch" : "switchAnalytics"](on, o);
   // off is an opt-out: like init --no-telemetry it works for everyone, with no sign-in and no Pro (AGENTS.md rule 8)
-  if (toggle === "off") return (await import("./actions.mjs")).switchAnalytics(false, o);
-  // on is the setup's switch (init --analytics): the sign-in, no Pro
+  if (toggle === "off") return flip(false);
+  // on is the setup's switch (init --analytics, --watch): the sign-in, no Pro
   if (toggle === "on") {
     const gate = await paid(true);
     if (gate !== 0) return gate;
-    return (await import("./actions.mjs")).switchAnalytics(true, o);
+    return flip(true);
   }
   if (cmd === "agent" && words[0] && words[0] !== "link") {
     err(`genclass agent: there is no ${c.bold(words[0])}. Try ${c.cyan("npx genclass agent")} or ${c.cyan("npx genclass agent link")}`);
@@ -326,10 +388,32 @@ export async function run(argv, ctx = {}) {
     err(`genclass site: give your site's address, once. Try ${c.cyan("npx genclass site shop.example.com")}`);
     return 2;
   }
+  // a government site, or --allow-writes with another value: before anything is asked of genclass.dev
+  if (cmd === "site") {
+    const wrong = (await import("./site.mjs")).siteWordsError(words[0], o.allowWrites);
+    if (wrong) {
+      err(`genclass site: ${wrong}`);
+      return 2;
+    }
+  }
   // one visit: its number in the list, its id (or the start of it), or "latest"
   if (cmd === "recording" && (words.length > 1 || (words[0] && !/^(\d{1,3}|[0-9a-f]{4,16}|latest|last)$/i.test(words[0])))) {
     err(`genclass recording: name one visit by its number in ${c.cyan("npx genclass recordings")}, or by its id. Try ${c.cyan("npx genclass recording 1")}`);
     return 2;
+  }
+  if (cmd === "sessions") {
+    const wrong = (await import("./sessions.mjs")).sessionsWordsError(o, words);
+    if (wrong) {
+      err(`genclass sessions: ${wrong}`);
+      return 2;
+    }
+  }
+  if (cmd === "brief") {
+    const wrong = (await import("./brief.mjs")).briefWordsError(o, words);
+    if (wrong) {
+      err(`genclass brief: ${wrong}`);
+      return 2;
+    }
   }
   // one page, as the dashboard names it (a path), and a device the recorder knows
   if (cmd === "heatmap" && (words.length > 1 || (words[0] && !words[0].startsWith("/")))) {
@@ -354,6 +438,8 @@ export async function run(argv, ctx = {}) {
   if (cmd === "dashboard") return upsold((await import("./app.mjs")).dashboard(o, { fallback }));
   if (["problems", "events", "health", "report"].includes(cmd)) return upsold((await import("./views.mjs"))[cmd](o), cmd !== "report");
   if (cmd === "analytics") return upsold((await import("./views.mjs")).analytics({ ...o, section: words[0] ?? null }));
+  if (cmd === "brief") return upsold((await import("./brief.mjs")).brief({ ...o, words }));
+  if (cmd === "sessions") return upsold((await import("./sessions.mjs")).sessions({ ...o, words }));
   if (["recordings", "recording", "live", "heatmap"].includes(cmd)) return upsold((await import("./watch.mjs"))[cmd]({ ...o, what: words[0] ?? null }), !o.print);
   if (cmd === "agent") {
     if (words[0] === "link") return (await import("./manage.mjs")).agentLink(o);
@@ -453,7 +539,7 @@ const TOGGLE_WITH = new Set(["--yes", "-y", "--dry-run", "--no-install", "--no-n
 
 /**
  * Whether `init`'s arguments only turn the anonymous diagnostics off (--no-telemetry) or back on (--telemetry), or
- * visitor analytics off (--no-analytics): the opt-outs, which pass without Pro.
+ * visitor analytics or Live Watch off (--no-analytics, --no-watch): the opt-outs, which pass without Pro.
  */
 export function telemetryOnly(args) {
   let toggle = false;
@@ -461,7 +547,7 @@ export function telemetryOnly(args) {
     const a = args[i];
     if (a === "--cwd") i++;
     else if (a.startsWith("--cwd=")) continue;
-    else if (a === "--no-telemetry" || a === "--telemetry" || a === "--no-analytics") toggle = true;
+    else if (a === "--no-telemetry" || a === "--telemetry" || a === "--no-analytics" || a === "--no-watch") toggle = true;
     else if (!TOGGLE_WITH.has(a)) return false;
   }
   return toggle;
@@ -476,21 +562,11 @@ async function argsRight(cmd, args) {
       return true;
     }
     if (cmd === "connect") return (await import("../../runtime/bin/lib/login.mjs")).argsError("connect", args) === null;
-    // scan and audit: their flags, and one address that is a URL
-    const { normaliseUrl } = await import("../../runtime/bin/lib/scan.mjs");
-    const urls = [];
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i];
-      if (["--json", "--phone", "--hosted", "--local"].includes(a) || /^--(timeout|cwd)=./.test(a)) continue;
-      if (a === "--timeout" || a === "--cwd") {
-        if (args[++i] === undefined) return false;
-        continue;
-      }
-      if (a.startsWith("-")) return false;
-      urls.push(a);
-    }
-    if (urls.length !== 1) return false;
-    normaliseUrl(urls[0]);
+    // scan and audit: their flags (the scan's own parser, so a new flag is known here too), and one address that is a URL
+    const { normaliseUrl, parseArgs: parseScan } = await import("../../runtime/bin/lib/scan.mjs");
+    const so = parseScan(args);
+    if (so.url === null) return false;
+    normaliseUrl(so.url);
     return true;
   } catch {
     return false;
@@ -514,14 +590,14 @@ export const FREE_COMMANDS = ["login", "logout", "whoami", "plan", "upgrade", "p
 
 /**
  * The setup's commands: they need the sign-in, not Pro (the owner's call, 2026-11-24: set the app up first, start
- * the trial after). The walk itself (`genclass`, `setup`) signs in as its first step; `analytics on` is init's
- * --analytics and passes the same way.
+ * the trial after). The walk itself (`genclass`, `setup`) signs in as its first step; `analytics on` and `live on` are
+ * init's --analytics and --watch and pass the same way.
  */
 export const SETUP_COMMANDS = ["setup", "init", "connect", "apps", "onboard"];
 
 /** Every command, for the "did you mean" of a mistyped one. */
 export const COMMANDS = [
-  "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
+  "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "sessions", "brief", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
   "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version", "wrapped",
 ];
 

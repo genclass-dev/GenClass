@@ -191,7 +191,7 @@ export const CLUKS_JS = `
     post("/api/cluks", "POST", { question: text.slice(0, 800), history: past, page: { path: location.pathname, view: location.hash.slice(1) || null } }).then(function(j){
       busy = false;
       if (j.ready === false) { ready = false; S.turns.pop(); save(); draw(); return; }
-      if (!j.reply) { S.turns.push({ r: "cluks", err: true, t: j.why === "limit" ? "You have asked Cluks a lot today. Ask again tomorrow." : "Cluks could not answer that. Try again in a moment." }); save(); draw(); return; }
+      if (!j.reply) { S.turns.push({ r: "cluks", err: true, t: j.why === "limit" ? "You have asked Cluks a lot today. Ask again tomorrow." : j.why === "busy" ? "Cluks is busy today. Ask again tomorrow." : "Cluks could not answer that. Try again in a moment." }); save(); draw(); return; }
       S.turns.push({ r: "cluks", t: j.reply, actions: (j.actions || []).slice(0, 3) }); save(); draw();
     }, function(e){
       busy = false;

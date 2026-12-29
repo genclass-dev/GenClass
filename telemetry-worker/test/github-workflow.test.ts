@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { githubApp } from "../src/github/config.js";
 import { noEvidence } from "../src/github/evidence.js";
-import { DOCS_URL, SETUP_URL } from "../src/github/handlers.js";
+import { DOCS_URL, SETUP_URL, UNCHECKED_URL } from "../src/github/handlers.js";
 import { githubSetupPage } from "../src/github/pages.js";
 import { emptyState, mergeFindings, renderCheck, renderIntro, renderStopped, renderSummary, renderUnsettled, summaryOf, type ReviewModel } from "../src/github/review.js";
 import { DEFAULT_SETTINGS } from "../src/github/settings.js";
@@ -208,7 +208,7 @@ describe("github app: the setting GITHUB_APP_WORKFLOW_LINK (docs/github-app/SETU
 });
 
 describe("github app: what a check with no race files to read says, with the link and without (src/github/review.ts header)", () => {
-  const LINKS = { docs: DOCS_URL, setup: SETUP_URL, app: "https://genclass.dev/github", origin: "https://genclass.dev" };
+  const LINKS = { docs: DOCS_URL, setup: SETUP_URL, unchecked: UNCHECKED_URL, app: "https://genclass.dev/github", origin: "https://genclass.dev" };
   const model = (over: Partial<ReviewModel> = {}): ReviewModel => ({ repo: "acme/shop", number: 12, headSha: SHA1, mention: "genclass-dev", ci: noEvidence(), summary: null, findings: [], production: null, settings: DEFAULT_SETTINGS, warnings: [], links: LINKS, ...over });
 
   it("the first-run check: without a link the text is what it was; with one, the sentence comes first and the two steps stay as the other way", () => {

@@ -111,7 +111,7 @@ function prepare() {
     if (existsSync(out)) continue;
     writeFileSync(join(APP, "src/main.ts"), MAIN[arm]);
     console.log(`ng build (${arm}) ...`);
-    sh("npx ng build", APP);
+    sh("npx --no-install ng build", APP);
     renameSync(join(APP, "dist"), out);
   }
 }

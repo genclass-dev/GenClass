@@ -1,6 +1,8 @@
 // Build everything (on the VM; never on the Mac):
 //   node build.mjs              world bundle, harness, every app
 //   node build.mjs app1,app2    only these apps (plus world + harness)
+//   RW_RUNTIME_SRC=<another checkout>/packages/runtime/src RW_DIST=<dir> node build.mjs      these apps with that library,
+//                               in <dir>: what visits.ts takes with --build old=<dir>, in both ways (apps/_shared/way.ts)
 // Apps import "@genclass/runtime" (+ /react /redux /zustand) from packages/runtime/src: the same code as the
 // published package, bundled by esbuild (onnxruntime-web is stubbed: the harness never loads the model).
 
@@ -9,13 +11,14 @@ import sveltePlugin from "esbuild-svelte";
 import { existsSync, mkdirSync, readdirSync, writeFileSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { lazyParts, runtimeAlias, SHARED } from "./runtime-alias.mjs";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 // The runtime source bundled into apps. Pin it to a frozen tag for data generation (RW_RUNTIME_SRC = an exported
 // `git archive <tag> packages/runtime/src`, RW_RUNTIME_TAG = the tag); default: the working tree.
 const RT = process.env.RW_RUNTIME_SRC ?? resolve(ROOT, "../packages/runtime/src");
 const RT_TAG = process.env.RW_RUNTIME_TAG ?? "working-tree";
-const DIST = join(ROOT, "dist");
+const DIST = process.env.RW_DIST ? resolve(process.env.RW_DIST) : join(ROOT, "dist");
 const OSS = process.env.RW_OSS_DIR ?? resolve(process.env.HOME ?? "/tmp", "gcl/real-cache/oss");
 const only = process.argv[2]?.split(",").filter(Boolean);
 
@@ -32,14 +35,18 @@ writeFileSync(join(ROOT, "src/harness/apps.gen.ts"), gen);
 
 mkdirSync(DIST, { recursive: true });
 writeFileSync(join(DIST, "runtime-tag.txt"), RT_TAG);
-const rtAlias = { "@rt/questions": join(RT, "situation/questions.ts") };
+// the ways these bundles can run; a build without this file only runs wired
+writeFileSync(join(DIST, "ways.json"), JSON.stringify(["wired", "installed", "bare"]));
+// the Reflex model's numbers and its senses (runtimes before 0.4 have neither: rows then carry no `features`)
+const reflexOf = (f) => (existsSync(join(RT, "reflex", f)) ? join(RT, "reflex", f) : join(ROOT, "src/world/no-reflex.ts"));
+const rtAlias = { "@rt/fields": join(RT, "state/fields.ts"), "@rt/questions": join(RT, "situation/questions.ts"), "@rt/reflex-features": reflexOf("features.ts"), "@rt/reflex-senses": reflexOf("senses.ts") };
 
 // 2. world (IIFE injected as an init script)
 await esbuild.build({ entryPoints: [join(ROOT, "src/world/index.ts")], bundle: true, format: "iife", platform: "browser", target: "es2022", outfile: join(DIST, "world.js"), alias: rtAlias, logLevel: "warning" });
 
 // 3. harness (node)
 await esbuild.build({
-  entryPoints: ["gen", "worker", "debug", "audit", "evalset"].filter((e) => existsSync(join(ROOT, `src/harness/${e}.ts`))).map((e) => join(ROOT, `src/harness/${e}.ts`)),
+  entryPoints: ["gen", "worker", "debug", "audit", "evalset", "visits"].filter((e) => existsSync(join(ROOT, `src/harness/${e}.ts`))).map((e) => join(ROOT, `src/harness/${e}.ts`)),
   bundle: true,
   format: "esm",
   platform: "node",
@@ -55,7 +62,6 @@ await esbuild.build({ entryPoints: [join(ROOT, "src/harness/apps.gen.ts")], bund
 const { APPS } = await import(join(DIST, "manifests.mjs") + `?t=${Date.now()}`);
 
 // 4. apps
-const stub = join(ROOT, "apps/_shared/onnx-stub.ts");
 const results = [];
 for (const m of APPS) {
   if (only && !only.includes(m.name)) continue;
@@ -70,24 +76,29 @@ for (const m of APPS) {
   mkdirSync(out, { recursive: true });
   const nodePaths = [join(srcDir, "node_modules"), join(ROOT, "node_modules")].filter((p) => existsSync(p));
   const alias = {
-    "@genclass/runtime/react": join(RT, "adapters/react.ts"),
-    "@genclass/runtime/redux": join(RT, "adapters/redux.ts"),
-    "@genclass/runtime/zustand": join(RT, "adapters/zustand.ts"),
-    "@genclass/runtime": join(RT, "index.ts"),
-    "@realapps/genclass": join(ROOT, "apps/_shared/genclass.ts"),
-    "onnxruntime-web/webgpu": stub,
-    "onnxruntime-web/wasm": stub,
-    "onnxruntime-web": stub,
+    ...runtimeAlias(RT),
     ...(b.vueCompiler ? { vue: "vue/dist/vue.esm-bundler.js" } : {}),
     ...(b.alias ?? {}),
   };
-  const plugins = [];
+  // the library is built from source here, and must take react (redux, ...) from where the app does: with a second copy
+  // of react, found next to the library, every app that uses the react adapter dies at its first hook
+  const own = {
+    name: "one-copy",
+    setup(x) {
+      x.onResolve({ filter: /^[^./]/ }, async (a) => {
+        if (a.pluginData?.own || !(a.importer.startsWith(RT) || a.importer.startsWith(SHARED))) return;
+        const r = await x.resolve(a.path, { kind: a.kind, importer: join(srcDir, m.entry), resolveDir: srcDir, pluginData: { own: true } });
+        return r.errors.length ? undefined : r;
+      });
+    },
+  };
+  const plugins = [own, lazyParts];
   if (b.svelte) plugins.push(sveltePlugin({ compilerOptions: { css: "injected" } }));
   const jsx = b.jsx ?? (m.framework === "preact" ? "preact" : "react");
   const t0 = Date.now();
   try {
     await esbuild.build({
-      entryPoints: [entry],
+      stdin: { contents: `import ${JSON.stringify(join(SHARED, "first.ts"))};\nimport ${JSON.stringify(entry)};\n`, resolveDir: srcDir, sourcefile: "entry.js" },
       bundle: true,
       format: "esm",
       platform: "browser",

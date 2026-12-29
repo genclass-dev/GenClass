@@ -47,18 +47,23 @@ describe("genclass: the state of a project (src/state.mjs header)", () => {
     const s = await readState({ cwd: dir }, { runGit: noGit, fetchFn: server.fetchFn });
     expect(server.calls).toEqual([]);
     expect(states(s)).toEqual({ account: "next", plan: "optional", runtime: "todo", "app-plan": "optional", dashboard: "todo", workflow: "optional", "github-app": "optional", agent: "todo", suggestions: "todo" });
-    // the step says that visitors are counted too, and names the command that does that (init alone leaves them off)
+    // the step says that visitors are counted and visits recorded, and names the command that does that (init alone leaves them off)
     const rt = s.steps.find((x) => x.id === "runtime")!;
     expect(rt).toMatchObject({ run: "npx genclass init --analytics", detail: "Vite + React" });
-    expect(rt.why).toContain("It counts visitors too.");
+    expect(rt.why).toContain("It counts visitors and records visits.");
+    expect(rt.more).toContain("Live Watch is on too: you can watch and replay each visit to your live site on your dashboard.");
+    expect(rt.more).toContain("Say in your privacy page that visits are recorded. Without it: npx genclass setup --no-watch.");
     expect(rt.more).toContain("npx genclass setup --no-analytics");
     expect(rt.more).toMatch(/consent to analytics \(the EU, EEA and UK\)/);
-    // setup --no-analytics: the sentence and the command say nothing of visitors
-    const plain = (await readState({ cwd: dir, noAnalytics: true }, { runGit: noGit, fetchFn: server.fetchFn })).steps.find((x) => x.id === "runtime")!;
-    expect(plain.run).toBe("npx genclass init");
-    expect(`${plain.why} ${plain.more}`).not.toMatch(/visitor|analytics/i);
+    // setup --no-analytics --no-watch: the sentence says nothing of visitors, and the command leaves both out
+    const plain = (await readState({ cwd: dir, noAnalytics: true, noWatch: true }, { runGit: noGit, fetchFn: server.fetchFn })).steps.find((x) => x.id === "runtime")!;
+    expect(plain.run).toBe("npx genclass init --no-watch");
+    expect(`${plain.why} ${plain.more}`).not.toMatch(/visitor|analytics|Live Watch|record/i);
+    const one = async (o: object) => (await readState({ cwd: dir, ...o }, { runGit: noGit, fetchFn: server.fetchFn })).steps.find((x) => x.id === "runtime")!;
+    expect(await one({ noAnalytics: true })).toMatchObject({ run: "npx genclass init", why: expect.stringContaining("It records visits.") });
+    expect(await one({ noWatch: true })).toMatchObject({ run: "npx genclass init --analytics --no-watch", why: expect.stringContaining("It counts visitors.") });
     expect(s.steps.find((x) => x.id === "workflow")!.detail).toBe("not a git repository yet");
-    expect(s.app).toMatchObject({ name: "shop", framework: "Vite + React", isApp: true, token: null, analytics: false });
+    expect(s.app).toMatchObject({ name: "shop", framework: "Vite + React", isApp: true, token: null, analytics: false, watch: false });
   });
 
   it("signed in: the account and its plan are read once, and adding the runtime is next", async () => {

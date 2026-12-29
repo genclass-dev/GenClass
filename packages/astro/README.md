@@ -40,8 +40,8 @@ That is all the setup. The integration injects one script into every page, bundl
 scripts, whose first line is the runtime's `import "@genclass/runtime/auto"`: GenClass is installed when the page's
 scripts run, before your islands hydrate and before their first request. On the server (SSR, endpoints, the build)
 nothing is imported and nothing runs. The peer range asks for `@genclass/runtime`
-0.3.0-beta.1 or later (the `token` option, the dashboard and interaction analytics need it): 0.3.0, npm's `latest`,
-satisfies it; the older `0.2.x` does not.
+0.3.0-beta.1 or later (the `token` option, the dashboard and interaction analytics need it): npm's `latest` satisfies it,
+the older `0.2.x` does not.
 
 With options:
 

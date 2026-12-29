@@ -13,6 +13,8 @@ on:
       - "packages/mcp/**"
       - "packages/runtime/src/agent/**"
       - "packages/runtime/src/runtime.ts"
+      - "packages/runtime/bin/lib/run.mjs"
+      - "packages/runtime/test/install/run.test.ts"
       - "telemetry-worker/src/watch*.ts"
       - "package-lock.json"
       - ".github/workflows/mcp.yml"
@@ -28,6 +30,8 @@ on:
       - "packages/mcp/**"
       - "packages/runtime/src/agent/**"
       - "packages/runtime/src/runtime.ts"
+      - "packages/runtime/bin/lib/run.mjs"
+      - "packages/runtime/test/install/run.test.ts"
       - "telemetry-worker/src/watch*.ts"
       - "package-lock.json"
       - ".github/workflows/mcp.yml"
@@ -103,3 +107,31 @@ jobs:
             sed -n '/^{/,$p' "$RUNNER_TEMP/e2e.log" | tail -40
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # A URL from an agent, a project's folder and a version range must come out of npx and cmd.exe as they went in: these
+  # tests start this machine's own npx, Node and cmd.exe on hostile ones (offline, a stand-in package). The other jobs
+  # run on Linux, where only the Windows command lines themselves can be checked. No build, no browser.
+  windows:
+    name: "Windows: an address, a folder and a version range arrive as they were given"
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install (this package's dependencies only)
+        run: npm ci --no-audit --no-fund -w @genclass/mcp
+
+      - name: genclass_scan and genclass-mcp init (src/runtime-cli.ts)
+        working-directory: packages/mcp
+        run: npx vitest run test/runtime-cli.test.ts test/scan.test.ts
+
+      - name: The runtime CLI's package managers (bin/lib/run.mjs)
+        working-directory: packages/runtime
+        run: npx vitest run test/install/run.test.ts

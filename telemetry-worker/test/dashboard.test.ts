@@ -27,7 +27,7 @@ function d1() {
   const stmt = (sql: string, params: unknown[] = []): Stmt => ({
     bind: (...v: unknown[]) => stmt(sql, v),
     first: async <T>() => {
-      if (gate && sql.startsWith("SELECT counts FROM sessions")) {
+      if (gate && sql.includes("SELECT counts FROM sessions WHERE sid_hash")) {
         const g = gate;
         await new Promise<void>((go) => {
           g.waiting.push(go);
@@ -907,6 +907,34 @@ describe("interaction analytics: runtime `interactions` events (docs/runtime/ANA
   });
 });
 
+describe("actions only the Reflex model can choose (runtime 1.0.0: again, skip)", () => {
+  it("are counted and listed like any other action, never as measured checks", async () => {
+    const { sql } = setup();
+    const NAMES = ["again", "skip"];
+    const events: E[] = [sess()];
+    NAMES.forEach((action, i) => {
+      const id = `r${i}`;
+      const trigger = action === "skip" ? "press" : "delivery";
+      const tier = action === "skip" ? "guard" : "heal";
+      events.push({ t: "decision", seq: 10 + 3 * i, at: 2_000 + i, id, trigger, route: "/cart/:id", model: "reflex-1", latencyMs: 0, diagnosis: "stale", diagnosisConfidence: 0.9, action, confidence: 0.9, tier, ran: action, executed: true, acted: true, effectiveMode: "heal" });
+      events.push({ t: "detect", seq: 11 + 3 * i, at: 2_000 + i, decision: id, trigger, diagnosis: "stale", p: 0.9 });
+      events.push({ t: "action", seq: 12 + 3 * i, at: 2_001 + i, id: `x${i}`, decision: id, action, tier, trigger, outcome: "applied", reversible: false });
+    });
+    // a change shown before it was saved: its decision looks like any other inconsistency
+    events.push({ t: "decision", seq: 40, at: 3_000, id: "p1", trigger: "inconsistency", route: "/cart/:id", model: "reflex-1", latencyMs: 0, diagnosis: "inconsistent", diagnosisConfidence: 0.9, action: "resync", confidence: 0.9, tier: "heal", ran: "resync", executed: true, acted: true, effectiveMode: "heal" });
+    events.push({ t: "action", seq: 41, at: 3_001, id: "xp", decision: "p1", action: "resync", tier: "heal", trigger: "inconsistency", outcome: "applied", reversible: false });
+    await aggregate(sql.api, TOK, batchOf(events), NOW);
+    const s = await statsOf(sql);
+    const each = { again: 1, skip: 1, resync: 1 };
+    expect(bdOf(s, "intervention")).toEqual(each);
+    expect(bdOf(s, "acted_action")).toEqual(each);
+    expect(s.recent.map((r) => r.action).sort()).toEqual(Object.keys(each).sort());
+    // the measured checks are metrics of their own
+    expect(s.totals.checks ?? 0).toBe(0);
+    expect(s.breakdowns.check_kind ?? []).toEqual([]);
+  });
+});
+
 // ------------------------------------------------------------------------------------------ measured visual checks
 
 /** A summary as runtime 0.3.0-beta.5 sends it once the measured checks ran (src/visual/bridge.ts withChecks). */
@@ -1026,7 +1054,7 @@ describe("/start: a name and a lock make the app; its setup page has the one com
     const page = await handle(get(`https://genclass.dev${to}`, res), env, opts);
     expect(page.status).toBe(200);
     const html = await page.text();
-    expect(html).toContain(`npx @genclass/runtime init --token ${token} --mode heal`);
+    expect(html).toContain(`npx @genclass/runtime init --token ${token}`);
     expect(html).toContain("Your app is ready");
     expect(html).toContain("Run this in your project's folder.");
     expect(html).toContain(`href="/dashboard/${secret}"`);
@@ -1045,12 +1073,17 @@ describe("/start: a name and a lock make the app; its setup page has the one com
     expect(await (await handle(get(`https://genclass.dev${to}?copied=1`, res), env, opts)).text()).toContain("The command is on your clipboard.");
   });
 
-  it("the agent links (owner, 2026-11-05): Codex's app, and Claude Code's desktop app then its terminal; a short prompt with --yes that they fill in and never run", () => {
+  it("the agent links (owner, 2026-11-05): Codex's app, and Claude Code's desktop app then its terminal; a short prompt with --yes and Live Watch on that they fill in and never run", () => {
     const token = "gc_TestToken0123456789abc";
-    expect(setupCommand(token)).toBe(`npx @genclass/runtime init --token ${token} --mode heal`);
+    expect(setupCommand(token)).toBe(`npx @genclass/runtime init --token ${token}`);
     const prompt = agentPrompt(token);
     expect(prompt).toContain(`${setupCommand(token)} --yes`);
-    expect(prompt.length).toBeLessThan(400);
+    // it names no mode: every way in starts in observe (2026-12-23)
+    expect(prompt).not.toContain("heal");
+    // Live Watch comes on with the setup (the owner, 2026-12-23), whichever init runs, and the person is told to say so
+    expect(prompt).toContain('Turn on Live Watch, so I can watch and replay visits: `watch: true` next to the token (`data-watch="on"` on a script tag), if it is not there yet.');
+    expect(prompt).toContain("Visits are now recorded, so tell me to say that in my privacy page.");
+    expect(prompt.length).toBeLessThan(620);
     const links = agentLinks(prompt);
     expect(links.map((l) => l.label)).toEqual(["Codex", "Claude Code"]);
     expect(links[0]!.href.startsWith("codex://new?prompt=")).toBe(true);
@@ -1069,7 +1102,7 @@ describe("/start: a name and a lock make the app; its setup page has the one com
     const j = (await res.json()) as Record<string, string>;
     const token = tokens(sql)[0]!.token as string;
     expect(j.token).toBe(token);
-    expect(j.command).toBe(`npx @genclass/runtime init --token ${token} --mode heal`);
+    expect(j.command).toBe(`npx @genclass/runtime init --token ${token}`);
     expect(j.url).toMatch(/^\/start\/[A-Za-z0-9]{32}$/);
     expect(j.copiedUrl).toBe(`${j.url}?copied=1`);
   });
