@@ -177,7 +177,8 @@ default, for a failing check. It still keeps a check from being green: something
   a workflow whose two most recent runs showed none is passed over (a cancelled run does not count: it may have ended
   before its upload). When none is found and GitHub had more runs than it listed, the review says that it may have
   missed some, not that there are none. A commit whose artifact has expired is not a commit without findings: an older
-  one may stand in, and the review says the comparison may be incomplete.
+  one may stand in, and the review says what that can get wrong, both ways: a finding that is there listed as new, and
+  one already fixed there listed as still there.
 - *Same reader.* The commit's files go through `ciEvidence` itself: the same caps, the same validator, the same
   choice between two artifacts of one name. A baseline is as untrusted as a pull request's artifact.
 - *Read only to compare.* Not at all when nothing is flagged, so a clean pull request costs nothing more. A client

@@ -693,7 +693,7 @@ describe("github app: what the default branch has too (src/github/review.ts head
 
   it("a comparison that is not whole says so; one that finds nothing says that; one finding is spoken of as one", async () => {
     const part = await review(HEAD, { base: { sha: BASE1, inputs: ON_BASE, incomplete: true } });
-    expect(renderSummary(part.m)).toContain("They are not counted as new and get no inline comment. Not all of the default branch's race files could be read, so a finding that is there may be listed as new.");
+    expect(renderSummary(part.m)).toContain("They are not counted as new and get no inline comment. Not all of the default branch's race files could be read: a finding that is there may be listed as new, and one already fixed there as still there.");
     const nothing = await review(seeds(T_CART, 2, [FAILING]), { base: { sha: BASE1, inputs: ON_BASE } });
     expect(renderSummary(nothing.m)).toContain("Compared with the default branch's race files at `ddddddd`: this finding is not flagged there.");
     expect(nothing.state.base).toBe(BASE1);
