@@ -70,7 +70,7 @@ order: off < observe < guard < heal
 | 22 | `requestTimeoutMs` | heal | off | **proposed only, not implemented** (§4.21) |
 
 Built in, with no option: hidden tabs (§5.1): guard and heal skip background situations; observe defers them until
-the tab is visible (with Reflex it decides them at once, also in a hidden tab). Every mode keeps what happens while the
+the tab is visible (with GenClass 1, called Reflex in the code and in these documents, it decides them at once, also in a hidden tab). Every mode keeps what happens while the
 model loads and reports it afterwards (§5.3).
 
 ## 2. Types (add to `types.ts`)

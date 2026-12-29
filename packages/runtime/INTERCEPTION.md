@@ -49,7 +49,7 @@ an attacker could do with this surface),
 |---|---|---|---|
 | `?genclass=off`, `enabled: false` | nothing | never | never |
 | `observe` (default) | everything below | never | never |
-| `guard` (opt-in) | everything below | a salient request, response, failure or (with `policy.holdWrites`) store write, up to the hold budget (at most 800 ms by default; the default engine, Reflex, answers in the same task, so the time goes to the action, not to the decision) | only through guard-tier actions: `discard`, `defer`, `coalesce`, `delay` (not with Reflex), with Reflex `skip` |
+| `guard` (opt-in) | everything below | a salient request, response, failure or (with `policy.holdWrites`) store write, up to the hold budget (at most 800 ms by default; the default engine, GenClass 1 (Reflex in the code and on this page), answers in the same task, so the time goes to the action, not to the decision) | only through guard-tier actions: `discard`, `defer`, `coalesce`, `delay` (not with Reflex), with Reflex `skip` |
 | `heal` (experimental) | everything below | as guard | guard-tier plus `block`, `serve_cached`, `retry`, `hedge`, `rollback`, `resync`, with Reflex `again`, custom actions |
 | any mode + `connectAgent` (`@genclass/runtime/agent`, development hosts, imported by the app's dev build) | also the delivery gate and the request ignore list ([below](#the-coding-agent-link-development-only)) | only with a schedule the developer or their agent set: a response waits for others, at most `maxHoldMs` (1.5 s) | never what a response contains; only when it reaches the app |
 

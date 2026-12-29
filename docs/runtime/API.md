@@ -7,7 +7,7 @@ marked 0.3.0 are not in 0.2.x; an item marked with a beta number (0.3.0-beta.1, 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
 inconsistent state and failure storms. A small model runs on the user's device,
-and each report comes with its evidence. Since 1.0.0 that is Reflex, a network inside the package that runs in plain
+and each report comes with its evidence. Since 1.0.0 that is GenClass 1 (Reflex in the code and in these documents), a network inside the package that runs in plain
 JavaScript and answers at once; the text model (a Web Worker on WebGPU or WASM) is loaded only for questions, actions and
 labels of your own ([Options](#options), `model.engine`). By default it only reports (`observe`): it never holds, delays
 or changes a
