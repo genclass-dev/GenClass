@@ -8,27 +8,22 @@
 //   file the person made their own stays). The workflow goes only while its text is exactly what this command writes
 //   for this project (an edited one stays, and is named). The command goes with the project's own package manager, and
 //   a "genclass" script or version the person wrote stays (repo.mjs planRemoval).
-// - Shown before it is done. --yes does it, a terminal is asked once, --dry-run writes nothing, and without a
-//   terminal and without --yes nothing is written.
+// - Shown before it is done, in the same preview and under the same question as the runtime's own changes: --yes does
+//   it, a terminal is asked once, --dry-run writes nothing, and without a terminal and without --yes nothing is written.
 // - Nothing in the account is touched: the app and what it found stay there.
 
-import { readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
-import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
+import { readdirSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
+import { rewriteJson } from "../../runtime/bin/lib/json-text.mjs";
+import { readText as read, writeText } from "../../runtime/bin/lib/text.mjs";
+import { c, out } from "../../runtime/bin/lib/ui.mjs";
 import { SKILL_MARK, SKILL_PATH, workflowFor } from "./actions.mjs";
 import { gitInfo } from "./git.mjs";
+import { installedVersion } from "./name.mjs";
 import { asTyped, changePackages, planRemoval } from "./repo.mjs";
 import { WORKFLOW_PATH } from "./state.mjs";
-import { agree, bad, clean, good, note, spinner } from "./tui.mjs";
+import { bad, clean, good, note, spinner } from "./tui.mjs";
 import { planViteRemoval } from "./vite.mjs";
-
-const read = (file) => {
-  try {
-    return readFileSync(file, "utf8");
-  } catch {
-    return null;
-  }
-};
 
 /**
  * What this command's steps left in the project, as changes to make and files to keep.
@@ -47,7 +42,7 @@ export function planLeftovers(cwd, deps = {}) {
     if (text === null) continue;
     let json = null;
     try {
-      json = JSON.parse(text);
+      json = JSON.parse(text.replace(/^\uFEFF/, ""));
     } catch {
       json = null;
     }
@@ -60,7 +55,7 @@ export function planLeftovers(cwd, deps = {}) {
     const { genclass: _gone, ...others } = servers;
     const { mcpServers: _old, ...rest } = json;
     const next = Object.keys(others).length ? { ...json, mcpServers: others } : rest;
-    if (Object.keys(next).length) changes.push({ file, path, kind: "modify", after: `${JSON.stringify(next, null, 2)}\n`, what: "GenClass's MCP server entry; your other servers stay" });
+    if (Object.keys(next).length) changes.push({ file, path, kind: "modify", after: rewriteJson(text, next) ?? `${JSON.stringify(next, null, 2)}\n`, what: "GenClass's MCP server entry; your other servers stay" });
     else changes.push({ file, path, kind: "delete", what: "GenClass's MCP server was all it held" });
   }
   // the two Vite settings this command wrote (vite.mjs), or the config file when it created it
@@ -114,57 +109,24 @@ function prune(dir, stop) {
   }
 }
 
-/** The flags of `remove` this file needs; the runtime CLI's command parses its own from the same arguments. */
-function flags(args) {
-  const o = { yes: false, dryRun: false, keepPackage: false, cwd: process.cwd() };
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--yes" || a === "-y") o.yes = true;
-    else if (a === "--dry-run") o.dryRun = true;
-    else if (a === "--no-install" || a === "--keep-package") o.keepPackage = true;
-    else if (a === "--cwd" && args[i + 1]) o.cwd = resolve(args[++i]);
-    else if (a.startsWith("--cwd=")) o.cwd = resolve(a.slice(6));
-  }
-  return o;
-}
-
 /**
  * `genclass remove`. Exit code 0, or 1 when something could not be removed (or nothing was, for want of a yes).
  * @param {string[]} args
- * @param {{ runtime?: () => Promise<number>, runGit?: (args: string[], cwd: string) => string | null, install?: (command: [string, string[]], cwd: string) => Promise<{ ok: boolean, text: string }> }} [deps]
+ * @param {{ runtime?: (ctx?: { also: ReturnType<typeof planLeftovers>, applied?: boolean }) => Promise<number>, installed?: () => string | null, runGit?: (args: string[], cwd: string) => string | null, install?: (command: [string, string[]], cwd: string) => Promise<{ ok: boolean, text: string }> }} [deps]
  */
 export async function remove(args, deps = {}) {
-  const runtime = deps.runtime ?? (async () => (await import("../../runtime/bin/lib/init.mjs")).run("remove", args));
+  const runtime = deps.runtime ?? (async (ctx) => (await import("../../runtime/bin/lib/init.mjs")).run("remove", args, ctx));
   if (args.some((a) => a === "--help" || a === "-h")) return runtime();
-  const code = await runtime();
-  if (code !== 0) return code;
-  const o = flags(args);
   // from a folder inside the app, the app's own folder (the runtime's remove walks up the same way)
-  const { projectDir } = await import("../../runtime/bin/lib/init.mjs");
-  const plan = planLeftovers(projectDir({ cwd: args.some((a) => a === "--cwd" || a.startsWith("--cwd=")) ? o.cwd : undefined }), { ...deps, keepPackage: o.keepPackage });
-  if (!plan.changes.length && !plan.kept.length) return 0;
-  out(`  ${c.bold("Also set up by this command")}`);
-  for (const ch of plan.changes) out(`    ${ch.kind === "delete" ? c.red("delete") : c.yellow("edit  ")}  ${c.bold(ch.file)}  ${c.gray(ch.what)}`);
-  for (const k of plan.kept) out(`    ${c.gray("keep  ")}  ${k.file}  ${c.gray(k.why)}`);
-  out();
-  if (!plan.changes.length) return 0;
-  if (o.dryRun) {
-    out(`  ${c.gray("Dry run: nothing was written.")}`);
-    out();
-    return 0;
-  }
-  if (!o.yes) {
-    if (!interactive()) {
-      out(`  Not a terminal, so these were left. Re-run with ${c.bold("--yes")}.`);
-      out();
-      return 1;
-    }
-    if (!(await agree("Remove these too?"))) {
-      out("  Left as they are.");
-      out();
-      return 0;
-    }
-  }
+  const { parse, projectDir } = await import("../../runtime/bin/lib/init.mjs");
+  const o = parse(args);
+  const dir = projectDir(o);
+  const plan = planLeftovers(dir, { ...deps, keepPackage: o.noInstall || o.keepPackage });
+  // one preview and one question for all of it: what this command's other steps wrote is listed with the runtime's
+  // own changes, and goes on the same yes
+  const ctx = { also: plan, applied: undefined };
+  const code = await runtime(ctx);
+  if (code !== 0 || !ctx.applied) return code;
   let failed = false;
   const done = [];
   for (const ch of plan.changes) {
@@ -172,8 +134,8 @@ export async function remove(args, deps = {}) {
       if (ch.kind === "delete") {
         // one folder is removed whole: GenClass's own, by its exact name in the project's folder
         rmSync(ch.path, ch.file === ".genclass/" ? { recursive: true } : {});
-        prune(dirname(ch.path), o.cwd);
-      } else if (ch.after !== undefined) writeFileSync(ch.path, ch.after);
+        prune(dirname(ch.path), dir);
+      } else if (ch.after !== undefined) writeText(ch.path, ch.after);
       if (ch.command) {
         const sp = spinner("Taking the genclass command out of this project");
         const r = await changePackages(ch.command, dirname(ch.path), deps.install);
@@ -194,6 +156,8 @@ export async function remove(args, deps = {}) {
   if (done.length) good(`Removed. ${c.gray(`(${done.join(", ")})`)}`);
   if (done.some((f) => f.endsWith(WORKFLOW_PATH))) note("If the workflow file was committed, commit its removal too.");
   note("Your app stays in your account with what it found. Nothing there was changed.");
+  // setup installs the command on the computer too (home.mjs): said, with the way to take it off, never done here
+  if ((deps.installed ?? installedVersion)()) note(`The genclass command stays on this computer. To take it off: ${c.cyan("npm uninstall -g genclass")}`);
   out();
   return failed ? 1 : 0;
 }

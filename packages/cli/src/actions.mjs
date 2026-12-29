@@ -22,6 +22,8 @@ import { dirname, join, relative, sep } from "node:path";
 import { pollDeviceLogin, readCredentials, saveCredentials, startDeviceLogin } from "../../runtime/bin/lib/account.mjs";
 import { detectProject } from "../../runtime/bin/lib/detect.mjs";
 import { apiHost, hostConfig, hostUrl } from "../../runtime/bin/lib/host.mjs";
+import { rewriteJson } from "../../runtime/bin/lib/json-text.mjs";
+import { readText, writeText } from "../../runtime/bin/lib/text.mjs";
 import { accountLabel, inspectProject, run as runInit } from "../../runtime/bin/lib/init.mjs";
 import { run as runLogin } from "../../runtime/bin/lib/login.mjs";
 import { c, interactive, out, printChange, stopOnEnter, sym } from "../../runtime/bin/lib/ui.mjs";
@@ -483,7 +485,7 @@ export async function addViteSettings(state, o = {}) {
     }
   }
   try {
-    writeFileSync(plan.change.path, plan.change.after);
+    writeText(plan.change.path, plan.change.after);
   } catch (e) {
     bad(`Could not write ${plan.change.file}: ${e?.message ?? e}`);
     return "failed";
@@ -683,21 +685,23 @@ export function planAgentConfig(dir) {
   const path = join(dir, file);
   let before = null;
   try {
-    before = readFileSync(path, "utf8");
+    before = existsSync(path) ? readText(path) : null;
   } catch {
     /* a new file */
   }
   let json = {};
   if (before !== null && before.trim()) {
     try {
-      json = JSON.parse(before);
+      json = JSON.parse(before.replace(/^\uFEFF/, ""));
     } catch {
       return { file, change: null, reason: `${file} is not valid JSON` };
     }
     if (!json || typeof json !== "object" || Array.isArray(json)) return { file, change: null, reason: `${file} is not a JSON object` };
   }
   const servers = json.mcpServers && typeof json.mcpServers === "object" && !Array.isArray(json.mcpServers) ? json.mcpServers : {};
-  const after = `${JSON.stringify({ ...json, mcpServers: { ...servers, genclass: mcpServer() } }, null, 2)}\n`;
+  const next = { ...json, mcpServers: { ...servers, genclass: mcpServer() } };
+  // the rest of the file stays as it is written, so taking the entry out again leaves no difference
+  const after = (before !== null && rewriteJson(before, next)) || `${JSON.stringify(next, null, 2)}\n`;
   return { file, path, change: { file, kind: before === null ? "create" : "modify", before: before ?? "", after }, reason: null };
 }
 
@@ -804,7 +808,7 @@ async function writeAgentConfig(state, o = {}) {
   }
   try {
     mkdirSync(dirname(plan.path), { recursive: true });
-    writeFileSync(plan.path, plan.change.after);
+    writeText(plan.path, plan.change.after);
   } catch (e) {
     bad(`Could not write ${plan.file}: ${e?.message ?? e}`);
     return "failed";

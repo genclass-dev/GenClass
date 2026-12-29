@@ -10,16 +10,20 @@
 // (POST /api/account/projects) instead of getting a private dashboard link (POST /api/projects); without saved
 // credentials it behaves exactly as before. `connect` (login.mjs) runs this same flow with an app of the account.
 
-import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, readJson, readText, walkSkipped, walkSources } from "./detect.mjs";
+import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, isRepoRoot, readJson, readText, walkSkipped, walkSources, versionOf, workspaceFlag } from "./detect.mjs";
+import { keepFormat } from "./json-text.mjs";
+import { writeText } from "./text.mjs";
 import { MARK, hasMarker, isEmptyConfig, planRemoval, removeMarked, sinkBase, sinkNoEvidence, switchMetaConfig, switchMode, switchTagConfig, updateConfigText, writtenConfig } from "./edit.mjs";
-import { AUTO, configFileChange, configFileFor, planInit, scriptTag } from "./plan.mjs";
+import { AUTO, configFileChange, configFileFor, planInit, scriptTag, tagSnippet } from "./plan.mjs";
 import { CONFIG_FILE_RE, keepChange, keepNote, unkeepChange } from "./side-effects.mjs";
 import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./agent-link.mjs";
 import { createAccountProject, readCredentials } from "./account.mjs";
 import { apiHost, hostConfig, hostUrl } from "./host.mjs";
 import { LOCAL_FILE, PENDING_TOKEN, START_URL, TOKEN_RE, createProject, readLocal, saveLocal, tellInstalled, tokenInFiles } from "./token.mjs";
+import { isPageFile, serverKind } from "./pages.mjs";
 import { runProgram } from "./run.mjs";
 import { banner, c, confirm, err, interactive, more, out, printChange, row, sym } from "./ui.mjs";
 import { CMD, HOST_CLI, PKG, PKG_DIR, VERSION, compareVersions, distTags, installedVersion, versionInSpec, versionStatus } from "./version.mjs";
@@ -213,34 +217,50 @@ export function parse(argv, spec = { bool: BOOL, value: VALUE }) {
 
 const runCmd = (pm, script) => (pm === "npm" ? `npm run ${script}` : pm === "yarn" ? `yarn ${script}` : `${pm} run ${script}`);
 
-function installArgs(pm, spec) {
-  if (pm === "pnpm") return ["pnpm", ["add", spec]];
-  if (pm === "yarn") return ["yarn", ["add", spec]];
+/** The package manager's command that adds the package to the project in `cwd` (a workspace's root needs a flag for it). */
+function installArgs(pm, spec, cwd) {
+  const flag = cwd ? workspaceFlag(pm, cwd) : null;
+  const extra = flag ? [flag] : [];
+  if (pm === "pnpm") return ["pnpm", ["add", ...extra, spec]];
+  if (pm === "yarn") return ["yarn", ["add", ...extra, spec]];
   if (pm === "bun") return ["bun", ["add", spec]];
   return ["npm", ["install", spec, "--no-audit", "--no-fund"]];
 }
 
-function uninstallArgs(pm) {
+function uninstallArgs(pm, cwd) {
   if (pm === "pnpm") return ["pnpm", ["remove", PKG]];
-  if (pm === "yarn") return ["yarn", ["remove", PKG]];
+  if (pm === "yarn") return ["yarn", ["remove", ...(cwd && workspaceFlag(pm, cwd) ? ["-W"] : []), PKG]];
   if (pm === "bun") return ["bun", ["remove", PKG]];
   return ["npm", ["uninstall", PKG, "--no-audit", "--no-fund"]];
 }
 
+/** The lowest majors the runtime's optional helpers work with (package.json's peerDependencies). */
+export const PEERS = { react: 18, redux: 4, zustand: 4 };
+/** "React 17" when npm would refuse the package for it: npm stops at an optional peer that is there and too old. */
+function oldPeer(project, cwd) {
+  if (project.pm !== "npm") return null;
+  for (const [name, min] of Object.entries(PEERS)) {
+    const v = project.has(name) ? versionOf(cwd, name, project.deps[name]) : null;
+    if (v && v.major < min) return `${name[0].toUpperCase()}${name.slice(1)} ${v.major}`;
+  }
+  return null;
+}
+
 function spawn(cmd, args, cwd) {
   out(`  ${c.gray(sym.arrow)} ${c.gray([cmd, ...args].join(" "))}`);
-  // Package managers rewrite package.json; keep one detail they change, a missing final newline, so remove can
-  // give back the exact file.
+  // Package managers write package.json afresh (sorted, reindented); what they changed goes into the file as it was, so
+  // the app's own diff is the dependency alone and remove gives back the exact file.
   const pj = join(cwd, "package.json");
   const before = readText(pj);
   const r = runProgram(cmd, args, cwd);
   if (r.error) err(`  ${c.red(sym.cross)} ${r.error.message}`);
   const after = readText(pj);
-  if (before !== null && after !== null && !before.endsWith("\n") && /\r?\n$/.test(after)) {
+  if (before !== null && after !== null && before !== after) {
     try {
-      writeFileSync(pj, after.replace(/(\r?\n)+$/, ""));
+      const kept = keepFormat(before, after);
+      if (kept !== after) writeText(pj, kept);
     } catch {
-      /* leave it */
+      /* the package manager's own text stays */
     }
   }
   return r.status === 0;
@@ -259,7 +279,7 @@ const presentVersion = (cwd) => (namesPackage(cwd) ? installedVersion(cwd) : nul
 function pnpmRoot(cwd) {
   for (let d = resolve(cwd); ; d = dirname(d)) {
     if (isFile(join(d, "pnpm-workspace.yaml")) || isFile(join(d, "pnpm-lock.yaml"))) return d;
-    if (isDir(join(d, ".git")) || dirname(d) === d) return cwd;
+    if (isRepoRoot(d) || dirname(d) === d) return cwd;
   }
 }
 
@@ -295,7 +315,7 @@ function installPackage(project, spec, cwd) {
   const had = presentVersion(cwd);
   const root = pnpmRoot(cwd);
   const files = [join(cwd, "package.json"), ...(project.pm === "pnpm" ? [join(root, "pnpm-lock.yaml"), join(root, "pnpm-workspace.yaml")] : [])].map((f) => ({ file: f, there: isFile(f), before: readText(f) }));
-  if (spawn(...installArgs(project.pm, spec), cwd)) return true;
+  if (spawn(...installArgs(project.pm, spec, cwd), cwd)) return true;
   const has = presentVersion(cwd);
   if (has !== null && has !== had) {
     explainError(project.pm, cwd);
@@ -304,7 +324,7 @@ function installPackage(project, spec, cwd) {
   for (const { file, there, before } of files) {
     try {
       if (!there) rmSync(file, { force: true });
-      else if (before !== null && readText(file) !== before) writeFileSync(file, before);
+      else if (before !== null && readText(file) !== before) writeText(file, before);
     } catch {
       /* the package manager's own message says what went wrong */
     }
@@ -314,7 +334,7 @@ function installPackage(project, spec, cwd) {
 
 /** Uninstalls the package. True when it is gone afterwards, whatever the exit code (as installPackage). */
 function uninstallPackage(project, cwd) {
-  if (spawn(...uninstallArgs(project.pm), cwd)) return true;
+  if (spawn(...uninstallArgs(project.pm, cwd), cwd)) return true;
   if (namesPackage(cwd) || isDir(join(cwd, "node_modules", PKG))) return false;
   explainError(project.pm, cwd);
   return true;
@@ -334,10 +354,11 @@ function installSpec(o) {
 /** The project directory: --cwd, else the current directory, else the nearest parent with a package.json. */
 export function projectDir(o) {
   const start = resolve(o.cwd ?? process.cwd());
-  if (o.cwd || isFile(join(start, "package.json")) || htmlFiles(start).length || isDir(join(start, ".git"))) return start;
-  for (let d = dirname(start); d !== dirname(d); d = dirname(d)) {
-    if (isFile(join(d, "package.json"))) return d;
-    if (isDir(join(d, ".git"))) break;
+  if (o.cwd || isFile(join(start, "package.json")) || htmlFiles(start).length || isRepoRoot(start) || serverKind(start)) return start;
+  // never the home folder itself: a package.json left there by accident is no project
+  for (let d = dirname(start); d !== dirname(d) && d !== resolve(homedir()); d = dirname(d)) {
+    if (isFile(join(d, "package.json")) || serverKind(d)) return d;
+    if (isRepoRoot(d)) break;
   }
   return start;
 }
@@ -368,7 +389,7 @@ function writeChange(ch) {
   const after = ch.edit ? ch.edit(readText(ch.file) ?? ch.before) : ch.after;
   if (after === null) return;
   mkdirSync(dirname(ch.file), { recursive: true });
-  writeFileSync(ch.file, after);
+  writeText(ch.file, after);
 }
 
 /** Removes directories left empty by deleted files, up to (not including) root. */
@@ -385,12 +406,74 @@ function pruneEmptyDirs(file, root) {
   }
 }
 
+/**
+ * The first change that cannot be written, as `{ rel, why }`, or null: asked before anything is installed, sent or
+ * written, so a read-only file never leaves a project half set up.
+ */
+function unwritable(changes) {
+  for (const ch of changes) {
+    let at = ch.file;
+    while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
+    try {
+      accessSync(at, constants.W_OK);
+    } catch (e) {
+      return { rel: ch.rel, why: at === ch.file ? "it is read-only" : `its folder cannot be written to (${e?.code ?? "no access"})` };
+    }
+  }
+  return null;
+}
+
+/**
+ * Where init cannot make the change itself: the one line that adds GenClass, with the app's own key in it, where it
+ * goes (`place`, plan.mjs tagSnippet), and the command that sees it is there. In the person's account the app is made
+ * first, on their yes (`tk.pending`), so nothing in the line is left to fill in. Returns the exit code: 1, because
+ * GenClass is not in the app yet.
+ */
+async function byHand(o, project, cwd, { why, place, lead }, tk, cfg) {
+  out(`  ${c.yellow(sym.warn)} ${lead ?? `GenClass has to go in by hand here: ${why}`}.`);
+  out();
+  const mine = !!tk.account && !!tk.pending && !o.dryRun;
+  if (mine && !o.yes) {
+    briefLines(`The app goes into ${accountWhere(tk.account.account)} as "${String(tk.name ?? "").slice(0, 80) || "unnamed"}", and its key into the line to add.`);
+    const ok = await confirm("Make the app and show me the line?");
+    out();
+    if (ok === false) {
+      out("  Nothing changed.");
+      out();
+      return 0;
+    }
+    if (ok === null) tk = { why: "not a terminal" };
+  }
+  if (mine && tk.pending) tk = (await settleToken(tk, [], () => [])).tk;
+  const token = tk.token ?? null;
+  const { token: _t, ...options } = cfg;
+  const tag = scriptTag({ mode: o.mode, cdn: o.cdn, sri: false, config: token ? { ...options, token } : withoutToken(options) }, PKG_DIR, VERSION);
+  const { where, lines } = tagSnippet(place ?? "head", tag);
+  out(`  ${c.bold(`${where}:`)}`);
+  // printed whole, one line each: a wrapped line cannot be copied
+  for (const l of lines) out(`    ${c.cyan(l)}`);
+  out();
+  if (token) {
+    briefLines("The key in it is public: it ships in your page.");
+    const on = [options.analytics === true ? "visitor analytics" : null, options.watch === true ? "Live Watch" : null].filter(Boolean);
+    if (on.length) {
+      if (options.analytics === true) briefAnalytics(options);
+      if (options.watch === true) briefWatch(options);
+      briefLines(`Without ${on.length === 2 ? "them" : "it"}: leave out ${[options.analytics === true ? 'data-analytics="on"' : null, options.watch === true ? 'data-watch="on"' : null].filter(Boolean).join(" and ")}.`);
+    }
+  }
+  out(`  Not connected yet. When the line is in: ${c.cyan(HOST_CLI ? `${CMD} status` : `${CMD} doctor`)}`);
+  out();
+  return 1;
+}
+
+/** The import a person adds to a project init leaves alone (refused, or not recognised). */
 function manualHelp(project) {
   out(`  Add GenClass by hand: one import as the ${c.bold("first")} line of your entry file`);
   out(`    ${c.cyan(`import "${AUTO()}";`)}`);
   out(`  or, without a bundler, one tag first in <head>`);
   out(`    ${c.cyan(scriptTag({}, PKG_DIR, VERSION).replace(/ integrity="[^"]*" crossorigin="anonymous"/, ""))}`);
-  if (project?.pkg) out(`  and install it: ${c.cyan(installArgs(project.pm ?? "npm", installSpec({})).flat().join(" "))}`);
+  if (project?.pkg) out(`  and install it: ${c.cyan(installArgs(project.pm ?? "npm", installSpec({}), project.dir).flat().join(" "))}`);
   out();
 }
 
@@ -653,33 +736,25 @@ function briefLines(text, paint = c.gray) {
 /** Where to put the self-hosted model: the folder the framework serves as-is. */
 const publicDir = (project) => (project.framework === "sveltekit" ? "static" : project.framework === "angular" && isDir(join(project.dir, "src", "assets")) && !isDir(join(project.dir, "public")) ? "src/assets" : "public");
 
-/** A Content-Security-Policy that may block the default model download: say so and print the self-host steps. */
+/**
+ * A Content-Security-Policy: what GenClass needs in it, or the browser blocks it without a word on the page. The
+ * default engine is part of the script, so that is the script's own address (a script tag's; a bundler's import is
+ * served from the app's own) and, with a key, the address the dashboard's data goes to. Only the text model (its files
+ * on --model-url, or jsDelivr) needs more (README, "Content-Security-Policy").
+ */
 function cspAdvice(project, files, cfg) {
   const csp = detectCsp(project.dir, files, project.pkg);
   if (!csp) return;
+  const needs = [];
+  if (project.framework === "html" && !csp.cdnMentioned) needs.push(["script-src", "https://cdn.jsdelivr.net"]);
+  if (cfg.telemetry !== false && !csp.hostMentioned) needs.push(["connect-src", apiHost()]);
+  if (cfg.model && !csp.wasmEval) needs.push(["script-src", "'wasm-unsafe-eval'"]);
+  if (cfg.model) needs.push(["worker-src", "'self' blob:"]);
+  if (!needs.length) return;
   out();
-  out(`  ${c.yellow(sym.warn)} ${c.bold("Content-Security-Policy found")} ${c.gray(`(${csp.files.slice(0, 4).join(", ")}${csp.files.length > 4 ? ", ..." : ""})`)}`);
-  if (!cfg.model) {
-    out(`    By default GenClass downloads its model and ONNX Runtime's wasm from https://cdn.jsdelivr.net, at idle,`);
-    out(
-      csp.cdnMentioned
-        ? `    which your policy mentions: make sure its connect-src allows https://cdn.jsdelivr.net where it runs.`
-        : `    which your policy does not allow (connect-src). The model would then not load (GenClass only observes and`,
-    );
-    if (!csp.cdnMentioned) out(`    says so once in the console). Self-host it instead:`);
-    else out(`    Or self-host it (no third-party origin at all):`);
-    const pub = publicDir(project);
-    // fetch-model is the runtime package's own command (bin/genclass-runtime.mjs), not one of a host CLI's
-    out(`      1. ${c.cyan(`${HOST_CLI ? `npx ${PKG}@beta` : CMD} fetch-model ${pub}/genclass-model`)} ${c.gray("(model and ONNX Runtime files: about 64 MB; --variant q8 --ort wasm: about 24 MB)")}`);
-    out(`      2. ${c.cyan(`${CMD} init --model-url /genclass-model/`)} ${c.gray("(writes model.baseUrl and ortWasmPaths)")}`);
-    out(`    or add https://cdn.jsdelivr.net to connect-src.`);
-  } else {
-    out(`    The model loads from ${cfg.model.baseUrl} (same origin): connect-src 'self' is enough.`);
-  }
-  if (!csp.wasmEval) out(`    The model runs WebAssembly: script-src needs 'wasm-unsafe-eval'.`);
-  out(`    The model runs in a Web Worker: worker-src (else script-src, default-src) must allow 'self' (blob: for the`);
-  out(`    script tag). If the worker is blocked, GenClass runs the model on the main thread; set`);
-  out(`    model: { inlineFallback: false } to skip the model instead.`);
+  out(`  ${c.yellow(sym.warn)} ${c.bold("This app has a Content-Security-Policy")} ${c.gray(`(${csp.files.slice(0, 4).join(", ")}${csp.files.length > 4 ? ", ..." : ""})`)}`);
+  briefLines(`Add ${needs.length === 1 ? "this" : "these"} to it, or the browser blocks ${project.framework === "html" && !csp.cdnMentioned ? "GenClass" : cfg.model ? "its model" : "what GenClass sends to your dashboard"}:`, (l) => l);
+  for (const [name, value] of needs) out(`    ${c.cyan(`${name} ${value}`)}`);
 }
 
 /**
@@ -703,7 +778,7 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
   for (const f of marked) {
     const before = readText(f) ?? "";
     let after = before;
-    if (/\.html?$/.test(f)) after = switchTagConfig(before, cfg);
+    if (isPageFile(f)) after = switchTagConfig(before, cfg);
     else if (/\.astro$/.test(f)) after = switchMetaConfig(before, cfg);
     else if (!isEmptyConfig(writtenConfig(cfg))) {
       // the JS line init wrote: put the options import right before it
@@ -765,7 +840,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
   out(`  ${c.bold("Changes")}`);
   out();
   for (const ch of changes) printChange({ ...ch, file: ch.rel });
-  if (install) commandLine("Install", installArgs(project.pm, spec).flat().join(" "));
+  if (install) commandLine("Install", installArgs(project.pm, spec, cwd).flat().join(" "));
   out();
   if (o.dryRun) {
     out(`  ${c.gray("Dry run: nothing was written.")}`);
@@ -1321,14 +1396,14 @@ export async function init(o, ctx = {}) {
       return r.code;
     }
     if (!install) {
-      if (older) out(`  ${c.yellow(sym.warn)} --no-install: upgrade it yourself: ${c.cyan(installArgs(project.pm, spec).flat().join(" "))}`);
+      if (older) out(`  ${c.yellow(sym.warn)} --no-install: upgrade it yourself: ${c.cyan(installArgs(project.pm, spec, cwd).flat().join(" "))}`);
       out(`  ${c.green("Nothing to do.")}${marked.length ? ` To take it out: ${c.cyan(`${CMD} remove`)}` : ""}`);
       out();
       dashboardNotice(tk, cwd, false, true);
       return 0;
     }
     out();
-    out(`  ${older ? `${PKG} ${older} is older than this init.` : `${PKG} is not in package.json yet.`} Will run: ${c.cyan(installArgs(project.pm, spec).flat().join(" "))}`);
+    out(`  ${older ? `${PKG} ${older} is older than this init.` : `${PKG} is not in package.json yet.`} Will run: ${c.cyan(installArgs(project.pm, spec, cwd).flat().join(" "))}`);
     if (o.dryRun) return 0;
     if (!o.yes) {
       const ok = await confirm(older ? "Upgrade it?" : "Install it?");
@@ -1352,10 +1427,12 @@ export async function init(o, ctx = {}) {
     return linked ? { ...p, changes: linked } : { ...p, notes: [...(p.notes ?? []), `The agent link was not added (${devCondition(project) ? "no auto import to put it after" : "no known way to tell this project's development builds"}). By hand, in a development-only part of the app: ${agentLinkLines().join(" ")}`] };
   };
   const plan = planFor(cfg);
-  if (plan.manual || !plan.changes.length) {
-    out(`  ${c.yellow(sym.warn)} Could not add GenClass automatically: ${plan.manual ?? "nothing to change"}.`);
+  if (plan.manual || !plan.changes.length) return byHand(o, project, cwd, { why: plan.manual ?? "nothing to change", place: plan.place }, tk, cfg);
+  const stuck = o.dryRun ? null : unwritable(plan.changes);
+  if (stuck) {
+    out(`  ${c.red(sym.cross)} ${c.bold(stuck.rel)} cannot be changed: ${stuck.why}. Nothing was written.`);
+    out(`  Make it writable, then run this again.`);
     out();
-    manualHelp(project);
     return 1;
   }
   if (!brief) {
@@ -1385,8 +1462,8 @@ export async function init(o, ctx = {}) {
   out(`  ${c.bold("Changes")}`);
   out();
   for (const ch of plan.changes) printChange({ ...ch, file: ch.rel });
-  if (install) commandLine("Install", installArgs(project.pm, spec).flat().join(" "));
-  else if (needsPackage) out(`  ${c.yellow(sym.warn)} --no-install: ${older ? `upgrade ${PKG} yourself (${installArgs(project.pm, spec).flat().join(" ")})` : `add ${PKG} to your dependencies yourself`}.`);
+  if (install) commandLine("Install", installArgs(project.pm, spec, cwd).flat().join(" "));
+  else if (needsPackage) out(`  ${c.yellow(sym.warn)} --no-install: ${older ? `upgrade ${PKG} yourself (${installArgs(project.pm, spec, cwd).flat().join(" ")})` : `add ${PKG} to your dependencies yourself`}.`);
   for (const n of plan.notes ?? []) out(`  ${c.yellow(sym.warn)} ${n}`);
   out();
 
@@ -1418,7 +1495,15 @@ export async function init(o, ctx = {}) {
   }
 
   if (install && !installPackage(project, spec, cwd)) {
-    err(`  ${c.red(sym.cross)} Installing ${PKG} failed, so no files were changed.`);
+    out();
+    err(`  ${c.red(sym.cross)} ${project.pm} could not install ${PKG}, so no files were changed.`);
+    const old = oldPeer(project, cwd);
+    if (old) {
+      // npm refuses it here in every later install too, also in the build that deploys the site: the tag needs no package
+      return byHand(o, project, cwd, { place: "page", lead: `npm refuses it because of ${old}: GenClass's helper for it wants ${old.split(" ")[0]} ${PEERS[old.split(" ")[0].toLowerCase()]}. GenClass itself does not need it, and as a line in the page there is nothing to install` }, tk, cfg);
+    }
+    err(`  Its own message is above. Once ${c.cyan(installArgs(project.pm, spec, cwd).flat().join(" "))} works, run this again.`);
+    out();
     return 1;
   }
   const settled = await settleToken(tk, plan.changes, () => {
@@ -1439,11 +1524,23 @@ export async function init(o, ctx = {}) {
   if (cfg.watch === true && !tk.token) out(`  ${c.yellow(sym.warn)} Live Watch was left off: it needs the app's token. It comes on when the app gets one: ${c.cyan(`${CMD} connect`)}`);
   // a project created just now: keep its private link before writing anything else (it is shown only once)
   const saved = tk.created ? persistCreated(tk, cwd) : null;
+  const undo = [];
   for (const ch of changes) {
     try {
+      const was = ch.kind === "create" ? null : readText(ch.file);
       writeChange(ch);
+      undo.push([ch.file, was]);
     } catch (e) {
-      err(`  ${c.red(sym.cross)} Could not write ${ch.rel} (${e?.message ?? e}). GenClass may be half set up: run ${c.cyan(`${CMD} remove`)}, then init again${tk.token ? ` with ${c.cyan(`--token ${tk.token}`)} to keep this app's token` : ""}.`);
+      // all of it or nothing: what was written a moment ago is put back
+      for (const [file, was] of undo) {
+        try {
+          if (was === null) rmSync(file, { force: true });
+          else writeText(file, was);
+        } catch {
+          /* named below */
+        }
+      }
+      err(`  ${c.red(sym.cross)} Could not write ${ch.rel} (${e?.message ?? e}). Your files are as they were${install ? `; ${PKG} is installed` : ""}. Once it can be written, run ${c.cyan(CMD)} again${tk.token && !tk.account ? ` with ${c.cyan(`init --token ${tk.token}`)} to keep this app's token` : ""}.`);
       out();
       dashboardNotice(tk, cwd, true, false, saved);
       return 1;
@@ -1491,8 +1588,26 @@ export async function init(o, ctx = {}) {
 
 // ---------------------------------------------------------------------------------------------- remove
 
-async function remove(o) {
+/** The lines that bring GenClass in outside init's markers: [{ rel, line, text }], what a person or an agent wrote. */
+function ownLines(users, cwd, after) {
+  const found = [];
+  for (const f of users) {
+    const lines = (after.has(f) ? after.get(f) : readText(f) ?? "").split(/\r?\n/);
+    lines.forEach((l, i) => {
+      if (REF_RE.test(l)) found.push({ rel: posix(relative(cwd, f)), line: i + 1, text: l.trim() });
+    });
+  }
+  return found;
+}
+
+/**
+ * `remove`. `ctx` is for a command that has set up more than init did (`genclass`): `also` ({ changes: [{ kind, file,
+ * what }], kept: [{ file, why }] }) is listed in the same preview and falls under the same yes, and `ctx.applied` is
+ * set when the person said it, so that command then takes its own part out.
+ */
+export async function remove(o, ctx = {}) {
   const cwd = projectDir(o);
+  const also = ctx.also ?? { changes: [], kept: [] };
   banner("remove");
   const project = detectProject(cwd);
   const files = walkSources(cwd);
@@ -1529,13 +1644,23 @@ async function remove(o) {
   if (hasPkg && !users.length && !o.keepPackage) for (const f of walkSkipped(cwd)) if (REF_RE.test(readText(f) ?? "")) users.push(f);
   const stillUsed = users.length > 0;
   const uninstall = hasPkg && !o.keepPackage && !stillUsed && !o.noInstall;
+  const own = ownLines(users, cwd, after);
 
+  // what a person (or their agent) wrote is theirs to delete: where it is, and the way to finish
+  const notAll = () => {
+    out(`  ${c.yellow(sym.warn)} ${c.bold("GenClass is still in your app:")} ${own.length === 1 ? "this line was" : "these lines were"} not added by this command, so ${own.length === 1 ? "it stays" : "they stay"}.`);
+    for (const x of own.slice(0, 10)) out(`    ${x.rel}:${x.line}  ${c.gray(x.text.slice(0, 100))}`);
+    if (own.length > 10) out(`    ${c.gray(`and ${own.length - 10} more`)}`);
+    out(`  Delete ${own.length === 1 ? "it" : "them"}, then run ${c.cyan(`${CMD} remove`)} again${hasPkg && !o.keepPackage ? `: that takes ${PKG} out of package.json too` : ""}.`);
+  };
   const keptBecause = () =>
     out(`  ${c.gray(`${PKG} stays installed${stillUsed ? `: still imported in ${users.slice(0, 10).map((f) => posix(relative(cwd, f))).join(", ")}${users.length > 10 ? ` and ${users.length - 10} more` : ""}` : ""}.`)}`);
 
-  if (!changes.length && !uninstall) {
-    out(`  Nothing to remove: no lines marked ${c.bold(MARK)} in ${c.bold(cwd)}.`);
+  if (!changes.length && !uninstall && !also.changes.length) {
+    if (own.length) notAll();
+    else out(`  Nothing to remove: no lines marked ${c.bold(MARK)} in ${c.bold(cwd)}.`);
     if (hasPkg && stillUsed) keptBecause();
+    for (const k of also.kept) out(`  ${c.gray(`${k.file} stays: ${k.why}.`)}`);
     out();
     return 0;
   }
@@ -1544,8 +1669,14 @@ async function remove(o) {
     out();
     for (const ch of changes) printChange({ ...ch, file: ch.rel });
   }
-  if (uninstall) out(`  ${c.bold("Uninstall")}  ${c.cyan(uninstallArgs(project.pm).flat().join(" "))}`);
+  if (uninstall) out(`  ${c.bold("Uninstall")}  ${c.cyan(uninstallArgs(project.pm, cwd).flat().join(" "))}`);
   else if (hasPkg) keptBecause();
+  if (also.changes.length || also.kept.length) {
+    if (changes.length || uninstall) out();
+    out(`  ${c.bold("Also set up by this command")}`);
+    for (const ch of also.changes) out(`    ${ch.kind === "delete" ? c.red("delete") : c.yellow("edit  ")}  ${c.bold(ch.file)}  ${c.gray(ch.what)}`);
+    for (const k of also.kept) out(`    ${c.gray("keep  ")}  ${k.file}  ${c.gray(k.why)}`);
+  }
   out();
   if (o.dryRun) {
     out(`  ${c.gray("Dry run: nothing was written.")}`);
@@ -1566,16 +1697,20 @@ async function remove(o) {
     }
     out();
   }
+  ctx.applied = true;
   for (const ch of changes) {
     writeChange(ch);
     if (ch.kind === "delete") pruneEmptyDirs(ch.file, cwd);
   }
   if (uninstall && !uninstallPackage(project, cwd)) {
-    err(`  ${c.red(sym.cross)} The files were restored, but uninstalling ${PKG} failed; run ${uninstallArgs(project.pm).flat().join(" ")} yourself.`);
+    err(`  ${c.red(sym.cross)} The files were restored, but uninstalling ${PKG} failed; run ${uninstallArgs(project.pm, cwd).flat().join(" ")} yourself.`);
     return 1;
   }
   out();
-  out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is removed.")}${changes.length ? ` ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}` : ""}`);
+  if (own.length) {
+    if (changes.length) out(`  ${c.green(sym.ok)} Took out what ${CMD} added ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
+    notAll();
+  } else if (changes.length || uninstall) out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is removed.")}${changes.length ? ` ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}` : ""}`);
   if (isFile(join(cwd, LOCAL_FILE)))
     out(`  ${c.gray(`${LOCAL_FILE} stays (your token and private dashboard link), and so does its .gitignore line, so the link never ends up in git; delete both when you no longer need the dashboard.`)}`);
   out();
@@ -1587,8 +1722,8 @@ const SELF = HOST_CLI ? CMD : "genclass-runtime";
 /** The usage text, with the commands written the way they are typed here. */
 const usage = () => (HOST_CLI ? USAGE.replace(/^ {2}genclass-runtime /gm, `  ${CMD} `) : USAGE);
 
-/** Entry from bin/genclass-runtime.mjs. Returns the exit code. */
-export async function run(cmd, argv) {
+/** Entry from bin/genclass-runtime.mjs. Returns the exit code. `ctx`: remove's, from a command that set up more. */
+export async function run(cmd, argv, ctx = {}) {
   let o;
   try {
     o = parse(argv);
@@ -1608,5 +1743,5 @@ export async function run(cmd, argv) {
     err(`${SELF} ${cmd}: ${h.error}`);
     return 2;
   }
-  return cmd === "remove" ? remove(o) : init(o);
+  return cmd === "remove" ? remove(o, ctx) : init(o);
 }

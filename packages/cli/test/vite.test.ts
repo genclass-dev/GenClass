@@ -63,25 +63,76 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
       const back = planViteRemoval(dir)!;
       expect(back, name).toMatchObject({ file: name, kind: "modify", after: text });
     }
-    // a config on one line still ends up valid, and the lines come out again
+    // a config on one line stays on one line, and comes back exactly too
     const one = 'import { defineConfig } from "vite";\nexport default defineConfig({ plugins: [] });\n';
     const dir = app("^7.0.0", { "vite.config.js": one });
     const after = plan(dir)!.change!.after;
-    expect(after).toBe('import { defineConfig } from "vite";\nexport default defineConfig({\n  worker: { format: "es" }, // genclass:vite\n  optimizeDeps: { exclude: ["@genclass/runtime"] }, // genclass:vite\n  plugins: [] });\n');
+    expect(after).toBe('import { defineConfig } from "vite";\nexport default defineConfig({ worker: { format: "es" }, optimizeDeps: { exclude: ["@genclass/runtime"] }, /* genclass:vite */ plugins: [] });\n');
     writeFileSync(join(dir, "vite.config.js"), after);
-    expect(planViteRemoval(dir)!.after).toBe('import { defineConfig } from "vite";\nexport default defineConfig({\n  plugins: [] });\n');
+    expect(planViteRemoval(dir)!.after).toBe(one);
+  });
+
+  // measured 2026-12-29: each of these stops with 'Invalid value "iife" for option "worker.format"' without the settings
+  it.each([
+    ["SvelteKit", { "@sveltejs/kit": "^2.0.0", svelte: "^5.0.0", vite: "^7.0.0" }, "vite.config.ts", 'import { sveltekit } from "@sveltejs/kit/vite";\n\nexport default defineConfig({\n\tplugins: [sveltekit()]\n});\n', '\tworker: { format: "es" }, // genclass:vite\n'],
+    ["React Router", { "react-router": "^7.0.0", "@react-router/dev": "^7.0.0", react: "^19.0.0", vite: "^7.0.0" }, "vite.config.ts", "export default defineConfig({\n  plugins: [reactRouter()],\n});\n", '  worker: { format: "es" }, // genclass:vite\n'],
+    ["Astro 5", { astro: "^5.0.0" }, "astro.config.mjs", "// @ts-check\nexport default defineConfig({});\n", 'defineConfig({ vite: { worker: { format: "es" }, optimizeDeps: { exclude: ["@genclass/runtime"] } }, /* genclass:vite */ });'],
+    ["Astro 5 with Vite plugins", { astro: "^5.0.0" }, "astro.config.mjs", "export default defineConfig({\n  vite: {\n    plugins: [tailwindcss()],\n  },\n});\n", '  vite: {\n    worker: { format: "es" }, // genclass:vite\n'],
+    ["Nuxt 3", { nuxt: "^3.10.0" }, "nuxt.config.ts", "export default defineNuxtConfig({\n  devtools: { enabled: true }\n})\n", '({\n  vite: { worker: { format: "es" }, optimizeDeps: { exclude: ["@genclass/runtime"] } }, // genclass:vite\n'],
+  ])("%s takes them where it keeps Vite's settings, and remove gives the file back", (_name, dependencies, file, text, wrote) => {
+    const dir = tempDir();
+    write(dir, { "package.json": JSON.stringify({ name: "a", private: true, dependencies }), [file]: text });
+    const p = plan(dir)!;
+    expect(p.change).toMatchObject({ file, kind: "modify", before: text });
+    expect(p.change!.after).toContain(wrote);
+    writeFileSync(p.change!.path, p.change!.after);
+    expect(plan(dir)).toBeNull();
+    expect(planViteRemoval(dir)!.after).toBe(text);
+  });
+
+  it("a framework whose own Vite is 8 needs nothing, read from the copy it installed", () => {
+    const dir = tempDir();
+    write(dir, { "package.json": '{ "dependencies": { "astro": "^7.0.0" } }', "astro.config.mjs": "export default defineConfig({});\n", "node_modules/astro/package.json": '{ "version": "7.0.2" }', "node_modules/astro/node_modules/vite/package.json": '{ "version": "8.0.1" }' });
+    expect(plan(dir)).toBeNull();
+    write(dir, { "node_modules/astro/node_modules/vite/package.json": '{ "version": "7.3.8" }' });
+    expect(plan(dir)!.major).toBe(7);
+  });
+
+  it("a function config, and settings of the app's own, are edited in place", () => {
+    const fn = 'import { defineConfig } from "vite";\nexport default defineConfig(({ mode }) => {\n  const env = loadEnv(mode, ".");\n  return {\n    plugins: [],\n    define: { a: "}" },\n  };\n});\n';
+    const dir = app("^7.0.0", { "vite.config.js": fn });
+    const after = plan(dir)!.change!.after;
+    expect(after).toContain('  return {\n    worker: { format: "es" }, // genclass:vite\n');
+    writeFileSync(join(dir, "vite.config.js"), after);
+    expect(planViteRemoval(dir)!.after).toBe(fn);
+    const mine = MULTI.replace("server: { port: 3000 },", 'worker: { plugins: () => [] },\n  optimizeDeps: { exclude: ["a"] },');
+    const own = app("^7.0.0", { "vite.config.js": mine });
+    const both = plan(own)!.change!.after;
+    expect(both).toContain('worker: { format: "es", /* genclass:vite */ plugins: () => [] },');
+    expect(both).toContain('optimizeDeps: { exclude: ["@genclass/runtime", /* genclass:vite */ "a"] },');
+    writeFileSync(join(own, "vite.config.js"), both);
+    expect(plan(own)).toBeNull();
+    expect(planViteRemoval(own)!.after).toBe(mine);
+    // a worker the app already starts as a module is bundled as one either way
+    const modules = app("^7.0.0", { "vite.config.js": MULTI, "src/thumbs.js": 'export const w = new Worker(new URL("./resize.js", import.meta.url), { type: "module" });\n' });
+    expect(plan(modules)!.change).toBeDefined();
   });
 
   it("a config it cannot edit without guessing is left alone, with the lines to add and why", () => {
-    const fn = app("^7.0.0", { "vite.config.js": 'import { defineConfig } from "vite";\nexport default defineConfig(({ mode }) => ({ plugins: [] }));\n' });
-    expect(plan(fn)).toMatchObject({ major: 7 });
-    expect(plan(fn)!.change).toBeUndefined();
-    expect(plan(fn)!.note).toContain("not a shape this command edits");
-    expect(plan(fn)!.note).toContain('worker: { format: "es" }');
-    const own = app("^7.0.0", { "vite.config.js": MULTI.replace("server: { port: 3000 },", 'worker: { plugins: () => [] },') });
-    expect(plan(own)!.note).toContain("already sets worker or optimizeDeps");
+    for (const [text, why] of [
+      ['export default mergeConfig(base, { plugins: [] });\n', "not edit"],
+      ["export default defineConfig(({ command }) => {\n  if (command === 'serve') {\n    return { plugins: [] };\n  }\n  return { base: '/x/' };\n});\n", "not edit"],
+      [MULTI.replace("server: { port: 3000 },", 'worker: { format: "iife" },'), "worker.format"],
+      [MULTI.replace("server: { port: 3000 },", "worker: shared,"), "worker setting"],
+    ] as const) {
+      const p = plan(app("^7.0.0", { "vite.config.js": text }))!;
+      expect(p, text).toMatchObject({ major: 7, file: "vite.config.js" });
+      expect(p.change, text).toBeUndefined();
+      expect(p.why, text).toContain(why);
+      expect(p.lines, text).toEqual(['worker: { format: "es" },', 'optimizeDeps: { exclude: ["@genclass/runtime"] },']);
+    }
     const workers = app("^7.0.0", { "vite.config.js": MULTI, "src/thumbs.js": 'export const w = new Worker(new URL("./resize.js", import.meta.url));\n' });
-    expect(plan(workers)!.note).toContain("workers of its own");
+    expect(plan(workers)!.why).toContain("workers of its own");
   });
 
   it("the step shows the change and writes it on a yes; remove takes it out with the rest", async () => {
@@ -98,13 +149,13 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     // nothing more to do the second time
     expect(await printed(async () => expect(await addViteSettings(state, { yes: true })).toBe("done"))).toBe("");
     expect(planLeftovers(dir, { runGit: noGit }).changes.map((ch) => `${ch.kind} ${ch.file}`)).toEqual(["modify vite.config.js"]);
-    await printed(async () => expect(await remove(["--cwd", dir, "--yes"], { runtime: async () => 0, runGit: noGit })).toBe(0));
+    await printed(async () => expect(await remove(["--cwd", dir, "--yes"], { runGit: noGit, installed: () => null })).toBe(0));
     expect(readFileSync(join(dir, "vite.config.js"), "utf8")).toBe(MULTI);
     // a config the command created is deleted
     const bare = app("^7.0.0");
     await printed(async () => expect(await addViteSettings({ cwd: bare, steps: [] }, { yes: true })).toBe("done"));
     expect(readFileSync(join(bare, "vite.config.js"), "utf8")).toBe(VITE_FILE);
-    await printed(async () => expect(await remove(["--cwd", bare, "--yes"], { runtime: async () => 0, runGit: noGit })).toBe(0));
+    await printed(async () => expect(await remove(["--cwd", bare, "--yes"], { runGit: noGit, installed: () => null })).toBe(0));
     expect(existsSync(join(bare, "vite.config.js"))).toBe(false);
   });
 });

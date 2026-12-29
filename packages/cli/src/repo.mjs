@@ -15,9 +15,11 @@
 // - GENCLASS_NO_INSTALL=1 turns this off too, as it does the install in the terminal (home.mjs).
 
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import { detectPackageManager } from "../../runtime/bin/lib/detect.mjs";
+import { detectPackageManager, workspaceFlag } from "../../runtime/bin/lib/detect.mjs";
+import { keepFormat, rewriteJson } from "../../runtime/bin/lib/json-text.mjs";
+import { readText, writeText } from "../../runtime/bin/lib/text.mjs";
 import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
 import { BUILD } from "./assets.mjs";
 import { agree, clean, note, spinner } from "./tui.mjs";
@@ -32,7 +34,7 @@ const isObject = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 function readPackage(dir) {
   const path = join(dir, "package.json");
   try {
-    const text = readFileSync(path, "utf8");
+    const text = readText(path) ?? "";
     const json = JSON.parse(text.replace(/^\uFEFF/, ""));
     return isObject(json) ? { path, text, json } : null;
   } catch {
@@ -92,17 +94,21 @@ export function repoCopy(argv1 = process.argv[1] ?? "", cwd = process.cwd()) {
   }
 }
 
-/** The package manager's command that adds genclass (at `range`, when given) as a dev dependency: [command, arguments]. */
-export function addArgs(pm, range = null) {
+/**
+ * The package manager's command that adds genclass (at `range`, when given) as a dev dependency of the project in `cwd`:
+ * [command, arguments]. A workspace's root needs a flag for it (detect.mjs workspaceFlag).
+ */
+export function addArgs(pm, range = null, cwd = null) {
   const spec = range ? `genclass@${range}` : "genclass";
-  if (pm === "pnpm") return ["pnpm", ["add", "-D", spec]];
-  if (pm === "yarn") return ["yarn", ["add", "-D", spec]];
+  const flag = cwd ? workspaceFlag(pm, cwd) : null;
+  if (pm === "pnpm" || pm === "yarn") return [pm, ["add", "-D", ...(flag ? [flag] : []), spec]];
   if (pm === "bun") return ["bun", ["add", "-d", spec]];
   return ["npm", ["install", "-D", spec, "--no-audit", "--no-fund"]];
 }
 
 /** The package manager's command that takes it out again. */
-export function dropArgs(pm) {
+export function dropArgs(pm, cwd = null) {
+  if (pm === "yarn" && cwd && workspaceFlag(pm, cwd)) return ["yarn", ["remove", "-W", "genclass"]];
   if (["pnpm", "yarn", "bun"].includes(pm)) return [pm, ["remove", "genclass"]];
   return ["npm", ["uninstall", "genclass", "--no-audit", "--no-fund"]];
 }
@@ -119,8 +125,10 @@ export const packageManager = (cwd) => detectPackageManager(cwd, readPackage(cwd
 /** The range this version of the command asks for. */
 export const ownRange = () => `^${BUILD.version}`;
 
-/** package.json's text with `json` in it: the same indent, line ends and final newline as before. */
+/** package.json's text with `json` in it, only what changed written anew (json-text.mjs); else the same indent, line ends and final newline. */
 function withJson(text, json) {
+  const kept = rewriteJson(text, json);
+  if (kept !== null) return kept;
   const indent = /^\s*\{\s*?\r?\n([ \t]+)"/.exec(text)?.[1] ?? "  ";
   const body = JSON.stringify(json, null, indent);
   return `${/\r\n/.test(text) ? body.replace(/\n/g, "\r\n") : body}${/\r?\n$/.exec(text)?.[0] ?? ""}`;
@@ -135,18 +143,19 @@ function withScript(pkg) {
 }
 
 /**
- * Runs a package manager's command in `cwd` and keeps one detail of package.json they change: a file that ended
- * without a newline still does, so remove gives back the exact file.
+ * Runs a package manager's command in `cwd` and keeps package.json in the format it had: package managers sort its
+ * dependencies and reindent it, and remove is to give back the exact file (json-text.mjs).
  */
 export async function changePackages(command, cwd, install = runQuietly) {
   const before = readPackage(cwd);
   const r = await install(command, cwd);
   const after = readPackage(cwd);
-  if (before && after && !before.text.endsWith("\n") && after.text.endsWith("\n")) {
+  if (before && after && before.text !== after.text) {
     try {
-      writeFileSync(after.path, after.text.replace(/(\r?\n)+$/, ""));
+      const kept = keepFormat(before.text, after.text);
+      if (kept !== after.text) writeText(after.path, kept);
     } catch {
-      /* one newline more */
+      /* the package manager's own text stays */
     }
   }
   return r;
@@ -200,7 +209,7 @@ export async function keepCommand(cwd, deps = {}) {
     return "skipped";
   }
   const pm = packageManager(cwd);
-  const command = addArgs(pm, ownRange());
+  const command = addArgs(pm, ownRange(), cwd);
   const before = readPackage(cwd);
   const sp = spinner("Adding the genclass command to this project");
   const r = await changePackages(command, cwd, deps.install);
@@ -211,19 +220,19 @@ export async function keepCommand(cwd, deps = {}) {
     // a package manager that stopped half way leaves package.json as it found it; if one did not, put it back
     if (before && pkg?.text !== before.text) {
       try {
-        writeFileSync(before.path, before.text);
+        writeText(before.path, before.text);
       } catch {
         /* the by-hand line below still holds */
       }
     }
     sp.stop("warn", "Could not add the genclass command to this project. The rest of the setup goes on.");
     if (r.text) note(clean(r.text, 400));
-    note(`By hand: ${c.cyan(asTyped(addArgs(pm)))}`);
+    note(`By hand: ${c.cyan(asTyped(addArgs(pm, null, cwd)))}`);
     return "skipped";
   }
   const text = withScript(pkg);
   try {
-    if (text !== null) writeFileSync(pkg.path, text);
+    if (text !== null) writeText(pkg.path, text);
   } catch {
     /* the dependency is there: npx genclass runs it without the script */
   }
@@ -248,7 +257,7 @@ export async function offerCommand(cwd, o = {}, deps = {}) {
     out(`  ${c.bold("Keep the genclass command in this project?")}`);
     note(`It goes into package.json (a dev dependency${now.script === null ? " and a script" : ""}), so everyone who installs the project has it.`);
     if (!(await agree("Add it?"))) {
-      note(`Left as it is. By hand: ${c.cyan(asTyped(addArgs(packageManager(cwd))))}`);
+      note(`Left as it is. By hand: ${c.cyan(asTyped(addArgs(packageManager(cwd), null, cwd)))}`);
       return "skipped";
     }
   }
@@ -258,7 +267,7 @@ export async function offerCommand(cwd, o = {}, deps = {}) {
 /** The command that brings the project's copy to the newest version, and the folder to run it in when it is not `cwd`. */
 export function updateLine(cwd, now = repoCommand(cwd)) {
   const dir = now.dir ?? cwd;
-  return `${c.cyan(asTyped(addArgs(packageManager(dir), "latest")))}${resolve(dir) === resolve(cwd) ? "" : ` (in ${dir})`}`;
+  return `${c.cyan(asTyped(addArgs(packageManager(dir), "latest", dir)))}${resolve(dir) === resolve(cwd) ? "" : ` (in ${dir})`}`;
 }
 
 /**
@@ -281,5 +290,5 @@ export function planRemoval(cwd) {
   const dev = pkg.json.devDependencies?.genclass;
   const own = typeof dev === "string" && OWN_RANGE.test(dev);
   if (!own && rangeIn(pkg.json) !== null) kept.push(`you added genclass ${clean(rangeIn(pkg.json), 40)} yourself`);
-  return { path: pkg.path, after, command: own ? dropArgs(packageManager(cwd)) : null, kept };
+  return { path: pkg.path, after, command: own ? dropArgs(packageManager(cwd), cwd) : null, kept };
 }

@@ -2,9 +2,11 @@
 // ({ file, rel, kind: "create" | "modify", before, after }) without writing anything.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { firstFile, htmlFiles, htmlModuleEntry, isDir, isFile, readText, walkSources, withExts } from "./detect.mjs";
+import { firstFile, isDir, isFile, moduleEntryOf, readText, walkSources, withExts } from "./detect.mjs";
+import { documentTags, headEnd, headStart } from "./html.mjs";
+import { mainPage, sitePages } from "./pages.mjs";
 import { keepChange, keepNote } from "./side-effects.mjs";
 import { HOST_CLI } from "./version.mjs";
 import {
@@ -85,28 +87,68 @@ const DQ = { q: '"', semi: ";" };
 
 // -------------------------------------------------------------------------------------------- frameworks
 
+/** The entry files a laravel-vite-plugin or vite-plugin-ruby app names: `input: ["resources/css/app.css", "resources/js/app.js"]`. */
+function configInputs(dir) {
+  const conf = firstFile(dir, withExts("vite.config", ["ts", "js", "mts", "mjs"]));
+  const m = /\binput\s*:\s*(\[[^\]]*\]|(["'`])[^"'`]*\2)/.exec((conf && readText(conf)) || "");
+  return m ? [...m[1].matchAll(/(["'`])([^"'`]+\.[cm]?[jt]sx?)\1/g)].map((x) => join(dir, x[2])).filter(isFile) : [];
+}
+
 function planVite(p, o) {
-  const notes = [];
-  let entry = null;
-  const html = firstFile(p.dir, ["index.html"]);
-  if (html) {
-    const src = htmlModuleEntry(readText(html) ?? "");
-    if (src) {
-      const clean = src.split(/[?#]/)[0];
-      const candidate = clean.startsWith("/") ? join(p.dir, clean) : join(dirname(html), clean);
-      if (isFile(candidate)) entry = candidate;
-    }
+  const root = p.details.root ?? p.dir;
+  if (p.details.others?.length > 1) {
+    const dirs = p.details.others.map((d) => posix(relative(p.dir, d)));
+    return { changes: [], manual: `there is more than one app here (${dirs.slice(0, 4).join(", ")}${dirs.length > 4 ? ", ..." : ""})`, place: "page" };
   }
-  entry ??= firstFile(p.dir, [...withExts("src/main"), ...withExts("src/index")]);
-  if (!entry) return { changes: [], manual: "no entry file found (looked at index.html's module script, src/main.*, src/index.*)" };
-  return { entry, changes: [editEntry(entry, { ...o, devCond: DEV.vite })], notes };
+  // every page of the app that starts a module of its own (index.html, admin.html): the home page's entry first
+  const pages = [join(root, "index.html"), ...pagesOf(root).filter((f) => !/[\\/]index\.html$/i.test(f))];
+  const entries = [...new Set(pages.map((f) => moduleEntryOf(f, root)).filter(Boolean))];
+  if (!entries.length) entries.push(...configInputs(p.dir));
+  const usual = [...withExts("src/main"), ...withExts("src/index"), ...withExts("resources/js/app"), ...withExts("app/frontend/entrypoints/application")];
+  if (!entries.length) entries.push(...[firstFile(root, usual) ?? firstFile(p.dir, usual)].filter(Boolean));
+  const nodeOnly = entries.length === 1 ? nodeOnlyImport(readText(entries[0])) : null;
+  if (nodeOnly) return { changes: [], manual: `${posix(relative(p.dir, entries[0]))} imports "${nodeOnly}", so it is Node code (a server?), not the browser entry`, place: "page" };
+  if (!entries.length) return { changes: [], manual: "no entry file found (looked at index.html's module script, src/main.*, src/index.*)", place: "page" };
+  return { entry: entries[0], changes: entries.map((f) => editEntry(f, { ...o, devCond: DEV.vite })), notes: [] };
+}
+
+/** The .html files directly in `dir`. */
+function pagesOf(dir) {
+  try {
+    return readdirSync(dir).filter((n) => /\.html?$/i.test(n)).sort().map((n) => join(dir, n));
+  } catch {
+    return [];
+  }
 }
 
 function planCra(p, o) {
   const entry = firstFile(p.dir, withExts("src/index"));
-  if (!entry) return { changes: [], manual: "no src/index.* found" };
+  if (!entry) return { changes: [], manual: "no src/index.* found", place: "public/index.html" };
   return { entry, changes: [editEntry(entry, { ...o, devCond: DEV.node })] };
 }
+
+/** Gatsby runs gatsby-browser.js before the app, in the browser only: the app's own, or a new one. */
+function planGatsby(p, o) {
+  const opts = { ...o, devCond: DEV.node };
+  const existing = firstFile(p.dir, withExts("gatsby-browser", ["js", "jsx", "ts", "tsx"]));
+  if (existing) {
+    // `exports.onClientEntry = ...`: an import in a CommonJS file would break it
+    if (/\b(?:module\.)?exports\b|\brequire\s*\(/.test(readText(existing) ?? "") && !/^\s*(?:import|export)\b/m.test(readText(existing) ?? "")) return { changes: [], manual: `${posix(relative(p.dir, existing))} is CommonJS, where an import cannot go`, place: "head" };
+    return { entry: existing, changes: [editEntry(existing, opts)] };
+  }
+  const file = join(p.dir, `gatsby-browser.${p.ts && firstFile(p.dir, ["gatsby-config.ts", "gatsby-node.ts"]) ? "ts" : "js"}`);
+  const s = snippets(DQ, opts, file);
+  return { entry: file, changes: [createFile(file, [...(s.cfg ? [s.cfg] : []), s.top, ...(s.dev ? [s.dev] : [])])] };
+}
+
+function planSolidStart(p, o) {
+  const entry = firstFile(p.dir, withExts("src/entry-client", ["tsx", "jsx", "ts", "js"]));
+  if (!entry) return { changes: [], manual: "no src/entry-client.* found", place: "head" };
+  return { entry, changes: [editEntry(entry, { ...o, devCond: DEV.vite })] };
+}
+
+/** A project init knows by name but does not edit: the script tag, where that framework takes one (tagSnippet). */
+const planByHand = (p) => ({ changes: [], manual: `init does not edit ${p.label} projects`, place: p.details.place });
 
 // Modules only Node code imports: a server framework, Node's built-ins, server-side rendering.
 const NODE_IMPORT_RE =
@@ -118,12 +160,38 @@ export function nodeOnlyImport(text) {
   return m ? m[2] : null;
 }
 
+/** The browser entry a bundler project names itself: webpack's `entry`, rsbuild's `source.entry`, an HTML page's module (Parcel), an esbuild script. */
+function namedEntry(p) {
+  const exts = ["", ...["tsx", "ts", "jsx", "js", "mts", "mjs"].flatMap((e) => [`.${e}`, `/index.${e}`])];
+  const file = (n) => {
+    const at = join(p.dir, n);
+    if (/(?:^|[\\/])(?:dist|build|out|node_modules)[\\/]/.test(posix(relative(p.dir, at)))) return null;
+    return exts.map((e) => at + e).find((f) => /\.[cm]?[jt]sx?$/.test(f) && isFile(f)) ?? null;
+  };
+  for (const name of ["webpack.config", "config/webpack.common", "webpack.common", "webpack/webpack.common", "rspack.config", "rsbuild.config", "rollup.config"]) {
+    const conf = firstFile(p.dir, withExts(name, ["ts", "js", "mts", "mjs", "cjs"]));
+    const m = /\b(?:entry|input)\s*:\s*(?:\{[^}"'`]*?:\s*)?\[?\s*(?:path\.\w+\([^"'`)]*)?(["'`])([^"'`]+)\1/.exec((conf && readText(conf)) || "");
+    const f = m && file(m[2]);
+    if (f) return f;
+  }
+  const html = [p.pkg?.source].flat().filter((x) => typeof x === "string" && /\.html?$/i.test(x));
+  for (const page of [...html, "index.html", "src/index.html", "public/index.html"]) {
+    const f = isFile(join(p.dir, page)) && moduleEntryOf(join(p.dir, page), dirname(join(p.dir, page)));
+    if (f && !/[\\/](?:dist|build|out)[\\/]/.test(f)) return f;
+  }
+  for (const x of Object.values(p.pkg?.scripts ?? {})) {
+    const m = /\besbuild\s+(?!-)([\w./-]+\.[cm]?[jt]sx?)\b/.exec(String(x));
+    if (m && file(m[1])) return file(m[1]);
+  }
+  return null;
+}
+
 function planWebpack(p, o) {
-  const entry = firstFile(p.dir, [...withExts("src/main"), ...withExts("src/index"), ...withExts("src/app"), ...withExts("index")]);
-  if (!entry) return { changes: [], manual: "no entry file found (src/main.*, src/index.*, index.*)" };
+  const entry = namedEntry(p) ?? firstFile(p.dir, [...withExts("src/main"), ...withExts("src/index"), ...withExts("src/app"), ...withExts("index")]);
+  if (!entry) return { changes: [], manual: "no entry file found (src/main.*, src/index.*, index.*)", place: "page" };
   // a bundler project with a page can still be a server (express serving public/index.html): never edit its entry
   const nodeOnly = nodeOnlyImport(readText(entry));
-  if (nodeOnly) return { changes: [], manual: `${posix(relative(p.dir, entry))} imports "${nodeOnly}", so it is Node code (a server?), not the browser entry` };
+  if (nodeOnly) return { changes: [], manual: `${posix(relative(p.dir, entry))} imports "${nodeOnly}", so it is Node code (a server?), not the browser entry`, place: "page" };
   // webpack, rspack/rsbuild and parcel replace process.env.NODE_ENV; other bundlers may not define `process`
   const knowsNodeEnv = ["webpack", "@rspack/core", "@rsbuild/core", "parcel"].includes(p.details.bundler);
   const devtools = o.devtools && knowsNodeEnv;
@@ -134,9 +202,30 @@ function planWebpack(p, o) {
   };
 }
 
+/** The browser entry of an Angular workspace: src/main.ts, else the one application angular.json (or an Nx project.json) names. */
+function angularEntry(dir) {
+  const usual = firstFile(dir, ["src/main.ts", "src/main.js"]);
+  if (usual) return { entry: usual, others: [] };
+  let projects = {};
+  try {
+    projects = JSON.parse((readText(join(dir, "angular.json")) ?? "{}").replace(/^\uFEFF/, "")).projects ?? {};
+  } catch {
+    projects = {};
+  }
+  const apps = [];
+  for (const [name, x] of Object.entries(projects)) {
+    const build = (x?.architect ?? x?.targets)?.build?.options ?? {};
+    const main = build.browser ?? build.main;
+    if (x?.projectType !== "library" && typeof main === "string" && isFile(join(dir, main))) apps.push([name, join(dir, main)]);
+  }
+  // Nx keeps each app's settings in its own folder
+  if (!apps.length) for (const f of walkSources(join(dir, "apps"), 4000)) if (/[\\/]src[\\/]main\.ts$/.test(f) && !nodeOnlyImport(readText(f)) && !/(?:-e2e|[\\/]api)[\\/]/.test(f)) apps.push([posix(relative(dir, dirname(dirname(f)))), f]);
+  return apps.length === 1 ? { entry: apps[0][1], others: [] } : { entry: null, others: apps.map(([n]) => n) };
+}
+
 function planAngular(p, o) {
-  const entry = firstFile(p.dir, ["src/main.ts", "src/main.js"]);
-  if (!entry) return { changes: [], manual: "no src/main.ts found" };
+  const { entry, others } = angularEntry(p.dir);
+  if (!entry) return { changes: [], manual: others.length ? `angular.json has more than one app (${others.slice(0, 4).join(", ")})` : "no src/main.ts found", place: "page" };
   const devImport = (st) => `import { isDevMode as genclassDevMode } from ${st.q}@angular/core${st.q}${st.semi}`;
   return { entry, changes: [editEntry(entry, { ...o, devCond: "genclassDevMode()" }, [devImport])] };
 }
@@ -150,6 +239,8 @@ function planSvelteKit(p, o) {
 }
 
 function planNuxt(p, o) {
+  // Nuxt 2 has no defineNuxtPlugin and loads no plugin by itself
+  if (p.details.version && p.details.version.major < 3) return { changes: [], manual: "init knows Nuxt 3 and later", place: "nuxt2" };
   const pluginsDir = join(p.details.srcDir, "plugins");
   const file = join(pluginsDir, `genclass.client.${p.ts || isFile(join(p.dir, "tsconfig.json")) ? "ts" : "js"}`);
   if (isFile(file)) return { changes: [], manual: `${posix(relative(p.dir, file))} already exists` };
@@ -167,7 +258,7 @@ function planRemix(p, o) {
   const client = firstFile(app, withExts("entry.client", ["tsx", "jsx", "ts", "js"]));
   if (client) return { entry: client, changes: [editEntry(client, { ...o, devCond })] };
   const root = firstFile(app, withExts("root", ["tsx", "jsx", "ts", "js"]));
-  if (!root) return { changes: [], manual: "no app/entry.client.* or app/root.* found" };
+  if (!root) return { changes: [], manual: "no app/entry.client.* or app/root.* found", place: "head" };
   // root runs on the server too: the auto entry is inert there; the overlay only loads in the browser
   return { entry: root, changes: [editEntry(root, { ...o, devCond: `${devCond} && typeof window !== "undefined"` })] };
 }
@@ -181,15 +272,31 @@ function planTanStackStart(p, o) {
   const existing = firstFile(srcDir, withExts("client"));
   if (existing) return { entry: existing, changes: [editEntry(existing, { ...o, devCond: DEV.vite })] };
   const rel = posix(relative(p.dir, srcDir));
-  if (!isDir(srcDir)) return { changes: [], manual: `no ${rel}/ folder found` };
+  if (!isDir(srcDir)) return { changes: [], manual: `no ${rel}/ folder found`, place: "head" };
   const own = firstFile(join(p.dir, "node_modules", "@tanstack", "react-start"), ["dist/plugin/default-entry/client.tsx", "src/default-entry/client.tsx"]);
   // not installed yet: <StartClient /> takes no router since 1.132
   const known = own ? isStartClient(readText(own)) : !!version && (version.major > 1 || (version.major === 1 && version.minor >= 132));
   if (!known)
-    return { changes: [], manual: `no ${rel}/client.tsx, and this version of TanStack Start does not have the default client entry init knows. Create ${rel}/client.tsx (TanStack Start's docs, "Client Entry Point"), then run this again` };
+    return { changes: [], manual: `no ${rel}/client.tsx, and this version of TanStack Start does not have the default client entry init knows. Create ${rel}/client.tsx (TanStack Start's docs, "Client Entry Point"), then run this again`, place: "head" };
   const file = join(srcDir, `client.${p.ts ? "tsx" : "jsx"}`);
   const s = snippets(DQ, { ...o, devCond: DEV.vite }, file);
   return { entry: file, changes: [createFile(file, [...(s.cfg ? [s.cfg] : []), s.top, ...START_CLIENT, ...(s.dev ? ["", s.dev] : [])])] };
+}
+
+/**
+ * The files whose <body> every page of a Next.js app/ folder is in: app/layout.*, else the root layouts of its route
+ * groups and its [locale] folder, else the one component of the app a layout leaves its <body> to.
+ */
+function bodyFiles(srcDir, appDir) {
+  const holds = (f) => bodyTagEnd(readText(f) ?? "") >= 0;
+  const main = firstFile(appDir, withExts("layout", ["tsx", "jsx", "js", "ts"]));
+  if (main && holds(main)) return [main];
+  const all = walkSources(srcDir, 5000).filter((f) => /\.[jt]sx?$/.test(f));
+  const layouts = all.filter((f) => /[\\/]layout\.[jt]sx?$/.test(f) && f.startsWith(appDir + sep) && holds(f));
+  if (layouts.length) return layouts;
+  if (!all.some((f) => /[\\/]layout\.[jt]sx?$/.test(f) && f.startsWith(appDir + sep))) return [];
+  const others = all.filter((f) => !/[\\/](?:global-)?(?:error|not-found|_document)\.[jt]sx?$|\.(?:test|spec|stories)\./.test(f) && holds(f));
+  return others.length === 1 ? others : [];
 }
 
 function planNext(p, o) {
@@ -210,9 +317,9 @@ function planNext(p, o) {
   }
 
   if (strategy === "layout") {
-    if (!appDir) return { changes: [], manual: "no app/ directory" };
-    const layout = firstFile(appDir, withExts("layout", ["tsx", "jsx", "js", "ts"]));
-    if (!layout) return { changes: [], manual: "no app/layout.* found" };
+    if (!appDir) return { changes: [], manual: "no app/ directory", place: "head" };
+    const layouts = bodyFiles(srcDir, appDir);
+    if (!layouts.length) return { changes: [], manual: firstFile(appDir, withExts("layout", ["tsx", "jsx", "js", "ts"])) ? `no <body> element found in ${posix(relative(p.dir, appDir))}/` : "no app/layout.* found", place: "head" };
     const comp = join(appDir, `genclass-init.${jsx}`);
     const s = snippets(DQ, { ...o, devCond: DEV.node }, comp);
     const body = [
@@ -228,22 +335,24 @@ function planNext(p, o) {
       "}",
     ];
     const created = createFile(comp, body);
-    const before = readText(layout) ?? "";
-    const st = codeStyle(before);
-    let after = insertTop(before, [mark(`import { GenClassInit } from ${st.q}${specifier(layout, comp)}${st.q}${st.semi}`)]);
-    const pos = bodyTagEnd(after);
-    if (pos < 0) return { changes: [], manual: `no <body> element found in ${posix(relative(p.dir, layout))}` };
-    const li = lineIndexAt(after, pos);
-    const lines = linesOf(after);
-    const rest = lines[li].slice(pos - after.lastIndexOf("\n", pos - 1) - 1);
-    if (rest.trim() === "") {
-      const next = lines.slice(li + 1).find((l) => l.trim() !== "");
-      const indent = next !== undefined && indentOf(next).length > indentOf(lines[li]).length ? indentOf(next) : indentOf(lines[li]) + indentUnit(after);
-      after = insertLineAt(after, li + 1, `${indent}<GenClassInit /> {/* ${MARK} */}`);
-    } else {
-      after = after.slice(0, pos) + `<GenClassInit />{/* ${MARK_INLINE} */}` + after.slice(pos);
-    }
-    return { entry: layout, changes: [created, { file: layout, kind: "modify", before, after }] };
+    const changes = layouts.map((layout) => {
+      const before = readText(layout) ?? "";
+      const st = codeStyle(before);
+      let after = insertTop(before, [mark(`import { GenClassInit } from ${st.q}${specifier(layout, comp)}${st.q}${st.semi}`)]);
+      const pos = bodyTagEnd(after);
+      const li = lineIndexAt(after, pos);
+      const lines = linesOf(after);
+      const rest = lines[li].slice(pos - after.lastIndexOf("\n", pos - 1) - 1);
+      if (rest.trim() === "") {
+        const next = lines.slice(li + 1).find((l) => l.trim() !== "");
+        const indent = next !== undefined && indentOf(next).length > indentOf(lines[li]).length ? indentOf(next) : indentOf(lines[li]) + indentUnit(after);
+        after = insertLineAt(after, li + 1, `${indent}<GenClassInit /> {/* ${MARK} */}`);
+      } else {
+        after = after.slice(0, pos) + `<GenClassInit />{/* ${MARK_INLINE} */}` + after.slice(pos);
+      }
+      return { file: layout, kind: "modify", before, after };
+    });
+    return { entry: layouts[0], importer: comp, changes: [created, ...changes] };
   }
 
   // pages router before 15.3: pages/_app
@@ -266,30 +375,37 @@ function planNext(p, o) {
   return { entry: file, changes: [createFile(file, body)] };
 }
 
+/** The offset of an Astro file's own </head>, or null: not one in the frontmatter, a comment or a script. */
+function astroHeadEnd(text) {
+  const front = /^\uFEFF?\s*---[ \t]*\r?\n[\s\S]*?\n---[ \t]*(?=\r?\n|$)/.exec(text)?.[0].length ?? 0;
+  // {/* ... */}: blanked out, so every offset stays
+  const body = text.slice(front).replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, (m) => " ".repeat(m.length));
+  const at = headEnd(body);
+  return at === null ? null : front + at;
+}
+
 function planAstro(p, o) {
-  const files = walkSources(join(p.dir, "src")).filter((f) => f.endsWith(".astro"));
-  const withHead = (dirName) => files.filter((f) => posix(relative(join(p.dir, "src"), f)).startsWith(`${dirName}/`) && /<\/head>/i.test(readText(f) ?? ""));
-  let targets = withHead("layouts");
-  if (!targets.length) targets = withHead("pages");
-  if (!targets.length) return { changes: [], manual: "no layout or page with a <head> found under src/" };
+  const heads = walkSources(join(p.dir, "src"))
+    .filter((f) => f.endsWith(".astro"))
+    .map((f) => [f, astroHeadEnd(readText(f) ?? "")])
+    .filter(([, at]) => at !== null);
+  // the layouts first: a page with a <head> of its own uses none of them, so it gets the script too
+  const inLayouts = (f) => (/[\\/]layouts?[\\/]/i.test(f) ? 0 : 1);
+  heads.sort((x, y) => inLayouts(x[0]) - inLayouts(y[0]));
+  if (!heads.length) return { changes: [], manual: p.has("@astrojs/starlight") ? "Starlight writes the <head> itself" : "no layout or page with a <head> found under src/", place: p.has("@astrojs/starlight") ? "starlight" : "head" };
   const changes = [];
-  for (const f of targets) {
+  for (const [f, at] of heads) {
     const before = readText(f) ?? "";
     const s = snippets(DQ, { ...o, devCond: DEV.vite });
     const code = s.dev ? `${s.top} ${s.dev}` : s.top;
-    const lines = linesOf(before);
-    const li = lines.findIndex((l) => /<\/head>/i.test(l));
+    const li = lineIndexAt(before, at);
+    const line = linesOf(before)[li];
     let after;
-    if (/^\s*<\/head>/i.test(lines[li])) {
-      const indent = indentOf(lines[li]) + indentUnit(before);
-      after = insertLineAt(before, li, `${indent}<script>${code} // ${MARK}</script>`);
-    } else {
-      const at = before.search(/<\/head>/i);
-      after = before.slice(0, at) + `<script>${code} // ${MARK_INLINE}</script>` + before.slice(at);
-    }
+    if (/^\s*<\/head/i.test(line)) after = insertLineAt(before, li, `${indentOf(line) + indentUnit(before)}<script>${code} // ${MARK}</script>`);
+    else after = before.slice(0, at) + `<script>${code} // ${MARK_INLINE}</script>` + before.slice(at);
     changes.push({ file: f, kind: "modify", before, after });
   }
-  return { entry: targets[0], changes };
+  return { entry: heads[0][0], changes };
 }
 
 export const cdnUrl = (version, min = true) => `https://cdn.jsdelivr.net/npm/@genclass/runtime@${version}/dist/genclass.global${min ? ".min" : ""}.js`;
@@ -328,38 +444,72 @@ export function scriptTag(o, pkgDir, version) {
   return `${open}</script>`;
 }
 
+/** More pages than this in one site are made by something: the tag goes into what makes them. */
+const MAX_PAGES = 300;
+
+/** A page's text with `tag` as the first thing in its <head> (where the browser starts one, for a page that leaves the tags out). */
+function withTag(before, tag) {
+  const at = headStart(before);
+  if (at === null) return null;
+  const line = (/^[^\r\n]*/.exec(before.slice(at)) ?? [""])[0];
+  // something else follows on the line: the tag goes right after <head ...>, on the same one
+  if (line.trim() !== "" || !/\n/.test(before.slice(at))) return before.slice(0, at) + `${tag}<!-- ${MARK_INLINE} -->` + before.slice(at);
+  const li = lineIndexAt(before, at);
+  const lines = linesOf(before);
+  const next = lines.slice(li + 1).find((l) => l.trim() !== "");
+  const own = documentTags(before).head ? indentOf(lines[lineIndexAt(before, documentTags(before).head.start)]) + indentUnit(before) : "";
+  // as deep as what comes next, unless that closes the head
+  const indent = next !== undefined && !/^\s*<\//.test(next) ? indentOf(next) : own;
+  return insertLineAt(before, li + 1, `${indent}${tag} <!-- ${MARK} -->`);
+}
+
 function planHtml(p, o, ctx) {
-  const files = htmlFiles(p.dir);
-  if (!files.length) return { changes: [], manual: "no .html file with a <head> in this directory" };
+  const { files, kind } = p.details.pages ? { files: p.details.pages, kind: p.details.kind } : sitePages(p.dir, p.pkg);
+  if (!files.length) return { changes: [], manual: "no .html file with a <head> in this directory", place: "head" };
+  if (files.length > MAX_PAGES) return { changes: [], manual: `there are ${files.length} pages here, so something makes them`, place: "template" };
   const tag = scriptTag(o, ctx.pkgDir, ctx.version);
   const changes = [];
   for (const f of files) {
     const before = readText(f) ?? "";
-    const lines = linesOf(before);
-    const li = lines.findIndex((l) => /<head[\s>]/i.test(l));
-    const line = lines[li];
-    let after;
-    if (/<\/head>/i.test(line)) {
-      // a one-line head: put the tag right after <head ...>
-      const m = /<head[^>]*>/i.exec(before);
-      const at = m.index + m[0].length;
-      after = before.slice(0, at) + `${tag}<!-- ${MARK_INLINE} -->` + before.slice(at);
-    } else {
-      const next = lines.slice(li + 1).find((l) => l.trim() !== "");
-      const indent = next !== undefined ? indentOf(next) : indentOf(line) + indentUnit(before);
-      after = insertLineAt(before, li + 1, `${indent}${tag} <!-- ${MARK} -->`);
-    }
-    changes.push({ file: f, kind: "modify", before, after });
+    const after = withTag(before, tag);
+    if (after !== null) changes.push({ file: f, kind: "modify", before, after });
   }
   const notes = [];
-  if (o.sri !== false && !/ integrity="/.test(tag)) {
+  if (o.sri !== false && !/ integrity="/.test(tag) && (o.cdn || !HOST_CLI)) {
     notes.push(
       o.cdn
         ? `No integrity (SRI) attribute: --cdn is not ${cdnUrl(ctx.version)}, so the CLI cannot know the bytes it serves. Pin a version and add the hash yourself if you want one.`
         : `No integrity (SRI) attribute: this copy of the CLI has no built dist/genclass.global.min.js to hash.`,
     );
   }
-  return { entry: files[0], changes, notes };
+  if (kind === "shopify" || kind === "wordpress-theme") notes.push("An update of a theme you did not write takes this line out again. Edit a copy of your own (a child theme) then.");
+  return { entry: mainPage(files, p.dir), changes, notes };
+}
+
+/** The attributes of a script tag as an object: `{ src: "https://...", defer: true, "data-token": "gc_..." }`. */
+export function tagAttrs(tag) {
+  const open = /<script\b([^>]*)>/i.exec(tag)?.[1] ?? "";
+  const attrs = {};
+  for (const m of open.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) attrs[m[1]] = m[2] ?? true;
+  return attrs;
+}
+
+/**
+ * What a person adds by hand where init cannot, for `place` (a planner's): `{ where, lines }`. Always the script tag,
+ * which needs no package and carries the app's key itself, written the way that place takes it.
+ */
+export function tagSnippet(place, tag) {
+  const attrs = tagAttrs(tag);
+  const js = (o) => `{ ${Object.entries(o).map(([k, v]) => `${/^\w+$/.test(k) ? k : JSON.stringify(k)}: ${JSON.stringify(v)}`).join(", ")} }`;
+  if (place === "docusaurus") return { where: "docusaurus.config.js, as an item of scripts", lines: ["scripts: [", `  ${js(attrs)},`, "],"] };
+  if (place === "vitepress") return { where: ".vitepress/config, as an item of head", lines: ["head: [", `  ["script", ${js({ ...attrs, ...(attrs.defer ? { defer: "" } : {}) })}],`, "],"] };
+  if (place === "starlight") return { where: "astro.config, as an item of starlight's head", lines: ["head: [", `  { tag: "script", attrs: ${js(attrs)} },`, "],"] };
+  if (place === "nuxt2") return { where: "nuxt.config.js, in head", lines: ["head: {", `  script: [${js(attrs)}],`, "},"] };
+  if (place === "ember") return { where: "app/index.html, first in <head>", lines: [tag] };
+  if (place === "public/index.html") return { where: "public/index.html, first in <head>", lines: [tag] };
+  if (place === "page") return { where: "The HTML page of your app, first in <head>", lines: [tag] };
+  if (place === "template") return { where: "The template your pages are made from, first in <head>", lines: [tag] };
+  return { where: "The file that has your site's <head>, first in it", lines: [tag] };
 }
 
 const PLANNERS = {
@@ -372,6 +522,9 @@ const PLANNERS = {
   remix: planRemix,
   "react-router": planRemix,
   "tanstack-start": planTanStackStart,
+  "solid-start": planSolidStart,
+  gatsby: planGatsby,
+  "by-hand": planByHand,
   next: planNext,
   astro: planAstro,
   html: planHtml,
@@ -392,7 +545,7 @@ export function configFileFor(p, entry) {
 /** The options file: one marked block setting window.GENCLASS_CONFIG. */
 export const configFileChange = (file, cfg) => createFile(file, [CONFIG_COMMENT, configStatement(cfg, /\.[cm]?tsx?$/.test(file))]);
 
-/** { entry?, changes, notes?, manual? } for the detected project. opts.config: { token?, telemetry?, analytics?, watch?, model?, sinks? } to write. */
+/** { entry?, importer? (the file that imports GenClass, when it is not the entry), changes, notes?, manual?, place? (tagSnippet) } for the detected project. opts.config: { token?, telemetry?, analytics?, watch?, model?, sinks? } to write. */
 export function planInit(project, opts, ctx) {
   const planner = PLANNERS[project.framework];
   if (!planner) return { changes: [], manual: "the project type was not recognised" };
@@ -414,7 +567,7 @@ export function planInit(project, opts, ctx) {
           `${far.join(", ")}: a <meta name="genclass"> tag only takes a same-origin webhook URL (one on another origin is ignored there, with a console warning). Prefer a path on your own site (webhook:/genclass), or set window.GENCLASS_CONFIG = { sinks: ${JSON.stringify(far)} } in an inline script before GenClass's.`,
         );
     } else {
-      const file = configFileFor(project, r.entry);
+      const file = configFileFor(project, r.importer ?? r.entry);
       if (isFile(file)) return { changes: [], manual: `${posix(relative(project.dir, file))} already exists (init writes its options there)` };
       r = planner(project, { ...opts, configFile: file }, ctx);
       r.changes.push(configFileChange(file, cfg));
