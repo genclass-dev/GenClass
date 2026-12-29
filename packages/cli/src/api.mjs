@@ -39,6 +39,11 @@ export async function fetchOverview(creds, opts = {}) {
   if (!r.ok) return { ok: false, status: r.status, reason: failure(r) };
   const j = r.json ?? {};
   const projects = (Array.isArray(j.projects) ? j.projects : []).map((p) => withPlan(cleanProject(p, creds.host), p, creds.host)).filter(Boolean);
+  // whether init ever reported the app's install (a newer server says it): actions.mjs appFor
+  for (const p of Array.isArray(j.projects) ? j.projects : []) {
+    const mine = typeof p?.installed === "boolean" ? projects.find((x) => x.token === p.token) : null;
+    if (mine) mine.installed = p.installed;
+  }
   // team_plan (a newer server): the plan of a paying team the account is in, whose account its new apps go into
   const tp = j.account?.team_plan;
   const account = j.account && typeof j.account === "object" ? { id: String(j.account.id ?? ""), email: str(j.account.email), github_login: str(j.account.github_login, 60), ...(tp && typeof tp === "object" && str(tp.id, 40) ? { teamPlan: { id: str(tp.id, 40), name: str(tp.name, 40) ?? str(tp.id, 40) } } : {}) } : creds.account;
@@ -622,7 +627,7 @@ const visitOf = (r) => ({
  * limit, and who is on the site now (`live`: recordings' ids, or null when the app's plan has no Live Watch).
  */
 export async function fetchRecordings(creds, id, opts = {}) {
-  const r = await request(`/api/cli/watch?id=${encodeURIComponent(id)}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 30_000 });
+  const r = await request(`/api/cli/watch?id=${encodeURIComponent(id)}${opts.before ? `&before=${encodeURIComponent(opts.before)}` : ""}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 30_000 });
   if (!r.ok) return refused(r, creds.host);
   const j = r.json ?? {};
   const recordings = (Array.isArray(j.recordings) ? j.recordings : []).slice(0, 200).map(visitOf).filter((v) => v.rec);
@@ -634,6 +639,8 @@ export async function fetchRecordings(creds, id, opts = {}) {
     plan: { name: str(j.plan?.name, 40), liveWatch: j.plan?.live_watch === true, limit: numOrNull(j.plan?.limit), used: count(j.plan?.used), resets: str(j.plan?.resets, 40) },
     upgrade: up ? { plan: str(up.plan, 40), trialDays: numOrNull(up.trial_days), limit: numOrNull(up.limit), upgradeUrl: sameOrigin(up.url, creds.host) } : null,
     recordings,
+    // where the next, older page of the list begins; null at its end, undefined from a server without pages
+    older: j.older === undefined ? undefined : /^[\w:.-]{10,40}~[0-9a-f]{16}$/.test(j.older) ? j.older : null,
     live: Array.isArray(j.live) ? j.live.map(hex16).filter(Boolean) : null,
     dashboardUrl: sameOrigin(j.dashboard_url, creds.host),
   };

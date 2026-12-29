@@ -29,8 +29,10 @@ import { fetchOverview, fetchRepoStatus } from "./api.mjs";
 import { BUILD, SKILL_FILE, WORKFLOW_FILE } from "./assets.mjs";
 import { planAgentLink } from "../../runtime/bin/lib/agent-link.mjs";
 import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, WORKFLOW_PATH } from "./state.mjs";
-import { agree, bad, clean, good, note, planCard, spinner, warn } from "./tui.mjs";
+import { agree, bad, clean, good, note, planCard, PROMPT, spinner, typed, warn } from "./tui.mjs";
+import { lookAtSite, publicUrl, siteOf, siteWords } from "./live-site.mjs";
 import { keepCommand } from "./repo.mjs";
+import { saveNotes } from "./store.mjs";
 import { planViteSettings } from "./vite.mjs";
 
 /** Resolves after `ms`, or at once when `signal` aborts. */
@@ -358,6 +360,26 @@ export async function addRuntime(state, o = {}) {
   return (await addViteSettings(state, o)) === "failed" ? "failed" : "done";
 }
 
+/** A name without what people write differently: capitals, spaces, dashes, the address's scheme. */
+const nameKey = (s) => String(s).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * The account's app that a fresh project is, or null: the one with its name; else the only one with that name written
+ * differently ("My Shop" on the website, "my-shop" in package.json); else (`made`) the app Get started on genclass.dev
+ * had them name today, when it is the only one that still waits for its install. Without this the setup makes a second
+ * app and the first one's page waits for ever.
+ * @returns {{ app: object | null, made: boolean }}
+ */
+export function appFor(name, projects, now) {
+  const own = (projects ?? []).filter((p) => !p.shared && p.token);
+  const one = (list) => (list.length === 1 ? list[0] : null);
+  const same = name ? (own.find((p) => p.name === name) ?? one(own.filter((p) => nameKey(name) && nameKey(p.name) === nameKey(name)))) : null;
+  if (same) return { app: same, made: false };
+  // `installed` false: genclass.dev says init never reported this app (a server that does not say leaves it out)
+  const fresh = one(own.filter((p) => p.installed === false && !p.last_event && now - Date.parse(p.created ?? "") < 86_400_000));
+  return { app: fresh, made: !!fresh };
+}
+
 /**
  * A fresh project (no GenClass in it) whose name is an app already in the account, as after `genclass remove`: on a
  * terminal it asks whether this is that app (yes by default), with --yes it is. Returns the init that writes that
@@ -372,13 +394,13 @@ export async function sameApp(state, o = {}) {
     return null;
   }
   const name = String(st.project.pkg?.name || st.project.name || "").slice(0, 80);
-  const app = name ? (state.projects ?? []).find((p) => !p.shared && p.name === name && p.token) : null;
+  const { app, made } = appFor(name, state.projects, o.deps?.now ?? Date.now());
   if (!app) return null;
   if (!o.yes) {
     if (!interactive()) return null;
     out();
-    if (!(await agree(`Use your existing ${clean(app.name, 40)}? ${c.gray("(No makes a new app)")}`))) return null;
-  }
+    if (!(await agree(`${made ? `Is this ${clean(app.name, 60)}, the app you made on genclass.dev?` : `Use your existing ${clean(app.name, 40)}?`} ${c.gray("(No makes a new app)")}`))) return null;
+  } else if (app.name !== name) note(`Using ${clean(app.name, 60)}, the app ${made ? "you made on genclass.dev" : "already in your account"}, instead of making a second one. Another project? npx genclass apps new "Name"`);
   const { args } = runtimeArgs(state, o);
   const creds = readCredentials();
   return async () => {
@@ -489,6 +511,16 @@ export async function watchFirstPage(state, o = {}) {
       return "skipped";
     }
   } else return "skipped";
+  // the site is looked at first: an older version without GenClass is why most apps stay empty (live-site.mjs)
+  let site = siteOf(state, o.url);
+  if (!site) site = publicUrl(await typed(`  ${PROMPT()} ${c.gray("your live site's address (Enter to go on without it)")}  `));
+  if (site) {
+    saveNotes(state.cwd, { site: site.href });
+    const look = await lookAtSite(site, state.app.token, o.deps);
+    (look.found === "here" ? note : warn)(siteWords(look));
+    // nothing can arrive from it as it is: waiting two minutes would only say so later
+    if (["blocked", "other", "nokey"].includes(look.found)) return "skipped";
+  }
   const stop = stopOnEnter();
   const sp = spinner("Open your live site in a browser now. Watching for its first page", { stoppable: interactive() });
   const until = Date.now() + (o.seconds ?? 120) * 1000;
