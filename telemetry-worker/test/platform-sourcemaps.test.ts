@@ -9,6 +9,7 @@ import { cleanFrames } from "../src/platform/model.js";
 import {
   APP_BYTES_MAX,
   buildSourceMapIndex,
+  CACHE_BYTES_MAX,
   clearSourceMapCache,
   CONTEXT_LINE_MAX,
   debugIdOf,
@@ -29,6 +30,7 @@ import {
   sweepSourceMaps,
   SWEEP_MAX,
   symbolicate,
+  VALUES_MAX,
 } from "../src/platform/sourcemaps.js";
 import { parseStack } from "../src/platform/stack.js";
 import { d1 } from "./d1.js";
@@ -653,7 +655,27 @@ describe("platform source maps: upload", () => {
     expect(calls.put).toBe(0);
   });
 
-  it("replaces the map of the same debug id, or of the same release and base name; the same upload is one map", async () => {
+  it("refuses a map of more than VALUES_MAX values before parsing it: 32 KB of gzip held 11 million objects", async () => {
+    const { bucket, calls } = fakeBucket();
+    const map = (n: number) => new Uint8Array(gzipSync(`{"version":3,"file":"a.js","sources":[],"mappings":"","names":[${"{},".repeat(n)}{}]}`));
+    const bomb = map(10_900_000);
+    expect(bomb.byteLength).toBeLessThan(40_000);
+    const parse = JSON.parse;
+    let parsed = 0;
+    JSON.parse = ((...a: Parameters<typeof parse>) => (parsed++, parse(...a))) as typeof parse;
+    try {
+      expect(await putSourceMap(sql.api, bucket, TOKEN, { map: bomb }, T0)).toEqual({ ok: false, error: `not a source map: the map holds more than ${VALUES_MAX} values` });
+      expect(parsed).toBe(0);
+    } finally {
+      JSON.parse = parse;
+    }
+    expect(calls.put).toBe(0);
+    // what is inside a string is no value: a mappings string is nearly all commas, and a source's text holds any
+    const text = bytes({ version: 3, file: "a.js", sources: ["a.ts"], sourcesContent: ['[{,"\\'.repeat(VALUES_MAX / 4)], names: [], mappings: `${",".repeat(VALUES_MAX)}AAAA` });
+    expect((await putSourceMap(sql.api, bucket, TOKEN, { map: text }, T0)).ok).toBe(true);
+  });
+
+  it("replaces the map of the same debug id, or of the same release and file; the same upload is one map", async () => {
     const { bucket, store } = fakeBucket();
     const a = await putSourceMap(sql.api, bucket, TOKEN, { debugId: DEBUG, file: "assets/a-1.js", map: bytes(appMap()) }, T0);
     // the same upload again: the same id, one row, the object still there
@@ -666,19 +688,21 @@ describe("platform source maps: upload", () => {
     expect(b.ok && a.ok && b.id !== a.id).toBe(true);
     expect(sql.rows("SELECT id, base FROM sourcemaps")).toEqual([{ id: b.ok && b.id, base: "a-2.js" }]);
     expect([...store.keys()]).toEqual([sourceMapKey(TOKEN, b.ok ? b.id : "")]);
-    // the same release and base name replaces; another release or no release is kept next to it
+    // the same release and file replaces; another release, no release or another folder's file is kept next to it
     const c1 = await putSourceMap(sql.api, bucket, TOKEN, { release: "1.0", file: "main.js", map: bytes(appMap()) }, T0);
     const c2 = await putSourceMap(sql.api, bucket, TOKEN, { release: "1.1", file: "main.js", map: bytes(appMap()) }, T0);
     const c3 = await putSourceMap(sql.api, bucket, TOKEN, { file: "main.js", map: bytes(appMap()) }, T0);
-    const c4 = await putSourceMap(sql.api, bucket, TOKEN, { release: "1.0", file: "dist/main.js", map: bytes(appMap({ names: [] })) }, T0);
-    expect([c1, c2, c3, c4].every((r) => r.ok)).toBe(true);
-    expect(sql.rows("SELECT release, file FROM sourcemaps WHERE base = 'main.js' ORDER BY release")).toEqual([
+    const c4 = await putSourceMap(sql.api, bucket, TOKEN, { release: "1.0", file: "main.js", map: bytes(appMap({ names: [] })) }, T0);
+    const c5 = await putSourceMap(sql.api, bucket, TOKEN, { release: "1.0", file: "admin/main.js", map: bytes(appMap()) }, T0);
+    expect([c1, c2, c3, c4, c5].every((r) => r.ok)).toBe(true);
+    expect(sql.rows("SELECT release, file FROM sourcemaps WHERE base = 'main.js' ORDER BY release, file")).toEqual([
       { release: null, file: "main.js" },
-      { release: "1.0", file: "dist/main.js" },
+      { release: "1.0", file: "admin/main.js" },
+      { release: "1.0", file: "main.js" },
       { release: "1.1", file: "main.js" },
     ]);
     expect(store.has(sourceMapKey(TOKEN, c1.ok ? c1.id : ""))).toBe(false);
-    expect(store.size).toBe(4);
+    expect(store.size).toBe(5);
     // another app's maps are never touched
     const o = await putSourceMap(sql.api, bucket, OTHER, { debugId: DEBUG, file: "assets/a-2.js", map: bytes(appMap()) }, T0);
     expect(o.ok).toBe(true);
@@ -801,12 +825,73 @@ describe("platform source maps: symbolication", () => {
     // two maps have x.js and neither is of this release: none is guessed
     expect(await file({ release: "r9" })).toBeUndefined();
     expect(await file({})).toBeUndefined();
-    // with one map of x.js left, the base name alone finds it
+    // with one map of x.js left, the base name alone finds it for a frame that names no release; a frame of another
+    // release gets none, because x.js holds other code in each
     await deleteSourceMap(sql.api, bucket, TOKEN, m3.ok ? m3.id : "");
-    expect(await file({ release: "r9" })).toBe("src/m2.ts");
     expect(await file({ release: null })).toBe("src/m2.ts");
+    expect(await file({ release: "r9" })).toBeUndefined();
     // another app's key finds nothing
     expect((await symbolicate(sql.api, bucket, OTHER, frame, { release: "r1" }, T0)).mapped).toBe(0);
+  });
+
+  it("gives a frame the map of its own file among several of one name, and none when it cannot tell", async () => {
+    const { bucket } = fakeBucket();
+    const map = (source: string) => bytes(appMap({ file: undefined, sources: [source], sourcesContent: [], ignoreList: [], mappings: "AAAA" }));
+    const put = (file: string, source: string, day = 0) => putSourceMap(sql.api, bucket, TOKEN, { file, release: "api@1", map: map(source) }, at(day));
+    // what tsc writes: an index.js in every folder, with no debug ids
+    await put("dist/users/index.js", "src/users/index.ts");
+    await put("dist/orders/index.js", "src/orders/index.ts", 1);
+    const read = async (file: string, release = "api@1") => (await symbolicate(sql.api, bucket, TOKEN, [{ file, line: 1, col: 1 }], { release }, at(2))).frames[0]!.orig?.file;
+    expect(await read("/app/dist/users/index.js")).toBe("src/users/index.ts");
+    expect(await read("/app/dist/orders/index.js")).toBe("src/orders/index.ts");
+    // a folder no map names, or none at all: either would be a guess
+    expect(await read("/app/dist/billing/index.js")).toBeUndefined();
+    expect(await read("index.js")).toBeUndefined();
+    // a map uploaded under the name alone is the file at the top of the uploaded folder
+    await put("index.js", "src/index.ts", 2);
+    expect(await read("index.js")).toBe("src/index.ts");
+    expect(await read("/app/dist/index.js")).toBe("src/index.ts");
+    expect(await read("/app/dist/users/index.js")).toBe("src/users/index.ts");
+    // the only map of a name is used whatever folder the app was copied to
+    await put("dist/server.js", "src/server.ts");
+    expect(await read("/srv/app/server.js")).toBe("src/server.ts");
+    // debug ids the frame does not know change nothing: a framework's page.js of every route
+    await putSourceMap(sql.api, bucket, TOKEN, { debugId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", file: "server/app/cart/page.js", release: "api@1", map: map("app/cart/page.tsx") }, T0);
+    await putSourceMap(sql.api, bucket, TOKEN, { debugId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", file: "server/app/login/page.js", release: "api@1", map: map("app/login/page.tsx") }, at(1));
+    expect(await read("/app/.next/server/app/cart/page.js")).toBe("app/cart/page.tsx");
+  });
+
+  it("reads another release's map only under a name with a content hash", async () => {
+    const { bucket } = fakeBucket();
+    const names = ["dist/server.js", "assets/index-DiwrgTda.js", "static/main.4f3a2b1c.js", "assets/user-settings.js"];
+    for (const file of names) await putSourceMap(sql.api, bucket, TOKEN, { file, release: "1.0.0", map: bytes(appMap({ file: undefined, sources: ["src/a.ts"], sourcesContent: [], mappings: "AAAA" })) }, T0);
+    const mapped = async (file: string, release: string | null) => (await symbolicate(sql.api, bucket, TOKEN, [{ file, line: 1, col: 1 }], { release }, T0)).mapped === 1;
+    expect(await Promise.all(names.map((f) => mapped(f, "1.0.0")))).toEqual([true, true, true, true]);
+    expect(await Promise.all(names.map((f) => mapped(f, null)))).toEqual([true, true, true, true]);
+    // the same hash is the same content, whatever the release is called
+    expect(await Promise.all(names.map((f) => mapped(f, "2.0.0")))).toEqual([false, true, true, false]);
+  });
+
+  it("keeps decoded maps by what they weigh in memory, not by their JSON's size", async () => {
+    const { bucket, calls } = fakeBucket();
+    const put = (name: string, segments: number) => putSourceMap(sql.api, bucket, TOKEN, { file: name, map: new Uint8Array(gzipSync(`{"version":3,"sources":["a.ts"],"names":[],"mappings":"${"A,".repeat(segments - 1)}A"}`)) }, T0);
+    const read = async (...files: string[]) => {
+      const before = calls.get;
+      await symbolicate(sql.api, bucket, TOKEN, files.map((file) => ({ file, line: 1, col: 1 })), {}, T0);
+      return calls.get - before;
+    };
+    // 20 bytes a segment: 1.9 million are 38 MB of a 3.8 MB map, more than the cache holds
+    expect((await put("huge.js", 1_900_000)).ok).toBe(true);
+    expect(CACHE_BYTES_MAX).toBeLessThan(1_900_000 * 20);
+    expect([await read("huge.js"), await read("huge.js")]).toEqual([1, 1]);
+    // two of 14 MB are over it together: the one read last stays
+    await put("a.js", 700_000);
+    await put("b.js", 700_000);
+    expect([await read("a.js"), await read("a.js")]).toEqual([1, 0]);
+    expect([await read("b.js"), await read("b.js"), await read("a.js")]).toEqual([1, 0, 1]);
+    // small ones stay as before
+    await put("c.js", 10);
+    expect([await read("c.js"), await read("a.js", "c.js")]).toEqual([1, 0]);
   });
 
   it("reads at most 4 maps per call, the frames nearest the raise first, and caches 2 decoded maps", async () => {
@@ -901,6 +986,7 @@ describe("platform source maps: symbolication", () => {
 
   const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
   const one = (source: string) => bytes({ version: 3, sources: [source], names: [], mappings: "AAAA" });
 
   it("keeps two maps of one release and base name that have debug ids of their own, and maps each frame to its own", async () => {
@@ -917,13 +1003,16 @@ describe("platform source maps: symbolication", () => {
     ];
     const r = await symbolicate(sql.api, bucket, TOKEN, frames, { debugIds: { [frames[0]!.file]: A, [frames[1]!.file]: B }, release: "1.0" }, T0);
     expect(r.frames.map((f) => f.orig?.file)).toEqual(["app/dashboard/page.tsx", "app/settings/page.tsx"]);
-    // without debug ids the release and base name still name one map: a plain upload replaces both, and a later
-    // upload with a debug id replaces the plain one
-    await putSourceMap(sql.api, bucket, TOKEN, { file: "page.js", release: "1.0", map: one("plain.tsx") }, at(1));
-    expect(sql.rows("SELECT debug_id FROM sourcemaps")).toEqual([{ debug_id: null }]);
-    await putSourceMap(sql.api, bucket, TOKEN, { debugId: A, file: "page.js", release: "1.0", map: one("again.tsx") }, at(2));
-    expect(sql.rows("SELECT debug_id FROM sourcemaps")).toEqual([{ debug_id: A.replace(/-/g, "") }]);
-    expect(store.size).toBe(1);
+    // without debug ids the release and the file still name one map: a plain upload replaces the one of its file, and a
+    // later upload with a debug id replaces the plain one
+    const cart = "server/app/cart/page.js";
+    const kept = () => sql.rows("SELECT debug_id FROM sourcemaps WHERE file = ?", cart);
+    await putSourceMap(sql.api, bucket, TOKEN, { debugId: C, file: cart, release: "1.0", map: one("cart.tsx") }, T0);
+    await putSourceMap(sql.api, bucket, TOKEN, { file: cart, release: "1.0", map: one("plain.tsx") }, at(1));
+    expect(kept()).toEqual([{ debug_id: null }]);
+    await putSourceMap(sql.api, bucket, TOKEN, { debugId: C, file: cart, release: "1.0", map: one("again.tsx") }, at(2));
+    expect(kept()).toEqual([{ debug_id: C.replace(/-/g, "") }]);
+    expect(store.size).toBe(3);
   });
 
   it("never gives a frame whose debug id is known a map of another debug id", async () => {
