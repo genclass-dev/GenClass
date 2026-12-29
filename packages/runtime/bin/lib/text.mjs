@@ -16,14 +16,16 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 /** How a file's bytes hold text: "utf16le" or "utf16be" by its byte order mark, "utf8", or "latin1" (any older encoding, byte by byte). */
 export function encodingOf(bytes) {
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return "utf16le";
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return "utf16be";
+  // an odd byte at the end is no UTF-16, whatever its first two say
+  const pairs = bytes.length >= 2 && bytes.length % 2 === 0;
+  if (pairs && bytes[0] === 0xff && bytes[1] === 0xfe) return "utf16le";
+  if (pairs && bytes[0] === 0xfe && bytes[1] === 0xff) return "utf16be";
   return isUtf8(bytes) ? "utf8" : "latin1";
 }
 
 /** The text in a file's bytes. */
 export function decode(bytes, encoding = encodingOf(bytes)) {
-  if (encoding === "utf16be") return Buffer.from(bytes.subarray(0, bytes.length - (bytes.length % 2))).swap16().toString("utf16le");
+  if (encoding === "utf16be") return Buffer.from(bytes).swap16().toString("utf16le");
   return Buffer.from(bytes).toString(encoding);
 }
 
