@@ -15,8 +15,9 @@ developers by GenClass or inside their network, is an Enterprise offer: https://
 
 ## 2. Add the server to the MCP settings
 
-Add this entry to the client's MCP settings (in Cline: MCP Servers, Configure MCP Servers, `cline_mcp_settings.json`),
-merging it with the servers already there:
+Add this entry to the client's MCP settings, merging it with the servers already there. Claude Code: `.mcp.json` in the
+project. Cursor: `.cursor/mcp.json` in the project. Cline: MCP Servers, Configure MCP Servers,
+`cline_mcp_settings.json`. For others, `npx -y @genclass/mcp@0.2.8 config <client>` prints the lines:
 
 ```json
 {
@@ -45,8 +46,9 @@ before you run or add them. In general (the version this release of the server w
 npm install @genclass/runtime@1.0.0
 ```
 
-In the app's browser entry (for Vite `src/main.ts` or `src/main.tsx`; for Next.js a client component loaded once from
-the root layout), development builds only:
+In the app's browser entry, development builds only. Vite: `src/main.ts` or `src/main.tsx`. SvelteKit:
+`src/hooks.client.ts` (create it if the app has none). Next.js 15.3 or later: `instrumentation-client.ts` in the
+project's root; before 15.3, a client component loaded once from the root layout:
 
 ```ts
 import { GenClass } from "@genclass/runtime";
@@ -81,10 +83,11 @@ Ask for `genclass_sessions` and `genclass_heatmap` to read what real visitors di
 per element, FCP and LCP per page; both need `GENCLASS_DASHBOARD`), `genclass_findings` after reproducing a bug, `genclass_explore` after changing code that fetches or submits,
 `genclass_replay` to confirm a bug before fixing it and its fix after, and `genclass_scan {url}` to audit a page for
 visual bugs before calling a UI change done (it needs Playwright's Chromium: `npx playwright install chromium`, with `npm i -D playwright` first if the project has
-no Playwright, after the user says yes; the same audit from a terminal is `npx @genclass/runtime@1.0.0 scan <url> --local`). When the
+no Playwright, after the user says yes; the same audit from a terminal is `npx @genclass/runtime@1.0.0 scan <url>
+--local`). Scan only the user's own site or one they have permission to check, never a government website. When the
 user only asked what broke, wait for a yes before writing a fix or a test. The server's instructions and each tool's
-description say when to use what; the procedure (explore arguments, how to read a report, what to say when done) is
-the `genclass` skill: `npx -y @genclass/mcp@0.2.8 init --no-link` writes it to `.claude/skills/genclass/SKILL.md` for
+description say when to use what; the procedure (explore arguments, how to read a report, what to say when done) is the
+`genclass` skill: `npx -y @genclass/mcp@0.2.8 init --no-link` writes it to `.claude/skills/genclass/SKILL.md` for
 Claude Code and adds the server to `.mcp.json` (`--no-skill` leaves the skill out). Without `--no-link` it also runs
 `npx @genclass/runtime@1.0.0 init --agent-link` in the app, which shows its diff and asks first. In an app without
 GenClass that is the full `init`: it adds GenClass to production builds too, with diagnostics and Live Watch on, and

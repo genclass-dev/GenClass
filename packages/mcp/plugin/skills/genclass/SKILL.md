@@ -31,7 +31,8 @@ you run or add any of them. Then load a page of the dev server.
    a submit is in flight, send an idempotency key, apply a response only if the state did not change since...). Do
    not hide the symptom.
 5. Replay again: "not reproduced" (with the same steps) is the evidence. Offer the regression test from
-   `genclass_explain`; add it to the repo's Playwright tests once the user says yes.
+   `genclass_explain`; add it to the repo's Playwright tests once the user says yes. Run it against the dev server
+   (`GENCLASS_APP_URL` is its address): it needs `connectAgent`, which a production build leaves out.
 6. Run explore once more (section 2) to check other orders.
 
 If nothing was recorded, reproduce it with explore (section 2), using the page and endpoint the user named

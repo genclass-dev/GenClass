@@ -46,6 +46,17 @@ tag only takes a same-origin webhook URL, checked as the browser resolves it (ag
 and path) is excluded from what GenClass observes. Add `:noevidence` to `console-json`
 (`--sink console-json:noevidence`) to print the structured fields without the evidence text.
 
+A name never sends uncaught errors, because it takes no `kinds`. With `/auto`, put the adapter itself in
+`genclass.config.ts` and list every kind you want:
+
+```ts
+import { webhook } from "@genclass/runtime/sinks";
+
+(globalThis as { GENCLASS_CONFIG?: object }).GENCLASS_CONFIG = {
+  sinks: [webhook({ url: "/genclass", kinds: ["detection", "intervention", "undo", "breaker", "summary", "error"] })],
+};
+```
+
 ## How do I add a sink in code?
 
 Pass the adapters to `GenClass.init`:
@@ -99,6 +110,23 @@ of app data, as the console does (a store value summary, an error message, text 
 secret-named fields are `[redacted]`). `evidence: false` on an adapter sends the structured fields only. A sink never
 gets the full situation text the model read, request or response bodies, headers or cookies.
 
+One POST with a detection and an error given to `rt.reportError()` (an uncaught one says `"how": "uncaught"`),
+shortened. `ts` is the page's own clock in milliseconds, not a date, so store the time your server got the record:
+
+```json
+{ "schema": "genclass-sink/1", "version": "1.0.0", "records": [
+  { "schema": 1, "kind": "detection", "id": "r1", "ts": 262.1, "sessionId": "aef1efc7-...", "tags": {},
+    "mode": "observe", "sampled": true, "route": "/cart/:id", "diagnosis": "overload", "p": 0.35,
+    "detection": "likely", "trigger": "failure", "reason": "observe mode never changes execution",
+    "evidence": { "message": "[GenClass] Flagged an overload request failure: ...", "trigger": "failure",
+      "subject": "GET /api/orders?token=… (#3) (HTTP 500)", "timeline": ["-0.17s start GET /api/orders?token=… (#1)"] } },
+  { "schema": 1, "kind": "error", "id": "r2", "ts": 570.5, "sessionId": "aef1efc7-...", "tags": {},
+    "mode": "observe", "sampled": true, "route": "/cart/:id",
+    "error": { "how": "reported", "name": "TypeError", "source": "cart.js:15:16", "count": 1 },
+    "evidence": { "message": "[GenClass] The app reported an error at cart.js:15:16: TypeError: ..." } }
+] }
+```
+
 ## What does the webhook send?
 
 The webhook POSTs exactly those records as `{ schema: "genclass-sink/1", version, records }`, by
@@ -107,7 +135,7 @@ body is JSON sent as `text/plain` (no preflight), so parse it as JSON. In an Exp
 
 ```js
 app.post("/genclass", express.json({ type: "text/plain" }), (req, res) => {
-  for (const r of req.body.records) console.log(r.kind, r.route, r.diagnosis);
+  for (const r of req.body.records) console.log(r.kind, r.route, r.diagnosis ?? r.error?.name);
   res.sendStatus(204);
 });
 ```

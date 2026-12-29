@@ -137,7 +137,10 @@ Every event has `t` (type), `seq` (0, 1, 2, … per page) and `at` (ms since sta
 
 Not sent: `expectation` reports (a learned step that did not happen,
 [EXPECTATIONS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/EXPECTATIONS.md)) and anything
-else learned about the page (flows, profiles, relations); those stay in the browser (`localStorage`, `rt.learned()`).
+else learned about the page (flows, profiles, relations); those stay in the browser: in memory by default
+(`rt.learned()`), in `localStorage` with `learn.persist` or `learn.expectations`. What the runtime itself stores by
+default is one `sessionStorage` entry with counts of overlapping answers, once two requests overlapped
+([INTERCEPTION.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/INTERCEPTION.md)).
 
 Numbers are rounded to 4 decimals. The source of truth is
 [`packages/runtime/src/telemetry/client.ts`](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/src/telemetry/client.ts).
@@ -581,7 +584,10 @@ spider, Lighthouse, PageSpeed) and browsers driven by automation (`navigator.web
 `watch: { automation: true }` (an app's own tests). The app's owner can delete any recording on the dashboard's
 Recordings, at once; deleting the app or its account deletes all of them. Recordings are kept 30 days, shown only on the
 app's own dashboard (and, as text, to its owner's own terminal and coding agent: the `genclass` command and
-`@genclass/mcp` read what the dashboard shows), never forwarded, never used for decisions, model training or evaluation. Each plan keeps a number
+`@genclass/mcp` read what the dashboard shows), never forwarded to other tools, never used for decisions, model training
+or evaluation. To suggest fixes to the app's owner, Cluks, the dashboard's helper, passes a text summary of the
+recordings to a language model (OpenAI's API; [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md)
+says what it holds). Each plan keeps a number
 of recordings a month per app (Free 5,000; [pricing](https://genclass.dev/pricing)); past it nothing is recorded until
 the month ends. **Consent:** GenClass records
 no visit from the EU, the EEA, the UK, Switzerland or Quebec: its collector refuses them, from where each request comes
@@ -604,9 +610,9 @@ or at https://genclass.dev/start.
   their sources, devices, countries, entry and exit pages, the app's funnels, how many visits reached the pages its
   owner marked, and for the latest of those visits when it was, its source, its country, whether the browser had
   visited before and the recording that fits it) and its recent detections. Dashboard
-  data is also deleted after 90 days (visits after 90 days on every plan). From runtime `0.3.0-beta.5` it also shows
-  the measured visual checks' counts per check and page and their runtime fixes, as their own kind ("measured
-  check"), never as model detections.
+  data is also deleted after 90 days, or up to 1 year on a paid plan (visits after 90 days on every plan). From runtime
+  `0.3.0-beta.5` it also shows the measured visual checks' counts per check and page and their runtime fixes, as their
+  own kind ("measured check"), never as model detections.
 - A token changes nothing about when data is collected: with telemetry off (any opt-out, or Global Privacy
   Control, or a local host) nothing is sent and the dashboard gets nothing from that page. On a local host the
   console says so once when a token is set; otherwise only with `debug: true`.
@@ -624,8 +630,9 @@ or at https://genclass.dev/start.
   analytics on, also its funnels, the pages its owner marked, and the firsts and round numbers it reached (its first
   purchase, 100 visits).
   Project records have
-  no automatic expiry; the aggregated dashboard data does (90 days). To delete a project and its dashboard data,
-  write to the contact in [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md) with the
+  no automatic expiry; the aggregated dashboard data does (90 days, up to 1 year on a paid plan). To delete a project
+  and its dashboard data, use Project Settings, Delete project when it is in your account; without an account, write to
+  the contact in [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md) with the
   token.
 - Since `0.3.1`, once `init` has written its changes into an app with a token (any token: `--token`, one it created,
   one already in `.genclass.local`), it sends one more request, `POST https://genclass.dev/api/v1/installed` with
@@ -746,7 +753,9 @@ the session event names your hostname. Depending on your users and jurisdiction 
   Articles 13 and 14; CCPA notice at collection);
 - decide whether it needs consent where you require consent for analytics (GDPR / ePrivacy), and if so start
   GenClass with `telemetry: false` until consent is given (`GenClass.init()` reads the option once; to switch it on
-  later, create the runtime after consent);
+  later, create the runtime after consent). The diagnostics have no `start()`, and a second `GenClass.init()` returns the
+  runtime you already have, so load GenClass only once the visitor agrees, for example with
+  `import("@genclass/runtime/auto")`; started late it sees less of the page;
 - if you turn on interaction analytics (`analytics: true`): in the EU, the EEA and the UK, Article 5(3) of the
   ePrivacy Directive (regulation 6 of PECR in the UK) requires consent to read information from a visitor's device
   unless it is strictly necessary for the service they asked for, and regulators read it as covering scripts that send

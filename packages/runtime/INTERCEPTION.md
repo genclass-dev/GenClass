@@ -302,7 +302,7 @@ response callbacks cause, as far as the causal context reaches (see the limit be
 ```js
 import { GenClass, protectPreset } from "@genclass/runtime";
 GenClass.init({ mode: "guard", requests: { protect: [...protectPreset("payments", "auth"), "/api/cart"] } });
-// JSON configs (window.GENCLASS_CONFIG, the options file `init` writes, a meta tag):
+// JSON configs (window.GENCLASS_CONFIG, the options file `init` writes; the meta tag has no key for it):
 window.GENCLASS_CONFIG = { requests: { protect: ["preset:payments", "preset:auth"] } };
 ```
 

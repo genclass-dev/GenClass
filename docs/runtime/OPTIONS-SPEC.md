@@ -58,7 +58,7 @@ order: off < observe < guard < heal
 | 11 | `sinks` + `rt.summary()` | telemetry | `[]` | new |
 | 12 | `session` + `rt.setSession()` | telemetry | random id, `{}` | new |
 | 13 | `report` | telemetry | `"console"` | extended (`"interventions"`) |
-| 14 | `learn` (+ `rt.learn.clear()`; `rt.learned()` and `expectations` 0.3.0) | persistence | `{persist:unset, expectations:false}`: nothing stored; with `expectations: true`, flows stored, profiles in memory (EXPECTATIONS.md §4) | extended |
+| 14 | `learn` (+ `rt.learn.clear()`; `rt.learned()` and `expectations` 0.3.0) | persistence | `{persist:unset, expectations:false}`: nothing learned is stored (one `sessionStorage` entry counts overlapping answers, INTERCEPTION.md); with `expectations: true`, flows stored, profiles in memory (EXPECTATIONS.md §4) | extended |
 | 14b | `model.engine` (1.0.0) | load | `"reflex"` | new (§4.14b); rows 15 to 18 are about the text model only |
 | 15 | `model.loadIf`, `model.inlineFallback` | load | `{minDeviceMemoryGB:4, saveData:"skip"}` (0.3.0; 0.2.x: `{saveData:"lazy"}`), `true` | new |
 | 16 | `model.threads`, `model.timeoutMs` | load | `"auto"`, `10000` | promoted from internal |

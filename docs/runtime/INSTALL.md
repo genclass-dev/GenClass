@@ -35,6 +35,10 @@ shows you the diff before writing anything. It draws nothing on your pages (the 
 only with `--devtools`). Running it again changes nothing; running it with another `--mode` switches the import it added. All of
 the ways below start the same runtime, in observe mode unless you choose otherwise.
 
+**On Vite 7 or earlier**, add `worker: { format: "es" }` and `optimizeDeps: { exclude: ["@genclass/runtime"] }` to your
+Vite config. Without the first, `vite build` stops with `Invalid value "iife" for option "worker.format"`. `npx genclass`
+writes both for you, `init` does not. Vite 8 needs neither.
+
 ```bash
 npx @genclass/runtime init               # observe; shows the diff, asks, then writes
 npx @genclass/runtime init --mode guard  # let GenClass act (also: --mode heal); run again later to switch
@@ -46,7 +50,9 @@ npx @genclass/runtime remove             # undo exactly what init added
 `init` also says that telemetry is on by default and how to turn it off, and when your app sets a
 Content-Security-Policy (`next.config` headers, a proxy or middleware, a `<meta http-equiv>`, helmet, `vercel.json`,
 `_headers`, ...) it prints the steps to self-host the text model (needed only if your app uses what loads it; from `1.0.0`
-the default engine comes with your own bundle and needs no CSP change)
+the default engine comes with your own bundle and needs no CSP change). The notice of `init` `1.0.0` still says that
+GenClass downloads its model by default: skip those steps unless you use the text model. It leaves out
+`https://genclass.dev`, which the diagnostics and Live Watch need in `connect-src`
 ([Content-Security-Policy and self-hosting](../../packages/runtime/README.md#content-security-policy-and-self-hosting)).
 
 ### Every `init` and `remove` flag
@@ -90,7 +96,9 @@ and `info` are under [Content-Security-Policy and self-hosting](../../packages/r
   `module`, `types` or `bin` field), or an entry file that imports Node-only modules. In a Vite project it does not check
   this, so do not run it in a library or a server built with Vite.
 - **What `remove` deletes.** Only what `init` wrote (the lines and blocks it marked), including lines a formatter
-  rewrapped. If you edited a marked line or block, it changes nothing and lists where.
+  rewrapped. If you edited a marked line or block, it changes nothing and lists where. Options you add to the object in
+  `genclass.config.ts` are fine; an `import` you add there counts as an edit, so delete that file and the marked
+  lines by hand. A file of yours that still imports `@genclass/runtime` keeps the package installed; `remove` names it.
 - **Read the diff.** Always read the diff `init` and `remove` show before you confirm.
 
 ### Options without editing code

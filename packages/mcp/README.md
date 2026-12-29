@@ -314,7 +314,8 @@ GenClass up for your live site too: the `/auto` import, a new app and token on g
 on. It shows all of it before it asks. For development only, use `init --no-link` and add the lines below by hand. The
 agent link needs `@genclass/runtime`
 0.3.0-beta.1 or later: `npm install @genclass/runtime@1.0.0`, the version this release was tested with (the older
-0.2.x has no agent entry):
+0.2.x has no agent entry). Put the lines in the file the browser loads first: `src/main.ts` or `src/main.tsx` (Vite),
+`src/hooks.client.ts` (SvelteKit), `instrumentation-client.ts` (Next.js 15.3 or later):
 
 ```ts
 import { GenClass } from "@genclass/runtime";
@@ -330,6 +331,24 @@ if (import.meta.env.DEV) {
 A production build drops all of this (measured with Vite, esbuild and Next.js 15; the package's `sideEffects` list names
 neither entry). Load a page of the dev server and ask the agent for `genclass_status`. The agent can also ask `genclass_setup`,
 which reads your `package.json` and shows the lines for your framework.
+
+These lines record clicks, requests and errors, but not what a response wrote into your state, so `genclass_findings`
+lists no `stale-write` from them alone. With the `/auto` import, which `init` writes, React, Redux and Zustand state is
+found by itself; register other state with `rt.atom` or `rt.guard`. `genclass_explore` needs neither: it compares what
+the page shows.
+
+A plain HTML page has no build step, so neither `import.meta.env` nor `process.env` exists there. Use the script tag, and
+load the agent entry of the same version on your machine only. Keep both out of the page you publish:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0" data-telemetry="off"></script>
+<script type="module">
+  if (["localhost", "127.0.0.1"].includes(location.hostname)) {
+    const { connectAgent } = await import("https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0/dist/agent.js");
+    connectAgent(GenClass.runtime);
+  }
+</script>
+```
 
 The skill and the server's instructions tell the agent to show you each of these and wait for your yes: running that
 install or adding those lines; `npx playwright install chromium` and `npm i -D playwright`; `genclass_scan` with `hosted: true`; writing a fix or a

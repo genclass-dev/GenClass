@@ -37,7 +37,8 @@ app's free dashboard at genclass.dev and sends it your `package.json` `name`; `-
 dashboard](#your-dashboard)). Once its changes are written into an app with a token, `init` tells genclass.dev it is
 installed (the token, the framework it found, its version and the mode; `--no-network` sends nothing), so that app's
 dashboard asks for the live site: pages on localhost send nothing. With a new app `init` also turns on
-[Live Watch](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta),
+[Live
+Watch](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta),
 which records visits, page text included, for your dashboard; it says so first, and `--no-watch` leaves it out.
 
 Or by hand:
@@ -360,6 +361,7 @@ no worker, no WebAssembly and no download from another host, also on small devic
 page in Chromium (a fast laptop, files served locally, 9 loads) GenClass 1 is ready 27 ms after the page starts, the text model after 519 ms;
 GenClass 1 adds 16 MB to the page's process, the text model 138 MB. Neither made a task over 50 ms, also not on a processor slowed
 down four times ([RESULTS.md §31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)).
+Live Watch, which `init` turns on with an app's first token, loads one more file after the start, 16.3 KB gzip.
 
 **The text model** (the only model up to `0.3.6`) loads from `1.0.0` only when it is needed: `rt.ask()` or `rt.decide()`,
 a standing question, a custom action, diagnosis labels of a plugin, a `vocabulary` of your own, `model: { engine: "text" }`,
@@ -455,7 +457,8 @@ observing with no download and no worker.
   it also sends how fast each page painted (FCP and LCP, numbers from the browser) and where in an element a
   click landed, for the dashboard's Heatmap. A console line says so on each recorded page; every opt-out turns it off
   ([TELEMETRY.md](TELEMETRY.md#live-watch-and-recordings-beta)).
-- **Interaction analytics are off unless you turn them on** (new in `0.3.0-beta.1`; `0.3.0-beta.0` does not have
+- **Interaction analytics are off in the library and after `init`; the setup of `npx genclass` turns them on** and says
+  so first (`npx genclass setup --no-analytics` leaves them out; new in `0.3.0-beta.1`, `0.3.0-beta.0` does not have
   them). `GenClass.init({ token, analytics: true })` also sends, per page view, the route, engaged time, scroll depth,
   and clicks, rage clicks and dead clicks per element (the element named from markup, never its text), and from
   `0.3.0-beta.2`, within one page load, how each view was reached, the route before it with the time between, the
@@ -1018,7 +1021,9 @@ change with the operation that caused it (the response, timer or user action who
 Fetch, XHR, WebSocket, EventSource, DOM user events, errors, navigation, storage, long tasks and timers are observed
 with no code, and with the one line React, Redux and Zustand state is found too. To let GenClass also protect your
 state (roll back an inconsistent cart, revert a stale write), create it through GenClass or wrap the store you
-already have; a write can be dropped or reverted only when the store goes through GenClass. Each option is one line:
+already have; a write can be dropped or reverted only when the store goes through GenClass. With the one line, leave out
+the `GenClass.init()` below, whose options would be ignored: `import rt from "@genclass/runtime/auto";` gives you the
+runtime that is running, and the import in your entry file sets the mode (`/auto/guard`). Each option is one line:
 
 ```ts
 const rt = GenClass.init({ mode: "guard" });
@@ -1045,7 +1050,8 @@ const useBoard = create<Board>()(genclass(rt, "board")((set) => ({
   add: (card) => set((s) => ({ cards: [...s.cards, card] })),
 })));
 
-// Any store with get/set (and optionally subscribe)
+// Any store with get/set (and optionally subscribe). Write with theme.set(...) from now on: a write that calls
+// settings.setTheme() itself cannot be dropped or reverted
 const theme = rt.guard("theme", { get: () => settings.theme, set: (v) => settings.setTheme(v) });
 ```
 
@@ -1159,6 +1165,16 @@ telemetry on and a token, the genclass.dev collector forwards likely detections 
 GenClass runs with safe defaults (`mode: "observe"`, a `"balanced"` gate once you opt into guard or heal, circuit
 breaker on). The options narrow where it acts, cap how much it does, and send findings to your tools; none of them
 tell the model what a bug looks like.
+
+**With the one line (`/auto`) or the script tag GenClass is already running, and the options of a later
+`GenClass.init()` are ignored** (the console says so). Put them in `window.GENCLASS_CONFIG` instead, in the
+`genclass.config.ts` that `init` writes, or in a file of your own imported right before `/auto`:
+
+```ts
+(globalThis as { GENCLASS_CONFIG?: object }).GENCLASS_CONFIG = {
+  requests: { protect: ["preset:payments", "preset:auth", "/api/cart"] },
+};
+```
 
 - **Your app** (`0.3.0`): `token` ([Your dashboard](#your-dashboard)), `scope` ([protect()](#function-specific-protect)).
 - **Activation**: `enabled` (a boolean, a predicate or a feature flag; while false the model is never downloaded),
