@@ -6,9 +6,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
 import type { EmailMessage } from "../src/report.js";
+import { mailboxHash } from "../src/report-confirm.js";
 import { resetStripeCache, WEBHOOK_EVENTS } from "../src/stripe.js";
 import { amountText, dayText, trialEndingEmail } from "../src/trial-email.js";
-import { createApp, deliver, fakeStripe, GENCLASS_PORTAL, price, resetClock, setPlan, setup, signedIn, stripeEvent, subscription, T0, WEBHOOK_SECRET } from "./account-helpers.js";
+import { confirmMailbox, createApp, deliver, fakeStripe, GENCLASS_PORTAL, price, resetClock, setPlan, setup, signedIn, stripeEvent, subscription, T0, WEBHOOK_SECRET } from "./account-helpers.js";
 
 const CUS = "cus_ada0000001";
 const SUB = "sub_ada0000001";
@@ -24,11 +25,12 @@ beforeEach(() => {
 });
 
 /** A Solo Dev trial (or `lookup`) with its price as Stripe returns it, an EMAIL binding that keeps what it is given. */
-async function trialing(o: { lookup?: string; amount?: number; quantity?: number; interval?: string; over?: Record<string, unknown>; email?: Partial<{ send: (m: EmailMessage) => Promise<unknown> }> | null } = {}) {
+async function trialing(o: { lookup?: string; amount?: number; quantity?: number; interval?: string; over?: Record<string, unknown>; email?: Partial<{ send: (m: EmailMessage) => Promise<unknown> }> | null; confirmed?: boolean } = {}) {
   const sent: EmailMessage[] = [];
   const EMAIL = o.email === null ? undefined : { async send(m: EmailMessage) { sent.push(m); return { messageId: `m${sent.length}` }; }, ...(o.email ?? {}) };
   const t = setup({ ...LIVE, EMAIL } as never);
   const a = await signedIn(t.env);
+  if (o.confirmed !== false) confirmMailbox(t.sql, a.account.id);
   const s = fakeStripe();
   s.genclassCustomer(CUS, a.account.id);
   const lookup = o.lookup ?? "genclass_team_monthly";
@@ -116,6 +118,28 @@ describe("customer.subscription.trial_will_end: the reminder before the trial tu
     expect(store.sent).toEqual([]);
     const quiet = await trialing({ email: null });
     expect((await quiet.send()).status).toBe(200);
+  });
+
+  it("only to an address somebody confirmed (src/report-confirm.ts mailOf): never to a typed one nobody confirmed, nor to a mailbox that said 'This wasn't me'; one that cannot be read answers 500", async () => {
+    const typed = await trialing({ confirmed: false });
+    expect(await (await typed.send("evt_trialend00003")).json()).toEqual({ received: true, result: "ignored" });
+    expect(typed.sent).toEqual([]);
+    const blocked = await trialing();
+    blocked.sql.db.prepare("INSERT INTO report_blocks (hash, created) VALUES (?, ?)").run(await mailboxHash("ada@example.com"), T0.toISOString());
+    await blocked.send();
+    expect(blocked.sent).toEqual([]);
+    // reports stopped at an address Google vouched for: a notice about the account still goes
+    const stopped = await trialing({ confirmed: false });
+    stopped.sql.db.prepare("UPDATE accounts SET email_verified = 1, report_stopped = ? WHERE id = ?").run(T0.toISOString(), stopped.account.id);
+    await stopped.send();
+    expect(stopped.sent).toHaveLength(1);
+    // the answer could not be read: Stripe's retry asks again
+    const unknown = await trialing();
+    const DB = unknown.env.DB as any;
+    const env = { ...unknown.env, DB: { ...DB, batch: DB.batch.bind(DB), prepare: (q: string) => { if (q.includes("report_blocks")) throw new Error("D1 is down"); return DB.prepare(q); } } } as typeof unknown.env;
+    expect((await deliver(env, stripeEvent("customer.subscription.trial_will_end", unknown.sub, "evt_trialend00004"), unknown.s.fetch)).status).toBe(500);
+    expect(unknown.sent).toEqual([]);
+    expect(unknown.sql.rows("SELECT id FROM billing_events")).toEqual([]);
   });
 
   it("a send that fails answers 500 and records nothing, so Stripe's retry sends it", async () => {

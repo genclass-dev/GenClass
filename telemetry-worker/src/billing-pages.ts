@@ -96,6 +96,8 @@ export interface BillingView {
   next?: string | null;
   /** The names of the plans sold through Stripe Managed Payments (src/stripe.ts managedPayments). */
   managedPlans?: string[];
+  /** Ids of the plans whose checkout is on genclass.dev (/account/billing/start); any other opens Stripe's own page. */
+  embedded?: string[];
   /** The account's team as its owner sees it (src/team.ts teamOf); left out, the page has no Team section. */
   team?: Team;
   /** The teams this account is a member of (src/team.ts membershipsOf). */
@@ -669,6 +671,8 @@ export interface ProjectPlanView {
   country?: string | null;
   /** Back from Stripe Checkout (?done=1). */
   done: boolean;
+  /** Ids of the plans whose checkout is on genclass.dev, as BillingView's. */
+  embedded?: string[];
   /** Open the checkout at once (?start=1, from the genclass command). */
   go: boolean;
   /** The project was just added from the genclass command (?from=cli). */
@@ -798,7 +802,7 @@ ${notice}${test}
 </section>
 ${elsewhere}
 </div>
-<script type="application/json" id="cfg">${embed({ project: v.project.id, go: v.go && !covered && !proFull && v.live, wait: v.done && !paid, cli: v.fromCli, isNew: !!v.isNew })}</script>`;
+<script type="application/json" id="cfg">${embed({ project: v.project.id, go: v.go && !covered && !proFull && v.live, wait: v.done && !paid, cli: v.fromCli, isNew: !!v.isNew, ...(v.embedded?.length ? { embedded: v.embedded } : {}) })}</script>`;
   const script = `
 (function(){
   gcDropQuery(["project"]);
@@ -845,9 +849,12 @@ ${elsewhere}
   var b = document.querySelector("[data-plan]");
   if (b) b.addEventListener("click", function(){
     var err = document.getElementById("planerr"); err.textContent = "";
-    // the checkout on genclass.dev (/account/billing/start), back to this app's page when done
-    gcBusy(b, true, "One moment...");
-    location.href = "/account/billing/start?" + new URLSearchParams({ plan: b.getAttribute("data-plan"), project: cfg.project }).toString();
+    // the checkout on genclass.dev, back to this app's page when done; Stripe's own page when it is not embedded
+    var start = "/account/billing/start?" + new URLSearchParams({ plan: b.getAttribute("data-plan"), project: cfg.project }).toString();
+    if ((cfg.embedded || []).indexOf(b.getAttribute("data-plan")) >= 0) { gcBusy(b, true, "One moment..."); location.href = start; return; }
+    gcBusy(b, true, "Opening Stripe...");
+    // (no url: Checkout became embedded after this page was drawn)
+    gcPost("/api/billing/checkout", { plan: b.getAttribute("data-plan"), project_id: cfg.project }).then(function(j){ location.href = j.url || start; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
   });
   if (b) b.focus();
   // back from the checkout page (the browser's Back keeps this page as it was): the button works again
@@ -1071,7 +1078,7 @@ ${
 ${projectsSection(v)}
 ${teamSection(v)}
 </div>
-<script type="application/json" id="cfg">${embed({ want, ...(v.go === true ? { go: true } : {}), ...(v.next ? { next: v.next, done: v.done } : {}), ...(v.offer && v.picked ? { offer: v.offer, offerPlan: v.picked } : {}) })}</script>`;
+<script type="application/json" id="cfg">${embed({ want, ...(v.go === true ? { go: true } : {}), ...(v.next ? { next: v.next, done: v.done } : {}), ...(v.offer && v.picked ? { offer: v.offer, offerPlan: v.picked } : {}), ...(v.embedded?.length ? { embedded: v.embedded } : {}) })}</script>`;
 
   const script = `
 (function(){
@@ -1091,14 +1098,17 @@ ${teamSection(v)}
       }
       var interval = document.querySelector('[data-interval="' + body.plan + '"]');
       if (interval && interval.getAttribute("data-value") === "yearly") body.interval = "yearly";
-      // the checkout on genclass.dev (/account/billing/start), which asks for the session itself
+      // the checkout on genclass.dev, which asks for the session itself; Stripe's own page when it is not embedded
       var q = new URLSearchParams({ plan: body.plan });
       if (body.seats) q.set("seats", String(body.seats));
       if (body.interval) q.set("interval", body.interval);
       if (body.offer) q.set("offer", body.offer);
       if (body.next) q.set("next", body.next);
-      gcBusy(b, true, "One moment...");
-      location.href = "/account/billing/start?" + q.toString();
+      var start = "/account/billing/start?" + q.toString();
+      if ((cfg.embedded || []).indexOf(body.plan) >= 0) { gcBusy(b, true, "One moment..."); location.href = start; return; }
+      gcBusy(b, true, "Opening Stripe...");
+      // (no url: Checkout became embedded after this page was drawn)
+      gcPost("/api/billing/checkout", body).then(function(j){ location.href = j.url || start; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
     });
   });
   // a plan sold per seat: Monthly or Yearly, the - and + buttons, and the total for the seats, kept in step
@@ -1230,6 +1240,8 @@ export interface CheckoutView {
   trialDays: number;
   /** The account pays for another plan now: this checkout replaces it. */
   switching: boolean;
+  /** That plan is paid, so its unused days go back to the buyer (a trial has none). */
+  refund: boolean;
   /** chargeText: "$25 a month". */
   charge: string;
   /** When the trial ends and the first charge is made (now plus trialDays), or null with no trial. */
@@ -1280,7 +1292,7 @@ export function checkoutPage(nonce: string, v: CheckoutView): string {
   // time zone once the script runs; UTC before) and where to cancel
   const until = v.chargeOn ? `<time datetime="${v.chargeOn.toISOString()}" data-day>${esc(dayText(v.chargeOn))}</time>` : "";
   const shown = v.switching
-    ? { h: `Switch to ${v.plan.name}`, p: `${charge}. The unused days of your current plan are refunded.` }
+    ? { h: `Switch to ${v.plan.name}`, p: `${charge}. ${v.refund ? "The unused days of your current plan are refunded." : "It replaces your current plan."}` }
     : trial
       ? { h: `Start your ${v.trialDays}-day free trial`, p: `${v.plan.name} is free until ${v.chargeOn ? dayText(v.chargeOn) : "the trial ends"}. Then ${v.charge}, first charged that day. Cancel anytime in your dashboard.` }
       : plain;
@@ -1306,8 +1318,9 @@ ${v.key ? `<script src="${STRIPE_JS}"></script>` : ""}
   try { document.querySelectorAll("time[data-day]").forEach(function(t){ t.textContent = new Date(t.dateTime).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }); }); } catch (e) {}
   function fail(e){ wait.hidden = true; err.textContent = gcWhy(e); }
   gcPost("/api/billing/checkout", cfg.body).then(function(j){
-    // Stripe's own page (no publishable key here, or a plan sold there): go there
-    if (j.url) { location.href = j.url; return; }
+    // Stripe's own page (no publishable key here, or a plan sold there): go there, in this page's place, so Back from
+    // Stripe does not come here and get sent to Stripe again
+    if (j.url) { location.replace(j.url); return; }
     if (!j.trial_days && cfg.alt) { document.getElementById("coh").textContent = cfg.alt.h; document.getElementById("cop").textContent = cfg.alt.p; }
     if (!cfg.key || !window.Stripe) throw new Error("the payment form did not load. Check your connection, or allow js.stripe.com, then reload this page");
     return Stripe(cfg.key).initEmbeddedCheckout({ fetchClientSecret: function(){ return Promise.resolve(j.client_secret); } }).then(function(ck){

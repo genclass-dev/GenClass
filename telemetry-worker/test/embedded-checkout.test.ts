@@ -7,7 +7,7 @@ import { resetTokenCache, sha256Hex } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
 import { PAID_PLANS, PLANS_FILE, checkoutPath } from "../src/plans.js";
 import { embeddedCheckout, publishableKey, resetStripeCache } from "../src/stripe.js";
-import { call, createApp, fakeStripe, GENCLASS_PORTAL, resetClock, setPlan, setup, signedIn, WEBHOOK_SECRET } from "./account-helpers.js";
+import { call, cliToken, createApp, fakeStripe, GENCLASS_PORTAL, resetClock, setPlan, setup, signedIn, WEBHOOK_SECRET } from "./account-helpers.js";
 
 const PK = "pk_live_0123456789abcdefABCDEF";
 const LIVE = { STRIPE_SECRET_KEY: "sk_live_fake", STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET, STRIPE_PORTAL_CONFIGURATION: GENCLASS_PORTAL };
@@ -189,7 +189,8 @@ describe("GET /account/billing/start: the checkout on genclass.dev (heading from
     expect(html).toContain("Opening Stripe...");
     expect(html).not.toContain('<script src="https://js.stripe.com');
     expect(cfgOf(html).key).toBeNull();
-    expect(html).toContain("if (j.url) { location.href = j.url; return; }");
+    // in the start page's place, so Back from Stripe does not come here and get sent to Stripe again
+    expect(html).toContain("if (j.url) { location.replace(j.url); return; }");
     expect(res.headers.get("content-security-policy")).not.toContain("stripe.com");
     expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin");
   });
@@ -232,6 +233,33 @@ describe("GET /account/billing/start: the checkout on genclass.dev (heading from
     expect(sw).toContain("$25 a month. The unused days of your current plan are refunded.");
     expect(cfgOf(sw).alt).toBeUndefined();
     expect((await call(env, "GET", "/account/billing/start?plan=startup", { cookie: ada.cookie })).headers.get("location")).toBe("/account/billing");
+    // a switch in a trial: nothing was paid, so no refund is promised
+    setPlan(sql, ada.account.id, "team", { subscription_id: "sub_b000000001", subscription_status: "trialing", current_period_end: "2026-10-20T12:00:00.000Z" });
+    const early = await text(call(env, "GET", "/account/billing/start?plan=startup", { cookie: ada.cookie }));
+    expect(early).toContain('<h1 id="coh">Switch to Startup</h1>');
+    expect(early).toContain("a month for 5 seats. It replaces your current plan.");
+    expect(early).not.toContain("refunded");
+  });
+
+  it("a plan the account already has from GenClass (a grant) is never put on a checkout: the plan page says so, from the start page and from ?start=1; another plan still is", async () => {
+    for (const keys of [EMBEDDED, LIVE]) {
+      const { env, sql } = setup(keys);
+      const ada = await signedIn(env);
+      sql.db.prepare("UPDATE accounts SET comp_until = ?, comp_plan = ? WHERE id = ?").run("2027-10-13T00:00:00.000Z", "team", ada.account.id);
+      let at = "/account/billing?plan=solo-dev&start=1";
+      let res = await call(env, "GET", at, { cookie: ada.cookie });
+      for (let n = 0; n < 3 && res.status === 302; n++) {
+        at = res.headers.get("location")!;
+        res = await call(env, "GET", at, { cookie: ada.cookie });
+      }
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain("You have <b>Solo Dev</b>, set up by GenClass.");
+      expect(html).not.toContain('id="coh"');
+      expect(html).not.toMatch(/<button[^>]* data-pick/);
+      expect((await call(env, "GET", "/account/billing/start?plan=solo-dev", { cookie: ada.cookie })).headers.get("location")).toBe("/account/billing");
+      expect(await text(call(env, "GET", "/account/billing/start?plan=startup", { cookie: ada.cookie }))).toContain('<h1 id="coh">Start Startup</h1>');
+    }
   });
 
   it("nothing to buy goes to the plan page: no plan, Free, Enterprise, an unknown plan, an AppSumo lifetime plan, or no sales", async () => {
@@ -257,6 +285,40 @@ describe("GET /account/billing/start: the checkout on genclass.dev (heading from
     expect(r.headers.get("location")).toBe("/account/billing/start?plan=startup&seats=12&interval=yearly");
     // and a plain visit starts nothing
     expect((await call(env, "GET", "/account/billing?plan=startup", { cookie: ada.cookie })).status).toBe(200);
+  });
+
+  it("every link and button that starts a checkout follows the key: with it, this page; without it, what they did before (the plan page opens Stripe's own page)", async () => {
+    const at = async (keys: Record<string, string>) => {
+      const { env } = setup(keys);
+      const ada = await signedIn(env);
+      const glance: any = await (await call(env, "GET", "/api/account/glance", { cookie: ada.cookie })).json();
+      // the genclass command, before there is an app (with one, it names the app's plan page, whatever the key)
+      const cli = await text(call(env, "GET", "/api/cli/overview", { bearer: await cliToken(env, ada.cookie), origin: null }));
+      const shop = await createApp(env, ada.cookie, "Shop");
+      const pages = [await text(call(env, "GET", "/account/billing", { cookie: ada.cookie })), await text(call(env, "GET", `/account/billing?project=${shop.id}`, { cookie: ada.cookie }))];
+      // the plan pages' own scripts parse, and hold both ways: the start page, and Stripe's own page
+      for (const html of pages) {
+        for (const m of html.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)) expect(() => new Function(m[1]!)).not.toThrow();
+        expect(html).toContain('location.href = start; return; }');
+        expect(html).toContain('.then(function(j){ location.href = j.url || start; }');
+      }
+      const start = await call(env, "GET", "/account/billing?plan=solo-dev&start=1", { cookie: ada.cookie });
+      return {
+        glance: glance.action.href,
+        cli: /"checkout_url":"([^"]*)"/.exec(cli)?.[1] ?? null,
+        start: start.status === 302 ? start.headers.get("location") : cfgOf(await start.text()).go,
+        plans: cfgOf(pages[0]!).embedded ?? null,
+        app: cfgOf(pages[1]!).embedded ?? null,
+      };
+    };
+    const page = "/account/billing/start?plan=solo-dev";
+    const with_ = await at(EMBEDDED);
+    expect(with_).toEqual({ glance: page, cli: `https://genclass.dev${page}`, start: page, plans: ["team", "business"], app: ["team", "business"] });
+    const without = await at(LIVE);
+    const before = "/account/billing?plan=solo-dev&start=1";
+    expect(without).toEqual({ glance: before, cli: `https://genclass.dev${before}`, start: true, plans: null, app: null });
+    // the other mode's key counts as none
+    expect(await at({ ...LIVE, STRIPE_PUBLISHABLE_KEY: "pk_test_0123456789abcdef" })).toEqual(without);
   });
 });
 

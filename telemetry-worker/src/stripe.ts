@@ -86,8 +86,9 @@
 import type { Env } from "./collector.js";
 import { randomBase62, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
-import { byQuantity, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, minSeats, ownedPrice, seatsToBuy, pastDueLapsed, planById, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Interval, type Plan, type PlanId } from "./plans.js";
+import { byQuantity, checkoutPath, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, minSeats, ownedPrice, seatsToBuy, pastDueLapsed, planById, planParam, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Interval, type Plan, type PlanId } from "./plans.js";
 import { equalStrings } from "./webauthn.js";
+import { mailOf, mayNotify } from "./report-confirm.js";
 import { amountText, FROM, trialEndingEmail } from "./trial-email.js";
 
 export const STRIPE_API = "https://api.stripe.com";
@@ -419,6 +420,13 @@ export function publishableKey(env: Env): string | null {
  * GenClass keeps on Stripe's own page (its checkout was only ever checked there). Otherwise Stripe's hosted page.
  */
 export const embeddedCheckout = (env: Env, plan: Plan): boolean => publishableKey(env) !== null && !managedPayments(env, plan);
+
+/**
+ * The link that starts `plan`'s checkout at once (Get started, the sidebar, the genclass command's checkout_url): the
+ * checkout page on genclass.dev when Checkout is embedded, else the plan page, which opens Stripe's own page itself
+ * (?start=1). Without a publishable key every way into a checkout is what it was before there was one.
+ */
+export const checkoutHref = (env: Env, plan: Plan): string => (embeddedCheckout(env, plan) ? checkoutPath(plan) : `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1`);
 
 /** A Checkout to open: Stripe's own page (`url`), or the client secret genclass.dev's page mounts it with. */
 export type CheckoutPage = { url: string; clientSecret: null } | { url: null; clientSecret: string };
@@ -1074,8 +1082,10 @@ export async function handleEvent(x: EventContext, event: Obj): Promise<EventRes
  * customer.subscription.trial_will_end (three days before a trial ends): the account's email gets the day the trial
  * ends, what is charged then (the subscription's own price and quantity) and the plan page where it is cancelled
  * (src/trial-email.ts). Only for the account's own GenClass subscription, still in its trial and not set to end with
- * it. A send that fails throws, so the webhook answers 500 and Stripe's retry sends it; once sent, the event is
- * recorded and a redelivery sends nothing. Without the EMAIL binding (a self-hosted collector) nothing is sent.
+ * it, and only to an address that is proven (src/report-confirm.ts mailOf: every sender asks it; a typed address nobody
+ * confirmed gets no reminder). A send that fails, or an address whose state could not be read, throws, so the webhook
+ * answers 500 and Stripe's retry sends it; once sent, the event is recorded and a redelivery sends nothing. Without the
+ * EMAIL binding (a self-hosted collector) nothing is sent.
  */
 async function trialReminder(x: EventContext, account: BillingAccount, subId: string, event: Obj): Promise<EventResult> {
   const sub = await fetchSubscription(x, subId);
@@ -1084,6 +1094,9 @@ async function trialReminder(x: EventContext, account: BillingAccount, subId: st
   if (trialCancelled(sub)) return ignored("set to end with its trial", event, true);
   if (!account.email) return ignored("the account has no email", event, true);
   if (!x.env.EMAIL) return ignored("this server sends no email", event, true);
+  const to = await mailOf(x.db, account.id, account.email);
+  if (to.state === "unknown") throw new Error("whether the account's address may be written to could not be read");
+  if (!mayNotify(to)) return ignored("the account's address is not confirmed", event, true);
   const plan = planById(subscriptionState(sub).priced ?? "free");
   // what Stripe charges when the trial ends: each item's unit amount times its quantity, in the price's currency
   const items: Obj[] = sub.items.data;

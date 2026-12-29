@@ -24,7 +24,8 @@
 //   GET  /api/billing                                  browser session; the plan and the subscription
 //   GET  /account/billing                              the plan page (src/billing-pages.ts); ?next=/scan?url=... goes
 //                                                       back to that report after the checkout (straight away with Pro);
-//                                                       ?plan=<plan>&start=1 goes straight to /account/billing/start;
+//                                                       ?plan=<plan>&start=1 opens that plan's checkout at once
+//                                                       (/account/billing/start when it is embedded, else Stripe's page);
 //                                                       ?plan=<plan>&offer=<code>: an offer link (src/plans.ts offerFor),
 //                                                       its trial days instead of the plan's, kept through the sign-in
 //   GET  /account/trial                                to the account page (genclass.dev's pricing page linked
@@ -307,6 +308,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
             live: canBuy(env, a.account),
             testMode: stripeMode(env) === "test",
             country: countryOf(c.req),
+            embedded: embeddedPlans(env),
             done: url.searchParams.get("done") === "1",
             go: start,
             fromCli,
@@ -344,9 +346,10 @@ export async function routeBilling(request: Request, url: URL, path: string, env
         // no app yet (the pricing page's trial button, from a new account): make one first; its plan page follows
         if (go && !(await accountProjects(c, a.account.id)).some((x) => x.account_id === a.account.id)) return redirect("/account/new");
       }
-      // ?start=1: the checkout on genclass.dev itself (/account/billing/start), with what the address asked for; the
-      // pricing page, the page check and genclass commands before 2026-12 still link here
-      if (go && picked && picked.per_project !== true) {
+      // ?start=1 with Checkout embedded: the checkout on genclass.dev itself (/account/billing/start), with what the
+      // address asked for; the pricing page and genclass commands before 2026-12 link here. Without it the plan page
+      // below opens Stripe's own page
+      if (go && picked && picked.per_project !== true && embeddedCheckout(env, picked)) {
         return redirect(checkoutPath(picked, { seats: seatsAsked, yearly: yearlyAsked, offer: offer ? offerCode : null, next }));
       }
       const access = await accountAccess(c.db, a.account.id, env, c.now);
@@ -387,6 +390,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
           next,
           switchTo: pickedPlan(url.searchParams.get("to"))?.id ?? null,
           managedPlans: PAID_PLANS.filter((p) => managedPayments(env, p)).map((p) => p.name),
+          embedded: embeddedPlans(env),
           usage,
           trialDays,
           appsumo,
@@ -407,14 +411,18 @@ export async function routeBilling(request: Request, url: URL, path: string, env
 
 // --------------------------------------------------------------------------------------------- Checkout, portal
 
+/** The ids of the plans whose checkout is on genclass.dev (src/stripe.ts embeddedCheckout): the plan pages' buttons go there. */
+const embeddedPlans = (env: Env): string[] => PAID_PLANS.filter((p) => embeddedCheckout(env, p)).map((p) => p.id);
+
 /**
  * GET /account/billing/start?plan=<plan>[&seats][&interval=yearly][&offer][&project][&next]: the checkout on
  * genclass.dev itself (src/billing-pages.ts checkoutPage, the owner 2026-12-16: starting the trial should feel like one
  * calm step, not a jump to Stripe's big page). A short heading, the price after the trial, and Stripe's Embedded
  * Checkout, mounted with STRIPE_PUBLISHABLE_KEY; the form asks POST /api/billing/checkout for its session, so every
  * check that route makes (a plan already paid, a switch, one trial per account, an offer link) applies as before.
- * Without the key (or for a plan sold through Managed Payments) the same page opens Stripe's own page instead. Only
- * this page's CSP lets Stripe in (checkoutCsp). Signed out: the sign-in, then back here.
+ * Without the key (or for a plan sold through Managed Payments) nothing links here, and the page, if it is opened all
+ * the same, sends the buyer on to Stripe's own page. Only this page's CSP lets Stripe in (checkoutCsp). Signed out: the
+ * sign-in, then back here.
  */
 async function checkoutStart(c: C, url: URL): Promise<Response> {
   const a = await webSession(c);
@@ -430,6 +438,10 @@ async function checkoutStart(c: C, url: URL): Promise<Response> {
   const subscribed = !!b.subscription_id && LIVE_STATUSES.has(b.subscription_status ?? "");
   // already paying for this plan: its page, where seats and invoices are
   if (subscribed && b.plan === plan.id) return redirect("/account/billing");
+  // GenClass gave the account this plan (a grant, or a server with its plans open): its page says so and has no button
+  // to buy it, so neither has this one (src/billing-pages.ts planAction)
+  const access = await accountAccess(c.db, a.account.id, c.env, c.now);
+  if ((access.source === "comp" || access.source === "open") && access.plan.id === plan.id) return redirect("/account/billing");
   const switching = subscribed && b.plan !== FREE.id;
   const pid = url.searchParams.get("project");
   const project = pid ? await ownedProject(c, a.account.id, pid) : null;
@@ -439,7 +451,6 @@ async function checkoutStart(c: C, url: URL): Promise<Response> {
   const yearly = intervalOf(plan, url.searchParams.get("interval")) === "yearly";
   const trialDays = switching ? 0 : await trialFor(c.db, a.account.id, plan, 0, offer).catch(() => 0);
   const embedded = embeddedCheckout(c.env, plan);
-  const access = await accountAccess(c.db, a.account.id, c.env, c.now);
   const apps = (await accountProjects(c, a.account.id)).map((p) => ({ id: p.id!, name: p.name }));
   const nonce = randomBase62(22);
   const html = checkoutPage(nonce, {
@@ -449,6 +460,7 @@ async function checkoutStart(c: C, url: URL): Promise<Response> {
     plan,
     trialDays,
     switching,
+    refund: switching && b.subscription_status === "active",
     charge: chargeText(plan, { seats, yearly, country: countryOf(c.req) }),
     // Stripe ends a trial of N days N days after the subscription starts, which is when this checkout completes
     chargeOn: trialDays > 0 && !switching ? new Date(c.now.getTime() + trialDays * 86_400_000) : null,
