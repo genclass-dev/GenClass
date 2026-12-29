@@ -1111,8 +1111,10 @@ interface CheckFinding {
   routes), `fixes` (`applied`, `undone`), `passes`, `elements`, `ms`, `maxSliceMs`, `partial`, `abstained`,
   `unsupported` (kinds this browser cannot measure), `tier`, `stopped`.
 - **Fixes** (`visual: { on: true, fix: true }`, guard or heal only): a readable text colour through one rule in an
-  adopted stylesheet GenClass owns, and removing one leaked inline `pointer-events: none` or `overflow: hidden` on
-  `html` or `body`. Re-measured 50 ms later and undone if the threshold is not cleared; a colour fix is measured again
+  adopted stylesheet GenClass owns, on every element of the finding (at most 200; those further down once they were
+  measured in view), and removing one leaked inline `pointer-events: none` or `overflow: hidden` on `html` or `body`.
+  One finding has one fix, and `undo()` takes it off all its elements. Re-measured 50 ms later and undone if the
+  threshold is not cleared; a colour fix is measured again
   every 2 s, after class or style changes and on a colour-scheme change, and undone when its background changes; a
   scroll lock held since load with no dialog ever open is not removed; `finding.fix.undo()` (or the
   devtools Undo) undoes it and turns that kind off for the session (three undos turn all fixes off); undone

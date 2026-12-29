@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **The visual checks' colour fix covers the whole page.** With `visual: { on: true, fix: true }` in `guard` or `heal`,
+  unreadable text was repaired on one element per finding. Now every element of the finding gets a readable colour,
+  also further down the page once it is scrolled into view and measured there. Text that reads fine is not touched, nor
+  is text in an editor or a code block. When the background changes (a theme switch, a hovered row), the colour comes
+  off, also where the text is out of view or under a dialog. It is still one finding and one fix, and `fix.undo()`
+  takes it off every element.
+- **The colour fix holds on text with a `transition` on its colour**, and is applied once more when the app draws the
+  text again.
+- **Text under a dialog is checked once the dialog is gone**, removed or closed, about a second later. It used to wait
+  for the next full pass, or was never checked. A repair also stays in place while a dialog or a sticky header is on
+  top of it.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the

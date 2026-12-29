@@ -421,8 +421,9 @@ a heavy page, and findings could carry page text out of the page.
   than the local or private hosts of T8) and when the devtools overlay mounts (`visual: "local"`), and report-only.
   Fixes need `visual: { on: true, fix: true }` and an effective mode of guard or heal; a URL never turns them on, and in
   `observe` the checks write nothing to the page (VISUAL.md section 1).
-- A fix is either one rule in an adopted stylesheet GenClass owns, keyed by a `data-genclass-fix` attribute, whose
-  values are colours the chunk generates, never page text, so the rule cannot inject CSS; or the removal of one
+- A fix is either a rule per colour in an adopted stylesheet GenClass owns, keyed by a `data-genclass-fix` attribute on
+  the elements of one finding (at most 200), whose values are colours the chunk generates, never page text, so the rule
+  cannot inject CSS; or the removal of one
   leaked inline `pointer-events: none` or `overflow: hidden` on `html` or `body`. Each fix is re-measured 50 ms later
   and undone if it does not clear its threshold; it is undone on `setMode("observe")`, the breaker, `pause()`,
   `disable()` and `destroy()`, dropped when the app changes the element, and capped at 50 per page. A `style-src`
