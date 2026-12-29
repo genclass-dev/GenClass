@@ -113,7 +113,7 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
 {
   "schema": "genclass-telemetry/1",
   "token": "gc_…",           // only when the app configured a valid token (InitOptions.token); see "App tokens"
-  "sid": "3f9c…",            // 24 hex chars from crypto.getRandomValues, new on every page load, never stored
+  "sid": "3f9c…",            // 24 hex chars from crypto.getRandomValues, new on every page load; kept with its events, never in the browser
   "sent": 12034,             // ms since this page's GenClass started (no wall-clock time is sent)
   "runtime": "1.0.0",        // @genclass/runtime version
   "model": "1.1.0",          // the version of the model that decides (Reflex's, or the text model's card), or null without a model
@@ -549,9 +549,9 @@ From `0.3.5`: **a live fix that ran is marked in the recording**, with two words
 (`discard`, `coalesce`, ...) and the problem it answered (`stale`, `duplicate`, ...). No page text. `observe` fixes
 nothing, so it never sends one.
 
-The app's owner can make **a public link to a few seconds of a recording**. By default its words are dots except on
-buttons, its images are grey boxes, and nothing says whose app it is; the owner sees exactly that clip before the link
-exists. A link ends when they delete it or its recording, and after 30 days at most
+The app's owner can make **a public link to a part of a recording** (2 to 60 seconds). By default its words are dots
+except on buttons, its images are grey boxes, and nothing says whose app it is; the owner sees exactly that clip before
+the link exists. A link ends when they delete it or its recording, and after 30 days at most
 ([LIVE-WATCH.md, section 15](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/LIVE-WATCH.md)).
 
 Never sent: scripts, inline handlers, `javascript:` addresses, iframe, video and audio sources, a hidden input's
