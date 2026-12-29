@@ -56,7 +56,7 @@ Before submitting:
 - **Tags:** DevTools, SvelteKit, Utility (Testing fits the coding-agent link in `@genclass/mcp`, but that package is
   not what a Svelte reader installs; leave it out unless the form asks for every applicable tag)
 - **Description (draft):** Reports race conditions, stale responses and duplicate submits in the browser while they
-  happen. One import in `src/hooks.client.ts`; a small local model (ONNX, in a Web Worker) decides what is worth
+  happen. One import in `src/hooks.client.ts`; a small model inside the package decides what is worth
   reporting; observe mode, the default, changes nothing. Svelte state is not discovered automatically, so in a
   SvelteKit app GenClass works from the network and user input. Apache-2.0. Anonymous diagnostics are on by default
   on public hosts and off with one option.

@@ -154,14 +154,17 @@ jobs:
             packages/sv/${{ steps.pack.outputs.file }}.files.txt
           if-no-files-found: error
 
+      # the dist-tag (.github/scripts/dist-tag.mjs): `latest` for a release, the tag named after a prerelease
+      # (0.1.0-beta.5 -> beta), and for a version older than the one that tag names already its line's tag
+      # (latest-0.1), so `latest` and `beta` never move backwards; nothing is published when npm cannot say what the tags
+      # point at. A package npm does not know yet has none: the first version (the header says how it is published)
       - name: Publish with provenance
         working-directory: packages/sv
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          case "$VERSION" in
-            *-*) DIST_TAG=$(echo "${VERSION#*-}" | cut -d. -f1) ;;
-            *) DIST_TAG=latest ;;
-          esac
+          TAGS=$(npm view @genclass/sv dist-tags --json --prefer-online) || case "$TAGS" in *'"code": "E404"'*) TAGS='{}' ;; *) exit 1 ;; esac
+          DIST_TAG=$(node "$GITHUB_WORKSPACE/.github/scripts/dist-tag.mjs" "$VERSION" "$TAGS")
+          echo "dist-tags before: $(echo "$TAGS" | tr -d ' \n'); $VERSION goes to $DIST_TAG"
           npm publish "${{ steps.pack.outputs.file }}" --provenance --access public --tag "$DIST_TAG"
 
       - name: Verify the registry signature and provenance
@@ -171,7 +174,11 @@ jobs:
           npm init -y > /dev/null
           for i in $(seq 1 40); do npm view "@genclass/sv@$VERSION" version --prefer-online && break; sleep 20; done
           for i in $(seq 1 10); do npm install --no-audit --no-fund --ignore-scripts "@genclass/sv@$VERSION" && break; sleep 30; done
-          for i in $(seq 1 20); do npm audit signatures && break; echo "attestations not served yet, retry $i"; sleep 30; done
+          # the attestations endpoint can lag the version by minutes; a check that never passes fails the step (a failed
+          # command left of `&&` does not stop a bash -e script, so the loop alone would end green)
+          ok=
+          for i in $(seq 1 20); do if npm audit signatures; then ok=1; break; fi; echo "attestations not served yet, retry $i"; sleep 30; done
+          [ -n "$ok" ] || { echo "::error::npm audit signatures did not pass for @genclass/sv@$VERSION: registry signatures and provenance not verified"; exit 1; }
           # the published add-on loads next to the `sv` peer npm adds, and says who it is
           npm ls @genclass/sv sv
           node --input-type=module -e 'const a = (await import("@genclass/sv")).default; console.log("add-on:", a.id, typeof a.run)' | grep -qx "add-on: @genclass/sv function"

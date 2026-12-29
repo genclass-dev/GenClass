@@ -1,4 +1,4 @@
-// The release workflows (.github/workflows/release.yml, release-mcp.yml, release-cli.yml, release-playwright.yml): their
+// The release workflows (.github/workflows/release.yml, and release-*.yml of the other packages): their
 // steps run here the way a GitHub runner runs them (`bash --noprofile --norc -eo pipefail`), with npm, npx, node's
 // import check, timeout and sleep stubbed, so nothing is published or fetched.
 // - "Publish with provenance": the npm dist-tag. A version older than the one its tag already names (a 0.2.x backport
@@ -21,6 +21,9 @@ const WORKFLOWS = [
   { file: "release-mcp.yml", pkg: "@genclass/mcp", dir: "packages/mcp" },
   { file: "release-cli.yml", pkg: "genclass", dir: "packages/cli" },
   { file: "release-playwright.yml", pkg: "@genclass/playwright", dir: "packages/playwright" },
+  { file: "release-nuxt.yml", pkg: "@genclass/nuxt", dir: "packages/nuxt" },
+  { file: "release-astro.yml", pkg: "@genclass/astro", dir: "packages/astro" },
+  { file: "release-sv.yml", pkg: "@genclass/sv", dir: "packages/sv" },
 ] as const;
 
 /** A step's `run: |` script and `working-directory`, read from the workflow file (no YAML parser: the layout is fixed). */
@@ -50,7 +53,7 @@ function step(file: string, name: string): { script: string; wd: string | null }
 
 let n = 0;
 /** Runs a step's script with stub commands first on PATH; `npm.log` records every npm and npx call. */
-function run(script: string, o: { cwd: string; version: string; tags?: string; viewFails?: boolean; auditFailures?: number }) {
+function run(script: string, o: { cwd: string; version: string; tags?: string; viewFails?: string; auditFailures?: number }) {
   const dir = join(scratch, `run-${++n}`);
   const bin = join(dir, "bin");
   mkdirSync(bin, { recursive: true });
@@ -63,7 +66,7 @@ function run(script: string, o: { cwd: string; version: string; tags?: string; v
     "npm",
     `echo "npm $*" >> "${log}"
 case "$1" in
-  view) [ -n "$NPM_VIEW_FAILS" ] && exit 1; case "$*" in *dist-tags*) printf '%s\\n' "$NPM_TAGS" ;; *) echo "$NPM_VERSION" ;; esac ;;
+  view) [ -n "$NPM_VIEW_FAILS" ] && { printf '{\\n  "error": {\\n    "code": "%s"\\n  }\\n}\\n' "$NPM_VIEW_FAILS"; exit 1; }; case "$*" in *dist-tags*) printf '%s\\n' "$NPM_TAGS" ;; *) echo "$NPM_VERSION" ;; esac ;;
   audit) c=$(cat "${dir}/audits" 2>/dev/null || echo 0); echo $((c + 1)) > "${dir}/audits"; [ "$c" -ge "$NPM_AUDIT_FAILURES" ] || exit 1 ;;
 esac
 exit 0`,
@@ -78,8 +81,20 @@ case "$*" in
   *) echo ok ;;
 esac`,
   );
-  // node's import of the published register entry (release-playwright.yml); every other node call is the real node
-  stub("node", `if [ "$1" = "--input-type=module" ]; then echo "register entry: idle"; exit 0; fi\nexec "${process.execPath}" "$@"`);
+  // node's import of the published package (release-playwright.yml and the integrations); every other node call is the real node
+  stub(
+    "node",
+    `if [ "$1" = "--input-type=module" ]; then
+  case "$*" in
+    *@genclass/nuxt*) echo "module: @genclass/nuxt genclass" ;;
+    *@genclass/astro*) echo "integration: function @genclass/astro astro:config:setup" ;;
+    *@genclass/sv*) echo "add-on: @genclass/sv function" ;;
+    *) echo "register entry: idle" ;;
+  esac
+  exit 0
+fi
+exec "${process.execPath}" "$@"`,
+  );
   stub("timeout", `shift\nexec "$@"`);
   stub("sleep", "exit 0");
   const file = join(dir, "step.sh");
@@ -94,7 +109,7 @@ esac`,
       GITHUB_WORKSPACE: ROOT,
       NPM_TAGS: o.tags ?? "{}",
       NPM_VERSION: o.version,
-      NPM_VIEW_FAILS: o.viewFails ? "1" : "",
+      NPM_VIEW_FAILS: o.viewFails ?? "",
       NPM_AUDIT_FAILURES: String(o.auditFailures ?? 0),
     },
   });
@@ -103,7 +118,7 @@ esac`,
 }
 
 /** The publish step of one workflow, run from a package directory whose package.json has `version`. */
-function publish(file: string, version: string, tags: Record<string, string> | null, extra: { viewFails?: boolean } = {}) {
+function publish(file: string, version: string, tags: Record<string, string> | null, extra: { viewFails?: string } = {}) {
   const { script } = step(file, "Publish with provenance");
   const cwd = join(scratch, `pkg-${++n}`);
   mkdirSync(cwd, { recursive: true });
@@ -137,9 +152,22 @@ describe.skipIf(!hasBash)("release workflows: the npm dist-tag never moves backw
       });
 
       it("publishes nothing when npm cannot say what the tags point at", () => {
-        const r = publish(w.file, "0.2.4", null, { viewFails: true });
+        const r = publish(w.file, "0.2.4", null, { viewFails: "ECONNREFUSED" });
         expect(r.status).not.toBe(0);
         expect(r.publish).toBeNull();
+      });
+
+      // the integrations were never published: npm's "no such package" means no tags yet
+      const first = /-(nuxt|astro|sv)\.yml$/.test(w.file);
+      it(first ? "a package npm does not know yet has no tags: its first version goes to `latest`" : "publishes nothing when npm does not know the package", () => {
+        const r = publish(w.file, "0.1.0", null, { viewFails: "E404" });
+        if (first) {
+          expect(r.status, r.out).toBe(0);
+          expect(r.publish).toBe("npm publish package.tgz --provenance --access public --tag latest");
+        } else {
+          expect(r.status).not.toBe(0);
+          expect(r.publish).toBeNull();
+        }
       });
     });
   }
@@ -162,7 +190,7 @@ describe.skipIf(!hasBash)("release workflows: the signature step fails when npm 
         const r = run(script, { cwd, version, auditFailures: 2 });
         expect(r.status, r.out).toBe(0);
         expect(r.calls.filter((c) => c === "npm audit signatures").length).toBe(3);
-        if (w.file !== "release.yml") expect(r.calls.some((c) => c.startsWith("npx --no-install"))).toBe(true);
+        if (w.file !== "release.yml") expect(r.calls.some((c) => /^(npx --no-install|npm ls) /.test(c))).toBe(true);
       });
     });
   }
