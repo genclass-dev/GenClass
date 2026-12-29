@@ -656,12 +656,12 @@ or at https://genclass.dev/start.
   it with their dashboard data.
 - The CLI's account commands send nothing until they are run. `login` sends `POST https://genclass.dev/api/device/code`
   with `{ "client_name": "genclass-runtime <version>" }` (`genclass <version>` from the `genclass` command; the
-  approval page shows that name and the account page lists the CLI session under it), then polls `POST
-  /api/device/token` with the code until the sign-in is approved, denied or expires. `whoami` and `connect` read the
-  account's apps (`GET /api/me`); `connect` creates an app with `POST /api/account/projects` and its name (after the
-  developer approved the changes), or adds an existing dashboard with `POST /api/account/projects/claim` and its link
-  from `.genclass.local`; `logout` sends `DELETE /api/account/sessions/current`. Signed in, `init` asks whether a new
-  app goes into the account and then creates it with `POST /api/account/projects` instead of `/api/projects`. These
+  approval page shows that name and the account page lists the CLI session under it), then polls
+  `POST /api/device/token` with the code until the sign-in is approved, denied or expires. `whoami` and `connect` read
+  the account's apps (`GET /api/me`); `connect` creates an app with `POST /api/account/projects` and its name (after
+  the developer approved the changes), or adds an existing dashboard with `POST /api/account/projects/claim` and its
+  link from `.genclass.local`; `logout` sends `DELETE /api/account/sessions/current`. Signed in, `init` asks whether a
+  new app goes into the account and then creates it with `POST /api/account/projects` instead of `/api/projects`. These
   account requests carry `user-agent: genclass-runtime-cli/<version>`.
 
 ### What a coding agent reports (opt-in, from the developer's machine)
@@ -700,12 +700,12 @@ section 4.5.
   its dashboard data for up to 1 year; both are deleted 30 days after a paid period ends (when a grant ends, for
   Enterprise), and at once when the app or its account is deleted. The maintainers may change this later; changes are
   recorded in the [CHANGELOG](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/CHANGELOG.md).
-- **Your own endpoint (private mode):** `telemetry: { endpoint: "https://…" }` sends the same batches to a
-  collector you run instead, so nothing reaches GenClass. The address must start with `https://` or `http://`: any other
-  value, such as `/api/telemetry`, is ignored without a warning and the batches go to genclass.dev. The worker in
+- **Your own endpoint (private mode):** `telemetry: { endpoint: "https://…" }` sends the same batches to a collector
+  you run instead, so nothing reaches GenClass. The address must start with `https://` or `http://`: any other value,
+  such as `/api/telemetry`, is ignored without a warning and the batches go to genclass.dev. The worker in
   `telemetry-worker/` deploys to any Cloudflare account with `wrangler.selfhost.toml`, dashboards and accounts included
-  (telemetry-worker/README.md, ["Self-host the collector (private
-  mode)"](https://github.com/genclass-dev/GenClass/blob/main/telemetry-worker/README.md#self-host-the-collector-private-mode)).
+  (telemetry-worker/README.md,
+  ["Self-host the collector (private mode)"](https://github.com/genclass-dev/GenClass/blob/main/telemetry-worker/README.md#self-host-the-collector-private-mode)).
 
 ## Options
 

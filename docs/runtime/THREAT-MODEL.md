@@ -433,11 +433,12 @@ a heavy page, and findings could carry page text out of the page.
   Content-Security-Policy violation during a fix removes all fixes for the session (VISUAL.md sections 11 and 12).
 - The checks never feed situations, facts, the event log, the gate or the model, and never fire `detect`
   (AGENTS.md rule 2 exception). Page reads run in idle slices of 8 ms, and nothing is measured in a hidden tab.
-- Telemetry sends counts only: findings per check and per normalised route, fixes applied and undone, passes, check time
-  and tier (since 0.3.0-beta.5, VISUAL.md section 10); nothing of the checks of a visit. A sink that lists `"check"` in
-  its `kinds` receives the check kind, its severity, whether it was fixed and the normalised route; with `evidence:
-  true` also `message`, `target` and `selector` ([visual/bridge.ts](../../packages/runtime/src/visual/bridge.ts)).
-  Otherwise selectors, element text, colours and URLs stay in the page.
+- Telemetry sends counts only: findings per check and per normalised route, fixes applied and undone, passes, check
+  time and tier (since 0.3.0-beta.5, VISUAL.md section 10); nothing of the checks of a visit. A sink that lists
+  `"check"` in its `kinds` receives the check kind, its severity, whether it was fixed and the normalised route; with
+  `evidence: true` also `message`, `target` and `selector`
+  ([visual/bridge.ts](../../packages/runtime/src/visual/bridge.ts)). Otherwise selectors, element text, colours and
+  URLs stay in the page.
 
 **Residual.**
 

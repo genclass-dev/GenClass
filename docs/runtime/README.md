@@ -132,8 +132,8 @@ and the rules for coding agents working on GenClass itself.
   intranet or VPN-only production app is on one. Not the same as a **development host** (`src/devhost.ts`: http(s) on
   `localhost`, `127.0.0.1`, `[::1]` or `*.localhost` with an explicit port, or `*.test`), the narrower set where
   `?genclass=` or `localStorage.genclass` may raise the mode and where the measured visual checks are on by default
-  (the checks of a visit, 1.0.0, run on every host) ([THREAT-MODEL.md
-  T8](THREAT-MODEL.md#t8-configuration-by-url-storage-and-meta-tags)).
+  (the checks of a visit, 1.0.0, run on every host)
+  ([THREAT-MODEL.md T8](THREAT-MODEL.md#t8-configuration-by-url-storage-and-meta-tags)).
 - **protected request**: a request matched by `requests.protect` (for example `protectPreset("payments", "auth")`).
   It is observed and reported but never acted on, nor is anything its response causes.
 - **measured visual check**: a deterministic measurement of a visual or CSS bug (unreadable text, a broken image, a

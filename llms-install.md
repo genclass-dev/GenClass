@@ -74,23 +74,24 @@ and sends anonymous diagnostics from public hosts by default (`GenClass.init({ t
    `localhost`, `127.0.0.1` or `*.localhost` (other dev hosts need `connectAgent(rt, { anyHost: true })` and
    `GENCLASS_AGENT_ORIGINS=http://host:port` in the server's environment).
 3. If `genclass_status` says the bridge is not running because port 47357 is taken by another program, set
-   `GENCLASS_AGENT_PORT` in its environment and pass the same URL to the page: `connectAgent(rt, { url:
-   "http://127.0.0.1:<port>" })`.
+   `GENCLASS_AGENT_PORT` in its environment and pass the same URL to the page:
+   `connectAgent(rt, { url: "http://127.0.0.1:<port>" })`.
 
 ## 5. Use
 
 Ask for `genclass_sessions` and `genclass_heatmap` to read what real visitors did (recorded visits as stories, clicks
-per element, FCP and LCP per page; both need `GENCLASS_DASHBOARD`), `genclass_findings` after reproducing a bug, `genclass_explore` after changing code that fetches or submits,
-`genclass_replay` to confirm a bug before fixing it and its fix after, and `genclass_scan {url}` to audit a page for
-visual bugs before calling a UI change done (it needs Playwright's Chromium: `npx playwright install chromium`, with `npm i -D playwright` first if the project has
-no Playwright, after the user says yes; the same audit from a terminal is `npx @genclass/runtime@1.0.0 scan <url>
---local`). Scan only the user's own site or one they have permission to check, never a government website. When the
-user only asked what broke, wait for a yes before writing a fix or a test. The server's instructions and each tool's
-description say when to use what; the procedure (explore arguments, how to read a report, what to say when done) is the
-`genclass` skill: `npx -y @genclass/mcp@0.2.8 init --no-link` writes it to `.claude/skills/genclass/SKILL.md` for
-Claude Code and adds the server to `.mcp.json` (`--no-skill` leaves the skill out). Without `--no-link` it also runs
-`npx @genclass/runtime@1.0.0 init --agent-link` in the app, which shows its diff and asks first. In an app without
-GenClass that is the full `init`: it adds GenClass to production builds too, with diagnostics and Live Watch on, and
-creates an app at genclass.dev, so ask the user before you run it. `npx skills add genclass-dev/GenClass` installs the
-repository-root copy (`skills/genclass/SKILL.md`) through a skill directory, with no server. More:
-https://github.com/genclass-dev/GenClass/tree/main/packages/mcp
+per element, FCP and LCP per page; both need `GENCLASS_DASHBOARD`), `genclass_findings` after reproducing a bug,
+`genclass_explore` after changing code that fetches or submits, `genclass_replay` to confirm a bug before fixing it and
+its fix after, and `genclass_scan {url}` to audit a page for visual bugs before calling a UI change done (it needs
+Playwright's Chromium: `npx playwright install chromium`, with `npm i -D playwright` first if the project has no
+Playwright, after the user says yes; the same audit from a terminal is
+`npx @genclass/runtime@1.0.0 scan <url> --local`). Scan only the user's own site or one they have permission to check,
+never a government website. When the user only asked what broke, wait for a yes before writing a fix or a test. The
+server's instructions and each tool's description say when to use what; the procedure (explore arguments, how to read a
+report, what to say when done) is the `genclass` skill: `npx -y @genclass/mcp@0.2.8 init --no-link` writes it to
+`.claude/skills/genclass/SKILL.md` for Claude Code and adds the server to `.mcp.json` (`--no-skill` leaves the skill
+out). Without `--no-link` it also runs `npx @genclass/runtime@1.0.0 init --agent-link` in the app, which shows its diff
+and asks first. In an app without GenClass that is the full `init`: it adds GenClass to production builds too, with
+diagnostics and Live Watch on, and creates an app at genclass.dev, so ask the user before you run it.
+`npx skills add genclass-dev/GenClass` installs the repository-root copy (`skills/genclass/SKILL.md`) through a skill
+directory, with no server. More: https://github.com/genclass-dev/GenClass/tree/main/packages/mcp

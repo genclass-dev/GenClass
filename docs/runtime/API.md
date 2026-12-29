@@ -69,12 +69,12 @@ no model. Use [`createRuntime`](#headless-use-tests-ssr-simulation) for headless
 
 **Telemetry (privacy-relevant).** In a browser on a public host, `GenClass.init()` sends anonymous diagnostics
 (decisions, action outcomes, detections, model status and counts; no page text unless
-`telemetry: { include: { situation: true } }`) to `DEFAULT_TELEMETRY_ENDPOINT` and prints one console notice per
-page (from 0.3.5 with a line under it that links to genclass.dev, while `report` is `"console"`). Off with `telemetry:
-false`, `?genclass=no-telemetry` (or `?genclass=off`), `localStorage["genclass.telemetry"] = "off"`, or Global Privacy
-Control; off by default on localhost and private hosts (`0.2.1` sends from them too, by mistake; fixed in `0.2.2`),
-outside a browser and in `createRuntime()`. An explicit `telemetry: true` also sends from local hosts. Schema and
-details: [packages/runtime/TELEMETRY.md](../../packages/runtime/TELEMETRY.md).
+`telemetry: { include: { situation: true } }`) to `DEFAULT_TELEMETRY_ENDPOINT` and prints one console notice per page
+(from 0.3.5 with a line under it that links to genclass.dev, while `report` is `"console"`). Off with
+`telemetry: false`, `?genclass=no-telemetry` (or `?genclass=off`), `localStorage["genclass.telemetry"] = "off"`, or
+Global Privacy Control; off by default on localhost and private hosts (`0.2.1` sends from them too, by mistake; fixed
+in `0.2.2`), outside a browser and in `createRuntime()`. An explicit `telemetry: true` also sends from local hosts.
+Schema and details: [packages/runtime/TELEMETRY.md](../../packages/runtime/TELEMETRY.md).
 
 **App token and dashboard** (0.3.0: `0.2.x` ignores `token`). `token: "gc_..."` (from
 `npx @genclass/runtime init` or https://genclass.dev/start) is sent with each telemetry batch so the app's diagnostics

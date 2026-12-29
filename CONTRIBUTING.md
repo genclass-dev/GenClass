@@ -54,9 +54,9 @@ NODE_OPTIONS=--expose-gc npx vitest run --exclude "test/browser/**" --exclude te
 NODE_OPTIONS=--expose-gc npx vitest run test/review-perf.test.ts --retry=2   # timing budgets; reported, not blocking
 ```
 
-The docs are checked too (`test/docs-samples.test.ts`): a `` ```ts `` block in a README or in `docs/runtime/` is a sample
-and must compile, a `` ```ts reference `` block lists types whose names must exist, and a command may only be shown with
-flags it takes.
+The docs are checked too (`test/docs-samples.test.ts`): a
+`` ```ts `` block in a README or in `docs/runtime/` is a sample and must compile, a `` ```ts reference `` block lists
+types whose names must exist, and a command may only be shown with flags it takes.
 
 One test: `npx vitest run test/delivery.test.ts -t "<name>"`. `@genclass/playwright` has its own workflow,
 `playwright-reporter.yml` (typecheck, build, vitest; it runs when `packages/playwright/` or the lockfile changes and

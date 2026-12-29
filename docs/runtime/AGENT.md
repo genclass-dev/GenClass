@@ -79,16 +79,17 @@ idempotent and returns that runtime here. `genclass_setup` prints this form, bec
 production, where `GenClass.init()` would run for every visitor and send anonymous diagnostics from public hosts by default.
 
 An app that already has GenClass gets the link written for it: `npx @genclass/runtime init --agent-link`
-(`bin/lib/agent-link.mjs`; `npx -y @genclass/mcp@0.2.8 init` and the `genclass` command's coding agent step run it) puts
-three lines right after the `/auto` import, or two (the first is there already) after a top-level `const rt =
-GenClass.init(...)`, with init's marker: `import { GenClass } from "@genclass/runtime"`, `import { connectAgent } from
-"@genclass/runtime/agent"` and `if (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime)` (Next.js
-and webpack: `process.env.NODE_ENV === "development"`; on that `rt` when there is one). It shows the diff and asks
-first, `remove` takes the lines out, and a project whose build has no known development check (Angular, Nuxt, Astro,
-plain HTML) is told the lines instead. In an app without GenClass the same command is the full setup (the `/auto`
-import, a new app and token on genclass.dev, telemetry and Live Watch on) plus these lines; `init --no-link` of
-`@genclass/mcp` leaves the app alone. A Vite production build of the react-vite starter with them has no agent code and
-no bridge address in any chunk, the same chunks as without them (2026-11-25).
+(`bin/lib/agent-link.mjs`; `npx -y @genclass/mcp@0.2.8 init` and the `genclass` command's coding agent step run it)
+puts three lines right after the `/auto` import, or two (the first is there already) after a top-level
+`const rt = GenClass.init(...)`, with init's marker: `import { GenClass } from "@genclass/runtime"`,
+`import { connectAgent } from "@genclass/runtime/agent"` and
+`if (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime)` (Next.js and webpack:
+`process.env.NODE_ENV === "development"`; on that `rt` when there is one). It shows the diff and asks first, `remove`
+takes the lines out, and a project whose build has no known development check (Angular, Nuxt, Astro, plain HTML) is
+told the lines instead. In an app without GenClass the same command is the full setup (the `/auto` import, a new app
+and token on genclass.dev, telemetry and Live Watch on) plus these lines; `init --no-link` of `@genclass/mcp` leaves
+the app alone. A Vite production build of the react-vite starter with them has no agent code and no bridge address in
+any chunk, the same chunks as without them (2026-11-25).
 
 It runs only on pages served from this machine (`localhost`, `127.x`, `[::1]`, `*.localhost`: names the browser itself
 resolves to loopback) and talks only to a loopback URL; elsewhere it returns an inert connection. A page on a `*.test`
@@ -219,7 +220,7 @@ after 30 minutes and are not restored after a restart.
 | `genclass_sessions` | `{id?, live?, limit?}`: what real visitors did, read from the dashboard (`GENCLASS_DASHBOARD`; `docs/runtime/LIVE-WATCH.md`): the recorded visits newest first, who is on the site now (`live: true`, where the plan has Live Watch), and with `id` (a visit's id, the start of one, or `latest`) one visit as a story: pages in order, each click with its element and whether anything changed, what did not answer, errors, then the selector of each clicked element |
 | `genclass_heatmap` | `{days?, route?, device?}`: every recorded visit added up, read from the same dashboard: per page the loads, FCP and LCP in milliseconds at p75 with the share of good, slow and poor loads (rated from 5 loads), the largest element and where the time went; for one page the elements clicked most (selector, clicks, clicks that changed nothing, rage clicks) and how far down views got; the findings with what to do, or one line naming the plan when the app's plan leaves the how-to-fix lines out |
 | `genclass_setup` | the pinned install line and the lines to add for this project's framework (read from `package.json`), all behind a development check; changes no file, and tells the agent to show them and wait for a yes |
-| `genclass_scan` | `{url, phone?, hosted?, maxLoads?, concurrency?, delay?}`: audits any page (no `connectAgent` needed; never a government website, refused before anything runs by the runtime's rule, copied into `packages/mcp/src/government.ts`) by running `@genclass/runtime`'s `scan <url> --json` (the project's own runtime when it is newer than 0.3.4, else the exact runtime this release was tested with, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`, which `npx -y` fetches and Node then runs) in the project's folder (a site the machine does not run only with a runtime newer than 0.3.4, which has the scan's safeguards: docs/runtime/SCANNING.md section 3); the address is one argument of Node's and never reaches a shell, npx's own included (`packages/mcp/src/runtime-cli.ts`; on Windows npm's `npx-cli.js` is run with Node, and when npm cannot be found the tool says what to install instead): headless Chromium through Playwright at desktop and phone sizes, the 23 measured visual checks in observe mode; a score and each problem with its element, selector and suggested CSS fix, plus the JSON report (`structuredContent`). `--local` unless `hosted: true` (the genclass.dev page check, public pages only), so the URL leaves the machine only when the agent asks. `maxLoads`, `concurrency` and `delay` become `--max-loads`, `--concurrency` and `--delay` only when given (they need a runtime newer than 0.3.4) |
+| `genclass_scan` | `{url, phone?, hosted?, maxLoads?, concurrency?, delay?}`: audits any page (no `connectAgent` needed; never a government website, refused before anything runs by the runtime's rule, copied into `packages/mcp/src/government.ts`) by running `@genclass/runtime`'s `scan <url> --json` (the project's own runtime when it is newer than 0.3.4, else the exact runtime this release was tested with, `RUNTIME_VERSION` in `packages/mcp/src/clients.ts`, which `npx -y` fetches and Node then runs) in the project's folder (a site the machine does not run only with a runtime newer than 0.3.4, which has the scan's safeguards: docs/runtime/SCANNING.md section 3); the address is one argument of Node's and never reaches a shell, npx's own included (`packages/mcp/src/runtime-cli.ts`; on Windows npm's `npx-cli.js` is run with Node, and when npm cannot be found the tool says what to install instead): headless Chromium through Playwright at desktop and phone sizes, the measured visual checks in observe mode; a score and each problem with its element, selector and suggested CSS fix, plus the JSON report (`structuredContent`). `--local` unless `hosted: true` (the genclass.dev page check, public pages only), so the URL leaves the machine only when the agent asks. `maxLoads`, `concurrency` and `delay` become `--max-loads`, `--concurrency` and `--delay` only when given (they need a runtime newer than 0.3.4) |
 | `genclass_clear` | forget runs and/or findings (runs findings still need are kept) |
 
 The server's `instructions` (sent at initialize, under 4,096 characters; the one piece of guidance every MCP client

@@ -33,12 +33,11 @@ npx @genclass/runtime init
 
 It finds your framework, shows the diff, then adds one import. Once you approve the diff, `init` also creates your
 app's free dashboard at genclass.dev and sends it your `package.json` `name`; `--no-token`, `--no-telemetry` and
-`--dry-run` create no dashboard and never contact genclass.dev, and `--token` uses the app you name ([Your
-dashboard](#your-dashboard)). Once its changes are written into an app with a token, `init` tells genclass.dev it is
-installed (the token, the framework it found, its version and the mode; `--no-network` sends nothing), so that app's
-dashboard asks for the live site: pages on localhost send nothing. With a new app `init` also turns on
-[Live
-Watch](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta),
+`--dry-run` create no dashboard and never contact genclass.dev, and `--token` uses the app you name
+([Your dashboard](#your-dashboard)). Once its changes are written into an app with a token, `init` tells genclass.dev
+it is installed (the token, the framework it found, its version and the mode; `--no-network` sends nothing), so that
+app's dashboard asks for the live site: pages on localhost send nothing. With a new app `init` also turns on
+[Live Watch](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta),
 which records visits, page text included, for your dashboard; it says so first, and `--no-watch` leaves it out.
 
 Or by hand:
@@ -1084,15 +1083,15 @@ what was measured and the threshold, and suggests a CSS change:
 ```
 
 These are measured checks with fixed thresholds, reported as kind `"check"`; the model never sees them and they never
-feed a decision. They skip what they cannot know (text over photos, video, canvases, gradients). They run by default
-on development hosts (a dev server's port on `localhost` and similar, `*.test` names) and when the devtools overlay
+feed a decision. They skip what they cannot know (text over photos, video, canvases, gradients). They run by default on
+development hosts (a dev server's port on `localhost` and similar, `*.test` names) and when the devtools overlay
 mounts; elsewhere turn them on with `visual: true`. From `1.0.0` there are 13 more, which hold what a visitor did
 against what was sent and shown (`write-twice`, `value-changed`). With GenClass 1 these run on the live site too;
 `visual: false` turns them off
 ([VISUAL.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/VISUAL.md#3a-checks-of-a-visit-100)).
 First-load cost is about 0.5 KB gzip; the checks load 1.5 s after `load`, read the page in idle slices of 8 ms and send
-only their counts (from `0.3.0-beta.5`, see [Privacy and telemetry](#privacy-and-telemetry)). Opt-in fixes (`visual: {
-on: true, fix: true }` in guard or heal mode) are re-measured and undoable. `checkPage()` from
+only their counts (from `0.3.0-beta.5`, see [Privacy and telemetry](#privacy-and-telemetry)). Opt-in fixes
+(`visual: { on: true, fix: true }` in guard or heal mode) are re-measured and undoable. `checkPage()` from
 `@genclass/runtime/visual` runs one pass in a test; `npx @genclass/runtime scan <url>` checks any URL without one
 ([Audit a page](#audit-a-page)).
 
@@ -1152,12 +1151,12 @@ if (import.meta.env.DEV) {
 
 In production the console lines print in your users' browsers. Sinks also send every detection, intervention and undo
 to your side (errors when their `kinds` list `"error"`): JSON console lines for a log shipper (`console-json`), batched
-POSTs to your endpoint (`webhook`), or a function or `{ send }` object of yours. `npx @genclass/runtime init --sink
-webhook:/genclass`, `data-sink="webhook:/genclass"`, or `sinks: [consoleJson(), webhook({ url: "/genclass" })]` from
-`@genclass/runtime/sinks` (adapters and names: new in `0.3.0`). A sink never gets the situation text, bodies, headers
-or cookies. Forwarding to Sentry, PostHog or Datadog is not part of the runtime: for an app in a GenClass account with
-telemetry on and a token, the genclass.dev collector forwards likely detections once you turn it on in the dashboard
-(every plan, Free included). Details:
+POSTs to your endpoint (`webhook`), or a function or `{ send }` object of yours.
+`npx @genclass/runtime init --sink webhook:/genclass`, `data-sink="webhook:/genclass"`, or
+`sinks: [consoleJson(), webhook({ url: "/genclass" })]` from `@genclass/runtime/sinks` (adapters and names: new in
+`0.3.0`). A sink never gets the situation text, bodies, headers or cookies. Forwarding to Sentry, PostHog or Datadog is
+not part of the runtime: for an app in a GenClass account with telemetry on and a token, the genclass.dev collector
+forwards likely detections once you turn it on in the dashboard (every plan, Free included). Details:
 [SINKS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/SINKS.md).
 
 ## Configuration

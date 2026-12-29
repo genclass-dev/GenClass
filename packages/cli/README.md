@@ -94,12 +94,12 @@ warning, and a page without a `package.json` is left as it is. The project's cop
 when a newer one is out it says so, at most once a day, with the line to run (`npm install -D genclass@latest`).
 `npx genclass remove` takes both out again, and `GENCLASS_NO_INSTALL=1` keeps setup from adding them.
 
-**Just `genclass`.** Outside a project that has it, `npx` runs the command without installing it, so the first `npx
-genclass` or `npx genclass setup` on a terminal installs it (`npm install -g genclass`, said on screen; `npm uninstall
--g genclass` takes it out, `GENCLASS_NO_INSTALL=1` turns it off). After that you type `genclass`, and every screen says
-`genclass` instead of `npx genclass`. The installed command keeps itself current: after a command on a terminal it asks
-npm, at most once a day, and updates itself when a newer `genclass` is out (or says how to by hand, when it cannot);
-never with `--json`, in CI or with `GENCLASS_NO_INSTALL=1`.
+**Just `genclass`.** Outside a project that has it, `npx` runs the command without installing it, so the first
+`npx genclass` or `npx genclass setup` on a terminal installs it (`npm install -g genclass`, said on screen;
+`npm uninstall -g genclass` takes it out, `GENCLASS_NO_INSTALL=1` turns it off). After that you type `genclass`, and
+every screen says `genclass` instead of `npx genclass`. The installed command keeps itself current: after a command on
+a terminal it asks npm, at most once a day, and updates itself when a newer `genclass` is out (or says how to by hand,
+when it cannot); never with `--json`, in CI or with `GENCLASS_NO_INSTALL=1`.
 
 ## Every part, in order
 
