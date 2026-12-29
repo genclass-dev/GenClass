@@ -937,9 +937,12 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     await close();
   });
 
-  it("the copied prompt: install @beta, analytics on with this app's token in each kind of config, consent, dev server, where to look", () => {
+  it("the copied prompt: install the newest release, analytics on with this app's token in each kind of config, consent, dev server, where to look", () => {
     const p = analyticsPrompt("gc_TestToken0123456789abc", "this app's GenClass dashboard, under Visitors (https://genclass.dev/account/apps/0123456789abcdef#visits)");
     expect(p).toContain(`npm install ${RUNTIME_PKG}`);
+    // npm's beta tag stays on an older runtime than latest: a prompt that says "beta" would install that one
+    expect(p).toContain("to the newest release with");
+    expect(p).not.toMatch(/beta/i);
     expect(p).toContain("0.2.x has no analytics");
     expect(p).toContain(`npx ${RUNTIME_PKG} init`);
     expect(p).toContain('GenClass.init({ token: "gc_TestToken0123456789abc", analytics: true })');
