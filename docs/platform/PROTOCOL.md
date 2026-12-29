@@ -155,7 +155,9 @@ reachable. Sending must not be able to break the app.
 
 One exception: a kit for phone and desktop apps (`sdks/apple`, `sdks/android`). A phone is often offline, and a crash can only be sent
 by the next start, so it keeps what it could not send in files on the device: at most 40, for at most 7 days, the
-oldest deleted first.
+oldest deleted first and those that say how a run ended (a crash, a freeze) last of all. After a failed send it waits
+30 seconds, then twice as long each time, up to an hour, never less than `retry-after`, and only while the app is on
+screen.
 
 ## 4. What is kept
 
