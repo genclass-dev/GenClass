@@ -25,8 +25,8 @@
 
 <a href="https://genclass.dev/playground?src=github"><img src="docs/media/charged-twice.gif" width="100%" alt="A ticket shop. Pay is pressed twice and the server takes $992 for tickets that cost $496, with no error thrown. The same clicks are played again with GenClass on: it says Duplicate, 99% sure, ignores the extra press, and the customer is charged once."></a>
 
-<p align="center"><sub>The same clicks twice: first without GenClass, then with GenClass on its strongest settings, not the default. The shop
-is pretend, GenClass is real.
+<p align="center"><sub>The same clicks twice: first without GenClass, then with GenClass in <code>guard</code> mode. By default it only
+reports. The shop is pretend, GenClass is real.
 <a href="https://genclass.dev/playground?src=github">Try it in your browser</a>, there is nothing to install.</sub></p>
 
 <a id="install"></a>

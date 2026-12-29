@@ -11,8 +11,8 @@ The pictures in the repository's [README](../../README.md), and how each one was
 
 **`charged-twice.gif`** was recorded on 2026-12-29 from [genclass.dev/playground](https://genclass.dev/playground)'s own files in headless
 Chromium, with `@genclass/runtime@1.0.0`. The ticket shop and its server are pretend; the runtime is the released one and decides live.
-With GenClass on, the playground runs it as `mode: "heal"`, `aggressiveness: "eager"` with visual fixes on and telemetry off, which is
-more than the default: `observe` reports and changes nothing. The page plays the clicks itself. The only thing added is the blue pointer
+For this recording the playground's setting was changed to `mode: "guard"`, `aggressiveness: "balanced"`, which is what `init --mode guard`
+gives you; on the website it runs in `heal` and `eager`. Visual fixes stay on as there, and have no part in this bug. The default, `observe`, reports and changes nothing. The page plays the clicks itself. The only thing added is the blue pointer
 that presses "Same clicks, GenClass on". Cut out: the wait before the first click and the page's reload between the two runs. It is one
 recording and not a rate; the rates are in [RESULTS.md](../runtime/RESULTS.md).
 
