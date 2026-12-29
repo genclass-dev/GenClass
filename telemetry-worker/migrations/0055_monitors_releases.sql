@@ -56,8 +56,8 @@ CREATE INDEX IF NOT EXISTS monitor_runs_recent ON monitor_runs (token, slug, at)
 CREATE INDEX IF NOT EXISTS monitor_runs_open ON monitor_runs (deadline) WHERE status = 'in_progress';
 
 -- releases: the releases an app's records named or a deploy mark gave, at most 200 per app (a new one replaces the one
--- seen longest ago, with its sessions), at most 30 new names a UTC day. Deleted after the retention days with no record. releases_age finds the one
--- seen longest ago.
+-- seen longest ago, with its sessions), at most 30 new names a UTC day. Deleted after the retention days with no record.
+-- releases_age finds the one seen longest ago.
 CREATE TABLE IF NOT EXISTS releases (
   token TEXT NOT NULL, -- the app's project key
   release TEXT NOT NULL, -- the release's name as the SDK gave it, cleaned
