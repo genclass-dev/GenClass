@@ -225,7 +225,7 @@ what it means. `checks=False` turns them off.
   (doubling up to an hour); records are dropped meanwhile. Redirects are not followed, so the key goes only to the
   configured endpoint.
 - After a fork the child starts with an empty queue and its own sender thread. A `multiprocessing` child sends what it
-  holds as it ends, waiting 2 s at most; a child that ends itself with `os._exit` must call `genclass.flush()` first.
+  holds as it ends, waiting 1 s at most; a child that ends itself with `os._exit` must call `genclass.flush()` first.
 - uWSGI runs threads the app starts, and so the sender, only with `enable-threads = true` (or `threads`).
 - A signal handler may log (also through `logging_handler`), count, end a span, flush or close. The SDK's locks are
   re-entrant, so the handler never waits on its own thread. When the signal lands while that thread is in the middle

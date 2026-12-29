@@ -316,6 +316,24 @@ if pid == 0:
 print(json.dumps({"code": os.waitpid(pid, 0)[1]}))
 """
 
+HUNG_CHILD_SCRIPT = """
+import json, multiprocessing, socket, time
+import genclass
+from collector_stub import KEY
+# takes connections and never answers
+silent = socket.socket()
+silent.bind(("127.0.0.1", 0))
+silent.listen(16)
+genclass.init(key=KEY, endpoint="http://127.0.0.1:%d" % silent.getsockname()[1])
+def job():
+    genclass.capture_exception(ValueError("job"))
+p = multiprocessing.get_context("fork").Process(target=job)
+at = time.monotonic()
+p.start()
+p.join()
+print(json.dumps({"code": p.exitcode, "seconds": time.monotonic() - at}), flush=True)
+"""
+
 # written to a file: spawn and forkserver read the main module again in the child
 CHILDREN_SCRIPT = """
 import json, os, runpy, sys, tempfile
@@ -412,6 +430,13 @@ class ForkTest(unittest.TestCase):
             out = self.run_script(CHILDREN_SCRIPT, method)
             self.assertEqual(out["errors"], ["job 0", "job 1", "job 2"], method)
             self.assertEqual(out["codes"], [0, 0, 0], method)
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs fork")
+    def test_a_multiprocessing_child_waits_a_second_at_most_for_a_collector_that_hangs(self) -> None:
+        out = self.run_script(HUNG_CHILD_SCRIPT)
+        self.assertEqual(out["code"], 0)
+        self.assertGreater(out["seconds"], 0.5)
+        self.assertLess(out["seconds"], 1.8)
 
 
 

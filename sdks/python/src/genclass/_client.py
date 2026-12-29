@@ -51,6 +51,8 @@ KINDS_MAX = 2000
 CAUSES_MAX = 4
 #: An exit wait that ended this long before the next one does not shorten it.
 EXIT_GAP_SECONDS = 1.0
+#: The wait of a multiprocessing child as it ends: whoever joins a pool of them waits for each.
+CHILD_FLUSH_SECONDS = 1.0
 
 _SLUG_BAD = re.compile(r"[^a-z0-9_-]+")
 _CHECKIN_ID = re.compile(r"^[0-9a-fA-F-]{8,36}$")
@@ -76,7 +78,7 @@ def _flush_as_child_ends(client: "Client") -> None:
     """In a multiprocessing child, before its work starts: what it records is sent before it ends (os._exit skips atexit)."""
     util = sys.modules.get("multiprocessing.util")
     if util is not None:
-        util.Finalize(None, client.flush_at_exit, exitpriority=0)
+        util.Finalize(None, client.flush_at_exit, args=(CHILD_FLUSH_SECONDS,), exitpriority=0)
 
 
 if hasattr(os, "register_at_fork"):
@@ -398,10 +400,10 @@ class Client:
             except Exception:
                 pass
 
-    def flush_at_exit(self) -> bool:
+    def flush_at_exit(self, seconds: float = EXIT_FLUSH_SECONDS) -> bool:
         """
         Sends what is held as the process ends. The uncaught-exception hook and the atexit handler that follows it
-        share one wait of EXIT_FLUSH_SECONDS in all, counted from the first of them. A call that comes more than
+        share one wait of `seconds` in all, counted from the first of them. A call that comes more than
         EXIT_GAP_SECONDS after that wait ended (the process went on: other threads ran, or the hook was called by
         something that did not end it) gets a wait of its own.
         """
@@ -412,7 +414,7 @@ class Client:
             with self._lock:
                 until = self._exit_until
                 if until is None or now > until + EXIT_GAP_SECONDS:
-                    until = now + EXIT_FLUSH_SECONDS
+                    until = now + seconds
                     self._exit_until = until
             return self.transport.flush(max(0.0, until - now))
         except Exception:
