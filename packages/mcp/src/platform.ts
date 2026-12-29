@@ -414,7 +414,9 @@ function brief(d: Record<string, unknown>, s: Record<string, unknown>, rev: Fram
   if (str(d.firstRelease)) out.push(`- It was first seen in release ${q(d.firstRelease, 80)}${int(d.regressions) && str(d.resolvedRelease) ? `, and came back after it was resolved with the fix in release ${q(d.resolvedRelease, 80)}` : ""}.`);
   const failed = crumbs.filter((c) => c.kind === "request" && fin(c.status) !== null && (c.status === 0 || int(c.status) >= 400)).at(-1);
   if (failed) out.push(`- The last failed request before it: ${q(failed.label, 160)} ${failed.status === 0 ? "had no answer" : `answered ${int(failed.status)}`}, ${msText(failed.ago)} before the error.`);
-  if (findings[0]) out.push(`- Its trace's first measured check: [${word(findings[0].kind, 30) || "check"}] ${clean(findings[0].title, 200)}.`);
+  // a slow call or a repeated query of the trace is no cause of an error: only a failed span is named here
+  const broke = findings.find((f) => f.kind === "failed-span");
+  if (broke) out.push(`- Its trace broke at: ${clean(broke.title, 200)}.`);
   out.push(
     "",
     "This says where the error is raised and what came before it, not why: read the code there before you change it. If the user only asked what broke, report this and wait for a yes before you write a fix or a test.",

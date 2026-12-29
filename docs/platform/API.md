@@ -131,7 +131,8 @@ trace (32 hex) with up to 3 traces linked to it, as a tree in start order. Each 
 
 `{ "speed": { "days", "device", "from", "to", "routes": [ { "route", "samples", "vitals": [ vital ] } ] } }`. A
 vital: `name`, `unit`, `p75`, `rating` (`good`, `needs-improvement`, `poor`, or `null` for a measurement without
-standard thresholds), `samples`, `trend`, `causes` (at most 3), `parts`, `dominant`. Only measurements with at least
+standard thresholds), `samples`, `trend` (`null` for a change that chance alone could make), `causes` (at most 3),
+`parts`, `dominant`. Only measurements with at least
 20 samples are listed; at most 50 routes, the busiest first.
 
 ### slow
@@ -139,15 +140,16 @@ standard thresholds), `samples`, `trend`, `causes` (at most 3), `parts`, `domina
 `?scope=server|browser` (default `server`), `&days` (1 to 366, default 7).
 
 `{ "slow": { "scope", "days", "from", "to", "routes": [ { "key", "service", "route", "p50", "p75", "p95", "count", "errorRate", "previous", "changePct" } ] } }`,
-the slowest p75 first, at most 100.
+the slowest p75 first, at most 100. `count` and `errorRate` are of the requests the SDKs sent: a sample of the ordinary
+ones, and every one that failed or was slow. `changePct` is null for a change that chance alone could make.
 
 ### regressions
 
 `?days` (1 to 366, default 30).
 
 `{ "regressions": [ { "kind": "check", "scope", "key", "name"?, "route"?, "device"?, "release", "previous", "before", "after", "changePct", "samples" } ] }`:
-what got slower with the newest release, each release with at least 50 samples on the key; the largest change
-first, at most 100. A measured check, never a model's finding.
+what got slower with the newest release, each release with at least 100 samples on the key and by more than chance
+makes (4 standard errors); the largest change first, at most 100. A measured check, never a model's finding.
 
 ### logs
 

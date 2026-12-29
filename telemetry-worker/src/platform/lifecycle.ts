@@ -82,6 +82,7 @@ export async function platformSweeps(db: D1Like, bucket: BucketLike | undefined,
     rounds(() => sweepLogs(db, now, KEEP_DAYS.logs, max.logs)),
     rounds(() => sweepMetrics(db, now, KEEP_DAYS.metrics, max.metrics)),
     rounds(() => sweepSessionState(db, now, max.sessions)),
+    rounds(() => sweepPerf(db, now, KEEP_DAYS.perf)),
     bucket ? rounds(() => sweepSourceMaps(db, bucket, now)) : Promise.resolve(),
   ]);
 }
@@ -109,7 +110,6 @@ export async function platformRetention(db: D1Like, bucket: BucketLike | undefin
   await Promise.all([
     quiet(sweepIssues(db, now, KEEP_DAYS.issues)),
     platformSweeps(db, bucket, now, max),
-    quiet(sweepPerf(db, now, KEEP_DAYS.perf)),
     quiet(sweepReleases(db, now, KEEP_DAYS.releases)),
     quiet(sweepMonitorRows(db, now, KEEP_DAYS.monitorRuns)),
     // one after the other: the usage rows say which apps wrote something, for apps that no longer exist too

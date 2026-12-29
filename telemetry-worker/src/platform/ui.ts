@@ -5,7 +5,7 @@
 // list of problems for every kind of app looks (docs/platform/STATUS.md).
 //
 //   Inbox              what is happening (the numbers), what is breaking (ranked), what caused it (where it is raised
-//                      and the first measured check on its trace), what was resolved (by a person, or closed by the
+//                      and the first failed span of its trace), what was resolved (by a person, or closed by the
 //                      daily sweep after 14 quiet days; never "fixed"), what needs attention
 //   Issues             the list (status, sort, 14 days of events, badges) and one issue (its stack with the source
 //                      lines the app's own maps give, library frames folded, what happened before it, its trace and
@@ -1658,7 +1658,7 @@ function platformClient(plainText: (v: unknown, max?: number) => string): void {
     }
     var heads: any[] = [["Route"]];
     if (server) heads.push(["Service"]);
-    heads.push(["p50", "num"], ["p75", "num"], ["p95", "num"], ["Requests", "num"], ["Failed", "num"], ["Change", "num", "The p75 against the period before"]);
+    heads.push(["p50", "num"], ["p75", "num"], ["p95", "num"], ["Timed", "num", "The requests the SDKs sent: a sample of the ordinary ones, and every one that failed or was slow"], ["Failed", "num", "Of the timed ones. Every failure is sent, so this is more than the share of all requests"], ["Change", "num", "The p75 against the period before"]);
     var t = table(heads);
     put(sec, t.wrap);
     list.forEach(function (r: any) {
@@ -1713,7 +1713,7 @@ function platformClient(plainText: (v: unknown, max?: number) => string): void {
       var rg = all[3].status === 200 && all[3].body && Array.isArray(all[3].body.regressions) ? all[3].body.regressions : null;
       var rs = put(f, block("Slower after a release", badge("Measured check")));
       if (!rg) put(rs, trouble(bad(all[3])));
-      else if (!rg.length) put(rs, quiet("No regression measured. A release is compared once it has 50 samples on a page or route."));
+      else if (!rg.length) put(rs, quiet("No regression measured. A release is compared once it has 100 samples on a page or route."));
       else {
         var rt = table([["What"], ["Release"], ["Before", "num"], ["After", "num"], ["Change", "num"], ["Samples", "num"]]);
         put(rs, rt.wrap);

@@ -58,8 +58,8 @@ CREATE TABLE IF NOT EXISTS perf_releases (
 CREATE INDEX IF NOT EXISTS perf_releases_first ON perf_releases (token, first_seen, release);
 
 -- perf_keys: the per-app cap's list. What one app may add per UTC day of the collector's clock: a histogram key (once
--- for all releases, release '', and once for the release copy it was written under) or a cause. An entry on the day's
--- list is always written; a new one joins while the day's list is shorter than the cap (perf.ts KEYS_MAX, 10,000, by
+-- for all releases, release '', and once for the release copy it was written under) or a cause. What is on the
+-- day's list is always counted; a new entry joins while the day's list is shorter than the cap (perf.ts KEYS_MAX, 10,000, by
 -- default), decided in the statement that writes the list. A histogram cell or a cause is written only when its entry
 -- is on the list. Holds the same names as perf_hist and perf_causes and nothing else.
 CREATE TABLE IF NOT EXISTS perf_keys (
@@ -68,6 +68,6 @@ CREATE TABLE IF NOT EXISTS perf_keys (
   scope   TEXT NOT NULL,    -- vital | server | browser (a perf_hist key) | cause (a perf_causes row)
   release TEXT NOT NULL,    -- as perf_hist.release; '' for a cause
   key     TEXT NOT NULL,    -- the perf_hist key; for a cause: route TAB name TAB device TAB kind TAB cause
-  n       INTEGER NOT NULL, -- samples (a cause: measurements) written under it that day
+  n       INTEGER NOT NULL, -- samples (a cause: measurements) of the call that put it on the list
   PRIMARY KEY (token, day, scope, release, key)
 ) WITHOUT ROWID;

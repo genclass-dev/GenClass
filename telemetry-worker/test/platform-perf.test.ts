@@ -351,25 +351,23 @@ describe("perf writes: histograms that add up", () => {
 });
 
 describe("perf writes: limits", () => {
-  it("writes at most 60 cells per call in at most 6 statements, and counts what it dropped", async () => {
+  it("writes a cell for every span of a full batch, in at most 4 statements", async () => {
     const sql = d1();
     const { db, seen } = counted(sql.api);
-    const spans = many(LIMITS.spans, (i) => server("GET", `/r${i % 100}`, 10 * (1 + (i % 7)), { service: "api" }));
+    const spans = many(LIMITS.spans, (i) => server("GET", `/r${i % 100}`, 10 * 1.2 ** Math.floor(i / 100), { service: "api" }));
     const w = await recordTimings(db, TOK, batchOf({ source: "node", release: "api@1", spans }), NOW);
     expect(seen.trips).toBe(1);
-    expect(seen.batches).toEqual([6]); // the release's name, the day's list and four upserts
+    expect(seen.batches).toEqual([4]); // the release's name, the day's list, what is on it, and the cells
     expect(Math.max(...seen.binds)).toBeLessThanOrEqual(100);
-    expect(sql.rows("SELECT COUNT(*) AS n FROM perf_hist WHERE release = ''")[0]!.n).toBe(HIST_ROWS_MAX);
-    expect(sql.rows("SELECT COUNT(*) AS n FROM perf_hist WHERE release = 'api@1'")[0]!.n).toBe(HIST_ROWS_MAX);
-    expect(sql.rows("SELECT COUNT(*) AS n FROM perf_hist")[0]!.n).toBe(2 * HIST_ROWS_MAX);
-    // a sample of a cell that is kept still counts; one that needs a new cell does not
-    expect(w.samples + w.dropped).toBe(LIMITS.spans);
-    expect(w.dropped).toBeGreaterThan(0);
-    expect(sum(sql, "release = ''")).toBe(w.samples);
-    expect(sum(sql, "release = 'api@1'")).toBe(w.samples);
+    expect(HIST_ROWS_MAX).toBe(LIMITS.spans);
+    expect(w).toEqual({ samples: LIMITS.spans, dropped: 0, causesDropped: 0 });
+    for (const release of ["", "api@1"]) {
+      expect(sql.rows("SELECT COUNT(*) AS n FROM perf_hist WHERE release = ?", release)[0]!.n).toBe(HIST_ROWS_MAX);
+      expect(sum(sql, "release = ?", release)).toBe(LIMITS.spans);
+    }
   });
 
-  it("writes at most 40 cause rows and 9 statements for a full batch of measurements", async () => {
+  it("writes at most 40 cause rows and 7 statements for a full batch of measurements", async () => {
     const sql = d1();
     const { db, seen } = counted(sql.api);
     const vitals = many(LIMITS.vitals, (i) =>
@@ -387,7 +385,7 @@ describe("perf writes: limits", () => {
     );
     const w = await recordVitals(db, TOK, batchOf({ release: "web@1", vitals }), NOW);
     expect(seen.trips).toBe(1);
-    expect(seen.batches).toEqual([9]); // the release's name, the day's list, four histogram upserts, three cause upserts
+    expect(seen.batches).toEqual([7]); // the release's name, the day's list, what is on it, the cells, three cause upserts
     expect(Math.max(...seen.binds)).toBeLessThanOrEqual(100);
     expect(w.samples).toBe(LIMITS.vitals);
     expect(w.dropped).toBe(0);
@@ -404,8 +402,8 @@ describe("perf writes: limits", () => {
     const spans = batchOf({ source: "node", spans: many(20_000, (i) => server("GET", `/y${i}`, 5)) });
     const w = await recordTimings(db, TOK, spans, NOW);
     expect(w).toEqual({ samples: HIST_ROWS_MAX, dropped: 20_000 - HIST_ROWS_MAX, causesDropped: 0 });
-    expect(seen.batches).toEqual([5, 5]); // the day's list and four upserts each
-    expect(sql.rows("SELECT COUNT(*) AS n FROM perf_hist")[0]!.n).toBe(2 * HIST_ROWS_MAX);
+    expect(seen.batches).toEqual([3, 3]); // the day's list, what is on it, and the cells
+    expect(sql.rows("SELECT COUNT(*) AS n FROM perf_hist")[0]!.n).toBe(LIMITS.vitals + HIST_ROWS_MAX);
   });
 });
 
@@ -984,7 +982,7 @@ describe("perf regressions: thresholds", () => {
     expect(found.map((r) => r.route).sort()).toEqual(cases.filter((c) => c.hit).map((c) => c.route).sort());
     for (const c of cases) {
       const scale = c.name === "CLS" ? "cls" : "log";
-      // the answer is isRegression on the two estimates, nothing else
+      // every sample of a side is one value, so the answer is isRegression on the two estimates
       if (c.name !== "MEM") expect(isRegression(p75(c.before, scale), p75(c.after, scale), scale), c.route).toBe(c.hit);
     }
     const slower = found.find((r) => r.route === "/slower")!;
@@ -1011,7 +1009,7 @@ describe("perf regressions: thresholds", () => {
     expect(await regressions(sql.api, TOK, { now: NOW })).toEqual(found);
   });
 
-  it("needs 50 samples of both releases on the key", async () => {
+  it("needs REGRESSION_MIN_SAMPLES samples of both releases on the key", async () => {
     for (const [older, newer, hit] of [
       [REGRESSION_MIN_SAMPLES, REGRESSION_MIN_SAMPLES, true],
       [REGRESSION_MIN_SAMPLES - 1, REGRESSION_MIN_SAMPLES, false],
@@ -1030,16 +1028,16 @@ describe("perf regressions: thresholds", () => {
   it("takes the release before it that has enough samples on the same key, per key", async () => {
     const sql = d1();
     // v1 slow enough to compare, v2 only a few samples, v3 the newest: v3 is compared with v1
-    await loadSpans(sql.api, many(60, () => request("GET", "/api/cart", 100)), { source: "browser", release: "web@1", now: ago(9) });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => request("GET", "/api/cart", 100)), { source: "browser", release: "web@1", now: ago(9) });
     await loadSpans(sql.api, many(10, () => request("GET", "/api/cart", 5000)), { source: "browser", release: "web@2", now: ago(5) });
-    await loadSpans(sql.api, many(60, () => request("GET", "/api/cart", 300)), { source: "browser", release: "web@3", now: ago(1) });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => request("GET", "/api/cart", 300)), { source: "browser", release: "web@3", now: ago(1) });
     // another key has samples of v1 and v2 only: there v2 is the newest
-    await loadSpans(sql.api, many(60, () => request("GET", "/api/old", 100)), { source: "browser", release: "web@1", now: ago(9) });
-    await loadSpans(sql.api, many(60, () => request("GET", "/api/old", 900)), { source: "browser", release: "web@2", now: ago(5) });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => request("GET", "/api/old", 100)), { source: "browser", release: "web@1", now: ago(9) });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => request("GET", "/api/old", 900)), { source: "browser", release: "web@2", now: ago(5) });
     // a key that only the newest release has is not compared, nor is one that did not change
-    await loadSpans(sql.api, many(60, () => request("GET", "/api/new", 900)), { source: "browser", release: "web@3", now: ago(1) });
-    await loadSpans(sql.api, many(60, () => request("GET", "/api/same", 200)), { source: "browser", release: "web@1", now: ago(9) });
-    await loadSpans(sql.api, many(60, () => request("GET", "/api/same", 200)), { source: "browser", release: "web@3", now: ago(1) });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => request("GET", "/api/new", 900)), { source: "browser", release: "web@3", now: ago(1) });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => request("GET", "/api/same", 200)), { source: "browser", release: "web@1", now: ago(9) });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => request("GET", "/api/same", 200)), { source: "browser", release: "web@3", now: ago(1) });
     const found = await regressions(sql.api, TOK, { now: NOW });
     expect(found.map((r) => [r.scope, r.key, r.release, r.previous])).toEqual([
       ["browser", "GET /api/old", "web@2", "web@1"],
@@ -1075,10 +1073,10 @@ describe("perf regressions: thresholds", () => {
 
   it("orders releases by their first sample, not by their name or their latest sample", async () => {
     const sql = d1();
-    await loadSpans(sql.api, many(60, () => server("GET", "/a", 100)), { release: "zeta", now: ago(8) });
-    await loadSpans(sql.api, many(60, () => server("GET", "/a", 400)), { release: "alpha", now: ago(4) });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => server("GET", "/a", 100)), { release: "zeta", now: ago(8) });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => server("GET", "/a", 400)), { release: "alpha", now: ago(4) });
     // a late client of the earlier release keeps sending: it does not become the newest
-    await loadSpans(sql.api, many(60, () => server("GET", "/a", 100)), { release: "zeta", now: ago(1) });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => server("GET", "/a", 100)), { release: "zeta", now: ago(1) });
     const found = await regressions(sql.api, TOK, { now: NOW });
     expect(found.map((r) => [r.release, r.previous])).toEqual([["alpha", "zeta"]]);
   });
@@ -1112,8 +1110,8 @@ describe("perf releases: the 20 newest by name, the rest folded", () => {
     await sweepPerf(sql.api, NOW, 90); // a second sweep changes nothing
     expect(sum(sql, "release = ?", OLDER)).toBe(5);
     // (older) is never one side of a comparison
-    await loadSpans(sql.api, many(60, () => server("GET", "/b", 100)), { release: "r00" });
-    await loadSpans(sql.api, many(60, () => server("GET", "/b", 900)), { release: "r20" });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => server("GET", "/b", 100)), { release: "r00" });
+    await loadSpans(sql.api, many(REGRESSION_MIN_SAMPLES, () => server("GET", "/b", 900)), { release: "r20" });
     expect(await regressions(sql.api, TOK, { now: NOW })).toEqual([]);
   });
 
@@ -1140,9 +1138,9 @@ describe("perf retention: sweepPerf and forgetPerf", () => {
     const days = (table: string) => sql.rows(`SELECT DISTINCT day FROM ${table} ORDER BY day`).map((r) => r.day);
     expect(days("perf_hist")).toHaveLength(5);
     const { db, seen } = counted(sql.api);
-    await sweepPerf(db, NOW, 90);
-    expect(seen.trips).toBe(1);
-    expect(seen.batches).toEqual([7]);
+    expect(await sweepPerf(db, NOW, 90)).toEqual({ more: false });
+    expect(seen.trips).toBe(2); // the releases to fold, then the deletes and the moves
+    expect(seen.batches).toEqual([8]);
     // the day 90 days back is kept, as the collector's other daily counters are
     expect(days("perf_hist")).toEqual(["2026-09-06", "2026-09-07", "2026-12-05"]);
     expect(days("perf_causes")).toEqual(["2026-09-06", "2026-09-07", "2026-12-05"]);

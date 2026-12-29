@@ -20,7 +20,8 @@
 // - uptime.down, uptime.up: an uptime check failed DOWN_AFTER (3) requests in a row, and one passed after that.
 // - perf.regression (the daily cron): a page-speed measurement or a request time whose p75 with the newest release is
 //   worse than with the release before by REGRESSION_PCT (20%) and REGRESSION_STEP_MS (100 ms; 0.05 for CLS), each
-//   release with at least REGRESSION_MIN_SAMPLES (50) samples in REGRESSION_DAYS (30) (perf.ts regressions).
+//   release with at least REGRESSION_MIN_SAMPLES (100) samples in REGRESSION_DAYS (30), and by more than 4 standard
+//   errors (perf.ts regressions).
 //
 // Quiet periods (platform_alerts, migration 0059), claimed in one statement per alert, so two requests at once send
 // one alert: an issue rule at most once per (app, rule, issue) per QUIET_MS (an hour); a job's problem once per change

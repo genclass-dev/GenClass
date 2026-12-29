@@ -490,7 +490,7 @@ export interface BreakingItem {
   check?: "page-speed" | "request-time";
 }
 
-/** What the newest sample of a listed issue points at: where it is raised and its trace's first measured finding. */
+/** What the newest sample of a listed issue points at: where it is raised and where its trace broke. A timing of the trace (a slow call, a repeated query) is never given as the cause of an error. */
 export interface IssueCause {
   issue: string;
   culprit: string;
@@ -625,7 +625,7 @@ async function overview(w: Way): Promise<Response> {
       .slice(0, BREAKING_MAX);
     const ids = await newestTraces(db, t, items.map((i) => i.id)).catch(() => new Map<string, string>());
     const traces = await Promise.all(items.map((i) => (ids.has(i.id) ? getTrace(db, t, ids.get(i.id)!).catch(() => null) : Promise.resolve(null))));
-    const causes = new Map<string, IssueCause>(items.map((i, k) => [i.id, { issue: i.id, culprit: i.culprit ?? "", traceId: ids.get(i.id) ?? null, finding: traces[k]?.findings[0] ?? null }]));
+    const causes = new Map<string, IssueCause>(items.map((i, k) => [i.id, { issue: i.id, culprit: i.culprit ?? "", traceId: ids.get(i.id) ?? null, finding: traces[k]?.findings.find((f) => f.kind === "failed-span") ?? null }]));
     return { counts: rows[1], items, causes, carried };
   };
   const [access, sumRows, issues, monitors, regs, usage] = await Promise.all([
@@ -659,7 +659,7 @@ async function overview(w: Way): Promise<Response> {
   if (problems) items.push(...(issues?.items ?? []));
   for (const r of regs ?? []) items.push(checkItem(w, r));
   const breaking = items.slice(0, BREAKING_MAX);
-  // where each listed issue comes from: its culprit and, when its newest sample has a trace, that trace's first finding
+  // where each listed issue comes from: its culprit and, when its newest sample has a trace, that trace's first failed span
   const cause: IssueCause[] = breaking.filter((b) => b.kind === "issue").map((b) => issues?.causes.get(b.id) ?? { issue: b.id, culprit: b.culprit ?? "", traceId: null, finding: null });
 
   const resolvedRows = ((sumRows?.[4] as { results?: Record<string, unknown>[] } | undefined)?.results ?? []) as Record<string, unknown>[];

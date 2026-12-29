@@ -34,7 +34,7 @@ import { setIssueStatus, type IssueChange } from "../src/platform/issues.js";
 import { MONITOR_CRON } from "../src/platform/lifecycle.js";
 import { INGEST_SCHEMA, readIngest } from "../src/platform/model.js";
 import { deleteMonitor, recordCheckIns, upsertUptime } from "../src/platform/monitors.js";
-import type { PerfRegression } from "../src/platform/perf.js";
+import { REGRESSION_MIN_SAMPLES, type PerfRegression } from "../src/platform/perf.js";
 import { REPORT_DAILY_CAP, type EmailMessage } from "../src/report.js";
 import { call, confirmMailbox, createApp, now, setNow, setup, signedIn, type Fetch } from "./account-helpers.js";
 import { d1 } from "./d1.js";
@@ -601,7 +601,7 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
       status: "ok",
       attrs: { method: "GET", route: "/api/orders/:id", status: 200 },
     });
-    const spans = (release: string, ms: number, at: Date) => ({ schema: INGEST_SCHEMA, source: "node", service: "api", release, spans: Array.from({ length: 60 }, (_, i) => span(ms, i, at)) });
+    const spans = (release: string, ms: number, at: Date) => ({ schema: INGEST_SCHEMA, source: "node", service: "api", release, spans: Array.from({ length: REGRESSION_MIN_SAMPLES }, (_, i) => span(ms, i, at)) });
     const before = new Date(NOW.getTime() - 3 * DAY);
     const after = new Date(NOW.getTime() - DAY);
     expect((await w.ingest(spans("api@1", 100, before), before)).status).toBe(202);
@@ -613,7 +613,7 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
       expect.objectContaining({
         rule: "perf.regression",
         title: "Slower since release api@2",
-        detail: expect.stringMatching(/^Measured check: GET \/api\/orders\/:id on api went from \d+ ms to \d+ ms at the 75th percentile \(\+\d+%\) against release api@1, over 60 samples\.$/),
+        detail: expect.stringMatching(new RegExp(`^Measured check: GET /api/orders/:id on api went from \\d+ ms to \\d+ ms at the 75th percentile \\(\\+\\d+%\\) against release api@1, over ${REGRESSION_MIN_SAMPLES} samples\\.$`)),
         link: `https://genclass.dev/account/apps/${w.app.id}#perf`,
       }),
     ]);
