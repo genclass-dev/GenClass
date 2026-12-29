@@ -421,7 +421,13 @@ const NO_INDEX: BaselineIndex = { flagged: new Map(), checked: new Set() };
 const NOT_READ: Baseline = { state: "unread", sha: null, index: NO_INDEX, files: 0, incomplete: false };
 /** Repositories whose default branch's index is kept at once: an index is at most a review's race files' test names. */
 const MAX_KEPT_BASELINES = 200;
-const baselineCache = new Map<number, { exp: number; key: string; installation: number; value: Baseline }>();
+interface KeptBaseline {
+  exp: number;
+  key: string;
+  installation: number;
+  value: Baseline;
+}
+const baselineCache = new Map<number, KeptBaseline>();
 /** Drops what was kept of default branches' race files (tests). */
 export const resetBaselineCache = (): void => baselineCache.clear();
 /** The repositories something is kept for (tests). */
@@ -433,9 +439,12 @@ export const keptBaselines = (): number[] => [...baselineCache.keys()];
 function dropExpiredBaselines(nowMs: number): void {
   for (const [repo, kept] of baselineCache) if (kept.exp <= nowMs) baselineCache.delete(repo);
 }
-/** Drops what was kept for an installation's repositories. */
-function dropBaselinesOf(installationId: number): void {
-  for (const [repo, kept] of baselineCache) if (kept.installation === installationId) baselineCache.delete(repo);
+/** How often dropBaselines ran: a comparison that was being read meanwhile is used for its review and not kept. */
+let baselineDrops = 0;
+/** Drops what must not be used again: of an installation or a repository that is gone, or of a branch that moved on. */
+function dropBaselines(which: (repoId: number, kept: KeptBaseline) => boolean): void {
+  baselineDrops++;
+  for (const [repo, kept] of baselineCache) if (which(repo, kept)) baselineCache.delete(repo);
 }
 
 /**
@@ -465,6 +474,7 @@ async function baselineOf(ctx: Ctx, t: ReviewTarget, branch: string | null, sett
   const hit = baselineCache.get(repo.id);
   if (hit && hit.key === key) return hit.value;
   if (timeLeft(ctx) < BASELINE_MIN_MS) return NOT_READ;
+  const drops = baselineDrops;
   // cut short: by the clock, or by a request that got no answer
   let short = false;
   const f: Fetch = (input, init) => {
@@ -498,6 +508,7 @@ async function baselineOf(ctx: Ctx, t: ReviewTarget, branch: string | null, sett
   }
   // cut short: a part is not a baseline, and is not kept
   if (short) return NOT_READ;
+  if (drops !== baselineDrops) return value;
   if (baselineCache.size >= MAX_KEPT_BASELINES) baselineCache.clear();
   baselineCache.set(repo.id, { exp: nowMs + BASELINE_TTL_MS, key, installation: t.installationId, value });
   return value;
@@ -1086,7 +1097,7 @@ async function onInstallation(ctx: Ctx, p: Obj): Promise<string> {
       forgetInstallation(id);
       return "suspended";
     case "deleted":
-      dropBaselinesOf(id);
+      dropBaselines((_, kept) => kept.installation === id);
       await deleteInstallation(ctx.db, id, ctx.now(), ctx.cfg.ownAccounts);
       forgetInstallation(id);
       return "deleted";
@@ -1103,10 +1114,8 @@ async function onInstallationRepositories(ctx: Ctx, p: Obj): Promise<string> {
   const removed = (Array.isArray(p.repositories_removed) ? p.repositories_removed : []).map((r) => posInt(obj(r).id)).filter((x): x is number => x !== null);
   if (removed.length) {
     await removeRepos(ctx.db, id, removed);
-    for (const r of removed) {
-      settingsCache.delete(r);
-      baselineCache.delete(r);
-    }
+    for (const r of removed) settingsCache.delete(r);
+    dropBaselines((r) => removed.includes(r));
   }
   return removed.length ? "repositories removed" : "ok";
 }
@@ -1288,7 +1297,7 @@ async function onWorkflowRun(ctx: Ctx, p: Obj): Promise<string> {
   const runId = posInt(run.id);
   if (!repo || !installationId || !runId || !/^[0-9a-f]{40,64}$/.test(sha)) return "ignored";
   // a run of the default branch ended: what this isolate kept of that branch's race files may be a commit behind now
-  if (repo.defaultBranch !== null && run.head_branch === repo.defaultBranch) baselineCache.delete(repo.id);
+  if (repo.defaultBranch !== null && run.head_branch === repo.defaultBranch) dropBaselines((r) => r === repo.id);
   // the pull requests this commit is the head of: the ones already seen (stored when they opened or were pushed to)
   const rows = await prsAtSha(ctx.db, repo.id, sha);
   const numbers = new Set(rows.map((r) => r.number));

@@ -1440,6 +1440,33 @@ describe("github app: reviews against the default branch's race files (src/githu
     expect(keptBaselines()).toEqual([]);
   });
 
+  it("what is read while the app is uninstalled, or while a run of the default branch ends, is used for its review and not kept", async () => {
+    let meanwhile: (() => Promise<unknown>) | null = null;
+    const gh = fakeGithub();
+    const s = await installed("comment: always\n", gh);
+    const base = gh.addBaseRun(BASE1);
+    // the event arrives while the default branch's race files are being read
+    const fetch: Fake["fetch"] = async (input, init) => {
+      const then = new URL(input).pathname.endsWith(`/actions/runs/${base.id}/artifacts`) ? meanwhile : null;
+      if (then) {
+        meanwhile = null;
+        await then();
+      }
+      return gh.fetch(input, init);
+    };
+    await pullRequest(s.env, gh, "opened", 12, SHA1);
+    const run = gh.addRun(SHA1);
+    meanwhile = () => deliver(s.env, "workflow_run", runEvent(base.id, BASE1, { head_branch: "main", event: "push" }), { fetch: gh.fetch });
+    expect(await finished(s, run.id, SHA1, fetch)).toBe("findings");
+    expect(meanwhile).toBeNull();
+    expect(stateOf(s).base).toBe(BASE1);
+    expect(keptBaselines()).toEqual([]);
+    meanwhile = () => deliver(s.env, "installation", { ...installationCreated(), action: "deleted" }, { fetch: gh.fetch });
+    await finished(s, run.id, SHA1, fetch);
+    expect(meanwhile).toBeNull();
+    expect(keptBaselines()).toEqual([]);
+  });
+
   it("little of the job's time left: the default branch is not asked, the review is written all the same, and the next review compares", async () => {
     let slow = 0;
     const gh = fakeGithub({
