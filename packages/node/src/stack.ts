@@ -11,7 +11,7 @@
 
 import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cut, isObject, str, typeName } from "./util.js";
+import { cut, isObject, ownCopy, str, typeName } from "./util.js";
 
 /** One stack frame as it is sent. */
 export interface Frame {
@@ -97,6 +97,8 @@ export function parseStack(stack: unknown, cwd: string, header?: string): Frame[
   // the header is skipped before the text is cut, so a message longer than STACK_MAX does not push the frames out
   let text = header && stack.startsWith(header) ? stack.slice(header.length) : stack;
   if (text.length > STACK_MAX) text = text.slice(0, STACK_MAX);
+  // the frames' names are pieces of this text: of the part that is read, not of a stack with a 1 MB message in it
+  if (stack.length > STACK_MAX) text = ownCopy(text);
   const out: Frame[] = [];
   let from = 0;
   while (from < text.length && out.length < FRAMES_MAX) {

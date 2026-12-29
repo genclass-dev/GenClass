@@ -3,13 +3,14 @@
 // be sent is kept on disk for the next start. Needs the build (dist/index.cjs): `npx tsup` first.
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { init } from "../src/index.js";
+import { withoutPreloads } from "../src/sync.js";
 import { KEY, settle, startCollector, type Collector } from "./helpers.js";
 
 const CHILD = fileURLToPath(new URL("./fixtures/child.cjs", import.meta.url));
@@ -29,6 +30,9 @@ function run(mode: string, env: Record<string, string> = {}): Promise<Run> {
     const child = spawn(process.execPath, [CHILD], {
       env: { PATH: process.env.PATH ?? "", MODE: mode, ...env },
       stdio: ["ignore", "pipe", "pipe"],
+      // a child that never ends fails its test (code null) and is not left running, sending to the next test's collector
+      timeout: 20_000,
+      killSignal: "SIGKILL",
     });
     let stdout = "";
     let stderr = "";
@@ -149,6 +153,23 @@ describe("a crash: reported before the process ends, and the process ends as Nod
     }
   });
 
+  it("the worker that sends the report does not run the app's preload file again (NODE_OPTIONS)", async () => {
+    const seen = join(tmp, "preloads.txt");
+    const file = join(realpathSync(tmp), "preload.cjs");
+    writeFileSync(file, `require("node:fs").appendFileSync(${JSON.stringify(seen)}, require("node:worker_threads").isMainThread ? "main\\n" : "worker\\n");`);
+    const r = await run("throw", { ...sdkEnv(), NODE_OPTIONS: `--require ${file} --dns-result-order=ipv4first` });
+    expect(r.code).toBe(1);
+    expect(collector.all("errors")).toHaveLength(1);
+    expect(readFileSync(seen, "utf8")).toBe("main\n");
+  });
+
+  it("NODE_OPTIONS for that worker: without what loads a file, the rest as it was; nothing when its words are quoted", () => {
+    expect(withoutPreloads("--require ./a.js --dns-result-order=ipv4first -r b --import=./c.mjs --use-env-proxy --import data:text/javascript,1")).toBe("--dns-result-order=ipv4first --use-env-proxy");
+    expect(withoutPreloads("--experimental-loader ./l.mjs --loader=./m.mjs  --max-http-header-size=100")).toBe("--max-http-header-size=100");
+    expect(withoutPreloads('--require "./my file.js" --use-env-proxy')).toBe("");
+    expect(withoutPreloads(undefined)).toBe("");
+  });
+
   it("crashFlushMs 0 sends nothing while the process ends and writes the report to the spool", async () => {
     const r = await run("throw", { ...sdkEnv(), CRASH_MS: "0" });
     expect(r.code).toBe(1);
@@ -181,6 +202,42 @@ describe("ending without a crash", () => {
     expect(r.code).toBe(0);
     expect(r.stderr).toBe("");
     expect(collector.all<SentError>("errors")).toMatchObject([{ message: "captured, then the process ends by itself", handled: true }]);
+  });
+
+  it("an app that logs in its own beforeExit listener ends: one request, and Node emits beforeExit as often as without the SDK", async () => {
+    const plain = await run("logs-before-exit");
+    const r = await run("logs-before-exit", sdkEnv());
+    expect(plain.stdout).toBe("beforeExit ran 1 time(s)\n");
+    expect(r.stdout).toBe(plain.stdout);
+    expect(r.code).toBe(0);
+    expect(r.ms).toBeLessThan(plain.ms + 1500);
+    expect(collector.received).toHaveLength(1);
+    expect(collector.all<{ body: string }>("logs").map((l) => l.body)).toEqual(["started", "beforeExit 1"]);
+  });
+
+  it("work the app starts in beforeExit is waited for, and what it reports is sent with the rest", async () => {
+    const plain = await run("cleanup-before-exit");
+    const r = await run("cleanup-before-exit", sdkEnv());
+    expect(r.stdout).toBe(plain.stdout);
+    expect(r.code).toBe(0);
+    expect(collector.received).toHaveLength(1);
+    expect(collector.all<SentError>("errors").map((e) => e.message)).toEqual(["held at the first beforeExit", "failed while cleaning up"]);
+  });
+
+  it("a working directory that was removed: init starts, with a key and without one", () => {
+    const code = (key: string) => `
+      const fs = require("node:fs");
+      const dir = fs.mkdtempSync(${JSON.stringify(join(tmp, "gone-"))});
+      process.chdir(dir);
+      fs.rmdirSync(dir);
+      const c = require(${JSON.stringify(DIST)}).init(${key});
+      process.stdout.write("app runs, active " + c.active);
+      process.exit(0);`;
+    for (const [key, active] of [[`{ key: ${JSON.stringify(KEY)}, endpoint: "http://127.0.0.1:9" }`, true], ["{}", false]] as const) {
+      const r = spawnSync(process.execPath, ["-e", code(key)], { env: { PATH: process.env.PATH ?? "" }, encoding: "utf8", timeout: 10_000 });
+      expect(r.stderr).toBe("");
+      expect(r.stdout).toBe(`app runs, active ${active}`);
+    }
   });
 
   it("an explicit process.exit still sends a held error, and keeps its exit code", async () => {

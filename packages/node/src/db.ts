@@ -12,34 +12,131 @@
 
 import { registry } from "./context.js";
 import type { OpenSpan } from "./trace.js";
-import { awaitable, cut, isObject, prop, str, typeName } from "./util.js";
+import { awaitable, cut, isObject, prop, settled, str, typeName } from "./util.js";
 
 const WRAPPED = Symbol.for("@genclass/node/db-original");
 const SHAPES_MAX = 500;
 const shapes = new Map<string, string>();
 
+/** A word between double quotes that can be a table's or a column's name ("orders"). */
+const QUOTED_NAME = /^"[A-Za-z_][A-Za-z0-9_.]{0,62}"$/;
+/** Databases whose statements write text between double quotes (MySQL's default, BigQuery, MongoDB's JSON). */
+const QUOTES_TEXT = /mysql|mariadb|tidb|mongo|couch|elastic|opensearch|neo4j|bigquery|hive|spark/i;
+/** Stores whose statement is a command and its arguments: what follows the command is a key or a value. */
+const COMMANDS = /redis|valkey|keydb|dragonfly|memcache/i;
+/** What stands before a value and not before a name: a comparison, a JSON key's colon (not a `::` cast), a bracket. */
+const BEFORE_VALUE = /(?:[=<>[]|(?<!:):|\b(?:like|ilike|regexp|rlike))$/i;
+/** How a PostgreSQL dollar quote opens and closes: `$$` or `$tag$`. */
+const DOLLAR_QUOTE = /\$(?:[A-Za-z_][A-Za-z0-9_]{0,62})?\$/y;
+
+/** Whether the quoted word `q` names something: `before` is the statement up to it, `after` what follows it. */
+const namesColumn = (q: string, before: string, after: string, quotesText: boolean): boolean => {
+  if (!QUOTED_NAME.test(q)) return false;
+  const next = after.trimStart();
+  if (next[0] === ":" && next[1] !== ":") return true; // a JSON key
+  return !quotesText && (next[0] === "." || !BEFORE_VALUE.test(before.trimEnd()));
+};
+
 /**
- * A statement without its literals: quoted text, numbers and hex become `?`, a list of them one `?`, `$1` style
- * placeholders `?`. What is left names tables and columns, never a row's values. Cut to 1000 characters.
+ * A statement without its comments and with `?` for each quoted value. It is read once from the start, so a quote
+ * inside a comment or inside the other kind of quote opens nothing, and a value with no end (a statement cut short)
+ * goes up to the end. Databases differ on whether `\'` ends a value: it is read as MySQL reads it, and when the quotes
+ * then do not come out even, everything from the first such value on is one `?`. Quoted names stay (namesColumn).
  */
-export function sqlShape(v: unknown): string {
+function withoutValues(s: string, db: string): string {
+  const n = s.length;
+  const quotesText = QUOTES_TEXT.test(db) || s.includes("`") || /^\s{0,200}[[{]/.test(s);
+  let out = "";
+  let from = 0;
+  /** Where `out` stood at the first thing that may have been read wrongly; -1 for none. */
+  let doubt = -1;
+  for (let i = 0; i < n; ) {
+    const c = s[i]!;
+    const next = s[i + 1];
+    let end: number;
+    let put = "?";
+    if (c === "'" || c === '"' || c === "`") {
+      let sure = true;
+      let j = i + 1;
+      while (j < n && (s[j] !== c || s[j + 1] === c)) {
+        const escape = s[j] === "\\" && c !== "`";
+        if (escape && s[j + 1] === c) sure = false;
+        j += escape || s[j] === c ? 2 : 1;
+      }
+      out += s.slice(from, i);
+      if (!sure && doubt < 0) doubt = out.length;
+      if (j >= n && doubt >= 0) return `${out.slice(0, doubt)}?`;
+      end = Math.min(j + 1, n);
+      const q = s.slice(i, end);
+      if (j < n && (c === "`" ? q.length <= 130 && !/['"?]/.test(q) : c === '"' && namesColumn(q, out.slice(-40), s.slice(end, end + 40), quotesText))) put = q;
+    } else if ((c === "-" && next === "-") || (c === "#" && (next === " " || next === "\t"))) {
+      const eol = s.slice(i).search(/[\r\n]/);
+      if (eol < 0 && doubt < 0 && !out.trim() && !s.slice(from, i).trim()) {
+        // a comment in front and no line break: the statement was put on one line, so where the comment ends is not known
+        doubt = 0;
+        i += 2;
+        continue;
+      }
+      out += s.slice(from, i);
+      end = eol < 0 ? n : i + eol;
+      put = " ";
+    } else if (c === "/" && next === "*") {
+      out += s.slice(from, i);
+      const close = s.indexOf("*/", i + 2);
+      end = close < 0 ? n : close + 2;
+      put = " ";
+    } else {
+      DOLLAR_QUOTE.lastIndex = i;
+      const tag = c === "$" && !(i > 0 && /[A-Za-z0-9_$]/.test(s[i - 1]!)) ? DOLLAR_QUOTE.exec(s)?.[0] : undefined;
+      if (!tag) {
+        i++;
+        continue;
+      }
+      out += s.slice(from, i);
+      const close = s.indexOf(tag, i + tag.length);
+      end = close < 0 ? n : close + tag.length;
+    }
+    out += put;
+    i = from = end;
+  }
+  return out + s.slice(from);
+}
+
+/**
+ * A command of a key-value store: its name, and of its first argument the word before a colon (`GET cart:?`), which
+ * says what kind of key it is. No argument of a command that signs in or sets the server up is read.
+ */
+function commandShape(s: string): string {
+  const m = /^\s{0,200}([A-Za-z][A-Za-z0-9._-]{0,40})(?:$|\s{1,200}(\S{0,200}))/.exec(s);
+  if (!m) return "";
+  if (!m[2]) return m[1]!;
+  const kind = /^(?:auth|hello|acl|config|migrate|echo)$/i.test(m[1]!) ? undefined : /^[A-Za-z][A-Za-z_-]{0,30}:/.exec(m[2])?.[0];
+  return `${m[1]} ${kind ?? ""}?`;
+}
+
+/**
+ * A statement without its values: comments go, quoted text, numbers and hex become `?`, a list of them one `?`, `$1`
+ * style placeholders `?`. What is left names tables and columns, never a row's values. Cut to 1000 characters. `db`:
+ * the database's name, for what double quotes mean there. The collector has the same rules
+ * (telemetry-worker/src/platform/model.ts sqlShape): change both.
+ */
+export function sqlShape(v: unknown, db = ""): string {
   const raw = cut(str(v), 2000);
-  const had = shapes.get(raw);
+  const key = `${db}\n${raw}`;
+  const had = shapes.get(key);
   if (had !== undefined) return had;
   const shaped = cut(
-    raw
+    (COMMANDS.test(db) || /^\s{0,200}(?:auth|hello)\s/i.test(raw) ? commandShape(raw) : withoutValues(raw, db))
       .replace(/\s{1,2000}/g, " ")
       .trim()
-      .replace(/'(?:[^'\\]|\\.|''){0,2000}'/g, "?")
-      .replace(/"(?:[^"\\]|\\.){0,2000}"/g, (m) => (/^"[A-Za-z_][A-Za-z0-9_.]{0,62}"$/.test(m) ? m : "?"))
-      .replace(/\$\d{1,4}\b/g, "?")
       .replace(/\b0x[0-9a-f]{1,64}\b/gi, "?")
+      .replace(/\$\d{1,4}\b/g, "?")
       .replace(/(?<![A-Za-z0-9_$.])-?\d{1,40}(?:\.\d{1,40})?(?:e[+-]?\d{1,4})?\b/gi, "?")
       .replace(/\(\s?\?(?:\s?,\s?\?){1,2000}\s?\)/g, "(?)"),
     1000,
   );
   if (shapes.size >= SHAPES_MAX) shapes.clear();
-  shapes.set(raw, shaped);
+  shapes.set(key, shaped);
   return shaped;
 }
 
@@ -119,16 +216,7 @@ function call(system: string, orig: (...a: unknown[]) => unknown, self: unknown,
   }
   if (typeof cb === "function") return r;
   if (awaitable(r)) {
-    return Promise.resolve(r).then(
-      (v) => {
-        finish(s, null, v);
-        return v;
-      },
-      (e: unknown) => {
-        finish(s, e ?? new Error("rejected"), undefined);
-        throw e;
-      },
-    );
+    return settled(r, (v) => finish(s, null, v), (e) => finish(s, e ?? new Error("rejected"), undefined));
   }
   // an emitter is returned as it is, even one with a `then` (mysql2's non-promise Query has one that throws)
   const once = prop(r, "once");

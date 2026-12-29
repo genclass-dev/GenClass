@@ -93,3 +93,27 @@ if (mode === "rejection-handler-rethrows") {
   });
   fail(true, "the app's listener throws it again");
 }
+
+// A line written in the app's own `beforeExit` listener, each time Node emits it.
+if (mode === "logs-before-exit") {
+  let n = 0;
+  if (sdk) sdk.logger.info("started");
+  process.on("beforeExit", () => {
+    n++;
+    if (sdk) sdk.logger.info(`beforeExit ${n}`);
+  });
+  process.on("exit", () => process.stdout.write(`beforeExit ran ${n} time(s)\n`));
+}
+
+// The app's own `beforeExit` listener starts work once: the loop turns, and Node emits `beforeExit` again.
+if (mode === "cleanup-before-exit") {
+  let n = 0;
+  if (sdk) sdk.captureException(new Error("held at the first beforeExit"));
+  process.on("beforeExit", () => {
+    if (++n > 1) return;
+    setTimeout(() => {
+      if (sdk) sdk.captureException(new Error("failed while cleaning up"));
+    }, 20);
+  });
+  process.on("exit", () => process.stdout.write(`beforeExit ran ${n} time(s)\n`));
+}

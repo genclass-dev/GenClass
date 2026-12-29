@@ -8,11 +8,18 @@ import { randomFillSync } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { types } from "node:util";
 
-/** The first n UTF-16 units of a text, never ending in half a surrogate pair. */
+/**
+ * A part of a text as a text of its own. In V8 `slice` gives a view that keeps the whole text it was cut from in
+ * memory: a short piece of a 1 MB statement or message, held in a queue or a map, would hold the 1 MB. Joining it to
+ * another text and cutting that makes V8 write the characters out once, so only they are held.
+ */
+export const ownCopy = (part: string): string => ` ${part}`.slice(1);
+
+/** The first n UTF-16 units of a text, never ending in half a surrogate pair. Never keeps the longer text alive. */
 export const cut = (s: string, n: number): string => {
   if (s.length <= n) return s;
   const last = s.charCodeAt(n - 1);
-  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? n - 1 : n);
+  return ownCopy(s.slice(0, last >= 0xd800 && last <= 0xdbff ? n - 1 : n));
 };
 
 /** A value as text; "" when it has none or reading it throws. */
@@ -36,9 +43,9 @@ export const isThenable = (v: unknown): v is PromiseLike<unknown> => {
 };
 
 /**
- * A value the SDK may wait on with `Promise.resolve(v).then(...)`: a native promise, or a thenable that is not an
- * event emitter. An emitter with a `then` (mysql2's non-promise Query, whose `then` throws; a query builder that runs
- * when awaited) is handed back to the app as it is, never awaited by the SDK.
+ * A value whose outcome the SDK may watch (`settled`): a native promise, or a thenable that is not an event emitter.
+ * An emitter with a `then` (mysql2's non-promise Query, whose `then` throws; a query builder that runs when awaited)
+ * is handed back to the app as it is, its `then` never touched.
  */
 export const awaitable = (v: unknown): boolean => {
   try {
@@ -48,6 +55,79 @@ export const awaitable = (v: unknown): boolean => {
     return false;
   }
 };
+
+/** A native promise of the plain class, not a subclass; read from the depth of its prototypes, so any realm's counts. */
+const plainClass = (v: unknown): boolean => {
+  if (!types.isPromise(v)) return false;
+  const up = Object.getPrototypeOf(Object.getPrototypeOf(v) ?? {}) as object | null;
+  return up !== null && Object.getPrototypeOf(up) === null;
+};
+
+type Fn = (...a: unknown[]) => unknown;
+
+/**
+ * Tells `ok` or `fail` how an awaitable value came out, and returns what the app gets in its place:
+ * - a plain promise: a promise that settles the same way (not the same object: a watcher on the app's own promise
+ *   would count as its handler, and Node would no longer end the process for a rejection nobody else handles);
+ * - a lazy thenable or a subclass of Promise (a query that runs when it is awaited, a promise with `.json()`): the
+ *   same object, and nothing is started. Its `then` is replaced until the app first calls it (`await` does), which
+ *   puts it back and sees the outcome. When the app never awaits it, neither function is called;
+ * - a plain promise with fields of its own: `await` never calls its `then`, so its outcome cannot be seen from the same
+ *   object. It comes back as it is and `ok` is called at once, or with `sure` as a plain promise without those fields.
+ */
+export function settled<T>(r: T, ok: (v: unknown) => void, fail: (e: unknown) => void, sure = false): T {
+  const plain = plainClass(r);
+  if (plain && (sure || !Object.getOwnPropertyNames(r).length)) {
+    return Promise.resolve(r).then(
+      (v) => {
+        ok(v);
+        return v;
+      },
+      (e: unknown) => {
+        fail(e);
+        throw e;
+      },
+    ) as T;
+  }
+  try {
+    if (!plain) {
+      const o = r as { then: unknown };
+      const had = Object.getOwnPropertyDescriptor(o, "then");
+      const then = o.then as Fn;
+      const watched = function (this: unknown, onOk?: Fn, onFail?: Fn, ...rest: unknown[]): unknown {
+        try {
+          if (had) Object.defineProperty(o, "then", had);
+          else delete (o as { then?: unknown }).then;
+        } catch {
+          /* it stays: it only calls the original */
+        }
+        try {
+          return Reflect.apply(then, this, [
+            (...v: unknown[]) => {
+              ok(v[0]);
+              return typeof onOk === "function" ? onOk(...v) : v[0];
+            },
+            (...e: unknown[]) => {
+              fail(e[0]);
+              if (typeof onFail === "function") return onFail(...e);
+              throw e[0];
+            },
+            ...rest,
+          ]);
+        } catch (e) {
+          fail(e);
+          throw e;
+        }
+      };
+      Object.defineProperty(o, "then", { value: watched, configurable: true, writable: true, enumerable: had?.enumerable ?? false });
+      return r;
+    }
+  } catch {
+    /* an object that takes no change is left as it is */
+  }
+  ok(undefined);
+  return r;
+}
 
 /** A property of an object the app gave, read without letting a getter's throw escape. */
 export const prop = (o: unknown, key: string): unknown => {

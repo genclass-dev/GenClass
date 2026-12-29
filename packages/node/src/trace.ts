@@ -4,7 +4,9 @@
 // - A trace is sent whole or not at all, decided when its first span in this process ends: sent when it was sampled
 //   (the caller's sampled flag, or `tracesSampleRate` applied to the trace id, so every service with the same rate
 //   picks the same traces), when one of its spans failed or an error was captured in it, or when its server span took
-//   SLOW_MS or more. Until then its finished spans are held, at most HELD_MAX of them.
+//   SLOW_MS or more. A sampled trace's spans are sent as they end. Any other's finished spans are held until it is
+//   decided, at most HELD_MAX of them and HELD_ALL over all traces: past that the trace that has held longest drops
+//   what it holds, so many requests that stay open (event streams) cannot fill the memory.
 // - An error seen in a trace that was not going to be sent turns sending on from that span on.
 // - A span is ended once; ending it again does nothing.
 
@@ -15,6 +17,10 @@ import { cut } from "./util.js";
 export const SLOW_MS = 1000;
 /** Finished spans held per trace until it is decided. */
 export const HELD_MAX = 300;
+/** Finished spans held over all undecided traces. */
+export const HELD_ALL = 5000;
+/** A span made this long after its trace's first span ended starts a trace of its own (Client.span). */
+export const DETACH_MS = 60_000;
 
 export type SpanKind = "server" | "client" | "internal" | "producer" | "consumer";
 
@@ -70,6 +76,8 @@ export interface Trace {
   /** null until decided; then whether its spans are sent. */
   keep: boolean | null;
   held: SpanRecord[];
+  /** When its first span in this process ended. */
+  ended?: number;
 }
 
 /** A span of the app's own, from `withSpan` or `startSpan`. */
@@ -131,6 +139,10 @@ export function cleanAttrs(into: SpanAttrs, attrs: unknown): void {
 
 /** Decides which traces are sent and hands their spans on. */
 export class Tracer {
+  /** The traces that hold spans, the one that began to hold them first in front, and how many they hold. */
+  private readonly holding = new Set<Trace>();
+  private heldAll = 0;
+
   constructor(
     private readonly rate: number,
     readonly ids: Ids,
@@ -141,23 +153,42 @@ export class Tracer {
   /** A new trace, or the caller's when a valid `traceparent` came in. */
   begin(incoming?: Incoming | null): Trace {
     const traceId = incoming ? incoming.traceId : this.ids.trace();
-    return { traceId, sampled: incoming?.sampled === true || inSample(traceId, this.rate), keep: null, held: [] };
+    const sampled = incoming?.sampled === true || inSample(traceId, this.rate);
+    return { traceId, sampled, keep: sampled ? true : null, held: [] };
+  }
+
+  /** Takes what a trace holds out of it. */
+  private release(trace: Trace): SpanRecord[] {
+    const held = trace.held;
+    trace.held = [];
+    this.heldAll -= held.length;
+    this.holding.delete(trace);
+    return held;
   }
 
   /** A span has ended. `root`: it is the trace's first span in this process, so the trace is decided now. */
   end(trace: Trace, span: SpanRecord, root: boolean): void {
+    if (root) trace.ended = span.start + span.ms;
     if (span.status === "error") this.force(trace);
     if (trace.keep === true) {
       this.emit(span);
       return;
     }
     if (trace.keep === false) return;
-    if (trace.held.length < HELD_MAX) trace.held.push(span);
+    // the root ends last: it is never the one left out
+    if (root || trace.held.length < HELD_MAX) {
+      if (this.heldAll >= HELD_ALL) {
+        const longest = this.holding.values().next().value;
+        if (longest) this.release(longest);
+      }
+      trace.held.push(span);
+      this.heldAll++;
+      this.holding.add(trace);
+    }
     if (root) {
-      const keep = trace.sampled || (span.kind === "server" && span.ms >= this.slowMs);
+      const keep = span.kind === "server" && span.ms >= this.slowMs;
       trace.keep = keep;
-      const held = trace.held;
-      trace.held = [];
+      const held = this.release(trace);
       if (keep) for (const s of held) this.emit(s);
     }
   }
@@ -166,9 +197,7 @@ export class Tracer {
   force(trace: Trace): void {
     if (trace.keep === true) return;
     trace.keep = true;
-    const held = trace.held;
-    trace.held = [];
-    for (const s of held) this.emit(s);
+    for (const s of this.release(trace)) this.emit(s);
   }
 }
 
