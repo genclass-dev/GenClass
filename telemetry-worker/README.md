@@ -1811,7 +1811,8 @@ When an onboarding left one person with two apps for one site (one with the data
 into one app and the key of the app that goes away keeps working: `app_keys` (migration 0022) maps that key to the
 remaining app's own key, and a batch that carries it is aggregated, exported and forwarded under the app's key
 (`src/dashboard.ts` `canonicalToken`; the raw batch in R2 keeps the key the page sent). An app's own key always wins;
-deleting the app deletes its extra keys. No route writes the table; add a key by hand:
+deleting the app deletes its extra keys. Both apps have to be in one account: a deleted app's key stops counting on
+another account's app. No route writes the table; add a key by hand:
 
 ```bash
 CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 execute genclass-dashboard --remote \
