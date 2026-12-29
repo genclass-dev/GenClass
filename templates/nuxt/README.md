@@ -4,6 +4,16 @@ A Nuxt 4 app with [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/
 way for Nuxt: the [`@genclass/nuxt`](https://www.npmjs.com/package/@genclass/nuxt) module, one line in
 `nuxt.config.ts`.
 
+**`@genclass/nuxt` is not on npm yet, so `npm install` stops here today.** Until it is: take the `@genclass/nuxt` line
+out of `package.json`, take `modules` and `genclass` out of `nuxt.config.ts`, and add `plugins/genclass.client.ts` with
+the two lines the module would generate:
+
+```ts
+import "@genclass/runtime/auto";
+
+export default defineNuxtPlugin(() => {});
+```
+
 ```bash
 npm install
 npm run dev                                     # http://localhost:3000
@@ -11,8 +21,9 @@ npm run build && node .output/server/index.mjs  # production build
 ```
 
 Type a city quickly in the search box. The API route (`server/api/search.get.ts`) answers in a random 50-900 ms, so an
-older answer can overwrite a newer one: the classic stale typeahead. Open the browser console to see what GenClass
-noticed: one plain-English `[GenClass]` line per finding.
+older answer can overwrite a newer one: the classic stale typeahead. Open the browser console:
+`[GenClass] Model ready` says that it is running, and every finding is one plain-English `[GenClass]` line. A stale answer
+is reported only when your app's state is registered ("What it sees" below).
 
 ## The one line
 

@@ -64,7 +64,7 @@ if (isDevMode()) import("@genclass/runtime/devtools").then((d) => d.mountDevtool
 
 - For one page load: add `?genclass=off` to the URL (nothing is installed).
 - For a browser: `localStorage.genclass = "off"`.
-- For good: remove the import (or run `npx @genclass/runtime remove`).
+- For good: remove the import and run `npm uninstall @genclass/runtime`.
 
 ## Privacy
 

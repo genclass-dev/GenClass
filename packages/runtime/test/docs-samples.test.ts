@@ -67,7 +67,8 @@ declare const express: { json(o?: { type?: string }): unknown };
 declare const app: { post(path: string, parse: unknown, answer: (req: any, res: any) => void): void };
 declare const reducer: (s: { cart: Cart } | undefined, a: { type: string }) => { cart: Cart };
 
-interface ImportMeta { env: { DEV: boolean; PROD: boolean } }
+interface ImportMeta { env: { DEV: boolean; PROD: boolean }; dev: boolean }
+declare function defineNuxtPlugin(setup: () => void): unknown;
 declare function defineNuxtConfig(c: { modules?: string[]; genclass?: import("@genclass/nuxt").ModuleOptions }): unknown;
 declare module "next" {
   interface NextConfig { env?: Record<string, string | undefined> }
