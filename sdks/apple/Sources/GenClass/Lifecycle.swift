@@ -1,0 +1,110 @@
+// The app coming and going, its screens and its controls, and exceptions nobody caught.
+
+import Foundation
+import GenClassCore
+import ObjectiveC
+
+#if canImport(UIKit)
+  import UIKit
+#elseif canImport(AppKit)
+  import AppKit
+#endif
+
+enum Exceptions {
+  private static var old: (@convention(c) (NSException) -> Void)?
+  private static var on = false
+
+  static func install() {
+    guard !on else { return }
+    on = true
+    old = NSGetUncaughtExceptionHandler()
+    NSSetUncaughtExceptionHandler { e in
+      var at = e.callStackReturnAddresses.prefix(Int(GCC_FRAMES_MAX)).map(\.uint64Value)
+      if Client.shared != nil { gcc_crash_exception(e.name.rawValue, e.reason ?? "", &at, Int32(at.count)) }
+      Exceptions.old?(e)
+    }
+  }
+}
+
+enum Lifecycle {
+  private static var on = false
+
+  static func install() {
+    guard !on else { return }
+    on = true
+    let n = NotificationCenter.default
+    func when(_ name: Notification.Name, _ f: @escaping @Sendable (Client) -> Void) {
+      n.addObserver(forName: name, object: nil, queue: nil) { _ in if let c = Client.shared { f(c) } }
+    }
+    #if canImport(UIKit)
+      when(UIApplication.didBecomeActiveNotification) {
+        launched($0)
+        $0.active()
+      }
+      when(UIApplication.willResignActiveNotification) { $0.inactive() }
+      when(UIApplication.didEnterBackgroundNotification) { $0.background() }
+      when(UIApplication.willTerminateNotification) { $0.run.pointee.ended = 1 }
+      when(UIApplication.didReceiveMemoryWarningNotification) { $0.memoryWarning() }
+      if Client.shared?.options.screens ?? true { DispatchQueue.main.async { watchScreens() } }
+    #elseif canImport(AppKit)
+      when(NSApplication.didFinishLaunchingNotification) { launched($0) }
+      when(NSApplication.didBecomeActiveNotification) { $0.active() }
+      when(NSApplication.willResignActiveNotification) { $0.beat() }
+      when(NSApplication.willTerminateNotification) { $0.run.pointee.ended = 1 }
+    #endif
+  }
+
+  private static var measured = false
+
+  /// From the start of the process to the first screen. Not when the system started the app ahead of time.
+  private static func launched(_ c: Client) {
+    if measured { return }
+    measured = true
+    let from = gcc_process_start(), now = nowMs()
+    guard from > 0, now > from, now - from < 60_000, ProcessInfo.processInfo.environment["ActivePrewarm"] != "1", !gcc_debugged() else { return }
+    var s = c.begin("Opening the app")
+    s.sampled = true
+    s.start = Double(from)
+    c.end(s, ok: true, op: "app.start", ms: Double(now - from))
+  }
+
+  #if canImport(UIKit)
+    private static func watchScreens() {
+      typealias Appear = @convention(c) (UIViewController, Selector, Bool) -> Void
+      let sel = #selector(UIViewController.viewDidAppear(_:))
+      if let m = class_getInstanceMethod(UIViewController.self, sel) {
+        let old = unsafeBitCast(method_getImplementation(m), to: Appear.self)
+        let block: @convention(block) (UIViewController, Bool) -> Void = { me, animated in
+          old(me, sel, animated)
+          if let c = Client.shared, c.options.screens, let n = name(of: me) { c.screen(n) }
+        }
+        method_setImplementation(m, imp_implementationWithBlock(block))
+      }
+      typealias Send = @convention(c) (UIApplication, Selector, Selector, AnyObject?, AnyObject?, UIEvent?) -> Bool
+      let send = #selector(UIApplication.sendAction(_:to:from:for:))
+      if let m = class_getInstanceMethod(UIApplication.self, send) {
+        let old = unsafeBitCast(method_getImplementation(m), to: Send.self)
+        let block: @convention(block) (UIApplication, Selector, AnyObject?, AnyObject?, UIEvent?) -> Bool = { me, action, target, sender, event in
+          if let c = Client.shared, c.options.screens, sender is UIControl || sender is UIBarButtonItem {
+            let a = NSStringFromSelector(action)
+            if !a.hasPrefix("_") { c.crumb(GCC_CLICK, a.replacingOccurrences(of: ":", with: "")) }
+          }
+          return old(me, send, action, target, sender, event)
+        }
+        method_setImplementation(m, imp_implementationWithBlock(block))
+      }
+    }
+
+    /// The screen's name from its class, for the app's own classes: `BookingViewController` is `Booking`.
+    private static func name(of v: UIViewController) -> String? {
+      guard Bundle(for: type(of: v)).bundlePath.hasPrefix(Bundle.main.bundlePath) else { return nil }
+      var n = String(describing: type(of: v))
+      if n.contains("<") || n.contains("Hosting") { return nil }
+      for end in ["ViewController", "Controller", "VC"] where n.hasSuffix(end) && n.count > end.count {
+        n.removeLast(end.count)
+        break
+      }
+      return n
+    }
+  #endif
+}

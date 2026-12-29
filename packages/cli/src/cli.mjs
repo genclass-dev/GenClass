@@ -70,6 +70,7 @@ const HELP = [
     ["npx genclass monitors", "scheduled jobs and uptime checks (monitors add <address> --every 5 | monitors remove <name>)"],
     ["npx genclass releases", "each release's sessions, crash-free rate and share of the last day"],
     ["npx genclass sourcemaps", "uploaded source maps (sourcemaps upload <dir> --release <name>; from CI with GENCLASS_SECRET_KEY, the app's secret key; sourcemaps delete <id>)"],
+    ["npx genclass symbols", "make crashes of an iPhone, iPad, Mac or Apple TV app show the function, file and line: reads the newest Xcode archive, or the build you name (symbols App.xcarchive), and sends its line numbers, never your source"],
     ["npx genclass migrate sentry", "keep Sentry and see its errors here too: what was found, the plan, the DSN line for each variable (--dry-run)"],
   ]],
   ["Act", [
@@ -354,7 +355,7 @@ export async function run(argv, ctx = {}) {
   // the commands that take words after their name: sections, picks, subcommands, a question
   const words = rest.filter((a) => !a.startsWith("-"));
   const flags = rest.filter((a) => a.startsWith("-"));
-  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "sessions", "live", "heatmap", "issue", "resolve", "ignore", "reopen", "trace", "logs", "monitors", "sourcemaps", "migrate"];
+  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "sessions", "live", "heatmap", "issue", "resolve", "ignore", "reopen", "trace", "logs", "monitors", "sourcemaps", "symbols", "migrate"];
   if (flags.length || (words.length && !WORDY.includes(cmd))) {
     const bad = flags[0] ?? words[0];
     err(`genclass: unknown ${bad.startsWith("-") ? "option" : "command"} ${c.bold(bad)}\n\n${usage()}`);
@@ -454,6 +455,7 @@ export async function run(argv, ctx = {}) {
     if (!["upload", "delete"].includes(words[0])) return usageErr(`there is no ${c.bold(words[0])}. Try ${c.cyan("npx genclass sourcemaps upload dist")}`);
   }
   if (cmd === "sourcemaps" && o.release !== undefined && words[0] !== "upload") return usageErr("--release is for sourcemaps upload");
+  if (cmd === "symbols" && words.length > 1) return usageErr(`name one build. Try ${c.cyan("npx genclass symbols path/to/App.xcarchive")}, or ${c.cyan("npx genclass symbols")} for the newest one`);
   if (cmd === "migrate" && (words.length > 1 || (words[0] && words[0].toLowerCase() !== "sentry"))) return usageErr(`GenClass moves apps from Sentry. Try ${c.cyan("npx genclass migrate sentry")}`);
   // signed out, the runtime CLI's own command still knows an app's private dashboard link (.genclass.local): it is
   // printed as before, with no sign-in and no Pro (it is on this machine already)
@@ -463,7 +465,7 @@ export async function run(argv, ctx = {}) {
   // (a local address too: it gets its own answer there, never a Pro card for the production problems)
   const pageFix = cmd === "fix" && words.length === 1 && (await import("./fix-page.mjs").then((m) => m.isAddress(words[0]) || m.isLocalPage(words[0])));
   // a source-map upload from CI carries the app's secret key, not a sign-in: genclass.dev checks the key
-  const ciUpload = cmd === "sourcemaps" && words[0] === "upload" && !!process.env.GENCLASS_SECRET_KEY?.trim();
+  const ciUpload = ((cmd === "sourcemaps" && words[0] === "upload") || cmd === "symbols") && !!process.env.GENCLASS_SECRET_KEY?.trim();
   if (cmd !== null && !["setup", "status"].includes(cmd) && !pageFix && !ciUpload) {
     const gate = await paid();
     if (gate !== 0) return gate;
@@ -473,7 +475,7 @@ export async function run(argv, ctx = {}) {
   if (cmd === "analytics") return upsold((await import("./views.mjs")).analytics({ ...o, section: words[0] ?? null }));
   if (cmd === "sessions") return upsold((await import("./sessions.mjs")).sessions({ ...o, words }));
   if (["recordings", "recording", "live", "heatmap"].includes(cmd)) return upsold((await import("./watch.mjs"))[cmd]({ ...o, what: words[0] ?? null }), !o.print);
-  if (["issues", "issue", "resolve", "ignore", "reopen", "traces", "trace", "speed", "logs", "monitors", "releases", "sourcemaps"].includes(cmd)) return upsold((await import("./platform.mjs"))[cmd]({ ...o, words }), !o.print && !ciUpload);
+  if (["issues", "issue", "resolve", "ignore", "reopen", "traces", "trace", "speed", "logs", "monitors", "releases", "sourcemaps", "symbols"].includes(cmd)) return upsold((await import("./platform.mjs"))[cmd]({ ...o, words }), !o.print && !ciUpload);
   if (cmd === "migrate") return upsold((await import("./migrate.mjs")).migrate({ ...o, what: words[0] ?? "sentry" }));
   if (cmd === "agent") {
     if (words[0] === "link") return (await import("./manage.mjs")).agentLink(o);
@@ -634,7 +636,7 @@ export const COMMANDS = [
   "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "sessions", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
   "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version", "wrapped",
   // the platform's last, so that a mistyped older command keeps its meaning on a tie ("logn" is login, not logs)
-  "issues", "issue", "resolve", "ignore", "reopen", "traces", "trace", "speed", "logs", "monitors", "releases", "sourcemaps", "migrate",
+  "issues", "issue", "resolve", "ignore", "reopen", "traces", "trace", "speed", "logs", "monitors", "releases", "sourcemaps", "symbols", "migrate",
 ];
 
 /** The command a mistyped one is closest to (at most two edits away), or null. */

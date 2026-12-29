@@ -1522,8 +1522,14 @@ export async function sourcemaps(o = {}, deps = {}) {
   return 0;
 }
 
+/** `symbols [build]`: an Apple app's build, read with Xcode's tools and sent as maps (symbols.mjs, `sourcemaps upload`). */
+export async function symbols(o = {}, deps = {}) {
+  const { symbols: read } = await import("./symbols.mjs");
+  return read(o, { ...deps, send: (dir) => upload({ ...o, release: undefined }, deps, dir, { title: "Symbols", from: o.words?.[0], one: "symbol file" }) });
+}
+
 /** `sourcemaps upload <dir>`: every map under the folder, one request each; what was sent, never what a map holds. */
-async function upload(o, deps, dir) {
+async function upload(o, deps, dir, as = { title: "Source maps", from: undefined, one: "source map" }) {
   const env = deps.env ?? process.env;
   const secret = typeof env.GENCLASS_SECRET_KEY === "string" && env.GENCLASS_SECRET_KEY.trim() ? env.GENCLASS_SECRET_KEY.trim() : null;
   if (secret && !SECRET_RE.test(secret)) {
@@ -1559,7 +1565,7 @@ async function upload(o, deps, dir) {
     send = (body, q) => postRaw(host, `/api/platform/sourcemaps?${new URLSearchParams(q)}`, secret, body, deps.fetchFn);
     if (!o.json) {
       out();
-      out(`  ${c.bold("Source maps")}${c.gray("  with the app's secret key")}`);
+      out(`  ${c.bold(as.title)}${c.gray("  with the app's secret key")}`);
     }
   } else {
     const picked = await open(o, deps, "sourcemaps upload");
@@ -1570,7 +1576,7 @@ async function upload(o, deps, dir) {
     if (!r.ok) return refuse(r, { what: "Source maps", command: "sourcemaps upload", browserUrl: target.dashboard_url, json: o.json, list: true });
     host = creds.host;
     send = (body, q) => postRaw(creds.host, `/api/cli/platform/sourcemaps?${new URLSearchParams({ app: target.id, ...q })}`, creds.access_token, body, deps.fetchFn);
-    if (!o.json) title("Source maps", `from ${clean(posix(relative(o.cwd ?? process.cwd(), root)) || ".", 30)}`);
+    if (!o.json) title(as.title, `from ${clean(as.from ?? (as.title === "Symbols" ? "the newest archive" : posix(relative(o.cwd ?? process.cwd(), root)) || "."), 30)}`);
   }
   const paths = findMaps(root);
   if (!paths.length) {
@@ -1628,7 +1634,7 @@ async function upload(o, deps, dir) {
     return 1;
   }
   out();
-  if (sent.length) good(`Sent ${n(sent.length)} of ${many(paths.length, "source map")} (${bytes(total)})${release ? ` for ${clean(release, 64)}` : ""}.`);
+  if (sent.length) good(`Sent ${n(sent.length)} of ${many(paths.length, as.one)} (${bytes(total)})${release ? ` for ${clean(release, 64)}` : ""}.`);
   if (failed.length) bad(`${n(failed.length)} not sent.`);
   if (sent.some((x) => !x.debugId) && !release) note("Maps without a debug id are matched by their file's name. Add --release with the release your SDK names, so each release's stacks are read with its own maps.");
   out();

@@ -58,6 +58,8 @@
 // for showing the frame; nothing in this module stores them, and model.ts never keeps source lines an SDK sends.
 // Never throws: a missing, unreadable or broken map leaves its frames as they were. Reading up to MAPS_PER_CALL maps
 // of up to MAP_MAX_BYTES costs up to about a second of CPU, so it belongs on the path that shows an error, not ingest.
+// One exception (resolveNative): a crash of an Apple app is only addresses until its map is read, so its map is read
+// before it is grouped. Crashes are rare next to script errors, and the cache keeps the map for the next one.
 //
 // R2's get, delete and list are optional in BucketLike: without get nothing is mapped; without delete the rows go and
 // the objects stay.
@@ -77,7 +79,7 @@
 import type { BucketLike } from "../collector.js";
 import type { D1Like } from "../dashboard.js";
 import { cut, filePath, inflate } from "../sentry.js";
-import { cleanName, FRAMES_MAX, type PFrame } from "./model.js";
+import { cleanName, FRAMES_MAX, type PBatch, type PError, type PFrame } from "./model.js";
 
 // --------------------------------------------------------------------------------------------- limits
 
@@ -305,6 +307,11 @@ export class SourceMapIndex {
   readonly debugId?: string;
   /** Segments decoded, over every section. */
   readonly segments: number;
+  /**
+   * The map is of a program, not of a script (`"x_genclass": "native"`, written by `npx genclass symbols`): a segment's
+   * name is the function the place is in, and its second line, when there is one, why the program stops there.
+   */
+  readonly native: boolean;
   /** @internal */
   private readonly parts: Part[];
   /** Line starts of the sources' texts by "<section>:<source>", worked out when first needed; `indexed` counts them. */
@@ -312,8 +319,9 @@ export class SourceMapIndex {
   private indexed = 0;
 
   /** @internal Use buildSourceMapIndex. */
-  constructor(parts: Part[], file: string | undefined, debugId: string | undefined) {
+  constructor(parts: Part[], file: string | undefined, debugId: string | undefined, native = false) {
     this.parts = parts;
+    this.native = native;
     if (file) this.file = file;
     if (debugId) this.debugId = debugId;
     let n = 0;
@@ -629,7 +637,7 @@ export function buildSourceMapIndex(map: unknown): SourceMapResult {
     }
     const part = decodePart(map, 0, 0, room);
     if (typeof part === "string") return { ok: false, error: part };
-    return { ok: true, index: new SourceMapIndex([part], file, debugId) };
+    return { ok: true, index: new SourceMapIndex([part], file, debugId, map.x_genclass === "native") };
   } catch {
     return { ok: false, error: "the map could not be read" };
   }
@@ -917,8 +925,10 @@ export type MappedFrame = PFrame & {
     /** 1-based. */
     line: number;
     col: number;
-    /** The function's original name, from the map at its caller's call site. */
+    /** The function's original name, from the map at its caller's call site; a program's map names it itself. */
     fn?: string;
+    /** Why a program stops at this place, when its map says so ("Index out of range"). */
+    why?: string;
     /** The source is a library's (the map's ignore list, or node_modules). */
     lib?: true;
     /** Up to CONTEXT_LINES lines either side, from the map's sourcesContent. */
@@ -1030,7 +1040,7 @@ export async function symbolicate(
       c.frames.push(w.j);
     }
     // one map in memory at a time (and what the cache keeps): a frame's place and context are read while its map is
-    const pos = new Map<number, { p: OriginalPosition; context?: SourceContext }>();
+    const pos = new Map<number, { p: OriginalPosition; native: boolean; context?: SourceContext }>();
     const used: string[] = [];
     const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
     for (const { row, frames: js } of chosen.values()) {
@@ -1047,18 +1057,20 @@ export async function symbolicate(
         const p = index.originalPositionFor(f.line!, f.col!);
         if (!p) continue;
         const context = index.contextFor(p, CONTEXT_LINES);
-        pos.set(j, { p, ...(context ? { context } : {}) });
+        pos.set(j, { p, native: index.native, ...(context ? { context } : {}) });
       }
       index = null;
     }
     let mapped = 0;
-    for (const [j, { p, context }] of pos) {
-      const callerName = pos.get(j - 1)?.p.name;
+    for (const [j, { p, native, context }] of pos) {
+      const [own, why] = native ? (p.name ?? "").split("\n", 2) : [];
+      const callerName = native ? own : pos.get(j - 1)?.p.name;
       out[j]!.orig = {
         file: sourcePath(p.source),
         line: p.line,
         col: p.col,
         ...(callerName ? { fn: cut(callerName, FN_MAX) } : {}),
+        ...(why ? { why: cut(why, FN_MAX) } : {}),
         ...(p.lib ? { lib: true as const } : {}),
         ...(context ? { context } : {}),
       };
@@ -1075,4 +1087,40 @@ export async function symbolicate(
   } catch {
     return { frames: list.map((f) => ({ ...f })), mapped: 0 };
   }
+}
+
+/** SDKs whose stacks are places in a program: a function's name, file and line are only in the build's uploaded map. */
+const NATIVE_SDK = /^genclass-apple\//;
+/** What an SDK sends as the message when the program holds no reason for the stop (sdks/apple CrashReport.swift). */
+const NO_REASON = "A check in the app's own code failed";
+
+/**
+ * A program's errors with their functions, files and lines, before they are grouped and stored: a stack of bare
+ * addresses would make a new issue with every build. An error is left as it came when its build's map was not uploaded.
+ * Reads at most one statement per error, and nothing for a batch of any other SDK. Never throws.
+ */
+export async function resolveNative(db: D1Like, bucket: BucketLike, token: string, batch: PBatch, now: Date): Promise<PBatch> {
+  if (!batch.sdk || !NATIVE_SDK.test(batch.sdk) || !batch.errors.some((e) => e.debugIds)) return batch;
+  const errors: PError[] = [];
+  for (const e of batch.errors) {
+    const { frames, mapped } = e.debugIds ? await symbolicate(db, bucket, token, e.frames, { debugIds: e.debugIds, release: batch.release }, now) : { frames: [], mapped: 0 };
+    if (!mapped) {
+      errors.push(e);
+      continue;
+    }
+    const why = frames[frames.length - 1]?.orig?.why;
+    const known = new Set(frames.filter((f) => f.orig).map((f) => f.file));
+    errors.push({
+      ...e,
+      ...(why && e.message === NO_REASON ? { message: why } : {}),
+      frames: frames.flatMap(({ orig, ...f }): PFrame[] => {
+        // code the compiler added between two of the app's functions has no line and says nothing
+        if (!orig) return f.fn?.startsWith("0x") && f.file && known.has(f.file) ? [] : [f];
+        const fn = orig.fn ?? f.fn;
+        // its place in the program is of no more use, and no other map may be asked for it again
+        return [{ ...(fn ? { fn } : {}), file: orig.file, line: orig.line, ...(orig.lib ? {} : { app: true as const }) }];
+      }),
+    });
+  }
+  return { ...batch, errors };
 }

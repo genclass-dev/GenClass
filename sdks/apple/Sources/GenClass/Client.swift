@@ -1,0 +1,450 @@
+// The running client: what is recorded waits here, is written to a file, and is sent.
+//
+// Invariants:
+// - All state is used on `q`, a serial queue in the background, except the run's file, whose writes are locked in C.
+//   The app's own threads only hand work over; they never wait for it. One exception: when the last run crashed within
+//   10 seconds of its start, `start` waits up to 2 seconds for that report to leave, because an app that crashes while
+//   it starts would otherwise never get to send it.
+// - Records are written to a file before they are sent and the file goes when the collector has them, so a crash report
+//   survives a phone with no signal. Files older than 7 days or past FILES_MAX are dropped, unsent.
+
+import Foundation
+import GenClassCore
+
+let VERSION = "0.1.0"
+
+struct Span: Sendable {
+  var traceId: String
+  var spanId: String
+  var parentId: String?
+  var sampled: Bool
+  var name: String
+  var start: Double
+  @TaskLocal static var current: Span?
+
+  static func hex(_ bytes: Int) -> String { (0..<bytes).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined() }
+}
+
+func nowMs() -> UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) }
+
+final class Client: @unchecked Sendable {
+  private static let lock = NSLock()
+  private static var current: Client?
+  static var shared: Client? {
+    lock.lock()
+    defer { lock.unlock() }
+    return current
+  }
+
+  let options: GenClass.Options
+  let release: String
+  let environment: String
+  let service: String
+  let run: UnsafeMutablePointer<gcc_run>
+  let dir: URL
+  private let runDir: URL
+  private let lockFd: Int32
+  private let q = DispatchQueue(label: "dev.genclass.client", qos: .utility)
+  private let transport: Transport
+  private var hangs: Hangs?
+
+  // on q
+  private var errors: [[String: Any]] = []
+  private var spans: [[String: Any]] = []
+  private var logs: [[String: Any]] = []
+  private var metrics: [String: [String: Any]] = [:]
+  private var sessions: [[String: Any]] = []
+  private var flushing: DispatchWorkItem?
+  private var flushAt = DispatchTime.distantFuture
+  private var failed: [String: UInt64] = [:]
+  private var leftAt: UInt64 = 0
+
+  // ---- starting and stopping
+
+  static func start(key: String?, options: GenClass.Options) {
+    guard let key, key.range(of: "^gc_[A-Za-z0-9]{22}$", options: .regularExpression) != nil else {
+      print("GenClass: no project key, so nothing is recorded. Pass it as GenClass.start(key: \"gc_...\").")
+      return
+    }
+    // Xcode's canvas starts the app for every keystroke
+    if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" { return }
+    lock.lock()
+    guard current == nil, let c = Client(key: key, options: options) else {
+      lock.unlock()
+      return
+    }
+    current = c
+    lock.unlock()
+    // outside the lock: what this installs asks for `shared` itself
+    c.begin()
+  }
+
+  static func stop() {
+    lock.lock()
+    let c = current
+    current = nil
+    lock.unlock()
+    c?.end()
+  }
+
+  private init?(key: String, options: GenClass.Options) {
+    self.options = options
+    let info = Bundle.main.infoDictionary ?? [:]
+    let name = (info["CFBundleName"] as? String) ?? ProcessInfo.processInfo.processName
+    let version = (info["CFBundleShortVersionString"] as? String) ?? "0"
+    let build = info["CFBundleVersion"] as? String
+    release = options.release ?? "\(name)@\(version)" + (build.map { "+\($0)" } ?? "")
+    environment = options.environment ?? Client.builtFor
+    service = options.service ?? (info["CFBundleDisplayName"] as? String) ?? name
+    #if os(tvOS)
+      let place = FileManager.SearchPathDirectory.cachesDirectory
+    #else
+      let place = FileManager.SearchPathDirectory.applicationSupportDirectory
+    #endif
+    guard let root = FileManager.default.urls(for: place, in: .userDomainMask).first else { return nil }
+    dir = root.appendingPathComponent("dev.genclass/\(Bundle.main.bundleIdentifier ?? name)/\(key.suffix(8))", isDirectory: true)
+    let sid = Span.hex(16)
+    runDir = dir.appendingPathComponent("runs/\(sid)", isDirectory: true)
+    do {
+      try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
+    } catch { return nil }
+    lockFd = gcc_lock(runDir.appendingPathComponent("lock").path)
+    guard lockFd >= 0, let r = gcc_run_open(runDir.appendingPathComponent("run").path) else { return nil }
+    run = r
+    r.pointee.started = nowMs()
+    r.pointee.beat = r.pointee.started
+    r.pointee.boot = gcc_boot_time()
+    r.pointee.debugger = gcc_debugged() ? 1 : 0
+    gcc_run_set_sid(r, sid)
+    gcc_run_set_release(r, release)
+    gcc_run_set_environment(r, environment)
+    gcc_run_set_os(r, Client.os)
+    transport = Transport(key: key, endpoint: options.endpoint, dir: dir.appendingPathComponent("queue", isDirectory: true), debug: options.debug)
+  }
+
+  private func begin() {
+    if Thread.isMainThread { gcc_main_set() }
+    gcc_images_start()
+    if options.crashes {
+      if !gcc_crash_install(runDir.appendingPathComponent("crash").path) { say("crash reports are off: their file cannot be opened") }
+      Exceptions.install()
+    }
+    let sid = String(cString: gcc_run_sid(run))
+    let sent = DispatchSemaphore(value: 0)
+    var early = false
+    // looking for a crash just after the last start is only names and sizes of files; reading it is done on q
+    if let last = lastRuns().first, let r = EndedRun(dir: last), let c = r.crash, c.ts >= r.run.started, c.ts - r.run.started < 10_000 { early = true }
+    q.async { [self] in
+      collectEnded()
+      sessions.append(["sid": sid, "status": "ok", "ts": nowMs()])
+      flush { sent.signal() }
+    }
+    atexit { Client.shared?.run.pointee.ended = 1 }
+    Lifecycle.install()
+    if options.requests { Requests.install() }
+    if options.hangSeconds > 0, Thread.isMainThread { hangs = Hangs(seconds: options.hangSeconds, file: runDir.appendingPathComponent("hang")) }
+    if early { _ = sent.wait(timeout: .now() + 2) }
+    say("started, \(release), \(environment)")
+  }
+
+  private func end() {
+    hangs?.stop()
+    gcc_crash_uninstall()
+    run.pointee.ended = 1
+    q.async { [self] in
+      flush {}
+      gcc_unlock(lockFd)
+      try? FileManager.default.removeItem(at: runDir)
+    }
+  }
+
+  func say(_ s: String) { if options.debug { print("GenClass: \(s)") } }
+
+  // ---- runs that are over
+
+  private func lastRuns() -> [URL] {
+    let all = (try? FileManager.default.contentsOfDirectory(at: dir.appendingPathComponent("runs"), includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+    func when(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+    return all.filter { $0.lastPathComponent != runDir.lastPathComponent }.sorted { when($0) > when($1) }
+  }
+
+  private func collectEnded() {
+    for (i, d) in lastRuns().enumerated() {
+      // a lock that can be taken belongs to nobody: that process is gone
+      let fd = gcc_lock(d.appendingPathComponent("lock").path)
+      guard fd >= 0 else { continue }
+      if i < 10, let e = EndedRun(dir: d) {
+        let how = e.ending(release: release, os: Client.os, boot: run.pointee.boot)
+        var body = head(release: e.release, environment: e.environment)
+        if let x = how.error { body["errors"] = [x] }
+        if let s = how.status { body["sessions"] = [["sid": e.sid, "status": s, "ts": e.crash?.ts ?? max(e.run.beat, e.run.started)] as [String: Any]] }
+        if how.error != nil || how.status != nil { transport.keep(body) }
+        if let x = how.error { say("the last run ended with: \(x["type"] ?? ""), \(x["message"] ?? "")") }
+      }
+      try? FileManager.default.removeItem(at: d)
+      gcc_unlock(fd)
+    }
+  }
+
+  // ---- what is recorded
+
+  private func head(release: String, environment: String) -> [String: Any] {
+    ["schema": "genclass-ingest/1", "source": "other", "sdk": "genclass-apple/\(VERSION)", "service": service, "release": release, "environment": environment, "platform": Client.platform]
+  }
+
+  func crumb(_ kind: Int, _ label: String, status: Int = 0, ms: Double? = nil) {
+    let t = Scrub.text(label, max: 110)
+    gcc_run_crumb(run, UInt8(kind), t, UInt16(clamping: status), ms.map { UInt32(clamping: Int($0)) } ?? UInt32.max, nowMs())
+  }
+
+  func screen(_ name: String) {
+    let n = Scrub.text(name, max: 60)
+    if n.isEmpty || n == String(cString: gcc_run_screen(run)) { return }
+    gcc_run_set_screen(run, n)
+    crumb(GCC_NAV, n)
+  }
+
+  func report(_ error: any Error, level: GenClass.Level, frames: [UInt64], file: String, line: Int, function: String) {
+    let ns = error as NSError
+    let swift = !(type(of: error) is NSError.Type)
+    let type = swift ? String(describing: Swift.type(of: error)) : ns.domain
+    let message = error is LocalizedError || !swift ? "\(ns.localizedDescription)\(swift ? "" : " (\(ns.code))")" : String(describing: error)
+    var e: [String: Any] = ["type": Scrub.text(type, max: 60), "message": Scrub.text(message), "level": level.rawValue, "handled": true]
+    let at = frames.map(Address.init)
+    add(e: &e) { e in
+      var (f, ids) = Symbols().frames(at, exact: false)
+      // the place Swift told us, instead of an address
+      let here: [String: Any] = ["fn": function, "file": file, "line": line, "app": true]
+      if f.isEmpty { f = [here] } else { f[f.count - 1] = here }
+      if !f.contains(where: { ($0["file"] as? String).map { ids[$0] != nil } ?? false }) { ids = [:] }
+      e["frames"] = f
+      if !ids.isEmpty { e["debugIds"] = ids }
+    }
+    crumb(GCC_ERROR, type)
+  }
+
+  /// Fills in what every error has and queues it.
+  func add(e: inout [String: Any], _ more: @escaping (inout [String: Any]) -> Void = { _ in }) {
+    let ts = nowMs()
+    e["ts"] = e["ts"] ?? ts
+    let screen = String(cString: gcc_run_screen(run))
+    if e["route"] == nil, !screen.isEmpty { e["route"] = screen }
+    let crumbs = EndedRun.crumbs(run, before: ts)
+    if !crumbs.isEmpty { e["crumbs"] = crumbs }
+    if e["traceId"] == nil, let s = Span.current {
+      e["traceId"] = s.traceId
+      e["spanId"] = s.spanId
+    }
+    let made = e
+    q.async { [self] in
+      guard errors.count < 20 else { return }
+      var e = made
+      more(&e)
+      if run.pointee.errored == 0 {
+        run.pointee.errored = 1
+        e["first"] = true
+        sessions.append(["sid": String(cString: gcc_run_sid(run)), "status": "errored", "ts": ts])
+      }
+      errors.append(e)
+      flush(within: 1)
+    }
+  }
+
+  func log(_ message: String, level: GenClass.Level, values: [String: Any]) {
+    var attrs: [String: Any] = [:]
+    for (k, v) in values.prefix(16) {
+      switch v {
+      case let b as Bool: attrs[k] = b
+      case let n as NSNumber: attrs[k] = n
+      default: attrs[k] = Scrub.text(String(describing: v), max: 200)
+      }
+    }
+    var o: [String: Any] = ["ts": nowMs(), "level": level.rawValue, "body": Scrub.text(message, max: 1000), "attrs": attrs]
+    if let s = Span.current {
+      o["traceId"] = s.traceId
+      o["spanId"] = s.spanId
+    }
+    if level == .error || level == .fatal || level == .warning { crumb(GCC_LOG, message) }
+    let line = o
+    q.async { [self] in
+      if logs.count < 500 { logs.append(line) }
+      flush(within: 30)
+    }
+  }
+
+  func metric(_ name: String, type: String, value: Double, unit: String?, tags: [String: String]) {
+    guard value.isFinite else { return }
+    let key = "\(type) \(name) \(unit ?? "") \(tags.sorted { $0.key < $1.key })"
+    let ts = nowMs()
+    q.async { [self] in
+      var m = metrics[key] ?? ["name": name, "type": type, "value": 0.0, "tags": tags]
+      if metrics[key] == nil, metrics.count >= 500 { return }
+      if let unit { m["unit"] = unit }
+      m["value"] = type == "counter" ? (m["value"] as? Double ?? 0) + value : value
+      m["ts"] = ts
+      metrics[key] = m
+      flush(within: 30)
+    }
+  }
+
+  // ---- time
+
+  func begin(_ name: String) -> Span {
+    let up = Span.current
+    return Span(
+      traceId: up?.traceId ?? Span.hex(16), spanId: Span.hex(8), parentId: up?.spanId,
+      sampled: up?.sampled ?? (Double.random(in: 0..<1) < options.sampleRate), name: Scrub.text(name, max: 100), start: Date().timeIntervalSince1970 * 1000)
+  }
+
+  func end(_ s: Span, ok: Bool, kind: String = "internal", op: String = "function", attrs: [String: Any] = [:], link: [String: String]? = nil, ms: Double? = nil) {
+    guard s.sampled else { return }
+    var o: [String: Any] = [
+      "traceId": s.traceId, "spanId": s.spanId, "name": s.name, "kind": kind, "op": op, "start": s.start,
+      "ms": max(0, ms ?? Date().timeIntervalSince1970 * 1000 - s.start), "status": ok ? "ok" : "error", "service": service,
+    ]
+    if let p = s.parentId { o["parentId"] = p }
+    if !attrs.isEmpty { o["attrs"] = attrs }
+    if let link { o["link"] = link }
+    let span = o
+    q.async { [self] in
+      if spans.count < 500 { spans.append(span) }
+      flush(within: 30)
+    }
+  }
+
+  /// A request the app made with URLSession, when it is over.
+  func request(_ method: String, _ url: URL, status: Int, error: (any Error)?, ms: Double, server: (trace: String, span: String)?) {
+    let route = Scrub.route(url.path)
+    let what = "\(method) \(route)"
+    crumb(GCC_REQUEST, what, status: status, ms: ms)
+    var s = begin(what)
+    s.start = Date().timeIntervalSince1970 * 1000 - ms
+    var attrs: [String: Any] = ["method": method, "route": route, "host": url.host ?? ""]
+    if status > 0 { attrs["status"] = status }
+    let link = server.map { ["traceId": $0.trace, "spanId": $0.span] }
+    end(s, ok: error == nil && status < 500, kind: "client", op: "http", attrs: attrs, link: link, ms: ms)
+    guard status >= 500 else { return }
+    let ts = nowMs()
+    var e: [String: Any] = [
+      "type": "RequestFailed", "message": "\(what) answered \(status)", "level": "error", "handled": true, "ts": ts,
+      "fingerprint": ["RequestFailed", what, url.host ?? ""],
+    ]
+    // the server's own error is in this trace, when it runs GenClass too: the two are shown as one story
+    if let server {
+      e["traceId"] = server.trace
+      e["spanId"] = server.span
+    }
+    let made = e
+    q.async { [self] in
+      // one a minute for each kind of request
+      if let last = failed[what], ts - last < 60_000 { return }
+      if failed.count > 200 { failed = [:] }
+      failed[what] = ts
+      var e = made
+      add(e: &e)
+    }
+  }
+
+  // ---- the app comes and goes
+
+  func active() {
+    run.pointee.active = 1
+    run.pointee.beat = nowMs()
+    hangs?.resume()
+    q.async { [self] in
+      // back after half an hour is a new session
+      if leftAt > 0, nowMs() - leftAt > 30 * 60_000 {
+        let sid = Span.hex(16)
+        gcc_run_set_sid(run, sid)
+        run.pointee.errored = 0
+        sessions.append(["sid": sid, "status": "ok", "ts": nowMs()])
+        flush(within: 1)
+      }
+      leftAt = 0
+    }
+  }
+
+  func inactive() {
+    run.pointee.active = 0
+    run.pointee.beat = nowMs()
+    hangs?.pause()
+  }
+
+  func background() {
+    inactive()
+    let ts = nowMs()
+    q.async { [self] in
+      leftAt = ts
+      #if os(iOS) || os(tvOS) || os(visionOS)
+        // the system gives a few seconds to finish; what is not sent by then stays in its file
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "GenClass sends what it holds") { [weak self] expired in
+          guard !expired, let self else { return }
+          let done = DispatchSemaphore(value: 0)
+          q.async { self.flush { done.signal() } }
+          _ = done.wait(timeout: .now() + 5)
+        }
+      #else
+        flush {}
+      #endif
+    }
+  }
+
+  func beat() { run.pointee.beat = nowMs() }
+  func memoryWarning() {
+    run.pointee.mem_warned = nowMs()
+    crumb(GCC_OTHER, "memory warning")
+  }
+
+  // ---- sending (on q)
+
+  private func flush(within seconds: Double) {
+    let at = DispatchTime.now() + seconds
+    if flushing != nil, flushAt <= at { return }
+    flushing?.cancel()
+    let w = DispatchWorkItem { [weak self] in self?.flush {} }
+    flushing = w
+    flushAt = at
+    q.asyncAfter(deadline: at, execute: w)
+  }
+
+  private func flush(done: @escaping @Sendable () -> Void) {
+    flushing?.cancel()
+    flushing = nil
+    if !(errors.isEmpty && spans.isEmpty && logs.isEmpty && metrics.isEmpty && sessions.isEmpty) {
+      var body = head(release: release, environment: environment)
+      if !errors.isEmpty { body["errors"] = errors }
+      if !spans.isEmpty { body["spans"] = spans }
+      if !logs.isEmpty { body["logs"] = logs }
+      if !metrics.isEmpty { body["metrics"] = Array(metrics.values) }
+      if !sessions.isEmpty { body["sessions"] = Array(sessions.prefix(50)) }
+      transport.keep(body)
+      (errors, spans, logs, metrics, sessions) = ([], [], [], [:], [])
+    }
+    transport.send(then: done)
+  }
+
+  // ---- what this is
+
+  private static var builtFor: String {
+    #if DEBUG
+      return "development"
+    #else
+      return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt" ? "testflight" : "production"
+    #endif
+  }
+  static let os: String = {
+    let v = ProcessInfo.processInfo.operatingSystemVersion
+    return "\(platform) \(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+  }()
+  static var platform: String {
+    #if os(iOS)
+      return "ios"
+    #elseif os(tvOS)
+      return "tvos"
+    #elseif os(visionOS)
+      return "visionos"
+    #else
+      return "macos"
+    #endif
+  }
+}

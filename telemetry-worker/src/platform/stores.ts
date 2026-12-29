@@ -18,6 +18,7 @@ import type { PBatch } from "./model.js";
 import { recordCheckIns, type MonitorChange } from "./monitors.js";
 import { recordTimings, recordVitals } from "./perf.js";
 import { recordRelease, recordSessions } from "./releases.js";
+import { resolveNative } from "./sourcemaps.js";
 import { recordSpans } from "./traces.js";
 
 /** Something a store saw that may be worth an alert. */
@@ -36,7 +37,7 @@ export const issuesStore: Store = {
   name: "issues",
   wants: (b) => b.errors.length > 0,
   async write(ctx: StoreContext, b: PBatch): Promise<StoreResult> {
-    const changes = await recordErrors(ctx.db, ctx.token, b, ctx.now);
+    const changes = await recordErrors(ctx.db, ctx.token, await resolveNative(ctx.db, ctx.bucket, ctx.token, b, ctx.now), ctx.now);
     return { changes: changes.map((change) => ({ kind: "issue", token: ctx.token, release: b.release, environment: b.environment, change })) };
   },
 };
