@@ -1352,7 +1352,8 @@ runtime and model versions, the time and a link to the app's dashboard. Never pa
 the envelope endpoint of the DSN, PostHog a `genclass detection` capture (no person profiles), Datadog a log through
 `http-intake.logs.<site>/api/v2/logs`, Slack and Discord one message, a webhook a JSON POST with
 `x-genclass-signature: t=<unix>,v1=<hex HMAC-SHA256 of "t.body">`. The same diagnosis on the same route is sent once
-per UTC hour, at most 60 records per app per hour (test records included) and 20 per batch. It all runs in
+per UTC hour, at most 60 records per app per hour (test records included; the platform's alerts have hourly shares of
+their own, `ALERTS_HOURLY`) and 20 per batch. It all runs in
 `waitUntil`; a failure is written to the destination's `last_error` and the collector still answers 202. Settings are
 encrypted with `INTEGRATIONS_KEY` (AES-GCM, the app id and kind as additional data); without that secret nothing can be
 saved or sent.

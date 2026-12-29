@@ -110,7 +110,7 @@ already use those, is decision 11 below.
 
 - 250 commits of `main`, 27 files in conflict. Where both sides changed the same thing, `main`'s behaviour was kept, the
   dashboard's menu included.
-- The nine migrations are now 0052 to 0060. They were 0032 to 0040, and `main` had since used 0032 to 0034 (0035 to 0040
+- Nine migrations became 0052 to 0060 (0061 came later). They were 0032 to 0040, and `main` had since used 0032 to 0034 (0035 to 0040
   stay unused) and gone on to 0051. None was ever applied, so nothing else changes. Check `main`'s last number again
   right before merging.
 - Found while merging, each fixed with a test:
@@ -298,8 +298,8 @@ The details, and the smaller ones:
   of it every day reach the size at which the platform keeps check-ins only (7 GB).
 - A database of its own for the platform (`env.PLATFORM_DB`): the only thing that keeps the platform's queries from
   making sign-in and billing wait, since D1 runs one query at a time. It is a binding and a migrations folder before the
-  first deploy, and a move of live data after it. Three statements join tables of both sides and would be split:
-  `alert-rows.ts` (`platform_alerts` with `projects`), `alerts.ts` (`perf_releases` with `projects` and `integrations`)
+  first deploy, and a move of live data after it. Four statements join tables of both sides and would be split:
+  `alert-rows.ts` (`platform_alerts` with `projects`), `lifecycle.ts` `forgetOrphans` (four small tables with `projects`), `alerts.ts` (`perf_releases` with `projects` and `integrations`)
   and `upstream.ts` (`platform_settings` with `projects`); three batches mix them (`api.ts` `daily`, `upstream.ts` and
   `issues.ts` `errors`), and `usage.ts` reads `projects` to tell whose budget it is.
 - Uptime checks: `PROBES_MAX` is 20 requests a minute for all apps together; past that, checks run late. Raise it, or
@@ -323,6 +323,12 @@ The details, and the smaller ones:
   `unhandled` session is stored as errored, so the same page gets two crash-free rates depending on the SDK. Either
   the monitor says errored (Sentry 11's reading: the page did not crash), or the model gains an `unhandled` outcome
   (a new value, rule 15) and both keep it.
+- Alerts to Slack and webhooks: 20 an hour each for an app's errors, its jobs and its uptime checks, apart from each
+  other and from detections (`forward.ts` `ALERTS_HOURLY`); more than 3 new errors in one request are one message; one
+  job or check sends at most 5 an hour, and the fifth says so. A job's or an uptime check's problem that arrived nowhere
+  is sent again after 1, 10 and 60 minutes. An e-mail's subject names nothing that comes with the app's public key.
+  Left: an app whose old errors have a `fingerprint` of their own or more than 30 frames can be told of them as new
+  on the first day; an owner who is signed out and opens an alert's link lands on the app, not on the error.
 - Alerts: warnings never alert (fatal and error only); recoveries and page-speed regressions go to Slack and webhooks,
   never by e-mail (an alert e-mail's subject says P0); one e-mail per app and rule a day, so a second new error that
   day is forwarded but not e-mailed. The daily page-speed check looks at the 100 apps with the newest samples, and its

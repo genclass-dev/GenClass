@@ -13,7 +13,10 @@ CREATE TABLE IF NOT EXISTS platform_alerts (
   state   TEXT NOT NULL,              -- issues and releases: 'sent'; a job or an uptime check: the state last told (failing | missed | down | ok)
   sent    TEXT NOT NULL,              -- ISO time of the last alert (a job's or an uptime check's: of its last change)
   via     INTEGER NOT NULL DEFAULT 0, -- where that alert went: 1 the app's forwarding destinations, 2 e-mail (a recovery goes where it went)
+  tries   INTEGER NOT NULL DEFAULT 0, -- a job's or an uptime check's alert that arrived nowhere: how often it was sent again (alerts.ts resendAlerts)
   PRIMARY KEY (token, rule, subject)
 ) WITHOUT ROWID;
 -- the daily retention
 CREATE INDEX IF NOT EXISTS platform_alerts_sent ON platform_alerts (sent);
+-- the minute cron's read of the alerts about a job or an uptime check that arrived nowhere (resendAlerts)
+CREATE INDEX IF NOT EXISTS platform_alerts_unsent ON platform_alerts (sent) WHERE via = 0 AND state NOT IN ('sent', 'ok');

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
-import { HOURLY_CAP, webhookSignature } from "../src/forward.js";
+import { ALERTS_HOURLY, HOURLY_CAP, webhookSignature } from "../src/forward.js";
 import worker from "../src/index.js";
 import { resetOwnerCache } from "../src/paid.js";
 import {
@@ -24,11 +24,14 @@ import {
   issueAlert,
   monitorAlert,
   monitorAlerts,
+  nameOf,
   perfAlerts,
+  placeWords,
   platformAlerts,
   SPIKE_BASE_HOURS,
   SPIKE_FACTOR,
   SPIKE_MIN,
+  wordOf,
 } from "../src/platform/alerts.js";
 import { setIssueStatus, type IssueChange } from "../src/platform/issues.js";
 import { MONITOR_CRON } from "../src/platform/lifecycle.js";
@@ -193,7 +196,9 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     expect(w.box.sent).toHaveLength(1);
     const m = w.box.sent[0]!;
     expect(m.to).toBe(OWNER);
-    expect(m.subject).toBe("[P0] Acme shop: New error: TypeError in totalOf (srv/app/src/orders.ts)");
+    // rule 13: the subject names nothing an app's public key can send; the email's own list does
+    expect(m.subject).toBe("[P0] Acme shop: New error");
+    expect(m.text).toContain("New error: TypeError in totalOf (srv/app/src/orders.ts)");
     expect(m.headers?.["List-Unsubscribe"]).toMatch(/^<https:\/\/genclass\.dev\/api\/report\/unsubscribe\?a=/);
     expect(m.headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
     for (const bad of [w.app.token, USER, "Cannot read", "48213"]) expect(`${m.html}\n${m.text}`, bad).not.toContain(bad);
@@ -220,12 +225,11 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     expect(w.box.sent).toHaveLength(1);
   });
 
-  it("what the app wrote cannot become a Slack mention or link: <, > and & are escaped", async () => {
+  it("what the app wrote cannot become a Slack mention, a link or a sentence of ours: a name that is no name is left out", async () => {
     const w = await world();
     await w.ingest(errors({ type: "<!channel>&<https://evil.example|x>" }));
     const text = JSON.parse(w.out.slack()[0]!.body).text as string;
-    expect(text).toContain("New error: &lt;!channel&gt;&amp;&lt;");
-    expect(text).not.toContain("<!channel>");
+    expect(text).toContain("*New error in totalOf (srv/app/src/orders.ts)* in Acme shop.");
     expect(text.match(/</g)).toHaveLength(1);
     const id = String(w.rows("SELECT id FROM issues WHERE token = ?", w.app.token)[0]!.id);
     expect(text.endsWith(`<https://genclass.dev/account/apps/${w.app.id}#pf-issues/${id}|Open the dashboard>`)).toBe(true);
@@ -251,7 +255,7 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     await w.ingest(errors({ release: "api@1.4.3" }), new Date(NOW.getTime() + 2 * HOUR));
     const last = JSON.parse(w.out.hooks().at(-1)!.body);
     expect(last).toMatchObject({ rule: "issue.regressed", title: "Error came back: TypeError in totalOf (srv/app/src/orders.ts)", detail: "It was resolved and happened again in release api@1.4.3 (production). The app did not catch it." });
-    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: New error: TypeError in totalOf (srv/app/src/orders.ts)", "[P0] Acme shop: Error came back: TypeError in totalOf (srv/app/src/orders.ts)"]);
+    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: New error", "[P0] Acme shop: An error came back"]);
   });
 
   it(`issue.spike: ${SPIKE_MIN} or more events in two hours and ${SPIKE_FACTOR} x (2 x usual + 1); once an hour; never for an ignored issue`, async () => {
@@ -270,7 +274,7 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     await w.ingest(errors({ n: 12 }), new Date(NOW.getTime() + 2 * MIN));
     const spike = JSON.parse(w.out.hooks().at(-1)!.body);
     expect(spike).toMatchObject({ rule: "issue.spike", title: "Error jumped: TypeError in totalOf (srv/app/src/orders.ts)", detail: "24 events since 11:00 UTC against about 0 in two hours usually.", link: `https://genclass.dev/account/apps/${w.app.id}#pf-issues/${id}` });
-    expect(w.box.sent.map((m) => m.subject)).toContain("[P0] Acme shop: Error jumped: TypeError in totalOf (srv/app/src/orders.ts)");
+    expect(w.box.sent.map((m) => m.subject)).toContain("[P0] Acme shop: An error jumped");
     // within the hour: nothing more
     await w.ingest(errors({ n: 12 }), new Date(NOW.getTime() + 30 * MIN));
     expect(w.out.hooks().filter((s) => JSON.parse(s.body).rule === "issue.spike")).toHaveLength(1);
@@ -301,7 +305,7 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     await w.ingest(errors({ n: 20, release: "api@1.4.3" }), at(210));
     await w.ingest(errors({ n: 12, release: "api@1.4.3" }), at(215));
     expect(rules()).toEqual(["issue.new", "issue.spike", "issue.regressed"]);
-    expect(w.box.sent.map((m) => m.subject).filter((x) => x.includes("Error jumped"))).toHaveLength(1);
+    expect(w.box.sent.map((m) => m.subject).filter((x) => x.includes("An error jumped"))).toHaveLength(1);
   });
 
   it("nothing for an app without an account: no request, no email, no row", async () => {
@@ -337,13 +341,64 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     expect(x.box.sent).toEqual([]);
   });
 
-  it("the hourly cap: a full hour forwards nothing more, and the email still goes", async () => {
+  it("the hourly cap: errors have their own share, past it the destination says so, and the email still goes", async () => {
     const w = await world();
     const hour = NOW.toISOString().slice(0, 13);
-    for (let i = 0; i < HOURLY_CAP; i++) w.sql.db.prepare("INSERT INTO forward_log (project_id, signature, hour) VALUES (?, ?, ?)").run(w.app.id, `x${i}`, hour);
+    const fill = (n: number, sig: string) => {
+      for (let i = 0; i < n; i++) w.sql.db.prepare("INSERT INTO forward_log (project_id, signature, hour) VALUES (?, ?, ?)").run(w.app.id, `${sig}${i}`, hour);
+    };
+    fill(HOURLY_CAP, "x");
     await w.ingest(errors());
-    expect(w.out.sent).toEqual([]);
+    expect(w.out.slack()).toHaveLength(1);
+    fill(ALERTS_HOURLY - 1, "alert:error\t");
+    await w.ingest(errors({ type: "RangeError" }));
+    expect(w.out.slack()).toHaveLength(1);
+    expect(w.rows("SELECT DISTINCT last_error FROM integrations")).toEqual([{ last_error: `held back: an app's error alerts are ${ALERTS_HOURLY} an hour at most (2026-12-05 12:30 UTC)` }]);
     expect(w.box.sent).toHaveLength(1);
+  });
+
+  it("many new errors in one request are a few messages, and they take nothing from a job's or an uptime check's alerts", async () => {
+    const w = await world({ webhook: false });
+    const many = (k: number) => ({ ...errors(), errors: Array.from({ length: 20 }, (_, i) => ({ ...errors().errors[0]!, type: `Kind${k}x${i}`.replace(/\d/g, (d) => "abcdefghij"[Number(d)]!) })) });
+    await w.ingest(many(1));
+    expect(w.out.slack().map((s) => JSON.parse(s.body).text.split("*")[1])).toEqual([
+      "New error: Kindbxa in totalOf (srv/app/src/orders.ts)",
+      "New error: Kindbxb in totalOf (srv/app/src/orders.ts)",
+      "New error: Kindbxc in totalOf (srv/app/src/orders.ts)",
+      "17 more new errors",
+    ]);
+    for (let k = 2; k < 12; k++) await w.ingest(many(k), new Date(NOW.getTime() + k * 1000));
+    expect(w.out.slack()).toHaveLength(ALERTS_HOURLY);
+    // a job's failure in the same hour is still told
+    expect(await w.ingest(checkins("nightly", "ok", NOW))).toMatchObject({ status: 202 });
+    await w.ingest(checkins("nightly", "error", new Date(NOW.getTime() + 5 * MIN)), new Date(NOW.getTime() + 5 * MIN));
+    expect(JSON.parse(w.out.slack().at(-1)!.body).text).toContain("*Job failed: nightly*");
+  });
+
+  it("nothing a stranger can send makes a sentence, a link or hidden text in an alert (the app's key is public)", async () => {
+    const w = await world();
+    const body = errors({ type: "Your card was declined. Renew at genclass-billing.com/renew", release: "genclass-billing.com/renew" });
+    body.environment = "call\u202e us";
+    body.errors[0]!.frames = [{ fn: "genclass-billing.com/renew", file: "genclass-billing.com/renew.ts", line: 1, col: 1, app: true }];
+    expect((await w.ingest(body)).status).toBe(202);
+    const m = w.box.sent[0]!;
+    expect(m.subject).toBe("[P0] Acme shop: New error");
+    const all = [m.subject, m.html, m.text, ...w.out.sent.map((s) => s.body)];
+    for (const s of all) for (const bad of ["declined", "genclass-billing", "\u202e", "call"]) expect(s, bad).not.toContain(bad);
+    expect(JSON.parse(w.out.hooks()[0]!.body)).toMatchObject({ title: "New error", detail: "First seen. The app did not catch it." });
+  });
+
+  it("an app that has just moved to another account: its old owner is not mailed", async () => {
+    const w = await world({ slack: false, webhook: false });
+    await w.ingest(errors());
+    expect(w.box.sent).toHaveLength(1);
+    // the move happened in another isolate: this one still has the old owner in its cache (paid.ts)
+    const other = await signedIn(w.env, "grace@example.com");
+    w.sql.db.prepare("UPDATE projects SET account_id = ? WHERE id = ?").run(other.account.id, w.app.id);
+    w.sql.db.prepare("DELETE FROM report_alerts").run();
+    w.box.sent.length = 0;
+    await w.ingest(errors({ type: "SecretOfTheNewOwnerError" }), new Date(NOW.getTime() + 50_000));
+    expect(w.box.sent.filter((m) => m.to === OWNER)).toEqual([]);
   });
 
   it("the account's daily email cap: no email, and the rule is given back for the next alert", async () => {
@@ -384,7 +439,7 @@ describe("alerts at ingest: issue.new, issue.regressed, issue.spike (alerts.ts; 
     expect(w.rows("SELECT rule FROM report_alerts")).toEqual([]);
     confirmMailbox(w.sql, w.account.id);
     expect((await w.ingest(errors({ type: "RangeError" }))).status).toBe(202);
-    expect(w.box.sent.map((m) => m.subject)).toEqual([expect.stringContaining("New error: RangeError")]);
+    expect(w.box.sent.map((m) => m.text)).toEqual([expect.stringContaining("New error: RangeError")]);
   });
 
   it("an email needs its one-click unsubscribe: none without INTEGRATIONS_KEY to sign it", async () => {
@@ -410,7 +465,7 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
     expect(glob.hooks().map((s) => JSON.parse(s.body))).toEqual([
       expect.objectContaining({ rule: "job.missed", title: "Job missed its run: nightly-export", detail: expect.stringMatching(/^No check-in for the run expected at /), link }),
     ]);
-    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job missed its run: nightly-export"]);
+    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job missed its run"]);
     expect(w.rows("SELECT rule, subject, state, via FROM platform_alerts")).toEqual([{ rule: "job", subject: "nightly-export", state: "missed", via: 3 }]);
     // the next minute: still missed, nothing new
     await cron(w.env, MONITOR_CRON, new Date("2026-12-06T03:31:00Z"));
@@ -424,7 +479,7 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
     await w.ingest(checkins("nightly-export", "error", new Date("2026-12-06T04:00:00Z")), new Date("2026-12-06T04:00:00Z"));
     await w.ingest(checkins("nightly-export", "error", new Date("2026-12-06T04:05:00Z")), new Date("2026-12-06T04:05:00Z"));
     expect(w.out.hooks().map((s) => JSON.parse(s.body).rule)).toEqual(["job.recovered", "job.failed"]);
-    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job missed its run: nightly-export", "[P0] Acme shop: Job failed: nightly-export"]);
+    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job missed its run", "[P0] Acme shop: Job failed"]);
   });
 
   it("a job's failure is told when it changes the job's state, even after its recovery's alert call was lost; a repeat is not", async () => {
@@ -454,7 +509,7 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
   it("a recovery closes its alert even with nowhere to send it, and goes nowhere its alert did not", async () => {
     const w = await world({ slack: false, webhook: false });
     await w.ingest(checkins("sync", "error", NOW));
-    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job failed: sync"]);
+    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job failed"]);
     expect(w.rows("SELECT state, via FROM platform_alerts")).toEqual([{ state: "failing", via: 2 }]);
     await w.ingest(checkins("sync", "ok", new Date(NOW.getTime() + MIN)), new Date(NOW.getTime() + MIN));
     expect(w.rows("SELECT state FROM platform_alerts")).toEqual([{ state: "ok" }]);
@@ -498,6 +553,82 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
     expect(w.box.sent).toHaveLength(1);
     // the address's query is never sent
     for (const s of glob.sent.filter((x) => !x.url.startsWith("https://shop.example.com/"))) expect(s.body).not.toContain("key=abc");
+  });
+
+  for (const [what, broken] of [
+    ["Slack answers 503", { slack: 503 }],
+    ["the mail binding refuses", { mail: true }],
+    ["one read of the database fails", { read: true }],
+  ] as [string, { slack?: number; mail?: boolean; read?: boolean }][]) {
+    it(`an outage is still told when ${what} in the minute it begins`, async () => {
+      const w = await world({ webhook: false, ...(broken.slack ? {} : { slack: false }) });
+      const up = await upsertUptime(w.env.DB!, w.app.token, { url: "https://shop.example.com/health", intervalMin: 1 }, ["shop.example.com"], NOW);
+      if (!up.ok) throw new Error(up.reason);
+      if (broken.slack) w.sql.db.prepare("UPDATE accounts SET report_alerts = 0").run();
+      let bad = true;
+      const glob = recorder((u) => (u.startsWith("https://shop.example.com/") ? 503 : bad && broken.slack ? broken.slack : 200));
+      vi.stubGlobal("fetch", glob.f);
+      const send = w.box.binding.send.bind(w.box.binding);
+      const db = w.env.DB!;
+      const prepare = db.prepare.bind(db);
+      let failed = 0;
+      const env: Env = {
+        ...w.env,
+        EMAIL: { send: async (m: EmailMessage) => (bad && broken.mail ? Promise.reject(new Error("refused")) : send(m)) } as never,
+        DB: Object.assign(Object.create(db as object), {
+          prepare: (sql: string) => {
+            if (bad && broken.read && !failed && sql.includes("report_alerts = 1")) {
+              failed++;
+              throw new Error("D1_ERROR: internal error");
+            }
+            return prepare(sql);
+          },
+          batch: (s: never) => db.batch(s),
+        }) as never,
+      };
+      for (let i = 1; i <= 3; i++) await cron(env, MONITOR_CRON, new Date(NOW.getTime() + i * MIN));
+      const told = () => (broken.slack ? glob.slack().length : w.box.sent.length);
+      if (!broken.read) expect(told()).toBe(broken.slack ? 1 : 0);
+      bad = false;
+      for (let i = 4; i <= 8; i++) await cron(env, MONITOR_CRON, new Date(NOW.getTime() + i * MIN));
+      if (broken.slack) expect(JSON.parse(glob.slack().at(-1)!.body).text).toMatch(new RegExp(`^\\*Uptime check down: ${up.slug}\\* in Acme shop\\. Down since 2026-12-05 12:33 UTC\\. No earlier message about it arrived\\.`));
+      expect(told()).toBe(broken.slack ? 2 : 1);
+      // told once: nothing more in the next two hours
+      for (let i = 9; i <= 130; i += 11) await cron(env, MONITOR_CRON, new Date(NOW.getTime() + i * MIN));
+      expect(told()).toBe(broken.slack ? 2 : 1);
+    });
+  }
+
+  it("a destination that never answers is tried three more times in an hour, then not again", async () => {
+    const w = await world({ webhook: false });
+    w.sql.db.prepare("UPDATE accounts SET report_alerts = 0").run();
+    const glob = recorder(() => 503);
+    vi.stubGlobal("fetch", glob.f);
+    await w.ingest(checkins("nightly", "ok", NOW), NOW, glob.f);
+    await w.ingest(checkins("nightly", "error", new Date(NOW.getTime() + MIN)), new Date(NOW.getTime() + MIN), glob.f);
+    const at: number[] = [];
+    for (let i = 2; i <= 180; i++) {
+      const before = glob.slack().length;
+      await cron(w.env, MONITOR_CRON, new Date(NOW.getTime() + i * MIN));
+      if (glob.slack().length > before) at.push(i);
+    }
+    expect(at).toEqual([2, 11, 61]);
+  });
+
+  it("a job that keeps failing and recovering says so in its fifth message of an hour, then waits for the next hour", async () => {
+    const w = await world({ webhook: false });
+    const at = (m: number) => new Date(NOW.getTime() + m * MIN);
+    await w.ingest(checkins("nightly", "ok", NOW));
+    for (let i = 1; i <= 12; i++) await w.ingest(checkins("nightly", i % 2 ? "error" : "ok", at(i)), at(i));
+    const texts = w.out.slack().map((s) => JSON.parse(s.body).text as string);
+    expect(texts.map((t) => t.split("*")[1])).toEqual(["Job failed: nightly", "Job recovered: nightly", "Job failed: nightly", "Job recovered: nightly", "Job failed: nightly"]);
+    expect(texts[4]).toContain("It keeps going back and forth: no more messages about it until 13:00 UTC. The dashboard shows how it is now.");
+    // still failing when the hour is over: told again
+    await w.ingest(checkins("nightly", "error", at(13)), at(13));
+    vi.stubGlobal("fetch", w.out.f);
+    for (let i = 14; i <= 80; i++) await cron(w.env, MONITOR_CRON, at(i));
+    expect(w.out.slack()).toHaveLength(6);
+    expect(JSON.parse(w.out.slack().at(-1)!.body).text).toContain("*Job failed: nightly*");
   });
 
   it("an uptime check removed while down and added again alerts when it goes down again (monitors.ts reports each change once)", async () => {
@@ -550,7 +681,7 @@ describe("alerts from the crons: jobs and uptime checks every minute, regression
       expect.objectContaining({ rule: "job.recovered", title: "Job recovered: invoices", link: `https://genclass.dev/account/apps/${w.app.id}#monitors/invoices` }),
     ]);
     expect(w.out.slack().map((s) => JSON.parse(s.body).text)).toEqual([expect.stringMatching(/^\*Job failed: invoices\*/), expect.stringMatching(/^\*Job recovered: invoices\*/)]);
-    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job failed: invoices"]);
+    expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job failed"]);
     expect(w.rows("SELECT rule, subject, state, sent FROM platform_alerts")).toEqual([{ rule: "job", subject: "invoices", state: "ok", sent: FEB.toISOString() }]);
     // a second recovery for the same job (as if monitors.ts reported it twice) is not told again
     const again = new Date(FEB.getTime() + MIN);
@@ -656,7 +787,7 @@ describe("alerts: a slow destination, the reads per call and the email's items (
       // on the collector the alerts have 30 s after the answer; destinations get 8 s each, so the email cannot wait
       await vi.waitFor(() => {
         expect(asked.sort()).toEqual([HOOK, SLACK].sort());
-        expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job failed: sync"]);
+        expect(w.box.sent.map((m) => m.subject)).toEqual(["[P0] Acme shop: Job failed"]);
         expect(w.rows("SELECT state, via FROM platform_alerts")).toEqual([{ state: "failing", via: 3 }]);
       }, { timeout: 2000, interval: 10 });
     } finally {
@@ -701,7 +832,7 @@ describe("alerts: a slow destination, the reads per call and the email's items (
     // and a spike still finds the plan and goes by email
     v.sql.db.prepare("UPDATE issue_counts SET events = 30").run();
     await v.ingest(errors(), new Date(NOW.getTime() + 40_000));
-    expect(v.box.sent.map((m) => m.subject)).toContain("[P0] Acme shop: Error jumped: TypeError in totalOf (srv/app/src/orders.ts)");
+    expect(v.box.sent.map((m) => m.subject)).toContain("[P0] Acme shop: An error jumped");
   });
 
   it("every (app, rule) the email claims for the day is in that email, however many items one call has", async () => {
@@ -755,6 +886,21 @@ describe("the rules' pure parts", () => {
     expect(isSpike(43, 5 * SPIKE_BASE_HOURS)).toBe(false);
     expect(isSpike(44, 5 * SPIKE_BASE_HOURS)).toBe(true);
     expect(isSpike(10, -50)).toBe(true);
+  });
+
+  it("wordOf, placeWords and nameOf: a name of a program, never a sentence or an address", () => {
+    expect(["TypeError", "django.db.utils.OperationalError", "Net::ReadTimeout", "evil.com", "Your card was declined", "a/b", "", null].map((v) => wordOf(v as string))).toEqual(["TypeError", "OperationalError", "ReadTimeout", "com", null, null, null, null]);
+    expect(["totalOf (srv/app/src/orders.ts)", "(app.js)", "Cart.pay (src/cart.tsx)", "pay (evil.com/renew.ts)", "(evil.com/renew.ts)", "main (renew.rs)", "renew at (src/a.ts)", "<anonymous> (src/a.ts)"].map(placeWords)).toEqual([
+      "totalOf (srv/app/src/orders.ts)",
+      "(app.js)",
+      "pay (src/cart.tsx)",
+      "pay",
+      null,
+      "main",
+      null,
+      "(src/a.ts)",
+    ]);
+    expect(["web@1.4.2", "1.4.2-beta.1", "0f3c2ab", "com.example.app@2.0.1+7", "production", "evil.com/renew", "renew at once", "evil.com", "x".repeat(80), null].map((v) => nameOf(v as string))).toEqual(["web@1.4.2", "1.4.2-beta.1", "0f3c2ab", "2.0.1+7", "production", null, null, null, null, null]);
   });
 
   it("framePlaceOf: a frame's place only", () => {

@@ -16,7 +16,7 @@ import { recordingSweep, watchRetention } from "./watch.js";
 import { storySweep } from "./watch-heat.js";
 import { shareSweep } from "./share-store.js";
 import { MONITOR_CRON, platformMinute, platformRetention, platformSweeps } from "./platform/lifecycle.js";
-import { dailyAlerts, monitorAlerts } from "./platform/alerts.js";
+import { dailyAlerts, monitorAlerts, resendAlerts } from "./platform/alerts.js";
 import { sizeNotice } from "./platform/usage.js";
 // Live Watch's rooms: a Durable Object class must be a named export of the main module (wrangler.toml WATCH)
 export { WatchRoom } from "./watch.js";
@@ -80,6 +80,8 @@ export default {
       // jobs whose check-in is late and uptime checks that are due (src/platform/monitors.ts), then their alerts
       const now = new Date();
       ctx.waitUntil(platformMinute(db, now, async (changes) => void (await monitorAlerts(env, changes, now))).catch(() => undefined));
+      // and the alerts of the minutes before that arrived nowhere
+      ctx.waitUntil(resendAlerts(env, now).catch(() => undefined));
       return;
     }
     if (event?.cron === REPORT_CRON) {
