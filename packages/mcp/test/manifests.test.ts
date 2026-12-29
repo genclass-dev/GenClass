@@ -278,6 +278,21 @@ describe("the genclass skill and the server's instructions (AGENT.md section 4.2
     expect(section).toContain("not that it is fixed");
   });
 
+  it("says which server has the platform tools until that server is the published one: the plugin runs @genclass/mcp from npm", () => {
+    // main's skill and README reach people before the next release of the server; the commit that releases it takes
+    // the clause out of the skill and names every tool in the plugin's README
+    const table = read("packages/mcp/plugin/README.md");
+    const clause = "when your tool list has these four (they came after `@genclass/mcp` 0.2.8;";
+    if (V === "0.2.8") {
+      expect(body.replace(/\s+/g, " ")).toContain(clause);
+      expect(table).toContain("eleven tools (");
+      expect(table).not.toContain("`genclass_issues`");
+    } else {
+      expect(body).not.toContain("they came after");
+      for (const t of TOOLS) expect(table, t.name).toContain(`\`${t.name}\``);
+    }
+  });
+
   it("the instructions agree with the skill on what waits for a yes", () => {
     expect(INSTRUCTIONS).toContain("genclass_setup prints an install line and the dev-only lines; show them to the user and wait for a yes before you run or add them.");
     expect(INSTRUCTIONS).toContain("If the user only asked what broke, report the cause and wait for a yes before you write a fix or a test.");

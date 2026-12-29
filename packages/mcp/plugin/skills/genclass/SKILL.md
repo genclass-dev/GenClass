@@ -87,7 +87,8 @@ for ...") is for the user to decide: tell them, and carry on with what was retur
 ## 5. Read production errors, traces and page speed
 
 When the user reports an error, a crash or a slow page or API in production, read what the app reported instead of
-guessing (all four need `GENCLASS_DASHBOARD` too, and only read):
+guessing, when your tool list has these four (they came after `@genclass/mcp` 0.2.8; they need `GENCLASS_DASHBOARD`
+too, and only read):
 
 - `genclass_issues` lists the errors grouped into issues, the most impact first (`status`, `sort`, `limit`).
 - `genclass_issue {id}` (an id from the list, its start, or `top`) gives one issue: the stack mapped to the source
