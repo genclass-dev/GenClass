@@ -421,9 +421,22 @@ const NO_INDEX: BaselineIndex = { flagged: new Map(), checked: new Set() };
 const NOT_READ: Baseline = { state: "unread", sha: null, index: NO_INDEX, files: 0, incomplete: false };
 /** Repositories whose default branch's index is kept at once: an index is at most a review's race files' test names. */
 const MAX_KEPT_BASELINES = 200;
-const baselineCache = new Map<number, { exp: number; key: string; value: Baseline }>();
+const baselineCache = new Map<number, { exp: number; key: string; installation: number; value: Baseline }>();
 /** Drops what was kept of default branches' race files (tests). */
 export const resetBaselineCache = (): void => baselineCache.clear();
+/** The repositories something is kept for (tests). */
+export const keptBaselines = (): number[] => [...baselineCache.keys()];
+/**
+ * Drops what is past its two minutes, for every repository. A worker has no timer that outlives a request, so each
+ * event, each sweep and each comparison does it.
+ */
+function dropExpiredBaselines(nowMs: number): void {
+  for (const [repo, kept] of baselineCache) if (kept.exp <= nowMs) baselineCache.delete(repo);
+}
+/** Drops what was kept for an installation's repositories. */
+function dropBaselinesOf(installationId: number): void {
+  for (const [repo, kept] of baselineCache) if (kept.installation === installationId) baselineCache.delete(repo);
+}
 
 /**
  * The race files of the default branch's most recent commit that has them, as an index to compare a pull request's
@@ -446,10 +459,11 @@ async function baselineOf(ctx: Ctx, t: ReviewTarget, branch: string | null, sett
   // the name goes into a request whole: one that could not name a branch is not asked about
   if (!branch || !BRANCH_RE.test(branch)) return NOT_READ;
   const nowMs = ctx.now().getTime();
+  dropExpiredBaselines(nowMs);
   const prefer = [...workflows].sort((a, b) => a - b);
   const key = `${branch}\n${settings.artifact}\n${prefer.join(",")}`;
   const hit = baselineCache.get(repo.id);
-  if (hit && hit.exp > nowMs && hit.key === key) return hit.value;
+  if (hit && hit.key === key) return hit.value;
   if (timeLeft(ctx) < BASELINE_MIN_MS) return NOT_READ;
   // cut short: by the clock, or by a request that got no answer
   let short = false;
@@ -484,7 +498,7 @@ async function baselineOf(ctx: Ctx, t: ReviewTarget, branch: string | null, sett
   // cut short: a part is not a baseline, and is not kept
   if (short) return NOT_READ;
   if (baselineCache.size >= MAX_KEPT_BASELINES) baselineCache.clear();
-  baselineCache.set(repo.id, { exp: nowMs + BASELINE_TTL_MS, key, value });
+  baselineCache.set(repo.id, { exp: nowMs + BASELINE_TTL_MS, key, installation: t.installationId, value });
   return value;
 }
 
@@ -1071,6 +1085,7 @@ async function onInstallation(ctx: Ctx, p: Obj): Promise<string> {
       forgetInstallation(id);
       return "suspended";
     case "deleted":
+      dropBaselinesOf(id);
       await deleteInstallation(ctx.db, id, ctx.now(), ctx.cfg.ownAccounts);
       forgetInstallation(id);
       return "deleted";
@@ -1490,6 +1505,7 @@ export async function githubSweep(env: Env, o: { now?: () => Date; fetch?: Fetch
   const now = o.now ?? (() => new Date());
   const f: Fetch = o.fetch ?? ((u: string, i?: RequestInit) => fetch(u, i));
   const started = now().getTime();
+  dropExpiredBaselines(started);
   let looked = 0;
   for (const row of await duePrs(db, new Date(started - DUE_AFTER_MS), now(), SWEEP_ROWS)) {
     if (now().getTime() - started > SWEEP_MS) break;
@@ -1531,6 +1547,7 @@ export async function githubSweep(env: Env, o: { now?: () => Date; fetch?: Fetch
 
 /** Handle one verified webhook event. Returns a short word for what happened (the delivery's answer, and the tests). */
 export async function handleEvent(ctx: Ctx, event: string, payload: unknown): Promise<string> {
+  dropExpiredBaselines(ctx.now().getTime());
   const p = obj(payload);
   switch (event) {
     case "ping":

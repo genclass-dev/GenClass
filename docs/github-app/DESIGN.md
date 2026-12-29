@@ -192,7 +192,8 @@ default, for a failing check. It still keeps a check from being green: something
   in one that cannot.
 - *Kept two minutes, in memory.* A push brings several reviews of one pull request within minutes; the commit, the
   fingerprints and the names of the tests that flagged and that ran are remembered per isolate that long, for at
-  most 200 repositories, and dropped when a run of the default branch ends.
+  most 200 repositories, and dropped when a run of the default branch ends or the app is uninstalled. A worker has no
+  timer that outlives a request, so what is past its two minutes goes at the isolate's next GitHub event or sweep.
 - *Not the base branch.* A pull request into a release branch is compared with the default branch too. Its own base
   would be the better comparison there; one rule for every pull request was chosen first.
 

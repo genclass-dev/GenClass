@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installationClient } from "../src/github/api.js";
 import { githubApp } from "../src/github/config.js";
 import { BASELINE_WORKFLOW_MISSES, baselineEvidence, MAX_BASELINE_CALLS, MAX_BASELINE_PROBES, type CiEvidence } from "../src/github/evidence.js";
+import { githubSweep, keptBaselines } from "../src/github/handlers.js";
 import {
   baselineIndex,
   emptyState,
@@ -1351,6 +1352,33 @@ describe("github app: reviews against the default branch's race files (src/githu
     expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands, and a finding first flagged since then is listed like any other.");
     expect(body).not.toContain("race files of the default branch at");
     expect(stateOf(s).base).toBe(BASE1);
+  });
+
+  it("what is kept of the default branch goes with its two minutes, at whatever event or sweep comes next, and with the installation", async () => {
+    const s = await installed("comment: always\n");
+    s.gh.addBaseRun(BASE1);
+    const ping = () => deliver(s.env, "ping", { zen: "x" }, { fetch: s.gh.fetch });
+    expect(await pushed(s, 12, SHA1)).toBe("findings");
+    expect(keptBaselines()).toEqual([REPO.id]);
+    advance(100_000);
+    await ping();
+    expect(keptBaselines()).toEqual([REPO.id]);
+    // an event that has nothing to do with the repository
+    advance(20_000);
+    await ping();
+    expect(keptBaselines()).toEqual([]);
+    // the sweep, with nothing due
+    expect(await finished(s, lastRun(s, SHA1).id, SHA1)).toBe("findings");
+    expect(keptBaselines()).toEqual([REPO.id]);
+    advance(120_000);
+    await githubSweep(s.env, { now, fetch: s.gh.fetch });
+    expect(keptBaselines()).toEqual([]);
+    // uninstalled: gone at once. Another installation's stays
+    expect(await finished(s, lastRun(s, SHA1).id, SHA1)).toBe("findings");
+    await deliver(s.env, "installation", { ...installationCreated({ id: INSTALLATION + 1 }), action: "deleted" }, { fetch: s.gh.fetch });
+    expect(keptBaselines()).toEqual([REPO.id]);
+    await deliver(s.env, "installation", { ...installationCreated(), action: "deleted" }, { fetch: s.gh.fetch });
+    expect(keptBaselines()).toEqual([]);
   });
 
   it("little of the job's time left: the default branch is not asked, the review is written all the same, and the next review compares", async () => {
