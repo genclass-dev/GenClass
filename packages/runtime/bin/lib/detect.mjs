@@ -194,6 +194,24 @@ const VITE_FLAVORS = [
   ["react", "React"],
 ];
 
+// `root: "web"`, `root: path.resolve(import.meta.dirname, "client")`, `root: fileURLToPath(new URL("./app", import.meta.url))`
+const VITE_ROOT_RE =
+  /\broot\s*:\s*(?:(["'`])([^"'`$\n]+)\1|(?:path\s*\.\s*)?(?:resolve|join)\(\s*(?:__dirname|import\.meta\.dirname|process\.cwd\(\))\s*,\s*(["'`])([^"'`$\n]+)\3\s*,?\s*\)|fileURLToPath\(\s*new\s+URL\(\s*(["'`])([^"'`$\n]+)\5\s*,\s*import\.meta\.url\s*\)\s*\))/g;
+
+/**
+ * The folder a Vite app is served from, where its index.html is: the config's `root` when that names a folder of this
+ * project which has an index.html, else the project's own. The config's text is read, the config never run: a root it
+ * works out in another way is not found.
+ */
+export function viteRoot(dir) {
+  const config = firstFile(dir, withExts("vite.config", ["ts", "js", "mts", "mjs", "cts", "cjs"]));
+  for (const m of (config ? readText(config) ?? "" : "").matchAll(VITE_ROOT_RE)) {
+    const root = resolve(dir, m[2] ?? m[4] ?? m[6]);
+    if (root.startsWith(dir + sep) && isFile(join(root, "index.html"))) return root;
+  }
+  return dir;
+}
+
 /** The module script of an index.html (Vite's entry): `<script type="module" src="/src/main.tsx">`. */
 export function htmlModuleEntry(html) {
   const re = /<script\b([^>]*)>/gi;

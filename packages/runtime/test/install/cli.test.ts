@@ -129,6 +129,37 @@ describe("init / remove on fixture projects", () => {
     expect(after["src/main.js"]).toBe(`import "@genclass/runtime/auto/observe"; // genclass:init\nimport { createApp } from "vue";\nimport App from "./App.vue";\n\ncreateApp(App).mount("#app");\n`);
   });
 
+  it("Vite served from another folder (root in vite.config): the page's entry is found there, and a server's src/index.ts is left alone", () => {
+    const SERVER = `import express from "express";\nexpress().listen(3000);\n`;
+    const app = (folder: string, root: string) =>
+      project({
+        "package.json": pkg({ react: "^19", express: "^5", vite: "^8", "@vitejs/plugin-react": "^6" }),
+        "vite.config.ts": `import react from "@vitejs/plugin-react";\nimport { defineConfig } from "vite";\n\nexport default defineConfig({\n  plugins: [react()],\n  root: ${root},\n});\n`,
+        [`${folder}/index.html`]: VITE_HTML,
+        [`${folder}/src/main.tsx`]: `console.log(1);\n`,
+        "src/index.ts": SERVER,
+      });
+    for (const [folder, root] of [
+      ["web", `"web"`],
+      ["web", `'./web/'`],
+      ["client", `path.resolve(import.meta.dirname, "client")`],
+      ["apps/client", `join(__dirname, 'apps/client')`],
+      ["app", `fileURLToPath(new URL("./app", import.meta.url))`],
+    ] as const) {
+      const after = roundTrip(app(folder, root));
+      expect(after[join(folder, "src/main.tsx")], root).toBe(`import "@genclass/runtime/auto"; // genclass:init\nconsole.log(1);\n`);
+      expect(after[join("src", "index.ts")], root).toBe(SERVER);
+    }
+    // a root it cannot read (or that has no page): it says so instead of editing the server
+    for (const root of ["findRoot()", `"nowhere"`, `"../elsewhere"`]) {
+      const dir = app("web", root);
+      const before = snapshot(dir);
+      const r = cli(dir, "init", "--yes", "--no-install");
+      expect(r.out, root).toContain(`src/index.ts imports "express", so it is Node code`);
+      expect(snapshot(dir), root).toEqual(before);
+    }
+  });
+
   it("refuses to write without a terminal unless --yes, and asks nothing with --dry-run", () => {
     const dir = project({ "package.json": pkg({ vite: "^7" }), "index.html": VITE_HTML.replace("main.tsx", "main.ts"), "src/main.ts": `console.log(1);\n` });
     const r = cli(dir, "init", "--no-install");

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **`init` finds a Vite app that is served from another folder.** With `root: "web"` or
+  `root: path.resolve(import.meta.dirname, "client")` in the Vite config, the page and its entry are in that folder. `init`
+  looked in the project's own: it found no entry, or took a server's `src/index.ts` for it and wrote the browser import
+  there, where it does nothing and the dashboard stays empty. An entry that imports Node-only modules is left alone in a
+  Vite app too now, as INSTALL.md says.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the
