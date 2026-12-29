@@ -9,6 +9,7 @@ import type { NetProfile, NetRec } from "../shared/types.js";
 import type { VirtualLoop } from "./loop.js";
 import { contentKey, hashAll, type MockServer, type Publish, type SReq } from "./server.js";
 import { Streams, type Frame, type MessageFacts } from "./streams.js";
+import { WhatIf } from "./whatif.js";
 
 const u01 = (...k: (string | number | undefined)[]) => hashAll(...k) / 4294967296;
 function normal(...k: (string | number | undefined)[]): number {
@@ -54,6 +55,8 @@ export class Network {
   sockets = new Set<SocketLike>();
   /** Topics with a StreamSpec (streams.ts). */
   readonly streams: Streams | null;
+  /** Yardsticks (whatif.ts); null in every ordinary run. */
+  readonly whatif: WhatIf | null;
   /** The page has no network (NetProfile.offline). */
   offline = false;
   private open = new Map<NetRec, () => void>();
@@ -72,6 +75,7 @@ export class Network {
     readonly ideal: boolean,
     readonly origin: string,
   ) {
+    this.whatif = P.whatif?.length && !ideal ? new WhatIf(this, new Set(P.whatif)) : null;
     this.streams = server.spec.streams && Object.keys(server.spec.streams).length ? new Streams(this, server) : null;
     server.onPublish = (p) => this.publish(p);
   }
@@ -88,6 +92,10 @@ export class Network {
 
   /** Start a request. `deliver` receives the outcome exactly once (unless aborted first, then with "aborted"). */
   start(method: string, rawUrl: string, headers: Record<string, string>, raw: string, transport: "fetch" | "xhr", ctx: SendCtx, deliver: (o: Outcome) => void): Pending {
+    return this.whatif ? this.whatif.start(this.send, method, rawUrl, headers, raw, transport, ctx, deliver) : this.send(method, rawUrl, headers, raw, transport, ctx, deliver);
+  }
+
+  private send(method: string, rawUrl: string, headers: Record<string, string>, raw: string, transport: "fetch" | "xhr", ctx: SendCtx, deliver: (o: Outcome) => void): Pending {
     const loop = this.loop;
     const t0 = loop.now;
     let url: URL;
@@ -245,7 +253,10 @@ export class Network {
       L *= 4;
       rec.slowCause = "overload";
     }
+    if (this.whatif?.has("steady")) L = lat.median;
+    if (this.whatif?.has("instant")) L = 3;
     L = Math.min(60000, Math.max(3, L));
+    const fine = this.whatif?.has(method === "GET" || method === "HEAD" ? "reads-ok" : "writes-ok") ?? false;
     const tArr = t0 + 0.45 * L;
     tasks.push(
       loop.at(tArr, () => {
@@ -256,7 +267,7 @@ export class Network {
         const tDel = t0 + L;
         const later = (o: Outcome, at = tDel) => tasks.push(loop.at(at, () => finish(o), "net"));
         // outages
-        const o = P.outages.find((x) => ta >= x.start && ta < x.end && matches(x.endpoints));
+        const o = fine ? undefined : P.outages.find((x) => ta >= x.start && ta < x.end && matches(x.endpoints));
         if (o && !(o.mode === "empty" && method === "GET")) {
           rec.cause = "outage";
           if (o.mode === "hang") {
@@ -268,12 +279,12 @@ export class Network {
         }
         // rate limits and capacity
         const rl = P.rateLimits[sig];
-        if (rl && recentArrivals(ta - 1000, sig) > rl.perSec) {
+        if (!fine && rl && recentArrivals(ta - 1000, sig) > rl.perSec) {
           rec.cause = "ratelimit";
           later(respond(429, { error: "rate limited" }, rl.retryAfter ? { "retry-after": "1" } : {}));
           return;
         }
-        if (P.capacity && P.capacity.mode !== "latency" && recentArrivals(ta - 1000) > P.capacity.perSec) {
+        if (!fine && P.capacity && P.capacity.mode !== "latency" && recentArrivals(ta - 1000) > P.capacity.perSec) {
           rec.cause = "overload";
           later(respond(Number(P.capacity.mode), { error: "over capacity" }, P.capacity.mode === "429" ? { "retry-after": "1" } : {}));
           return;
@@ -291,13 +302,13 @@ export class Network {
           return r;
         };
         // transient 5xx / network errors (some after the write committed)
-        if (this.key(identity, n, "transient") < P.transientP) {
+        if (!fine && this.key(identity, n, "transient") < P.transientP) {
           rec.cause = "transient";
           if (write && this.key(identity, n, "postcommit") < P.postCommitP) handle(Infinity);
           later(respond([500, 502, 503][Math.floor(this.key(identity, n, "code") * 3)]!, { error: "internal error" }));
           return;
         }
-        if (this.key(identity, n, "neterr") < P.netErrP) {
+        if (!fine && this.key(identity, n, "neterr") < P.netErrP) {
           rec.cause = "transient";
           if (write && this.key(identity, n, "postcommit") < 0.5) handle(Infinity);
           later({ kind: "neterr", message: "Failed to fetch" });
@@ -305,14 +316,14 @@ export class Network {
         }
         // replica lag
         let asOf = Infinity;
-        if (!write && P.replicaLag && this.key(identity, n, "lag") < P.replicaLag.p) {
+        if (!fine && !write && P.replicaLag && this.key(identity, n, "lag") < P.replicaLag.p) {
           asOf = Math.max(0, ta - P.replicaLag.ms); // never before the page was opened: what was there then is on every replica
           rec.cause = "replica-lag";
         }
         const res = handle(asOf);
         if (no) rec.cause = "refused";
         // saved, but the page never hears it: the gateway gives up, or the connection dies on the way back
-        if (P.savedLost && write && res.wrote && this.key(identity, n, "savedlost") < P.savedLost.p) {
+        if (!fine && P.savedLost && write && res.wrote && this.key(identity, n, "savedlost") < P.savedLost.p) {
           rec.cause = "saved-lost";
           const code = P.savedLost.codes[Math.floor(this.key(identity, n, "lostcode") * P.savedLost.codes.length)]!;
           if (code === "neterr") later({ kind: "neterr", message: "Failed to fetch" });
@@ -325,13 +336,21 @@ export class Network {
           rec.cause = "outage";
           body = emptyLists(body);
         }
-        const bug = P.bugs.find((b) => b.endpoint === sig && ta >= b.start && ta < b.end);
+        const bug = fine ? undefined : P.bugs.find((b) => b.endpoint === sig && ta >= b.start && ta < b.end);
         if (bug && method === "GET" && res.status < 300) {
           rec.cause = "bug";
           if (bug.kind === "html") {
             html = true;
             body = "<!doctype html><html><body><h1>Service temporarily unavailable</h1></body></html>";
           } else body = applyBug(body, bug.kind, bug.field);
+        }
+        if (this.whatif?.has("fresh") && !write && res.status < 300) {
+          tasks.push(loop.at(tDel, () => {
+            const now = answer(Infinity);
+            rec.ta = loop.now;
+            finish(respond(now.status, now.body, now.headers ?? {}));
+          }, "net"));
+          return;
         }
         later(respond(res.status, body, res.headers ?? {}, html));
       }, "net"),
@@ -354,11 +373,11 @@ export class Network {
 
   // ------------------------------------------------------------------------------------------ websockets
   /** Runs `then` when a message sent now reaches the socket; a connection keeps its order. */
-  toSocket(s: SocketLike, key: string, then: () => void): void {
+  toSocket(s: SocketLike, key: string, then: () => void, about?: [topic: string, id: string]): void {
     const d = this.ideal ? 0 : Math.max(1, this.P.push.median * Math.exp(this.P.push.sigma * normal(this.seed, this.salt ?? 0, "push", key, s.sid)));
     const at = Math.max(this.loop.now + d, s.lastDelivery);
     s.lastDelivery = at;
-    this.loop.at(at, then, "ws");
+    this.loop.at(at, this.whatif ? () => this.whatif!.message(s, about?.[0] ?? "", about?.[1] || undefined, then) : then, "ws");
   }
 
   /** Hands a message to the page, with what the harness knows about it. */
@@ -379,7 +398,7 @@ export class Network {
       const d = this.ideal ? 0 : Math.max(1, this.P.push.median * Math.exp(this.P.push.sigma * normal(this.seed, this.salt ?? 0, "push", p.topic, seq, s.sid)));
       const at = Math.max(this.loop.now + d, s.lastDelivery);
       s.lastDelivery = at;
-      this.loop.at(at, () => {
+      const then = () => {
         if (s.readyState !== 1) return;
         this.onWsMessage?.({ topic: p.topic, msg: p.msg, t: this.loop.now });
         try {
@@ -387,7 +406,8 @@ export class Network {
         } finally {
           this.onWsMessage?.(null);
         }
-      }, "ws");
+      };
+      this.loop.at(at, this.whatif ? () => this.whatif!.message(s, p.topic, p.msg.id === undefined ? undefined : String(p.msg.id), then) : then, "ws");
     }
   }
 

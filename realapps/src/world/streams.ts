@@ -239,7 +239,7 @@ export class Streams {
   // -------------------------------------------------------------------------------------------- sending
   /** A new message to one connection, with what can go wrong on the way. */
   private live(s: SocketLike, c: Conn, e: Entry): void {
-    const F = this.net.ideal ? undefined : this.net.P.stream;
+    const F = this.net.ideal || this.net.whatif?.has("feed-ok") ? undefined : this.net.P.stream;
     if (F) {
       const k = [c.topic.name, e.mid, s.sid] as const;
       const x = this.u("what", ...k);
@@ -291,7 +291,7 @@ export class Streams {
       this.know(c.topic, e);
       if ((f.copy || f.older) && this.keeps(c, e, f)) return;
       this.net.hand(s, { topic: c.topic.name, msg: e.payload, facts: f }, this.frame(c.topic.spec, e.payload, e));
-    });
+    }, [c.topic.name, e.thing]);
     if (c.topic.spec.ack && !this.net.ideal) this.awaitAck(s, c, e, tries);
   }
 

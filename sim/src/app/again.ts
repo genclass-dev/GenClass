@@ -44,6 +44,10 @@ const P: Record<AgainHow, number> = { count: 0.14, clear: 0.12, back: 0.08, more
 export const BURST = 0.45;
 export const eagerness = (rng: Rng): number => rng.weighted([[0.4, 3], [1, 4], [1.8, 2]] as const);
 
+/** VISITOR_PACE=3: who presses again and again on purpose takes three times as long between the presses, so that a slow press
+ * is no sign of impatience by itself. 1, the usual pace, leaves every session as it was. */
+export const PACE = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.VISITOR_PACE) || 1;
+
 /** No finger presses the same thing twice on purpose in less. */
 const FAST_MS = 130;
 const within = (lo: number, hi: number, x: number): number => Math.min(hi, Math.max(lo, x));
@@ -69,11 +73,11 @@ export function gapsAgain(rng: Rng, how: AgainHow, eager = 1): number[] {
   if (!rng.bool(Math.min(0.9, P[how] * (how === "retry" ? 1 : eager)))) return [];
   if (how === "retry") return [time(rng, 900, 6000, (r) => r.lognormal(2000, 0.5))];
   if (how === "back") return [time(rng, 250, 2000, (r) => r.lognormal(850, 0.45))];
-  if (how === "more") return [time(rng, FAST_MS, 900, (r) => r.lognormal(420, 0.4))];
+  if (how === "more") return [PACE * time(rng, FAST_MS, 900, (r) => r.lognormal(420, 0.4))];
   if (how === "clear") return Array.from({ length: rng.weighted([[1, 5], [2, 3], [3, 1]] as const) }, () => time(rng, 280, 1500, (r) => r.lognormal(560, 0.35)));
   // one person keeps one pace
   const pace = time(rng, FAST_MS, 900, (r) => r.lognormal(290, 0.4));
-  return Array.from({ length: rng.weighted([[1, 5], [2, 4], [3, 2], [4, 1]] as const) }, () => time(rng, FAST_MS, 900, (r) => r.lognormal(pace, 0.18)));
+  return Array.from({ length: rng.weighted([[1, 5], [2, 4], [3, 2], [4, 1]] as const) }, () => PACE * time(rng, FAST_MS, 900, (r) => r.lognormal(pace, 0.18)));
 }
 
 /** What a control says it is for: "button "Add tea"" without the role. */
