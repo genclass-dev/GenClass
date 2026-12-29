@@ -185,7 +185,8 @@ Next.js 15.3 or later: put it in `instrumentation-client.ts`; on earlier version
 configuration, read once:
 `<meta name="genclass" content="mode=guard, devtools=local">` inside `<head>` or
 `window.GENCLASS_CONFIG = { mode: "guard", devtools: true }` (any `InitOptions`; since `0.3.0` also `token=gc_...` /
-`token: "gc_..."`; every key: [below](#which-attributes-does-the-script-tag-take)), set before the import runs.
+`token: "gc_..."`; every key: [below](#which-attributes-does-the-script-tag-take)), set before the import runs: in an
+inline script in `<head>` or in a file of its own imported first, because imports run before a file's own code.
 During SSR or in Node, `/auto` installs nothing and returns an inert runtime.
 
 **One script tag** (no build step), first in `<head>`:
