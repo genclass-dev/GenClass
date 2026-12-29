@@ -16,6 +16,7 @@ import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir,
 import { MARK, hasMarker, isEmptyConfig, planRemoval, removeMarked, sinkBase, sinkNoEvidence, switchMetaConfig, switchMode, switchTagConfig, updateConfigText, writtenConfig } from "./edit.mjs";
 import { AUTO, configFileChange, configFileFor, planInit, scriptTag } from "./plan.mjs";
 import { CONFIG_FILE_RE, keepChange, keepNote, unkeepChange } from "./side-effects.mjs";
+import { DEPS, VITE_MARK, WORKER, planViteRemoval, planViteSettings } from "./vite.mjs";
 import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./agent-link.mjs";
 import { createAccountProject, readCredentials } from "./account.mjs";
 import { apiHost, hostConfig, hostUrl } from "./host.mjs";
@@ -57,9 +58,11 @@ export const USAGE = `Usage:
 init     finds your framework, installs ${PKG} (this version, ${VERSION}; an older one already in the
          project is upgraded), adds one import to your entry file, shows the diff and asks before
          writing. It draws nothing on your pages unless you pass --devtools. Running it again changes
-         nothing; with another --mode it switches the import init added to that mode. It prints its own
+         nothing; with another --mode it switches the import init added to that mode. On Vite 7 or earlier
+         it also adds the two settings your build then needs to your Vite config. It prints its own
          version and asks npm's dist-tags (at most 3 s) whether a newer release exists.
-remove   takes out exactly what init added (the lines and blocks marked "${MARK}"; it changes nothing if
+remove   takes out exactly what init added (the lines and blocks marked "${MARK}", and "${VITE_MARK}" in
+         your Vite config; it changes nothing if
          one of them was edited, though attributes added to its script tag, such as defer, are fine) and
          uninstalls the package if nothing else imports it.
 
@@ -753,6 +756,24 @@ export function keyFitsHandWritten(project, cwd, manual) {
 // ------------------------------------------------------------------------------------------------ init
 
 /**
+ * What an app on Vite 7 or earlier needs in its Vite config (vite.mjs), as init's own change and the line that says
+ * why: `{ change?, note }`, or null when nothing is missing. With `byHand`, only the line, with what to add.
+ */
+function viteSettings(cwd, project, byHand = false) {
+  let plan = null;
+  try {
+    plan = planViteSettings(cwd, project);
+  } catch {
+    /* a config that cannot be read is left alone */
+  }
+  if (!plan) return null;
+  if (!plan.change) return { note: plan.note };
+  const { file, path, kind, before, after } = plan.change;
+  if (byHand) return { note: `Vite ${plan.major} needs two settings for GenClass's model worker: without the first, "vite build" fails. Add ${WORKER} and ${DEPS} to your Vite config.` };
+  return { change: { file: path, rel: file, kind, before, after }, note: `Vite ${plan.major} needs these two settings in ${file} for GenClass's model worker: without the first, "vite build" fails.` };
+}
+
+/**
  * init --mode <m> / --no-telemetry / ... on a project init already set up: rewrite the marked code in place. A
  * pending token (`connect` creating a new app) is created after the approval. Returns { code, applied, tk }.
  */
@@ -773,7 +794,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
     return { code: 0, applied: false, tk };
   }
   if (!o.yes) {
-    const ok = await confirm(what.mode ? `Switch to ${o.mode} mode${what.options ? ` (${what.options})` : ""}?` : what.options ? `Apply ${what.options}?` : "Change package.json?");
+    const ok = await confirm(what.mode ? `Switch to ${o.mode} mode${what.options ? ` (${what.options})` : ""}?` : what.options ? `Apply ${what.options}?` : what.vite ? "Add these settings?" : "Change package.json?");
     if (ok === null) {
       out(`  Not a terminal, so nothing was written. Re-run with ${c.bold("--yes")} to apply.`);
       out();
@@ -801,7 +822,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
     }
   }
   for (const ch of changes) writeChange(ch);
-  const done = [what.mode ? `now starts in ${o.mode} mode` : null, what.options ? `options: ${what.options}` : null, what.kept && !what.mode && !what.options ? "keeps its options in production builds" : null].filter(Boolean).join("; ");
+  const done = [what.mode ? `now starts in ${o.mode} mode` : null, what.options ? `options: ${what.options}` : null, what.kept && !what.mode && !what.options ? "keeps its options in production builds" : null, what.vite && !what.mode && !what.options ? "has the Vite settings its build needs" : null].filter(Boolean).join("; ");
   out(`  ${c.green(sym.ok)} ${c.bold(`GenClass Runtime ${done}.`)} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
   out();
   return { code: 0, applied: true, tk };
@@ -1302,8 +1323,12 @@ export async function init(o, ctx = {}) {
     // the options file, there already or added just now, in an app whose "sideEffects" drops it from production builds:
     // a setup made by 0.3.4 or earlier runs without its key there, and this repairs it
     const keeps = [...marked, ...switches.filter((ch) => ch.kind === "create").map((ch) => ch.file)].filter((f) => CONFIG_FILE_RE.test(f)).map((f) => [keepChange(f, cwd), posix(relative(cwd, f))]).filter(([ch]) => ch);
+    // run again with nothing else to change, on Vite 7 or earlier without the settings its build needs: an app set up
+    // before init wrote them. Code set up by hand is never edited: it gets the lines to add
+    const vite = switches.length || keeps.length || HOST_CLI ? null : viteSettings(cwd, project, handWritten);
+    if (vite) row("Build", vite.note, c.yellow(sym.warn));
     const optionsChanged = switches.some((ch) => !o.mode || ch.kind === "create" || switchMode(ch.before, o.mode) !== ch.after);
-    switches.push(...keeps.map(([ch]) => ch));
+    switches.push(...keeps.map(([ch]) => ch), ...(vite?.change ? [vite.change] : []));
     out();
     telemetryNotice(isEmptyConfig(cfg) ? currentConfig(marked) : { ...currentConfig(marked), ...cfg }, null);
     analyticsNotice({ ...currentConfig(marked), ...cfg }, null);
@@ -1316,7 +1341,7 @@ export async function init(o, ctx = {}) {
     cspAdvice(project, files, cfg);
     out();
     if (switches.length) {
-      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed, kept: keeps.length ? keepNote(...keeps[0]) : null }, tk);
+      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed, kept: keeps.length ? keepNote(...keeps[0]) : null, vite: !!vite?.change }, tk);
       dashboardNotice(r.tk ?? tk, cwd, r.applied);
       return r.code;
     }
@@ -1344,7 +1369,14 @@ export async function init(o, ctx = {}) {
   // nothing init sets up is drawn on a page unless asked for (--devtools; never through a host CLI such as genclass):
   // findings go to the console and the dashboard. --no-devtools, the opt-out of 0.3.0-beta.6 and earlier, is a no-op
   const devtools = !!o.devtools && !o.noDevtools && !HOST_CLI;
+  const vite = viteSettings(cwd, project);
   const planFor = (config) => {
+    const p = planCode(config);
+    // an app on Vite 7 or earlier: its production build fails with GenClass in it unless its Vite config says so
+    if (!vite || p.manual || !p.changes.length) return p;
+    return { ...p, changes: vite.change ? [...p.changes, vite.change] : p.changes, notes: [...(p.notes ?? []), vite.note] };
+  };
+  const planCode = (config) => {
     const p = planInit(project, { mode: o.mode, devtools, cdn: o.cdn, sri: !o.noSri, sync: !!o.sync, strategy: o.strategy, config }, { pkgDir: PKG_DIR, version: VERSION });
     // --agent-link: the dev-only lines that connect the running app to the coding agent, after the auto import
     if (!o.agentLink || p.manual || !p.changes.length) return p;
@@ -1523,6 +1555,9 @@ async function remove(o) {
     out();
     return 1;
   }
+  // the two Vite settings, or the config file init created for them (genclass's own remove lists them itself)
+  const vite = HOST_CLI ? null : planViteRemoval(cwd);
+  if (vite && !changes.some((ch) => ch.file === vite.path)) changes.push({ ...vite, file: vite.path, rel: vite.file });
   const users = files.filter((f) => REF_RE.test(after.has(f) ? after.get(f) : readText(f) ?? ""));
   // also the places walkSources skips (.storybook, tmp, out, build, ...): read only, never edited
   const hasPkg = !!project.pkg && project.has(PKG);

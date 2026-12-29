@@ -34,7 +34,7 @@ import { nameKey } from "./name.mjs";
 import { lookAtSite, publicUrl, siteOf, siteWords } from "./live-site.mjs";
 import { keepCommand } from "./repo.mjs";
 import { saveNotes } from "./store.mjs";
-import { planViteSettings } from "./vite.mjs";
+import { planViteSettings } from "../../runtime/bin/lib/vite.mjs";
 
 /** Resolves after `ms`, or at once when `signal` aborts. */
 const nap = (ms, signal) =>

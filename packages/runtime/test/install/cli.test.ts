@@ -1598,3 +1598,57 @@ describe("the newest line: version line, npm dist-tags, older runtimes upgraded 
     expect(r.out).toContain(`installs @genclass/runtime (this version, ${VERSION}; an older one already in the`);
   });
 });
+
+describe("init on Vite 7 or earlier: the two settings the build needs (bin/lib/vite.mjs)", () => {
+  const CONFIG = 'import { defineConfig } from "vite";\nimport vue from "@vitejs/plugin-vue";\n\nexport default defineConfig({\n  plugins: [vue()],\n});\n';
+  const app = (vite: string, files: Record<string, string> = {}) =>
+    project({ "package.json": pkg({ vue: "^3", vite }), "index.html": VITE_HTML.replace("main.tsx", "main.js"), "src/main.js": "console.log(1);\n", ...files });
+  const LINES = '  worker: { format: "es" }, // genclass:vite\n  optimizeDeps: { exclude: ["@genclass/runtime"] }, // genclass:vite\n';
+
+  it("adds them to the app's config, shown and explained, and remove takes exactly them out", () => {
+    const dir = app("^7.0.0", { "vite.config.js": CONFIG });
+    const dry = cli(dir, "init", "--dry-run", "--no-install");
+    expect(dry.out).toContain("vite.config.js (modify)");
+    expect(dry.out).toContain("Vite 7 needs these two settings in vite.config.js");
+    expect(readFileSync(join(dir, "vite.config.js"), "utf8")).toBe(CONFIG);
+    expect(roundTrip(dir)["vite.config.js"]).toBe(CONFIG.replace("  plugins", `${LINES}  plugins`));
+  });
+
+  it("writes a config when there is none, and remove deletes it", () => {
+    expect(roundTrip(app("^6.0.0"))["vite.config.js"]).toContain('export default { worker: { format: "es" }, optimizeDeps: { exclude: ["@genclass/runtime"] } };');
+  });
+
+  it("Vite 8 needs nothing", () => {
+    const dir = app("^8.0.0", { "vite.config.js": CONFIG });
+    const r = cli(dir, "init", "--yes", "--no-install");
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toContain("Vite 8 needs");
+    expect(readFileSync(join(dir, "vite.config.js"), "utf8")).toBe(CONFIG);
+  });
+
+  it("a config it cannot edit safely is left alone, and the lines to add are printed", () => {
+    const own = CONFIG.replace("plugins: [vue()],", "worker: { plugins: () => [] },");
+    const dir = app("^7.0.0", { "vite.config.js": own });
+    const r = cli(dir, "init", "--yes", "--no-install");
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('Add worker: { format: "es" } and optimizeDeps: { exclude: ["@genclass/runtime"] } to your Vite config');
+    expect(readFileSync(join(dir, "vite.config.js"), "utf8")).toBe(own);
+  });
+
+  it("init again repairs a setup made before it wrote them; an import written by hand only gets the lines to add", () => {
+    const dir = app("^7.0.0", { "vite.config.js": CONFIG });
+    expect(cli(dir, "init", "--yes", "--no-install").code).toBe(0);
+    writeFileSync(join(dir, "vite.config.js"), CONFIG);
+    const again = cli(dir, "init", "--yes", "--no-install");
+    expect(again.code, again.out).toBe(0);
+    expect(again.out).toContain("GenClass Runtime has the Vite settings its build needs.");
+    expect(readFileSync(join(dir, "vite.config.js"), "utf8")).toContain(LINES);
+    expect(cli(dir, "init", "--yes", "--no-install").out).toContain("Nothing to do");
+
+    const hand = app("^7.0.0", { "vite.config.js": CONFIG, "src/main.js": 'import "@genclass/runtime/auto";\n' });
+    const before = snapshot(hand);
+    const r = cli(hand, "init", "--yes", "--no-install");
+    expect(r.out).toContain('Add worker: { format: "es" }');
+    expect(snapshot(hand)).toEqual(before);
+  });
+});

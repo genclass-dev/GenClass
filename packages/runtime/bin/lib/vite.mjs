@@ -1,4 +1,5 @@
-// Two build settings an app on Vite 7 or earlier needs once GenClass is in it, and the change that writes them.
+// Two build settings an app on Vite 7 or earlier needs once GenClass is in it, and the change that writes them. Used by
+// `init` and `remove` here and by the `genclass` command (packages/cli).
 //
 // Why: before version 8, Vite bundles a worker as one classic script unless told otherwise. The model's worker loads
 // one of two ONNX Runtime builds on demand, which one classic script cannot hold, so `vite build` stops with
@@ -11,19 +12,19 @@
 // - Only a config this can edit without guessing is edited: one `defineConfig({` or `export default {`, with no
 //   `worker` or `optimizeDeps` key of its own, in an app with no workers of its own (the first setting changes how
 //   every worker is bundled). Anything else gets the two lines to add by hand, and why.
-// - What is written carries its own marker (not the runtime CLI's, whose remove knows only its own lines), so
-//   `genclass remove` takes out exactly these lines, or the file when this command created it.
+// - What is written carries its own marker, so `remove` takes out exactly these lines, or the file when it was created
+//   here. The marker and the file's text are the ones released `genclass` versions write and look for: keep both.
 // - Nothing is written without being shown first.
 
 import { readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { firstFile, versionOf, walkSources } from "../../runtime/bin/lib/detect.mjs";
+import { firstFile, versionOf, walkSources } from "./detect.mjs";
 
 export const VITE_MARK = "genclass:vite";
-const WORKER = 'worker: { format: "es" }';
-const DEPS = 'optimizeDeps: { exclude: ["@genclass/runtime"] }';
+export const WORKER = 'worker: { format: "es" }';
+export const DEPS = 'optimizeDeps: { exclude: ["@genclass/runtime"] }';
 const CONFIGS = ["ts", "js", "mjs", "mts", "cjs", "cts"].map((e) => `vite.config.${e}`);
-/** The whole file this command writes when the app has no Vite config. */
+/** The whole file that is written when the app has no Vite config. */
 export const VITE_FILE = `// ${VITE_MARK}: two settings GenClass needs on Vite 7 and earlier (npx genclass remove takes this file out)\nexport default { ${WORKER}, ${DEPS} };\n`;
 const LINE = new RegExp(`^[ \\t]*(?:${[WORKER, DEPS].map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")}),[ \\t]*// ${VITE_MARK}[ \\t]*\\r?\\n`, "gm");
 
@@ -39,7 +40,7 @@ const read = (file) => {
  * What the app at `cwd` needs: null (not a Vite app, Vite 8 or later, or the settings are there), `{ change }` (the
  * edit or the new file, `{ file, path, kind, before, after }`), or `{ note }` (the lines to add by hand, and why).
  * @param {string} cwd
- * @param {{ framework?: string | null, deps?: Record<string, string> }} project the runtime CLI's detected project
+ * @param {{ framework?: string | null, deps?: Record<string, string> }} project what detectProject found
  */
 export function planViteSettings(cwd, project) {
   if (project?.framework !== "vite") return null;
@@ -72,8 +73,8 @@ export function planViteSettings(cwd, project) {
 }
 
 /**
- * The reverse, for `genclass remove`: `{ file, path, kind: "delete" | "modify", after? }` for the Vite config this
- * command wrote or edited, or null when there is nothing of it.
+ * The reverse, for `remove`: `{ file, path, kind: "delete" | "modify", before, after }` for the Vite config that was
+ * written or edited here, or null when there is nothing of it.
  */
 export function planViteRemoval(cwd) {
   const path = firstFile(cwd, CONFIGS);
@@ -81,7 +82,7 @@ export function planViteRemoval(cwd) {
   const text = read(path) ?? "";
   if (!text.includes(VITE_MARK)) return null;
   const file = relative(cwd, path).split(sep).join("/");
-  if (text === VITE_FILE) return { file, path, kind: "delete" };
+  if (text === VITE_FILE) return { file, path, kind: "delete", before: text, after: "" };
   const after = text.replace(LINE, "");
-  return after === text ? null : { file, path, kind: "modify", after };
+  return after === text ? null : { file, path, kind: "modify", before: text, after };
 }

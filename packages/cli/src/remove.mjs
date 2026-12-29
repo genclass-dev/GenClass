@@ -20,7 +20,7 @@ import { gitInfo } from "./git.mjs";
 import { asTyped, changePackages, planRemoval } from "./repo.mjs";
 import { WORKFLOW_PATH } from "./state.mjs";
 import { agree, bad, clean, good, note, spinner } from "./tui.mjs";
-import { planViteRemoval } from "./vite.mjs";
+import { planViteRemoval } from "../../runtime/bin/lib/vite.mjs";
 
 const read = (file) => {
   try {
