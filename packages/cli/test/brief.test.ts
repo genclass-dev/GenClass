@@ -176,7 +176,11 @@ describe("genclass brief: since a fix, and what is never printed (src/brief.mjs)
     expect(verdict(many(5, (i) => broken(i, FIX + DAY, false), 50))).toEqual(["early", "TOO EARLY: 0 of 5 visits since, before: 5 of 10 visits. 6 visits without it would settle it"]);
     expect(verdict(many(6, (i) => broken(i, FIX + DAY, i === 50), 50))).toEqual(["still", "STILL THERE: 1 of 6 visits since, before: 5 of 10 visits"]);
     const fresh = many(3, (i) => broken(i, FIX + DAY, true));
-    expect(sinceWords(sinceThen(gather(fresh, NOW).items[0], FIX, fresh) as Any)).toBe("new since then: 3 of 3 visits, none before");
+    const well = many(7, (i) => broken(i, FIX - DAY, false), 90);
+    const since = (list: Any[]) => sinceWords(sinceThen(gather(list, NOW).items[0], FIX, list) as Any);
+    expect(since([...well, ...fresh])).toBe("NEW SINCE THEN: 3 of 3 visits, before: 0 of 7 visits");
+    // no visit from before was read: that is no "none before"
+    expect(since(fresh)).toBe("NOTHING TO COMPARE: no recorded visit from before it could have met this; since then 3 of 3 visits did");
   });
 
   it("--since is a commit of the folder or a day, and nothing else reaches git", () => {

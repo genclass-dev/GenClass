@@ -13,7 +13,7 @@ import { cliToken, createApp, now, resetClock, setNow, setup, signedIn } from ".
 import { credentialsPath, readCredentials, saveCredentials } from "../../runtime/bin/lib/account.mjs";
 import { fetchOverview, fetchHeat, fetchRecordings, fetchStory, quietAll, withoutBodies } from "../src/api.mjs";
 import { parseArgs, run } from "../src/cli.mjs";
-import { deadClicks, ends, facts, find, forgetVisits, funnel, onePage, pageMatch, pagesOf, paths, readable, routeOf, rowFits, sessions, sessionsWordsError, storyFits, troubles } from "../src/sessions.mjs";
+import { deadClicks, ends, facts, find, forgetVisits, funnel, load, onePage, pageMatch, pagesOf, paths, readable, routeOf, rowFits, sessions, sessionsWordsError, storyFits, troubles } from "../src/sessions.mjs";
 import { HOST, isolate, printed, tempDir } from "./helpers.js";
 import { tooWide } from "./stats.js";
 
@@ -227,6 +227,18 @@ describe("genclass sessions: against the collector (telemetry-worker/src/cli.ts 
     expect([small.list.length, small.more.list, whole.list.length, whole.more]).toEqual([20, 5, 25, undefined]);
     // the visits one by one only when they are what was asked for
     expect((await json({ ...w.o, words: [] }, w.deps)).list).toBeUndefined();
+  });
+
+  it("around a moment: the newest from each side of it, so a before is never empty only because it was not read", async () => {
+    const w = await world(0, 9);
+    const rows = w.sql.db.prepare("SELECT rec FROM watch_recordings ORDER BY rec").all() as Any[];
+    const day = (d: number) => new Date(now().getTime() - d * 86_400_000).toISOString();
+    rows.forEach((v, i) => w.sql.db.prepare("UPDATE watch_recordings SET started = ?, last_at = ? WHERE rec = ?").run(day(i < 6 ? 1 : 5), day(i < 6 ? 1 : 5), v.rec));
+    const target = { id: w.app.id } as Any;
+    const read = async (o: Any) => (await load({ json: true, range: "30d", ...o }, readCredentials(), target, w.deps)) as Any;
+    const sides = (r: Any) => [r.visits.filter((v: Any) => v.started >= day(3)).length, r.visits.filter((v: Any) => v.started < day(3)).length, r.cut];
+    expect(sides(await read({ max: 2, around: now().getTime() - 3 * 86_400_000 }))).toEqual([2, 2, true]);
+    expect(sides(await read({ max: 20, around: now().getTime() - 3 * 86_400_000 }))).toEqual([6, 3, false]);
   });
 
   it("the second question reads no story again; a deleted visit leaves this machine; logout deletes the rest", async () => {

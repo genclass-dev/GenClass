@@ -237,7 +237,10 @@ export function fromDashboard(problems, items, shown = new Set()) {
   });
 }
 
-/** What became of an item since `at`: { verdict: "gone" | "early" | "still", before: [hit, open], after: [hit, open], need }. */
+/**
+ * What became of an item since `at`: { verdict, before: [hit, open], after: [hit, open], need }. The verdict is "gone",
+ * "early" (too few visits to know), "still", "new" (it did not happen before) or "unknown" (no visit from before).
+ */
 export function sinceThen(x, at, visits) {
   if (!x.hit) return null;
   const when = new Map(visits.map((v) => [v.rec, Date.parse(v.started)]));
@@ -251,7 +254,7 @@ export function sinceThen(x, at, visits) {
   const [o0, o1] = split(x.open);
   // at the old rate, this many visits would almost surely have shown it again (the rule of three)
   const need = h0 ? Math.ceil(GONE / (h0 / Math.max(1, o0))) : null;
-  return { verdict: h1 ? "still" : need && o1 >= need ? "gone" : "early", before: [h0, o0], after: [h1, o1], need };
+  return { verdict: !o0 ? "unknown" : !h0 ? "new" : h1 ? "still" : need && o1 >= need ? "gone" : "early", before: [h0, o0], after: [h1, o1], need };
 }
 
 /** The code behind an item: { places, pages }. */
@@ -309,7 +312,8 @@ const asData = (x, i) => ({
 /** What to say of an item since a fix, in one line. */
 export function sinceWords(s) {
   const was = `before: ${n(s.before[0])} of ${many(s.before[1], "visit")}`;
-  if (!s.before[0]) return `new since then: ${n(s.after[0])} of ${many(s.after[1], "visit")}, none before`;
+  if (s.verdict === "unknown") return `NOTHING TO COMPARE: no recorded visit from before it could have met this; since then ${n(s.after[0])} of ${many(s.after[1], "visit")} did`;
+  if (s.verdict === "new") return `NEW SINCE THEN: ${n(s.after[0])} of ${many(s.after[1], "visit")}, before: 0 of ${many(s.before[1], "visit")}`;
   if (s.verdict === "gone") return `GONE: 0 of ${many(s.after[1], "visit")} since, ${was}`;
   if (s.verdict === "still") return `STILL THERE: ${n(s.after[0])} of ${many(s.after[1], "visit")} since, ${was}`;
   return `TOO EARLY: 0 of ${many(s.after[1], "visit")} since, ${was}. ${n(s.need)} visits without it would settle it`;
@@ -347,7 +351,7 @@ export async function brief(o = {}, deps = {}) {
   const { state, creds, target, byName } = picked;
   // a fix is judged against what was before it: the whole month
   const range = o.range ?? (since ? "30d" : "7d");
-  const [r, app] = await Promise.all([load({ range, json: true, max: o.all ? Infinity : VISITS, skip }, creds, target, deps), fetchApp(creds, target.id, range, deps).catch(() => ({ ok: false }))]);
+  const [r, app] = await Promise.all([load({ range, json: true, max: o.all ? Infinity : VISITS, ...(since ? { around: since.at } : {}), skip }, creds, target, deps), fetchApp(creds, target.id, range, deps).catch(() => ({ ok: false }))]);
   if (!r.ok) return refused(r, { what: "Recordings", command: "brief", browserUrl: target.dashboard_url, json: o.json });
   const { items, left, shown: met } = gather(r.visits, now);
   const problems = app.ok && !app.problemsPlan ? problemList(app.more?.breakdowns) : [];
@@ -384,7 +388,7 @@ export async function brief(o = {}, deps = {}) {
     for (const l of wrap(text, width() - 2 - indent.length)) out(indent + paint(l));
   };
   if (tty) header({ app: target.name, framework: here ? state.app.framework : null, account: state.account?.label, plan: planName(state, target.token), host: state.host });
-  say(`${clean(target.name, 60)}, live site, ${RANGE_WORDS[range]}: ${r.cut ? `the newest ${many(r.visits.length, "visit")} read (older ones: --all)` : `${many(r.visits.length, "recorded visit")} read`}. ${total ? `${many(total, "problem")}${one || total <= shown.length ? "" : `, the worst ${shown.length} here`}.` : "Nothing went wrong in them."}`, "", c.bold);
+  say(`${clean(target.name, 60)}, live site, ${RANGE_WORDS[range]}: ${r.cut ? `the newest ${many(r.visits.length, "visit")} read${since ? " from before and since" : ""} (${since ? "all of them" : "older ones"}: --all)` : `${many(r.visits.length, "recorded visit")} read`}. ${total ? `${many(total, "problem")}${one || total <= shown.length ? "" : `, the worst ${shown.length} here`}.` : "Nothing went wrong in them."}`, "", c.bold);
   if (!r.visits.length && !total) {
     note(state.app.token ? "No visit is recorded yet: npx genclass status says what is missing." : "GenClass is not in this folder's app yet: npx genclass setup adds it.");
     return 0;

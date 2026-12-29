@@ -342,14 +342,23 @@ async function everyVisit(o, creds, id, max, deps) {
   }
 }
 
-/** The visits that pass the filters, each with its story. */
+/**
+ * The visits that pass the filters, each with its story. `o.max`: the newest so many. `o.around` (a moment in ms): so
+ * many from before it and so many since, so a fix is compared with what really was before it.
+ */
 export async function load(o, creds, target, deps) {
   const now = deps.now ?? Date.now();
   const spin = o.json || !interactive() ? null : spinner("Reading the visits");
   try {
-    const r = await everyVisit(o, creds, target.id, o.max ?? (o.all ? Infinity : LIMIT), deps);
+    const r = await everyVisit(o, creds, target.id, o.around !== undefined ? Infinity : (o.max ?? (o.all ? Infinity : LIMIT)), deps);
     if (!r.ok) return r;
-    const rows = r.recordings.filter((v) => rowFits(v, o, now));
+    let rows = r.recordings.filter((v) => rowFits(v, o, now));
+    if (o.around !== undefined) {
+      const fits = rows.length;
+      const side = (since) => rows.filter((v) => Date.parse(v.started) >= o.around === since).slice(0, o.max ?? LIMIT);
+      rows = [...side(true), ...side(false)];
+      if (rows.length < fits) r.cut = r.capped = true;
+    }
     const had = kept(target.id);
     const got = new Map();
     const ask = [];
