@@ -404,6 +404,17 @@ describe("platform model: what never stays in a kept text, and how long the clea
     expect(cleanCheckIn({ slug: "  --Nightly Export--  ", status: "ok" }, NOW)!.slug).toBe("nightly-export");
   });
 
+  it("a backtick and a # are read as the statement's own database reads them", () => {
+    expect(sqlShape("UPDATE \"posts\" SET \"body\" = 'run `npm i`' WHERE \"id\" = 5", "postgresql")).toBe('UPDATE "posts" SET "body" = ? WHERE "id" = ?');
+    expect(sqlShape("SELECT a # b FROM t WHERE x = 5", "postgresql")).toBe("SELECT a # b FROM t WHERE x = ?");
+    expect(sqlShape("SELECT serial# FROM v WHERE sid = 5", "oracle")).toBe("SELECT serial# FROM v WHERE sid = ?");
+    expect(sqlShape("SELECT * FROM users #secret comment", "mysql")).toBe("SELECT * FROM users");
+    expect(sqlShape("SELECT * FROM users # secret comment")).toBe("SELECT * FROM users");
+    expect(sqlShape("SELECT q'[it's secret]', nq'{more's here}' FROM dual", "oracle")).toBe("SELECT q?");
+    // SQLite takes text in double quotes, so there a backtick still means that they may hold some
+    expect(sqlShape('INSERT INTO `t` (`a`) VALUES ("Alice")', "sqlite")).toBe("INSERT INTO `t` (`a`) VALUES (?)");
+  });
+
   it("a statement's values go when it is cut short, in double quotes, in dollar quotes, and behind a quote in a comment", () => {
     // cut before the value ends, by the SDK or by the collector's own limit
     expect(sqlShape("INSERT INTO notes (author, body) VALUES (7, 'My name is Alice Smith and")).toBe("INSERT INTO notes (author, body) VALUES (?, ?");

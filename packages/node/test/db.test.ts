@@ -247,6 +247,17 @@ describe("sqlShape", () => {
     expect(sqlShape('SELECT "id" FROM t', "mysql")).toBe("SELECT ? FROM t");
   });
 
+  it("a backtick and a # are read as the statement's own database reads them", () => {
+    expect(sqlShape("UPDATE \"posts\" SET \"body\" = 'run `npm i`' WHERE \"id\" = 5", "postgresql")).toBe('UPDATE "posts" SET "body" = ? WHERE "id" = ?');
+    expect(sqlShape("SELECT a # b FROM t WHERE x = 5", "postgresql")).toBe("SELECT a # b FROM t WHERE x = ?");
+    expect(sqlShape("SELECT serial# FROM v WHERE sid = 5", "oracle")).toBe("SELECT serial# FROM v WHERE sid = ?");
+    expect(sqlShape("SELECT * FROM users #secret comment", "mysql")).toBe("SELECT * FROM users");
+    expect(sqlShape("SELECT * FROM users # secret comment")).toBe("SELECT * FROM users");
+    expect(sqlShape("SELECT q'[it's secret]', nq'{more's here}' FROM dual", "oracle")).toBe("SELECT q?");
+    // SQLite takes text in double quotes, so there a backtick still means that they may hold some
+    expect(sqlShape('INSERT INTO `t` (`a`) VALUES ("Alice")', "sqlite")).toBe("INSERT INTO `t` (`a`) VALUES (?)");
+  });
+
   it("is bounded on hostile input", () => {
     const t0 = performance.now();
     for (const w of ["'\\\\", "\\\\'", "$$", "$a", "--", "/*", "`", '"a" ']) sqlShape(w.repeat(3000));

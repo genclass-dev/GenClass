@@ -34,11 +34,11 @@ const isTiming = (name: unknown): boolean => typeof name === "string" && name.to
 
 /**
  * What the app gave `writeHead` as headers, with the metric added in the same form, as a copy: a flat list, a list of
- * pairs, a plain object, or nothing. null for any other value, a list Node will refuse, and headers that hold a
+ * pairs, a plain object, or nothing (an object then, which is what code around Node's `writeHead` expects). null for any other value, a list Node will refuse, and headers that hold a
  * Server-Timing of the app's own: nothing is added then.
  */
 function withTiming(given: unknown, value: string): unknown {
-  if (given === undefined || given === null) return [TIMING, value];
+  if (given === undefined || given === null) return { [TIMING]: value };
   if (Array.isArray(given)) {
     if (Array.isArray(given[0])) return given.every((e) => Array.isArray(e) && !isTiming(e[0])) ? [...given, [TIMING, value]] : null;
     return given.length % 2 === 0 && !given.some((e, i) => Array.isArray(e) || (i % 2 === 0 && isTiming(e))) ? [...given, TIMING, value] : null;

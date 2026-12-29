@@ -451,6 +451,10 @@ export const cleanRoute = (v: unknown): string | undefined => {
 const QUOTED_NAME = /^"[A-Za-z_][A-Za-z0-9_.]{0,62}"$/;
 /** Databases whose statements write text between double quotes (MySQL's default, BigQuery, MongoDB's JSON). */
 const QUOTES_TEXT = /mysql|mariadb|tidb|mongo|couch|elastic|opensearch|neo4j|bigquery|hive|spark/i;
+/** Databases in which a `#` starts a comment whatever follows it. */
+const HASH_COMMENTS = /mysql|mariadb|tidb|bigquery/i;
+/** Databases in which double quotes only ever hold a name, and `#` is an operator or part of a name (Oracle's `serial#`). SQLite takes text in double quotes too. */
+const STANDARD_SQL = /postgres|pgsql|cockroach|redshift|timescale|yugabyte|oracle|mssql|sqlserver|sql_server/i;
 /** Stores whose statement is a command and its arguments: what follows the command is a key or a value. */
 const COMMANDS = /redis|valkey|keydb|dragonfly|memcache/i;
 /** What stands before a value and not before a name: a comparison, a JSON key's colon (not a `::` cast), a bracket. */
@@ -474,7 +478,10 @@ const namesColumn = (q: string, before: string, after: string, quotesText: boole
  */
 function withoutValues(s: string, db: string): string {
   const n = s.length;
-  const quotesText = QUOTES_TEXT.test(db) || s.includes("`") || /^\s{0,200}[[{]/.test(s);
+  // a backtick says MySQL, unless the database is one in which it can only be part of a text
+  const standard = STANDARD_SQL.test(db);
+  const quotesText = QUOTES_TEXT.test(db) || (!standard && s.includes("`")) || /^\s{0,200}[[{]/.test(s);
+  const hash = HASH_COMMENTS.test(db) ? /[^]/ : standard ? null : /[ \t]/;
   let out = "";
   let from = 0;
   /** Where `out` stood at the first thing that may have been read wrongly; -1 for none. */
@@ -484,6 +491,10 @@ function withoutValues(s: string, db: string): string {
     const next = s[i + 1];
     let end: number;
     let put = "?";
+    if (c === "'" && /(?:^|[^A-Za-z0-9_$])n?q$/i.test(s.slice(Math.max(0, i - 3), i))) {
+      // Oracle's q'[it's]': what ends it is the bracket's other half, so nothing after it is read
+      return `${doubt < 0 ? out + s.slice(from, i) : out.slice(0, doubt)}?`;
+    }
     if (c === "'" || c === '"' || c === "`") {
       let sure = true;
       let j = i + 1;
@@ -498,7 +509,7 @@ function withoutValues(s: string, db: string): string {
       end = Math.min(j + 1, n);
       const q = s.slice(i, end);
       if (j < n && (c === "`" ? q.length <= 130 && !/['"?]/.test(q) : c === '"' && namesColumn(q, out.slice(-40), s.slice(end, end + 40), quotesText))) put = q;
-    } else if ((c === "-" && next === "-") || (c === "#" && (next === " " || next === "\t"))) {
+    } else if ((c === "-" && next === "-") || (c === "#" && hash?.test(next ?? " "))) {
       const eol = s.slice(i).search(/[\r\n]/);
       if (eol < 0 && doubt < 0 && !out.trim() && !s.slice(from, i).trim()) {
         // a comment in front and no line break: the statement was put on one line, so where the comment ends is not known
