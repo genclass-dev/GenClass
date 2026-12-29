@@ -85,8 +85,9 @@ let warned = false;
  * useState backed by a named runtime atom: the value is shared by every component using the same name, writes
  * are traced (with their causes) and go through GenClass's guard pipeline. `initial` (or a lazy initializer) is
  * used when the atom is created; `opts` (resync, hold, describe) too. GenClass.destroy(), and an init() after mount or
- * after a destroy(), do not reset the value the component shows (give it a `key` per account to start fresh); another
- * runtime from <GenClassProvider> has values of its own.
+ * after a destroy(), do not reset the value the component shows. A value belongs to its name: put the account in the
+ * name to start fresh for another account (a new `key` alone does not, while the same runtime runs). Another runtime from
+ * <GenClassProvider> has values of its own.
  */
 export function useGenClassState<T>(name: string, initial: T | (() => T), opts?: StoreOptions<T>): [T, Dispatch<SetStateAction<T>>] {
   const rt = useRuntimeOrNull();

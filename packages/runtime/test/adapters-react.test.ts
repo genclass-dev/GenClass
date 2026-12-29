@@ -361,6 +361,22 @@ describe("useGenClassState when the runtime goes away or arrives after mount (CO
 
   });
 
+  it("while one runtime runs, a value belongs to its name: another account's name starts fresh, a new key alone does not", () => {
+    const rt = new MockRuntime();
+    let set: ((v: string) => void) | undefined;
+    const Draft = ({ name }: { name: string }) => {
+      const [v, s] = useGenClassState<string>(name, "");
+      set = s;
+      return createElement("p", { id: "v" }, v);
+    };
+    render(withRt(rt, createElement(Draft, { key: "alice", name: "draft" })));
+    act(() => set!("alice's draft"));
+    act(() => root!.render(withRt(rt, createElement(Draft, { key: "bob", name: "draft" }))));
+    expect(text("#v")).toBe("alice's draft");
+    act(() => root!.render(withRt(rt, createElement(Draft, { key: "bob", name: "draft:bob" }))));
+    expect(text("#v")).toBe("");
+  });
+
   it("GenClass.destroy() then init() again: the new runtime's atom continues from what the component shows", () => {
     const init = () => GenClass.init({ model: false, telemetry: false, visual: false, devtools: false }) as Runtime;
     try {
