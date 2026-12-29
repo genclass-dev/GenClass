@@ -971,9 +971,10 @@ Capacitor, Tauri and Electron serve your app's page from an address inside
 the app, such as `capacitor://localhost`, `tauri.localhost` or `file:`. The runtime works there, but those count as local hosts,
 so nothing is sent and the dashboard, analytics and Live Watch stay empty until you ask for it:
 
-```ts
+```js
+import { GenClass } from "@genclass/runtime";
 GenClass.init({ token: "gc_...", telemetry: true });
-// or, with the /auto import or the script tag, before it:
+// or, with the /auto import (in a file imported before it) or the script tag (in a script above it):
 window.GENCLASS_CONFIG = { token: "gc_...", telemetry: true };
 ```
 

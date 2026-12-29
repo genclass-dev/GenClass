@@ -176,10 +176,16 @@ hosts, sent to the GenClass maintainers to improve the model, and off on local h
 GenClass's decisions and counts (its possible detections too, as `tier: "possible"`), a random per-page
 session id, versions, mode, device class, and the app's hostname and id-normalised path; no page text unless the app
 opts in. The collector adds a coarse country and stores no IP address or user agent. With an app token they
-also carry the token and the names of `protect()`ed functions. Opt out with `GenClass.init({ telemetry: false })`
-(script tag: `data-telemetry="off"`; meta tag: `telemetry=off`; or `window.GENCLASS_CONFIG = { telemetry: false }`),
-`npx @genclass/runtime init --no-telemetry`, `?genclass=no-telemetry` or
-`localStorage.setItem("genclass.telemetry", "off")`; Global Privacy Control is honoured.
+also carry the token and the names of `protect()`ed functions.
+
+Live Watch is separate: it records visits, with the text on the page and what people type shown as dots, and sends them
+to your own dashboard. The setup turns it on for a new app; `--no-watch` leaves it out.
+
+To opt out of the diagnostics for everybody: with the one line (`/auto`),
+`<meta name="genclass" content="telemetry=off">` in `<head>`; with the script tag, `data-telemetry="off"`; with your
+own start, `GenClass.init({ telemetry: false })`, which does nothing once `/auto` or the script tag has started
+GenClass. For one browser: `localStorage.setItem("genclass.telemetry", "off")`, or `?genclass=no-telemetry` for one
+page load. Global Privacy Control is honoured.
 
 Details: [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md),
 [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md).
@@ -224,10 +230,15 @@ Details: [packages/playwright](https://github.com/genclass-dev/GenClass/blob/mai
 
 `?genclass=off` in the URL installs nothing on that page load; `localStorage.genclass = "off"` does the same until
 you remove it. `enabled: false` installs nothing. `rt.disable()` releases anything held and restores what GenClass
-wrapped. `npx @genclass/runtime remove` takes out the lines `init` added to your code and uninstalls the package
-when nothing else imports it (if you edited a marked line, it changes nothing and lists where). It keeps
-`.genclass.local` and its `.gitignore` line, and a dashboard `init` created stays on genclass.dev.
-`?genclass=no-telemetry` turns off only the diagnostics.
+wrapped. `?genclass=no-telemetry` turns off only the diagnostics.
+
+To keep it out for some users, pass a function: `enabled: () => !user.optedOut`. In unit tests, set
+`localStorage.genclass = "off"` in the test setup.
+
+To remove it: `npx genclass remove` if you set it up with `npx genclass`; it also takes out the coding agent's link and
+the `genclass` command. `npx @genclass/runtime remove` takes out only the lines `init` added to your code and the
+package, when nothing else imports it (if you edited a marked line, it changes nothing and lists where). It keeps
+`.genclass.local` and its `.gitignore` line. The dashboard stays on genclass.dev either way.
 
 Details: [INTERCEPTION.md, turning it off](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/INTERCEPTION.md#turning-it-off-and-restoring-the-page).
 

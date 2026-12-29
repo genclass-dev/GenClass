@@ -159,6 +159,8 @@ from an address inside the app (`capacitor://localhost`, `https://localhost`, `t
 Watch stay empty. Say yes yourself:
 
 ```ts
+import { GenClass } from "@genclass/runtime";
+
 GenClass.init({ token: "gc_...", telemetry: true });
 ```
 
