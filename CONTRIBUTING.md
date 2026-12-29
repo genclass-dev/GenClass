@@ -22,8 +22,8 @@ npx vitest run test/delivery.test.ts
 If that passes, you're set up. Change something in `packages/runtime/src/`, run the tests again and open a pull request.
 Good places to start:
 
-- **GenClass was wrong about your page.** That's the most useful thing you can bring. Open an issue with the false report
-  form, or add the page as a test in `packages/runtime/test/reflex-correct-apps.test.ts`, where every case is a correct
+- **GenClass was wrong about your page.** That's the most useful thing you can bring. Open an issue with the "GenClass was
+  wrong" form, or add the page as a test in `packages/runtime/test/reflex-correct-apps.test.ts`, where every case is a correct
   page that GenClass has to leave alone.
 - **A bug we should show.** Add a small page to [`examples/`](examples/README.md). They run with plain Node, with nothing to
   install.
@@ -168,8 +168,8 @@ Say in the PR which of them you could not run.
 
 ## Reporting a false flag
 
-GenClass flagged or acted on code that was right? That is a bug we want: use the "False flag or false
-intervention" issue template and include the console group and `rt.explain(id)`.
+GenClass flagged or acted on code that was right? That is a bug we want: use the "GenClass was wrong"
+issue form and include the console group and `rt.explain(id)`.
 
 ## Security
 

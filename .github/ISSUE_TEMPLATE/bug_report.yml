@@ -6,7 +6,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What you did, what you expected, and what you got. A screenshot or a small repository helps a lot.
+      description: What you did, what you expected, and what you got. A screenshot or a small repository helps a lot. Issues are public, so leave out anything private.
     validations:
       required: true
   - type: input

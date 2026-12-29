@@ -48,11 +48,13 @@ npx @genclass/runtime init --mode guard
 ```
 
 - **Plain HTML site?** Put this first in `<head>` instead:
-  `<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"></script>`
+  `<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"></script>`. Add `data-mode="guard"` to the tag to turn
+  fixing on, and delete the tag to remove GenClass.
 - **Building with a coding agent?** Tell it to run `npx genclass status --json` and then `npx genclass setup --yes`. It
-  gives you a link so that you can approve the sign-in.
+  gives you a link so that you can approve the sign-in, and turns on the same things as the first command.
 - **Dashboard still empty?** It fills up once people open your live site.
-- **Want it gone?** `npx genclass remove`, or `npx @genclass/runtime remove` if you went without an account.
+- **Want it gone?** `npx genclass remove`, or `npx @genclass/runtime remove` if you went without an account. If the setup also
+  installed the command on your computer, `npm uninstall -g genclass` takes that away.
 
 It works with React, Next.js, Vue, SvelteKit, Angular, Solid and plain HTML
 ([tested in Chromium](docs/runtime/RESULTS.md#framework-apps-compat-react-nextjs-vue-sveltekit-angular-solid-and-plain-html-5-seeds-never-used-for-training)).
@@ -64,26 +66,30 @@ Every other way to install it is in the [install guide](docs/runtime/INSTALL.md)
 
 | Bug | What your user sees | How GenClass does today |
 |---|---|---|
-| Double submit | They pressed Pay twice, so they paid twice | **What it's best at.** With fixing on, it stopped 70 of 70 double orders in test apps on seven frameworks, and 59% of the accidental second presses in a harder test. Presses more than 0.3 seconds apart always count as meant |
-| Failed and slow requests | The page gave up after one bad answer from the server | Names 83% of the failing and 97% of the slow ones. `heal` tries again for you |
+| Double submit | They pressed Pay twice, so they paid twice | **What it's best at.** With fixing on, it stopped 70 of 70 double orders in test apps (six frameworks and plain HTML), and 59% of the accidental second presses in a harder test. Presses more than 0.3 seconds apart always count as meant |
+| Failed and slow requests | The page gave up when the server had a bad moment | Names 83% of the requests that keep failing, 56% of those that fail for a moment and 97% of the slow ones. `heal` retries failed ones when that's safe, and rarely helps a slow one |
 | Old answer on top of a new one | They searched for "mint" and got the results for "mi" | Hard to see from inside the page, and it misses most of them. Your [coding agent](#have-your-coding-agent-fix-it-for-good) can find these with it |
 | Uncaught error | Something broke | You get the error with the click and the request that came before it |
 | Frozen page, unreadable text | A closed popup left the page ignoring every click, or a button is white on white | Measured checks, on your own machine by default. `visual: true` turns them on for your live site ([how they work](docs/runtime/VISUAL.md)) |
 
 We also played 910 visits to 35 small apps it had never seen, 24 of them written by us for this test. Of the 511 visits that
 went wrong, `heal` put 21 right and `guard` 8. Of the 399 that were fine, `heal` broke 4 and `guard` 3. It finds more than it
-fixes: it names 53% of the problems, is right 88% of the time when it does, and gives 1.2 false names in 100 visits. All of that
-was in Chromium, and [every number we've measured](docs/runtime/RESULTS.md) is public, good or bad.
+fixes: over 1,384 visits it named 53% of the problems, was right 88% of the time when it did, and gave 1.2 false names in 100
+visits. All of that was in Chromium, and [every number we've measured](docs/runtime/RESULTS.md) is public, good or bad.
+
+To see it on your own computer, clone this repository and run `node examples/serve.mjs`. That starts
+[two small pages with a bug each](examples/README.md), and there's nothing to install.
 
 ## Have your coding agent fix it for good
 
 GenClass gives Claude Code, Cursor and other agents the exact order of events behind a bug. The agent can replay that
 order, fix the code, replay it again to prove the fix, and write a Playwright test so the bug stays gone. It's the best way
-to catch old answers that land late: in two small test apps it found the planted one in 32 of 32 runs, with 0 false alarms in 36.
+to catch old answers that land late. In two small apps we wrote for the test it found the planted one in 32 of 32 runs, with 0
+false alarms in 36. On four real apps it raised a false alarm in 24 of 466 runs.
 
 ```bash
 claude mcp add genclass -- npx -y @genclass/mcp@0.2.8
-npx @genclass/runtime init --agent-link    # in your app: a few lines that only run in development
+npx @genclass/runtime init --agent-link    # after the quick start: a few lines that only run in development
 ```
 
 ![Claude Code is told that a colour search sometimes shows the wrong colours. It finds the stale response with GenClass, edits the code, replays the same order to prove the fix, and the search shows the right colours.](docs/media/claude-code.gif)
@@ -103,11 +109,13 @@ Live Watch (beta) shows the open screens on your site all at once, and replays a
 
 Your live site sends us (genclass.dev) anonymous diagnostics unless you turn them off, with or without an account. We use them to
 make GenClass better: what it decided, counts, your site's name and the page's path, the device type and the country. No text from
-the page. `telemetry: false` or `npx @genclass/runtime init --no-telemetry` turns that off. Nothing is sent from `localhost`.
+the page. `telemetry: false` or `npx @genclass/runtime init --no-telemetry` turns that off, and your dashboard with it. Nothing is
+sent from `localhost`.
 
-The guided setup also turns on two things, and tells you first. `npx genclass setup --no-analytics --no-watch` leaves them out:
+The guided setup also turns on two things. To leave them out, start with `npx genclass setup --no-analytics --no-watch`. If you're
+already set up, run `npx genclass analytics off` and `npx genclass live off`, then publish again.
 
-- **Visitor analytics:** page views, scrolling and clicks, with no cookies. In the EU and the UK, ask your visitors first.
+- **Visitor analytics:** page views, scrolling and clicks, with no cookies. In the EU, the EEA and the UK, ask your visitors first.
 - **Live Watch:** a replay of each visit, with the page's text and the visitor's city. Say so in your privacy page. Visits from the
   EU, the EEA, the UK, Switzerland and Quebec are not recorded.
 
@@ -127,7 +135,7 @@ The guided setup also turns on two things, and tells you first. `npx genclass se
   `requests: { protect: ["preset:payments", "preset:auth"] }`. It then won't stop a double press there either, so keep an
   idempotency key on your server.
 - **It decides on the device.** GenClass 1 is a small network that comes with the package, about 0.4 MB compressed, and it
-  answers in about 0.2 ms (the first answers on a page take a few milliseconds). Nothing is sent anywhere to make a decision. The script itself is about 109 KB with gzip.
+  answers in about 0.2 ms (the first answers on a page take a few milliseconds). Nothing is sent anywhere to make a decision. The script itself is about 110 KB with gzip.
 - **Every fix is logged in plain English** with the evidence, and reversible actions can be undone.
 - **You can switch it off** on any page with `?genclass=off`.
 

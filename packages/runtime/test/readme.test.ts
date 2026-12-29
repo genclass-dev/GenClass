@@ -143,8 +143,8 @@ describe("README Install: only in some builds (Next.js), a build-time switch tha
 describe("the script tags people copy (AGENTS.md: script tags pin the exact version)", () => {
   const { version } = JSON.parse(readFileSync(join(PKG, "package.json"), "utf8")) as { version: string };
   const examples = readdirSync(join(REPO, "examples"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `examples/${d.name}/index.html`);
-  it.each(["README.md", "docs/runtime/OVERVIEW.md", ...examples])("%s pins this package's version", (path) => {
-    const pins = [...readFileSync(join(REPO, path), "utf8").matchAll(/<script [^>]*src="https:\/\/cdn\.jsdelivr\.net\/npm\/@genclass\/runtime@([^"/]+)/g)].map((m) => m[1]);
+  it.each(["README.md", "docs/runtime/OVERVIEW.md", "packages/runtime/README.md", ...examples])("%s pins this package's version", (path) => {
+    const pins = [...readFileSync(join(REPO, path), "utf8").matchAll(/<script [^>]*src="https:\/\/cdn\.jsdelivr\.net\/npm\/@genclass\/runtime(?:@([^"/]+))?["/]/g)].map((m) => m[1] ?? "no version");
     expect(pins.length, path).toBeGreaterThan(0);
     expect(new Set(pins), path).toEqual(new Set([version]));
   });

@@ -37,5 +37,5 @@ body:
     id: explain
     attributes:
       label: The decision itself, if you can
-      description: Run GenClass.runtime.explain(id) in the console. The id is in the console group. Check it for anything private first.
+      description: The id is in the console group. With the script tag, run GenClass.runtime.explain(id) in the console. With the npm package, call it from your code, where you import GenClass. Issues are public, so check it for anything private first.
       render: json

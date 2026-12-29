@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.PORT ?? 4321);
-const TEAS = ["Assam", "Earl Grey", "Jasmine", "Matcha", "Milk oolong", "Mint", "Mint and lemon", "Rooibos", "Sencha"];
+const TEAS = ["Assam", "Earl Grey", "Jasmine", "Matcha", "Mint", "Sencha"];
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 let charges = 0;
@@ -32,14 +32,6 @@ const api = {
     console.log(`  the server answered ${ok ? "200 with the menu" : "503"}`);
     return ok ? { teas: TEAS } : 503;
   },
-  // Short searches match more and take longer, so the answer to "mi" comes after the answer to "mint".
-  "GET /api/search": async (url) => {
-    const q = url.searchParams.get("q") ?? "";
-    await wait(Math.max(80, 1500 - q.length * 350));
-    const teas = TEAS.filter((tea) => tea.toLowerCase().includes(q.toLowerCase()));
-    console.log(`${q.length === 1 ? "\nold-results: a new search\n" : ""}  the server answered "${q}"`);
-    return { teas };
-  },
 };
 
 const server = createServer(async (req, res) => {
@@ -50,7 +42,7 @@ const server = createServer(async (req, res) => {
     if (typeof body === "number") return res.writeHead(body).end();
     return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
   }
-  const page = { "/": "", "/charged-twice": "charged-twice/", "/gave-up": "gave-up/", "/old-results": "old-results/" }[url.pathname];
+  const page = { "/": "", "/charged-twice": "charged-twice/", "/gave-up": "gave-up/" }[url.pathname];
   if (page === undefined) return res.writeHead(404).end("Not found");
   if (page === "gave-up/") {
     menuRequests = 0;

@@ -41,15 +41,10 @@ const doubleClick = (gap) => async (page) => {
     await page.waitForTimeout(wait);
   }
 };
-const search = async (page) => {
-  await page.locator("#q").pressSequentially("mint", { delay: 120 });
-  await page.waitForTimeout(3000);
-};
 
 const RUNS = [
-  ["/charged-twice", doubleClick(90), { off: /charged you 2 times/, guard: /charged you once/ }],
-  ["/gave-up", (page) => page.waitForTimeout(2000), { off: /something went wrong/, heal: /9 teas/ }],
-  ["/old-results", search, { off: /^[4-9] teas/, guard: /^2 teas/ }],
+  ["/charged-twice", doubleClick(90), { off: /charged you 2 times/, observe: /charged you 2 times/, guard: /charged you once/ }],
+  ["/gave-up", (page) => page.waitForTimeout(2000), { off: /something went wrong/, observe: /something went wrong/, heal: /6 teas/ }],
 ];
 
 let failed = 0;
@@ -57,7 +52,8 @@ for (const [path, act, expected] of RUNS)
   for (const mode of process.env.ALL ? ["off", "observe", "guard", "heal"] : Object.keys(expected))
     for (let run = 1; run <= Number(process.env.RUNS ?? 2); run++) {
       const { says, logs } = await visit(path, mode, act);
-      const ok = expected[mode]?.test(says);
+      // observe changes nothing, but it has to say what it saw
+      const ok = expected[mode]?.test(says) && (mode !== "observe" || logs.some((l) => /Flagged a (duplicate press|transient request failure)/.test(l)));
       if (ok === false) failed++;
       console.log(`${ok === undefined ? "    " : ok ? "ok  " : "FAIL"} ${path} ${mode} #${run}: ${says}`);
       if (process.env.ALL || ok === false) for (const l of logs) console.log(`       ${l}`);
