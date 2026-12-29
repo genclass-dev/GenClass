@@ -24,7 +24,8 @@ For a suite you would rather not edit, one command does what the fixture does, w
 What the fixture records without a model download: two happens-before facts the runtime computes on its own
 (`overwrote-newer`, a response that wrote a field over what a newer request or the user had written;
 `identical-in-flight`, two identical requests in flight together from separate user actions). With the model loaded
-(`model: "load"`, a 13 MB download), the file also carries the model's diagnoses with their confidence. Both are
+(`model: "load"`), the file also carries the model's diagnoses with their confidence. With runtime 1.0.0 that is GenClass 1,
+about 0.7 MB from the installed package; with 0.3.x it is the text model, a 13 MB download. Both are
 things to look at, not verdicts: the report says what happened and leaves the call to you.
 
 The runtime only observes: it never holds, delays or changes anything the app does. Chaos, when you turn it on, holds
@@ -121,8 +122,8 @@ Set in `use` in the config, or `test.use({ genclass: {...} })` in a spec or a `d
 |---|---|---|
 | `enabled` | `true` | `false`: the fixture does nothing (the page is Playwright's own, no file is written). |
 | `mode` | `"observe"` | The only value. The runtime reports and never holds, delays or changes anything; guard and heal are not for tests. |
-| `model` | `"skip"` | `"skip"`: no model download; the file carries the runtime's witnesses, facts computed without the model, and no model confidences. `"load"`: the runtime loads its model (from `modelUrl`, else the package default on jsDelivr: 13 MB, cached by the browser) and the file also carries its detections with their confidence. |
-| `modelUrl` | package default | With `model: "load"`: a model directory URL (the runtime's `model.baseUrl`). |
+| `model` | `"skip"` | `"skip"`: no model download; the file carries the runtime's witnesses, facts computed without the model, and no model confidences. `"load"`: the runtime loads its model (1.0.0: GenClass 1, from the installed package; 0.3.x: the text model, 13 MB from `modelUrl` or jsDelivr) and the file also carries its detections with their confidence. |
+| `modelUrl` | package default | With `model: "load"`: a directory URL of the text model (the runtime's `model.baseUrl`). GenClass 1 does not use it. |
 | `chaos` | off | Seeded network chaos (below): an object, or `true` for the defaults. Off unless given. |
 | `outDir` | `genclass` in the project's `outputDir` | Where the files go, relative to the config's directory. The default (test-results/genclass) is emptied by Playwright at the start of each run, so files of an earlier run are never read as more seeds. The reporter reads it by default; when you name another folder here, name it in the reporter's `dir` too, and if it is outside `outputDir`, empty it before each run. |
 | `runtimeDir` | the installed package's `dist/` | `@genclass/runtime`'s `dist/` directory, when it is not resolvable from your project. |
@@ -178,12 +179,13 @@ middleware is off outside development builds and the store is not found), which 
 stores and Vue refs are not found: register them with `rt.guard`, which reaches the fixture's runtime only in an app that
 loads GenClass with the script tag.
 
-With `model: "load"` the runtime downloads its model (about 13 MB with onnxruntime-web's wasm). Each Playwright test
+With `model: "load"` and runtime 1.0.0 the model is GenClass 1, served from the installed package with no download from
+another host. With runtime 0.3.x it is the text model (about 13 MB with onnxruntime-web's wasm). Each Playwright test
 gets a fresh browser context, so in practice every test downloads it again. The model comes from jsDelivr unless
 `modelUrl` names your own copy; onnxruntime-web's wasm comes from jsDelivr either way. The file then also carries the
 model's **detections** (`delivery:stale`,
 `request:duplicate`, `failure:failing`, ...) with the model's confidence and the evidence line it printed, grouped
-by diagnosis in the report. What the model flags, and how often it is wrong on correct apps, was measured on the
+by diagnosis in the report. What the text model flags, and how often it is wrong on correct apps, was measured on the
 framework compatibility matrix (the "What to expect" section below).
 
 ### What the fixture puts on the page
@@ -864,7 +866,8 @@ only on the one page above so far.
 
 This package reads and writes files on the machine that runs it, serves the runtime's files to the page it tests
 from disk, and sends nothing anywhere: with `model: "skip"` no network request leaves your test environment
-because of it; with `model: "load"` the page downloads the model (from jsDelivr, or `modelUrl`) and
+because of it; with `model: "load"` neither does one with `@genclass/runtime` 1.0.0 (GenClass 1 is served from the
+installed package), while with 0.3.x the page downloads the text model (from jsDelivr, or `modelUrl`) and
 onnxruntime-web's wasm (from jsDelivr). The runtime on the page runs with `telemetry: false`. The register entry and
 `genclass-playwright-run` are the same in this: they write the generated config next to yours, the race files, and
 one temporary file for the lines the workers remember, and send nothing.
