@@ -35,6 +35,7 @@ export const COMMANDS = [
   ["suggest", "what your app is missing", true],
   ["profile", "your account and plan, and upgrade", true],
   ["recordings", "visits, each one as a story", false],
+  ["brief", "what goes wrong, with its code", false],
   ["sessions", "every visit read: where they stop", false],
   ["heatmap", "where they click, FCP and LCP per page", false],
   ["live", "who is on your site right now", false],

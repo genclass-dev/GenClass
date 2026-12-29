@@ -230,6 +230,19 @@ code. Every plan, Free included, has the numbers, the findings, the prompt and L
 
 A terminal never gets a recording itself, only the story and the numbers.
 
+### The bugs your visitors meet, with their code
+
+`npx genclass brief` is where to start on a bug, for you or your coding agent: what goes wrong for visitors of the live
+site, the worst first, how many visits met it, and the file and line behind it in the folder you run it in. Your code is
+read on your machine and never sent.
+
+```bash
+npx genclass brief                                    # the five worst, each with its code
+npx genclass brief 1                                  # one in full: what visitors did just before, the usual fix
+npx genclass brief /checkout                          # one page
+npx genclass brief --since HEAD~1                     # after a fix went live: gone, still there, or too early to say
+```
+
 ### Every visit at once
 
 `npx genclass sessions` reads all recorded visits and answers from every step in them: where visits end and the last
@@ -247,7 +260,7 @@ npx genclass sessions --out visits.jsonl              # every step, click and pa
 The parts are `ends`, `dead`, `problems`, `pages`, `paths` and `list`. Filters work with all of them: `--page /path` (or
 `/path/...` for everything below it), `--place` (a city or a country code), `--device`, `--clicked "words"`, `--with dead |
 rage | error | finding`, `--min-clicks`, `--range 24h | 7d | 30d`, `--from`, `--to`, and `--only` or `--skip` with a file of
-visit ids (your own visits, for example). `--json` gives any answer as data. It reads the newest 1,000 visits, all of them
+visit ids (your own visits, for example). `--json` gives any answer as data (the first 20 of each list; `--all` for everything). It reads the newest 1,000 visits, all of them
 with `--all`, and keeps the stories next to your sign-in on this computer, so the next question is quick; visits you
 delete leave that file at the next read, and `npx genclass logout` deletes it.
 
@@ -382,6 +395,7 @@ The first run on a terminal also installs it on your machine, so you can type ju
 | `npx genclass events` | the latest events, one per line |
 | `npx genclass recordings` | recorded visits, newest first (`--all`) |
 | `npx genclass recording [number, id or latest]` | one visit as a story: pages, clicks, what did not answer |
+| `npx genclass brief [number or /page]` | what goes wrong on the live site, the worst first, with the file and line behind each (`--since <commit or day>`: is it gone; `--range`, `--all`, `--json`) |
 | `npx genclass sessions [part, /page, funnel, find or read]` | every recorded visit read at once: where they stop, clicks that did nothing, problems (`--out`, `--json`, filters) |
 | `npx genclass live` | who is on your site right now (Live Watch) |
 | `npx genclass live on` \| `off` | record this app's visits for Live Watch, or stop (changes one option in your code) |
