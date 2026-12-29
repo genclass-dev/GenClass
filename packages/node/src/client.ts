@@ -603,22 +603,37 @@ export class Client {
     if (checks) {
       checks.sweep(this.open);
       if (this.loop) {
-        // The histogram records the time between two runs of its own timer, its resolution included: the delay is
-        // what is past the resolution. It is reset only after a reading at the threshold, because a reset also drops
-        // the interval that is running, so a reset every tick would lose a block that began just before it.
-        const maxMs = Math.max(0, this.loop.max / 1e6 - LOOP_RESOLUTION_MS);
-        if (maxMs >= this.o!.checks.EventLoopBlocked.thresholdMs) {
-          this.loop.reset();
-          const seen = this.lastSeen;
-          const route = seen && seen.at >= this.lastTick ? (seen.st ? seen.st.route() : (seen.route ?? undefined)) : undefined;
-          checks.loopDelay(maxMs, route);
-        }
+        // Read once every timer that is due has run: after a block this tick can run before the histogram's own timer,
+        // which has then not recorded the block yet, and the next tick would read it with no request to name.
+        const seen = this.lastSeen;
+        const since = this.lastTick;
+        setImmediate(() => {
+          try {
+            this.readLoop(seen, since);
+          } catch {
+            // never into the app
+          }
+        }).unref();
       }
       if (this.o!.checks.HeapGrowing.on && ++this.ticks % (this.internals.heapEveryTicks ?? 10) === 0) {
         checks.heap(this.internals.heapUsed ? this.internals.heapUsed() : getHeapStatistics().used_heap_size);
       }
     }
     this.lastTick = t;
+  }
+
+  /** EventLoopBlocked's reading; `seen` is the request the SDK last saw run, `since` the tick before this one. */
+  private readLoop(seen: Client["lastSeen"], since: number): void {
+    const { loop, checks } = this;
+    if (!loop || !checks) return;
+    // The histogram records the time between two runs of its own timer, its resolution included: the delay is
+    // what is past the resolution. It is reset only after a reading at the threshold, because a reset also drops
+    // the interval that is running, so a reset every tick would lose a block that began just before it.
+    const maxMs = Math.max(0, loop.max / 1e6 - LOOP_RESOLUTION_MS);
+    if (maxMs < this.o!.checks.EventLoopBlocked.thresholdMs) return;
+    loop.reset();
+    const route = seen && seen.at >= since ? (seen.st ? seen.st.route() : (seen.route ?? undefined)) : undefined;
+    checks.loopDelay(maxMs, route);
   }
 
   // ------------------------------------------------------------------------------------------ errors

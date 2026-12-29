@@ -254,6 +254,31 @@ describe("the checks on a running server", () => {
     expect(h.enabled).toBe(false);
   });
 
+  it("EventLoopBlocked names the route when the SDK's tick runs before the histogram's own timer after the block", async () => {
+    // both timers come due during the block; the tick (10 ms) runs first, the histogram records (25 ms) after it
+    const h = { max: 0, reset() { this.max = 0; }, enable() {}, disable() {} };
+    client = init(
+      { key: KEY, endpoint: collector.url, flushMs: 60_000, checks: { EventLoopBlocked: { thresholdMs: 200 }, HeapGrowing: false, RequestStalled: false, DuplicateRequest: false } },
+      { tickMs: 10, loopHistogram: () => h },
+    );
+    const app = await serve((_req, res) => {
+      setRoute("/block");
+      setTimeout(() => (h.max = 260e6), 25);
+      const end = Date.now() + 60;
+      while (Date.now() < end) {
+        /* a synchronous loop */
+      }
+      res.end();
+    });
+    try {
+      await fetch(`${app.url}/block`).then((r) => r.text());
+      await settle(client, () => errors().some((e) => e.type === "EventLoopBlocked"));
+      expect(errors().map((e) => e.route)).toEqual(["/block"]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("DuplicateRequest: two identical POSTs at once are reported, two in a row are not", async () => {
     client = init({ key: KEY, endpoint: collector.url, flushMs: 60_000, checks: { EventLoopBlocked: false, HeapGrowing: false, RequestStalled: false } });
     const app = await serve((req, res) => {
