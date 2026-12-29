@@ -76,6 +76,7 @@ import { limitProblems, liveFixUsage } from "./usage.js";
 import { appKey, askModel, byWeight, claimRun, giveBackRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, runKeys, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
 import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "./team.js";
 import { ONBOARD_BODY_MAX, readReport, saveReport } from "./onboard.js";
+import { installsOfAccount } from "./installs.js";
 import { REC_RE, watchApi } from "./watch.js";
 
 /** A repository's full name as GitHub writes one. */
@@ -190,8 +191,11 @@ async function overview(c: C): Promise<Response> {
 async function withPlans(c: C, accountId: string): Promise<Record<string, unknown>[]> {
   const access = new Map((await accountProjectsAccess(c.db, accountId, c.env, c.now)).map((x) => [x.row.token, x.access]));
   const chosen = new Set(((await c.db.prepare("SELECT token FROM projects WHERE account_id = ? AND plan_chosen IS NOT NULL").bind(accountId).all<{ token: string }>()).results ?? []).map((r) => r.token));
+  // whether init reported the install (src/installs.ts): the command uses an app that still waits for its install
+  // instead of making a second one (packages/cli/src/actions.mjs appFor)
+  const installs = await installsOfAccount(c.db, accountId);
   return (await accountProjects(c, accountId)).map((p) => {
-    const j: Record<string, unknown> = { ...projectJson(c, p) };
+    const j: Record<string, unknown> = { ...projectJson(c, p), ...(p.account_id === accountId ? { installed: installs.has(p.token) } : {}) };
     const a = p.account_id === accountId ? access.get(p.token) : undefined;
     if (a) Object.assign(j, { plan: { id: a.plan.id, name: a.plan.name, source: a.source }, needs_plan: !!a.locked, plan_chosen: chosen.has(p.token) || (!a.locked && a.source === null && hasCli(a)), plan_url: `${c.cfg.origin}/account/billing?project=${encodeURIComponent(p.id ?? "")}` });
     return j;

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **`genclass sessions` reads every recorded visit at once.** Where visits end and the last thing people did there, clicks
+  after which nothing changed, what visitors ran into, every page, the ways through the site; one page in full
+  (`sessions /pricing`), a funnel over any pages (`sessions funnel / /pricing`), a search through every step (`sessions find
+  "words"`), the visits themselves (`sessions read`), and all of it as data (`--json`, `--out visits.jsonl`). Filters by page,
+  place, device, clicked words, kind of trouble, clicks, days and a file of ids. The stories are kept on this computer
+  (mode 600, beside the sign-in) until the visit is deleted or 30 days old; `genclass logout` deletes them.
+- **Setup no longer makes a second app for the one you named on genclass.dev.** An app whose name differs only in
+  capitals, spaces or dashes is that app; so is the only app made in the last day that still waits for its install.
+  Asked at a terminal, said in a line with `--yes`.
+- **An empty dashboard gets a reason.** While an installed app has never sent anything, `genclass status` and the setup read
+  the live site (its page and that page's own scripts) and say which it is: not published yet, another app's key, no
+  key, the site's Content-Security-Policy, or only waiting for a visit. `genclass status --url <address>` names the site.
+
 ## 0.3.31
 
 - **Installs `@genclass/runtime` 1.0.0**, which decides with GenClass 1, a small network inside the package (its CHANGELOG says what

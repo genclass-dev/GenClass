@@ -32,10 +32,12 @@ import { addRuntime, addWorkflow, chooseAppPlan, choosePlan, connectAgent, conne
 import { reportOnboard } from "./api.mjs";
 import { brand, canDraw } from "./art.mjs";
 import { BUILD } from "./assets.mjs";
+import { lookAtSite, siteOf, siteWords } from "./live-site.mjs";
 import { newer } from "./name.mjs";
 import { offerCommand, packageManager, repoCommand, runScript, updateLine } from "./repo.mjs";
 import { appsBelow, planName, readState, stateJson } from "./state.mjs";
-import { bad, barPara, card, checklist, header, homeOpen, nextBlock, note, pick, PROMPT, rule, spinner, summary, typed, warn } from "./tui.mjs";
+import { saveNotes } from "./store.mjs";
+import { bad, barPara, card, checklist, header, hint, homeOpen, nextBlock, note, pick, PROMPT, rule, spinner, summary, typed, warn } from "./tui.mjs";
 
 /**
  * Prints the header and the steps for a state: the short view, or with `details` every part and what is known
@@ -162,8 +164,13 @@ export function commandLines(state) {
 /** `genclass status`: the steps (--all: every part), and the next one as a command. Exit code 0. */
 export async function status(o = {}) {
   const state = await readState({ cwd: o.cwd });
+  // installed and nothing ever arrived: the live site says why, when its address is known (live-site.mjs)
+  const waits = state.steps.find((s) => s.id === "dashboard")?.state === "waiting" && !!state.app.token;
+  const site = waits ? siteOf(state, o.url) : null;
+  if (site && o.url) saveNotes(state.cwd, { site: site.href });
+  const look = site ? await lookAtSite(site, state.app.token) : null;
   if (o.json) {
-    out(JSON.stringify(stateJson(state), null, 2));
+    out(JSON.stringify({ ...stateJson(state), ...(look ? { live_site: { address: site.href, genclass: look.found, scripts_read: look.scripts, says: siteWords(look) } } : {}) }, null, 2));
     return 0;
   }
   show(state, !!o.all, true);
@@ -175,6 +182,8 @@ export async function status(o = {}) {
     const typedHere = homeOpen() && cmd.startsWith("npx genclass ");
     barPara(`${c.gray(typedHere ? "Type" : "Run")} ${c.cyan(typedHere ? cmd.slice("npx genclass ".length) : cmd)}${step.human ? c.gray(`  (then: ${step.human})`) : ""}`, (l) => l);
     out();
+    if (look) (look.found === "here" ? note : warn)(siteWords(look));
+    else if (waits) note(`Published it already? ${hint("status --url <address>")} and I read the live site and say why nothing has arrived.`);
     for (const l of commandLines(state)) note(l);
     if (!o.all) out(`  ${c.gray("Every part:")} ${c.cyan(homeOpen() ? "status --all" : "npx genclass status --all")}`);
     out();

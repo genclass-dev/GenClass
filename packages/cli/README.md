@@ -230,6 +230,27 @@ code. Every plan, Free included, has the numbers, the findings, the prompt and L
 
 A terminal never gets a recording itself, only the story and the numbers.
 
+### Every visit at once
+
+`npx genclass sessions` reads all recorded visits and answers from every step in them: where visits end and the last
+thing people did there, which clicks did nothing, and what they ran into.
+
+```bash
+npx genclass sessions                                 # where visits end, dead clicks, problems
+npx genclass sessions /pricing                        # one page: where they came from and went, every element clicked
+npx genclass sessions funnel / /pricing /sign-up      # who gets how far, and what the others did last
+npx genclass sessions find "coupon"                   # every step with those words, in any visit
+npx genclass sessions read --with dead --place CA     # the visits themselves, step by step
+npx genclass sessions --out visits.jsonl              # every step, click and paint timing, one visit per line
+```
+
+The parts are `ends`, `dead`, `problems`, `pages`, `paths` and `list`. Filters work with all of them: `--page /path` (or
+`/path/...` for everything below it), `--place` (a city or a country code), `--device`, `--clicked "words"`, `--with dead |
+rage | error | finding`, `--min-clicks`, `--range 24h | 7d | 30d`, `--from`, `--to`, and `--only` or `--skip` with a file of
+visit ids (your own visits, for example). `--json` gives any answer as data. It reads the newest 1,000 visits, all of them
+with `--all`, and keeps the stories next to your sign-in on this computer, so the next question is quick; visits you
+delete leave that file at the next read, and `npx genclass logout` deletes it.
+
 ## Have it fixed
 
 ```bash
@@ -353,7 +374,7 @@ The first run on a terminal also installs it on your machine, so you can type ju
 | `npx genclass` | where the project stands; on a terminal, the next step, then the home |
 | `npx genclass setup` | the guided setup (`--yes`: no questions; `--no-analytics`: without visitor analytics; `--no-watch`: without Live Watch) |
 | `npx genclass onboard <code>` | the whole setup in one go, with the code from Get started on genclass.dev, which shows each step as it runs (no browser sign-in: the code is it) |
-| `npx genclass status` | what is done and what is next (`--all`: every part; `--json`) |
+| `npx genclass status` | what is done and what is next (`--all`: every part; `--json`; `--url <address>`: look at the live site and say why nothing has arrived) |
 | `npx genclass dashboard` | your app in the terminal: what to fix, what goes well (`--open` the browser dashboard) |
 | `npx genclass problems` | every problem found, by kind and page, and what GenClass did |
 | `npx genclass analytics [part]` | visitors; parts: `pages`, `sources`, `devices`, `clicks`, `paths`, `funnels` |
@@ -361,6 +382,7 @@ The first run on a terminal also installs it on your machine, so you can type ju
 | `npx genclass events` | the latest events, one per line |
 | `npx genclass recordings` | recorded visits, newest first (`--all`) |
 | `npx genclass recording [number, id or latest]` | one visit as a story: pages, clicks, what did not answer |
+| `npx genclass sessions [part, /page, funnel, find or read]` | every recorded visit read at once: where they stop, clicks that did nothing, problems (`--out`, `--json`, filters) |
 | `npx genclass live` | who is on your site right now (Live Watch) |
 | `npx genclass live on` \| `off` | record this app's visits for Live Watch, or stop (changes one option in your code) |
 | `npx genclass heatmap [/page]` | where visitors click, every page's FCP and LCP, what to fix (`--device phone`, `--print`, `--copy`, `--agent <name>`) |

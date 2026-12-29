@@ -9,7 +9,8 @@
 //   the command works on the account's plan (no card: the setup comes first), and offers to connect this folder's app. `remove` is the runtime CLI's,
 //   followed by what this command's other steps wrote (remove.mjs). `dashboard` is this command's own view
 //   (app.mjs); signed out, in a folder with an app's private link, it prints that link (the runtime CLI's own).
-//   `recordings`, `recording`, `live` and `heatmap` are Live Watch, Recordings and the Heatmap in the terminal (watch.mjs).
+//   `recordings`, `recording`, `live` and `heatmap` are Live Watch, Recordings and the Heatmap in the terminal (watch.mjs);
+//   `sessions` reads every recorded visit at once (sessions.mjs), and `logout` deletes what it kept on this machine.
 // - Every command works with a free account since genclass.dev's plans.json version 10 (2026-12-04); plans differ in
 //   apps, history, model runs and team. SETUP_COMMANDS need only the sign-in (paywall.mjs requireSignIn), and every
 //   other command but FREE_COMMANDS passes paywall.mjs requirePro first (signed out: the sign-in, free; then the
@@ -46,6 +47,7 @@ const HELP = [
     ["npx genclass analytics", "visitors: visits, pages, time, where they come from, what they click (one part in full: analytics pages | sources | devices | clicks | paths | funnels; analytics on | off: count this app's visitors, or stop)"],
     ["npx genclass events", "the latest events, one per line (--all: each one's mode and trigger)"],
     ["npx genclass recordings", "recorded visits, newest first (recording <number or id>: one visit as a story, what they clicked and what did not answer)"],
+    ["npx genclass sessions", 'every recorded visit read at once: where visits end, clicks that did nothing, what they ran into (sessions ends | dead | problems | pages | paths | list; sessions /page; sessions funnel /a /b; sessions find "words"; sessions read <id>; --page, --place, --device, --clicked, --with dead | rage | error | finding, --min-clicks, --from, --to, --only and --skip <file of visit ids>, --out visits.jsonl)'],
     ["npx genclass live", "who is on your site right now (Live Watch; live on | off: record this app's visits for it, or stop)"],
     ["npx genclass heatmap", "where visitors click, and every page's FCP and LCP, with what to fix and the prompt for your coding agent (heatmap /page; --device phone; --range 24h | 7d | 30d; --print, --copy)"],
     ["npx genclass health", "how GenClass itself runs on your pages (--all: every breakdown)"],
@@ -119,9 +121,9 @@ export function usage(cols = width()) {
 export const USAGE = usage(80);
 
 const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", "no-watch": "noWatch", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
-const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device", "max-requests": "maxRequests", concurrency: "concurrency", "gap-ms": "gapMs", "allow-writes": "allowWrites" };
+const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device", "max-requests": "maxRequests", concurrency: "concurrency", "gap-ms": "gapMs", "allow-writes": "allowWrites", page: "page", place: "place", clicked: "clicked", with: "with", "min-clicks": "minClicks", only: "only", skip: "skip" };
 /** Flags only one command takes: given to another, they are an unknown option there. */
-const ONLY = { maxRequests: ["suggest", "--max-requests"], concurrency: ["suggest", "--concurrency"], gapMs: ["suggest", "--gap-ms"], allowWrites: ["site", "--allow-writes"] };
+const ONLY = { maxRequests: ["suggest", "--max-requests"], concurrency: ["suggest", "--concurrency"], gapMs: ["suggest", "--gap-ms"], allowWrites: ["site", "--allow-writes"], page: ["sessions", "--page"], place: ["sessions", "--place"], clicked: ["sessions", "--clicked"], with: ["sessions", "--with"], minClicks: ["sessions", "--min-clicks"], only: ["sessions", "--only"], skip: ["sessions", "--skip"] };
 
 /** The flags this file knows, and what is left ({ o, rest }); an unknown flag stays in `rest` for the command it is for. */
 export function parseArgs(argv) {
@@ -181,6 +183,7 @@ export async function run(argv, ctx = {}) {
     await (await import("./actions.mjs")).planNow({ ...po, announce: true }).catch(() => "none");
     return code;
   };
+  if (cmd === "logout" && !asksHelp) (await import("./sessions.mjs")).forgetVisits();
   if (["logout", "whoami"].includes(cmd)) return (await import("../../runtime/bin/lib/login.mjs")).run(cmd, args);
   if (cmd === "login") {
     // the sign-in only; then where the plan stands, in one line (paywall.mjs afterLogin: no card, the setup comes
@@ -333,7 +336,7 @@ export async function run(argv, ctx = {}) {
   // the commands that take words after their name: sections, picks, subcommands, a question
   const words = rest.filter((a) => !a.startsWith("-"));
   const flags = rest.filter((a) => a.startsWith("-"));
-  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "live", "heatmap"];
+  const WORDY = ["analytics", "fix", "ask", "connections", "agent", "funnels", "apps", "team", "site", "recording", "sessions", "live", "heatmap"];
   if (flags.length || (words.length && !WORDY.includes(cmd))) {
     const bad = flags[0] ?? words[0];
     err(`genclass: unknown ${bad.startsWith("-") ? "option" : "command"} ${c.bold(bad)}\n\n${usage()}`);
@@ -381,6 +384,13 @@ export async function run(argv, ctx = {}) {
     err(`genclass recording: name one visit by its number in ${c.cyan("npx genclass recordings")}, or by its id. Try ${c.cyan("npx genclass recording 1")}`);
     return 2;
   }
+  if (cmd === "sessions") {
+    const wrong = (await import("./sessions.mjs")).sessionsWordsError(o, words);
+    if (wrong) {
+      err(`genclass sessions: ${wrong}`);
+      return 2;
+    }
+  }
   // one page, as the dashboard names it (a path), and a device the recorder knows
   if (cmd === "heatmap" && (words.length > 1 || (words[0] && !words[0].startsWith("/")))) {
     err(`genclass heatmap: name one page by its path. Try ${c.cyan("npx genclass heatmap /")}`);
@@ -404,6 +414,7 @@ export async function run(argv, ctx = {}) {
   if (cmd === "dashboard") return upsold((await import("./app.mjs")).dashboard(o, { fallback }));
   if (["problems", "events", "health", "report"].includes(cmd)) return upsold((await import("./views.mjs"))[cmd](o), cmd !== "report");
   if (cmd === "analytics") return upsold((await import("./views.mjs")).analytics({ ...o, section: words[0] ?? null }));
+  if (cmd === "sessions") return upsold((await import("./sessions.mjs")).sessions({ ...o, words }));
   if (["recordings", "recording", "live", "heatmap"].includes(cmd)) return upsold((await import("./watch.mjs"))[cmd]({ ...o, what: words[0] ?? null }), !o.print);
   if (cmd === "agent") {
     if (words[0] === "link") return (await import("./manage.mjs")).agentLink(o);
@@ -561,7 +572,7 @@ export const SETUP_COMMANDS = ["setup", "init", "connect", "apps", "onboard"];
 
 /** Every command, for the "did you mean" of a mistyped one. */
 export const COMMANDS = [
-  "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
+  "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "sessions", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
   "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version", "wrapped",
 ];
 
