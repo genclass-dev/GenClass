@@ -592,7 +592,7 @@ describe("platform API: the genclass command (/api/cli/platform, CLI_PLATFORM_FR
   });
 
   it("no terminal gets in until the setting holds the time the approval page went live", async () => {
-    for (const from of [undefined, "", " ", "soon"]) {
+    for (const from of [undefined, "", " ", "soon", "1", "TODO 5", "2020-01-01", "2020-01-01T10:00", "2020-13-01T10:00Z"]) {
       const t = setup({ CLI_PLATFORM_FROM: from });
       const s = await signedIn(t.env);
       const app = await createApp(t.env, s.cookie);

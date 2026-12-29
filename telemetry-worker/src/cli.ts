@@ -555,10 +555,12 @@ async function watch(c: C, sub: "" | "/heat" | "/story"): Promise<Response> {
  * CLI sessions created from this time on were approved on a page that lists the platform's reads and changes (the
  * scope list's line about errors, traces and monitors in src/account-pages.ts). A setting (CLI_PLATFORM_FROM in
  * wrangler.toml), because it can only be known once that page is live: deploy it first, then set a time that is not
- * before that deploy (docs/platform/ROLLOUT.md). null while it is not set or is not a time: no terminal gets in.
+ * before that deploy (docs/platform/ROLLOUT.md). null while it is not set or is not a UTC time written in full: no terminal
+ * gets in (Date.parse alone reads "1" as 2001, and a time without its Z in the server's own zone).
  */
 export function platformFrom(env: Pick<Env, "CLI_PLATFORM_FROM">): string | null {
-  const t = Date.parse((env.CLI_PLATFORM_FROM ?? "").trim());
+  const s = (env.CLI_PLATFORM_FROM ?? "").trim();
+  const t = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?Z$/.test(s) ? Date.parse(s) : NaN;
   return Number.isFinite(t) ? new Date(t).toISOString() : null;
 }
 

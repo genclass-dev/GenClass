@@ -31,10 +31,10 @@ Three things to know first:
 |---|---|---|---|
 | 1 | `npx --yes wrangler@4 d1 time-travel info genclass-dashboard` | write the bookmark down | nothing changed |
 | 2 | `npx --yes wrangler@4 d1 migrations list genclass-dashboard --remote` | exactly `0052` to `0061` are listed; stop if there is any other | nothing changed |
-| 3 | `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote` | the first query below gives 28; a dashboard still opens; an app's events still count | leave the tables |
+| 3 | `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote` | the first query below gives 29; a dashboard still opens; an app's events still count | leave the tables |
 | 4 | `npx --yes wrangler@4 deploy --dry-run` | it builds; note the size | nothing changed |
 | 5 | `npx --yes wrangler@4 deploy` | "After the deploy" below, all of it, within ten minutes | check out the old commit, `npx --yes wrangler@4 deploy`, and see that three crons are left |
-| 6 | set `CLI_PLATFORM_FROM` in `wrangler.toml` to a time after step 5, and deploy again | after `genclass login`, `genclass issues` answers; a terminal signed in before is asked to sign in again | empty the setting and deploy |
+| 6 | set `CLI_PLATFORM_FROM` in `wrangler.toml` to a time after step 5, in UTC and with its Z (`2027-01-05T14:00:00Z`), and deploy again | from the checkout, because the published command has no `issues` yet: in the app's folder, `node <checkout>/packages/cli/bin/genclass.mjs login` and then `... issues` answer; a terminal signed in before is asked to sign in again | empty the setting and deploy |
 | 7 | wait a day | "The first day" below | as step 5 |
 | 8 | release the packages, in the order below | `npm view <name> version` | a published version stays; release a fix |
 | 9 | deploy genclass-site with its `lib/` at the merge | its pages | deploy the site's old commit |
@@ -46,8 +46,8 @@ platform goes live with step 5. Until the setting holds a time, no terminal can 
 
 `npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "..."`
 
-- The new tables, 28 of them:
-  `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('issues','issue_counts','issue_events','issue_overflow','traces','trace_parts','trace_links','trace_hours','logs','log_quota','metric_points','metric_buckets','metric_series','metric_usage','monitors','monitor_runs','releases','release_sessions','release_hours','sourcemaps','perf_hist','perf_causes','perf_releases','perf_keys','platform_settings','platform_alerts','session_state','platform_usage')`
+- The new tables, 29 of them:
+  `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('issues','issue_counts','issue_events','issue_overflow','traces','trace_parts','trace_links','trace_hours','logs','log_quota','metric_points','metric_buckets','metric_series','metric_usage','monitors','monitor_runs','releases','release_sessions','release_hours','sourcemaps','perf_hist','perf_causes','perf_releases','perf_keys','platform_settings','platform_alerts','session_state','platform_usage','platform_marks')`
 - What each app wrote:
   `SELECT token, day, writes, bytes, level FROM platform_usage ORDER BY day DESC, bytes DESC LIMIT 20`
 - What was announced: `SELECT rule, COUNT(*) FROM platform_alerts GROUP BY rule`
@@ -74,6 +74,8 @@ platform goes live with step 5. Until the setting holds a time, no terminal can 
 
 - The old code works with the new rows there. Nothing sweeps the platform's tables while it runs, and an app deleted
   then leaves its rows; the first daily run after going forward again deletes those.
+- **Before going forward again, empty `CLI_PLATFORM_FROM`**, and set a new time after that deploy (step 6 again). The
+  old approval page does not list the platform, and a terminal it approved in between would pass with the old time.
 - What the new packages send is not kept while the old code is live.
 - E-mails, Slack messages and webhook calls that went out, and errors passed on to an app's own Sentry, cannot be taken
   back.

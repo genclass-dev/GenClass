@@ -243,7 +243,8 @@ refuses first, too large, not an envelope or over the limit per address, is not;
 - Every read needs a plan with a dashboard. Without one the answer is the stats route's: 402 with
   `{ "ok": false, "error", "locked": true, "upgrade_url" }` through the browser and the command (with
   `"needs_plan": true` when the app is past the apps the plan covers), and `{ "ok": false, "error", "locked": true }`
-  through a private link. Changes in the browser and the command are held back the same way.
+  through a private link. Changes in the browser and the command are held back the same way, but for two:
+  the owner may always delete an uptime check and a source map.
 - Issue lists and issues need the `problems` entitlement, as the dashboard's errors list does. Without it `issues`
   answers an empty list with its `counts`, `overview` lists no issue in `breaking`, `cause` or `fixed.resolved`, and
   both carry `locked.problems`: `{ "plan", "upgrade_url", "trial_days", "price" }`, the first plan that has them.

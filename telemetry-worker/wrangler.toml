@@ -68,8 +68,8 @@ UNSUBSCRIBE_NOTIFY = "mehar@genclass.dev"
 # address, in the emails' last lines. Both have been set since 2026-12-26.
 FOUNDER_EMAILS_FROM = "2026-12-26T05:00:00Z"
 # `genclass issues`, `traces`, `logs` and the rest (src/cli.ts platformFrom): only for terminals approved from this time
-# on, when the approval page listed them. Set it after the deploy that puts that page live, to a time not before it, and
-# deploy again (docs/platform/ROLLOUT.md step 6). Empty: no terminal reads them.
+# on, when the approval page listed them. Set it after the deploy that puts that page live, to a UTC time
+# not before it (2027-01-05T14:00:00Z), and deploy again (docs/platform/ROLLOUT.md step 6). Empty: no terminal reads them.
 CLI_PLATFORM_FROM = ""
 # GenClass on GenClass (src/self.ts): the key of GenClass's own app, "GenClass" in the owner's account. With it set,
 # genclass.dev's dashboard and account pages load the runtime (heal mode, visual fixes, Live Watch) and report to that

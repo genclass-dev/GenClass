@@ -294,7 +294,8 @@ The details, and the smaller ones:
   (its limits page, read 2026-12-29). No ingest request comes near either.
 - The day's budget (`src/platform/usage.ts`): 5,000,000 rows and 250 MB per app and UTC day, the same on every plan, and
   one such budget for every app with no account together. At D1's price per row written an app that uses all of it
-  costs about US$5 that day. A number per plan is the owner's to set.
+  costs about US$5 that day. A number per plan is the owner's to set. Traces are kept 14 days, so two apps that use all
+  of it every day reach the size at which the platform keeps check-ins only (7 GB).
 - A database of its own for the platform (`env.PLATFORM_DB`): the only thing that keeps the platform's queries from
   making sign-in and billing wait, since D1 runs one query at a time. It is a binding and a migrations folder before the
   first deploy, and a move of live data after it. Three statements join tables of both sides and would be split:
