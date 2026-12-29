@@ -4,7 +4,7 @@
 `nuxt.config`, and GenClass watches your app in the browser for race conditions, stale responses, duplicate submits
 and inconsistent state, and reports them while they happen.
 
-GenClass is a browser library with a small local model (ONNX, in a Web Worker). It observes what your app does at
+GenClass is a browser library with a small model inside the package (GenClass 1). It observes what your app does at
 the network boundary (fetch, XHR, WebSocket, EventSource), user actions, timers and errors, and asks the model about
 the situations that matter: a response that arrives after newer data, two identical requests in flight, a request
 storm. In the default `observe` mode it reports (one console line per finding; nothing is drawn on the page) and changes

@@ -14,7 +14,7 @@
   existing genclass meta tag gets `telemetry=off` added instead.
 - Everything added carries the `genclass:init` marker, so `npx @genclass/runtime remove` takes it out byte for byte.
   Running the add-on again with the same answers changes nothing.
-- Next steps say what the model download costs, whether diagnostics are sent, and how to undo the setup.
+- Next steps say what a page loads, whether diagnostics are sent, and how to undo the setup.
 - Bundled with `@sveltejs/sv-utils` 1.0.2 (one file, `sv` external); no dependencies of its own.
 - `package.json`: `exports` no longer names `./dist/index.d.ts`. The build writes no type file (the Svelte CLI loads
   the add-on, nothing imports it), so the entry pointed at a file that was never in the package.
