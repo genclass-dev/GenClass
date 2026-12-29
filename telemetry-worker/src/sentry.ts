@@ -304,16 +304,23 @@ const settle = (once: (s: string) => string, s: string): string => {
   return s;
 };
 
-const nameOnce = (s: string): string => s.replace(URL_SCHEME, "<url>").replace(HOME_WINDOWS, "~").replace(HOME, "~");
+/**
+ * The two patterns that try up to 31 or 64 characters from every place in a text, skipped where they cannot match: an
+ * address with a scheme has a colon, an e-mail address an @ or %40. Most of a long text's time was theirs.
+ */
+const noUrls = (s: string): string => (s.includes(":") ? s.replace(URL_SCHEME, "<url>") : s);
+const noEmails = (s: string): string => (s.includes("@") || s.includes("%40") ? s.replace(EMAIL, "<email>") : s);
+
+const nameOnce = (s: string): string => noUrls(s).replace(HOME_WINDOWS, "~").replace(HOME, "~");
 const textOnce = (s: string): string =>
-  s
-    .replace(URL_SCHEME, "<url>")
-    .replace(HOST_PATH, "<url>")
-    // a query string wherever it stands (requests: "... with url: /v1/chat?key=...&user=...")
-    .replace(/\?[^\s'"`<>?=]{1,100}=[^\s'"`<>]*/g, "?<query>")
-    .replace(SECRET, "$1$2[redacted]")
-    .replace(JWT, "[redacted]")
-    .replace(EMAIL, "<email>")
+  noEmails(
+    noUrls(s)
+      .replace(HOST_PATH, "<url>")
+      // a query string wherever it stands (requests: "... with url: /v1/chat?key=...&user=...")
+      .replace(/\?[^\s'"`<>?=]{1,100}=[^\s'"`<>]*/g, "?<query>")
+      .replace(SECRET, "$1$2[redacted]")
+      .replace(JWT, "[redacted]"),
+  )
     .replace(HOME_WINDOWS, "~")
     .replace(HOME, "~");
 
