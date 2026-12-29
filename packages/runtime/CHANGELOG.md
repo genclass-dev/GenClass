@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+The command line only (`genclass-runtime`, and the setup of `genclass`); the library is unchanged.
+
+- **`init` finds the entry in more projects**: Vite with its root in another folder or with several pages, Laravel's Vite plugin, webpack,
+  Rsbuild, Parcel and esbuild with an entry of their own, Angular in Nx, Gatsby, SolidStart, Nuxt with `srcDir`, Next.js 14 with `[locale]`
+  or a root layout per route group, versions from a pnpm, Yarn or Bun catalog, every Astro file that writes its own `<head>`, and
+  the templates of Django, Flask, Rails, Laravel, Phoenix, PHP, Hugo, Jekyll and Eleventy.
+- **`init` and `remove` keep a file as it is written**: UTF-16, older encodings, a byte order mark, line endings, and the
+  order and indentation of `package.json`. A page in an older encoding used to lose its accented letters.
+- A file that cannot be written is found before anything is installed or sent; when a write fails halfway, what was written is put back.
+- `init` says why it leaves a project alone (React Native, a library, WordPress, a `package.json` that is not valid JSON), and prints the script
+  tag with the app's key where a framework takes it in its own config.
+- The advice about a Content-Security-Policy names only what the default engine needs (`script-src` for a script tag, `connect-src`),
+  and says nothing when the policy allows it.
+- `remove` names lines that were added by hand, with their place, instead of saying GenClass is gone.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the

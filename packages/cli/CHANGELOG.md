@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Setup works on more kinds of project.** The two settings Vite 7 and older need are written wherever the framework takes them:
+  SvelteKit, React Router, SolidStart and TanStack Start (`vite.config`), Astro (`astro.config`), Nuxt (`nuxt.config`) and
+  electron-vite, also in a config that is a function. Where a config is built in a way the command does not edit, the lines are
+  printed with the file they go in. pnpm and Yarn 1 get the flag a workspace's root wants, and an app below the folder you are in is found.
+- **A framework it does not edit still gets a finished line.** For Docusaurus, VitePress, Nuxt 2, Ember, Qwik and others it makes
+  the app, prints the one line with the app's key in it and the file it goes in, does every other step, and ends with what is left
+  (exit code 1 until then).
+- **`remove` gives every file back byte for byte**, in one preview and with one question: line endings, encodings, the order and
+  the indentation of `package.json` and `.mcp.json`. Lines you or your agent wrote are named with their place, and it then says that GenClass is
+  still in the app. It also says that your live site keeps GenClass until you publish.
+- **An app is no longer called what its starter called it.** Lovable, v0, Bolt and the framework starters give every project the same
+  name, so two projects ended up as one app with one dashboard. Such an app takes the name of its repository or its folder.
+- **Shorter for a plain website.** A folder of pages without a repository is not asked about tests, pull requests and coding agents.
+- Without a terminal the screens name the command that works there (`npx genclass setup --yes`), and a run that did not finish says so
+  last, with what to do.
+
 ## 0.3.32
 
 - **`genclass brief`: what goes wrong for visitors of your live site, the worst first, with the file and line behind each.**

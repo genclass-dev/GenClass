@@ -34,7 +34,7 @@ import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, WORKFLO
 import { agree, bad, clean, good, note, planCard, PROMPT, spinner, typed, warn } from "./tui.mjs";
 import { nameKey } from "./name.mjs";
 import { lookAtSite, publicUrl, siteOf, siteWords } from "./live-site.mjs";
-import { keepCommand } from "./repo.mjs";
+import { addArgs, keepCommand, mayKeep, ownRange, packageManager, repoCommand } from "./repo.mjs";
 import { saveNotes } from "./store.mjs";
 import { planViteSettings } from "./vite.mjs";
 
@@ -340,7 +340,8 @@ export async function addRuntime(state, o = {}) {
     const { cmd, args } = runtimeArgs(state, o);
     // GenClass taken out and added again: the account's app of the same name is this one, not a new app
     const again = cmd === "init" ? await sameApp(state, o) : null;
-    const code = again ? await again() : cmd === "connect" ? await runLogin("connect", args) : await runInit("init", args);
+    const also = cmd === "init" ? alongside(state, o) : null;
+    const code = again ? await again({ also }) : cmd === "connect" ? await runLogin("connect", args) : await runInit("init", args, { also });
     // where the line goes in by hand, the rest of the step is still done: a second run then has only that line to check
     if (code !== 0) {
       if (cmd === "init" && !o.noInstall && detectProject(state.cwd).framework === "by-hand") await keepCommand(state.cwd, o.deps);
@@ -365,6 +366,26 @@ export async function addRuntime(state, o = {}) {
     }
   }
   return (await addViteSettings(state, o)) === "failed" ? "failed" : "done";
+}
+
+/**
+ * What this command writes with the runtime, for init's one preview and its one question: the two Vite settings, and
+ * the install that keeps the command in the project (a first-time user, 2026-12-29: "you see the change first", and
+ * then vite.config.js was changed without being shown). Settings that go in by hand are said after it (addViteSettings).
+ */
+function alongside(state, o) {
+  let vite = null;
+  try {
+    const plan = planViteSettings(state.cwd, detectProject(state.cwd));
+    vite = plan?.change ? plan : null;
+  } catch {
+    vite = null;
+  }
+  const command = !o.noInstall && mayKeep() && repoCommand(state.cwd).possible && repoCommand(state.cwd).version === null;
+  return {
+    changes: vite ? [{ rel: vite.change.file, file: vite.change.path, kind: vite.change.kind, before: vite.change.before, after: vite.change.after, why: `Vite ${vite.major} needs these two settings with GenClass in the app: without them your build fails.` }] : [],
+    install: command ? [addArgs(packageManager(state.cwd), ownRange(), state.cwd).flat().join(" ")] : [],
+  };
 }
 
 /**
@@ -407,9 +428,9 @@ export async function sameApp(state, o = {}) {
   } else note(`Using ${clean(app.name, 60)}, the app ${made ? "you made on genclass.dev" : "of that name in your account"}. A different project? Give it its own dashboard: npx genclass connect --name "Another name" --yes`);
   const { args } = runtimeArgs(state, o);
   const creds = readCredentials();
-  return async () => {
+  return async (ctx = {}) => {
     const { init, parse } = await import("../../runtime/bin/lib/init.mjs");
-    return init({ ...parse(args), token: app.token, ...(o.noInstall ? { noInstall: true } : {}) }, { cmd: "init", creds, app });
+    return init({ ...parse(args), token: app.token, ...(o.noInstall ? { noInstall: true } : {}) }, { cmd: "init", creds, app, ...ctx });
   };
 }
 

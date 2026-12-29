@@ -141,7 +141,7 @@ export function closing(state, undone = []) {
     return;
   } else if (state.complete) out(`  ${c.green("Everything is set up.")}`);
   else if (waiting.length) {
-    out(`  ${c.bold("Nothing more to do here right now.")}`);
+    out(`  ${c.bold("The setup is done. What is left is yours:")}`);
     for (const s of waiting) note(`${s.title}: ${s.human ?? s.detail}.`);
   }
   // a step this folder cannot have yet (no GitHub repository, no Playwright tests) is said, never left out without a

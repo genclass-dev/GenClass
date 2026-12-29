@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { planAgentConfig, skillText, SKILL_PATH, workflowFor, writeAgentConfig, writeSkill } from "../src/actions.mjs";
+import { planAgentConfig, skillText, SKILL_PATH, workflowFor, writeSkill } from "../src/actions.mjs";
 import { planLeftovers, remove } from "../src/remove.mjs";
 import { WORKFLOW_PATH } from "../src/state.mjs";
 import { isolate, printed, tempDir, viteApp, write } from "./helpers.js";
@@ -103,7 +103,7 @@ describe("genclass remove: what this command set up (src/remove.mjs)", () => {
     const before = readFileSync(join(dir, "src/main.jsx"), "utf8");
     write(dir, { "src/main.jsx": `import "@genclass/runtime/auto"; // genclass:init\n${before}` });
     const agent = planAgentConfig(dir);
-    writeAgentConfig(agent);
+    writeFileSync(agent.change.file, agent.change.after);
     expect(readFileSync(join(dir, ".mcp.json"), "utf8")).toContain("@genclass/mcp");
     writeSkill(dir);
     const back = process.cwd();

@@ -205,7 +205,7 @@ export async function keepCommand(cwd, deps = {}) {
   const now = repoCommand(cwd);
   if (now.version !== null) return "done";
   if (!now.possible) {
-    if (!existsSync(join(cwd, "package.json"))) note("No package.json here, so the genclass command is not kept in the project.");
+    // nothing is said: a folder of pages has no package to keep it in, and `status` names it
     return "skipped";
   }
   const pm = packageManager(cwd);

@@ -479,8 +479,7 @@ async function byHand(o, project, cwd, { why, place, lead }, tk, cfg) {
   out();
   if (token) {
     briefLines("The key in it is public: it ships in your page.");
-    briefAnalytics(options, "leave out data-analytics");
-    briefWatch(options, "leave out data-watch");
+    briefWhatIsOn(options, { analytics: "leave out data-analytics", watch: "leave out data-watch", telemetry: 'add data-telemetry="off"' });
   }
   out();
   out(`  Not connected yet. When the line is in: ${c.cyan(HOST_CLI ? `${CMD} status` : `${CMD} doctor`)}`);
@@ -643,22 +642,6 @@ function telemetryNotice(cfg, where) {
   more(`Privacy: ${PRIVACY_URL}`);
 }
 
-/**
- * The same disclosure in two lines, for --brief (the `genclass` command's walk): that it is on, what it holds, how to
- * turn it off, where the list of what is sent is. Nothing is left out that telemetryNotice says.
- */
-function briefTelemetry(cfg) {
-  if (cfg.telemetry === false) {
-    out(`  ${c.gray("Anonymous diagnostics are off (--no-telemetry).")}`);
-    return;
-  }
-  briefLines("Anonymous diagnostics are on: counts and decisions go to GenClass's maintainers, with no page text, cookies or IP addresses, and never from localhost.");
-  // the command and the address each stay whole on a line of their own, so they can be copied
-  out(`  ${c.gray(`Off: ${CMD} init --no-telemetry`)}`);
-  out(`  ${c.gray("What is sent:")}`);
-  out(`  ${c.gray(TELEMETRY_URL)}`);
-}
-
 /** What visitor analytics count and keep, in one sentence (TELEMETRY.md "Interaction analytics" is the full list). */
 const ANALYTICS_WHAT = "page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class go to this app's dashboard. No cookies; one localStorage entry holds the visit. Never from localhost.";
 /** The consent advice of TELEMETRY.md, said wherever init turns analytics on. */
@@ -680,14 +663,6 @@ function analyticsNotice(cfg, where) {
   // on a line of its own, so a narrow terminal never breaks the command in two
   more(`Off: ${c.cyan(ANALYTICS_OFF)}`);
   more(`What is sent: ${ANALYTICS_URL}`);
-}
-
-/** The same disclosure for --brief (the `genclass` command's walk). Nothing is left out that analyticsNotice says. */
-function briefAnalytics(cfg, off = ANALYTICS_OFF) {
-  if (cfg.analytics !== true) return;
-  briefLines(`Visitor analytics are on: ${ANALYTICS_WHAT}`);
-  briefLines(ANALYTICS_CONSENT);
-  out(`  ${c.gray(`Off: ${off}`)}`);
 }
 
 /** What Live Watch records and never reads, in a few words (TELEMETRY.md "Live Watch and recordings" is the full list). */
@@ -712,12 +687,33 @@ function watchNotice(cfg, where) {
   more(`What is sent: ${WATCH_URL}`);
 }
 
-/** The same disclosure for --brief (the `genclass` command's walk). Nothing is left out that watchNotice says. */
-function briefWatch(cfg, off = WATCH_OFF) {
-  if (cfg.watch !== true) return;
-  briefLines(`Live Watch is on: ${WATCH_WHAT}`);
-  briefLines(WATCH_CONSENT);
-  out(`  ${c.gray(`Off: ${off}`)}`);
+/**
+ * The three disclosures for --brief (the `genclass` command's walk), as one list: what is on, what it holds and how to
+ * turn it off, then what the person owes their visitors. Everything telemetryNotice, analyticsNotice and watchNotice
+ * say is here once ("a wall of text", two first-time users of 2026-12-29). `off`: how each goes off where the line is
+ * added by hand (an attribute, no command).
+ */
+function briefWhatIsOn(cfg, off = {}) {
+  const on = { analytics: cfg.analytics === true, watch: cfg.watch === true, telemetry: cfg.telemetry !== false };
+  if (!on.telemetry) briefLines("Anonymous diagnostics are off (--no-telemetry).");
+  if (!on.analytics && !on.watch && !on.telemetry) return;
+  out();
+  briefLines("On from your live site's first visit, never on localhost:", (l) => l);
+  // the switch stays whole on a line of its own, so it can be copied
+  const item = (text, how) => {
+    const cols = Math.max(40, Math.min(100, Number(process.stdout.columns) || Number(process.env.COLUMNS) || 100)) - 6;
+    fold(text, cols).forEach((l, i) => out(`  ${i ? " " : sym.dot} ${c.gray(l)}`));
+    out(`    ${c.gray("Off:")} ${c.cyan(how)}`);
+  };
+  if (on.analytics) item("Visitor analytics: page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, on this app's dashboard. No cookies; one localStorage entry holds the visit.", off.analytics ?? ANALYTICS_OFF);
+  if (on.watch) item("Live Watch: records visits, to watch and replay on this app's dashboard. It sends the page's layout and text, clicks and scrolling. What people type is dots, and passwords and card fields are never read. Kept 30 days.", off.watch ?? WATCH_OFF);
+  if (on.telemetry) item("Anonymous diagnostics: counts and decisions go to GenClass's maintainers, with no page text, cookies or IP addresses.", off.telemetry ?? `${CMD} init --no-telemetry`);
+  out();
+  if (on.watch) briefLines("Say in your privacy page that visits are recorded. Visits from the EU, the EEA, the UK, Switzerland and Quebec are not.");
+  const start = [on.analytics && "runtime.analytics.start()", on.watch && "runtime.watch.start()"].filter(Boolean);
+  if (start.length) briefLines(`Where a visitor has to agree first (${on.analytics ? "for analytics the law asks it in the EU, EEA and UK" : "or where you ask them"}), turn ${start.length > 1 ? "those two" : "it"} off and call ${start.join(" and ")} once they do.`);
+  briefLines("What is sent:");
+  out(`  ${c.gray(TELEMETRY_URL)}`);
 }
 
 /**
@@ -744,14 +740,17 @@ function commandLine(label, cmd) {
 /** A grey sentence of the compact (--brief) output, folded to the window (40 to 100 columns), every line indented. */
 function briefLines(text, paint = c.gray) {
   const cols = Math.max(40, Math.min(100, Number(process.stdout.columns) || Number(process.env.COLUMNS) || 100)) - 4;
-  let line = "";
+  for (const line of fold(text, cols)) out(`  ${paint(line)}`);
+}
+
+/** `text` in lines of at most `cols` characters, broken between words. */
+function fold(text, cols) {
+  const lines = [];
   for (const word of String(text).split(/\s+/).filter(Boolean)) {
-    if (line && line.length + 1 + word.length > cols) {
-      out(`  ${paint(line)}`);
-      line = word;
-    } else line = line ? `${line} ${word}` : word;
+    if (lines.length && lines.at(-1).length + 1 + word.length <= cols) lines[lines.length - 1] += ` ${word}`;
+    else lines.push(word);
   }
-  if (line) out(`  ${paint(line)}`);
+  return lines;
 }
 
 /** Where to put the self-hosted model: the folder the framework serves as-is. */
@@ -1272,8 +1271,9 @@ async function offerAccount(o, tk) {
 
 /**
  * `init`, and the second half of `connect` (ctx: { creds, app } to use an app of the account, or { creds, create:
- * name } to create one once the changes are approved; banner: false when the caller printed its own). Returns the
- * exit code.
+ * name } to create one once the changes are approved; banner: false when the caller printed its own; also: { changes:
+ * [{ rel, file, kind, before, after, why }], install: [command] }, what a command that sets up more writes with it:
+ * shown in the same preview, under the same question, and written with the rest). Returns the exit code.
  */
 /**
  * After a run that wrote GenClass into an app with a token: tell genclass.dev (token.mjs tellInstalled), so the app's
@@ -1453,7 +1453,8 @@ export async function init(o, ctx = {}) {
     if (!ctx.creds) tk = await offerAccount(o, tk);
     return byHand(o, project, cwd, { why: plan.manual ?? "nothing to change", place: plan.place }, tk, cfg);
   }
-  const stuck = o.dryRun ? null : unwritable(plan.changes);
+  const also = ctx.also?.changes ?? [];
+  const stuck = o.dryRun ? null : unwritable([...plan.changes, ...also]);
   if (stuck) {
     out(`  ${c.red(sym.cross)} ${c.bold(stuck.rel)} cannot be changed: ${stuck.why}. Nothing was written.`);
     out(`  Make it writable, then run this again.`);
@@ -1470,9 +1471,8 @@ export async function init(o, ctx = {}) {
     out();
     out(`  ${c.bold(project.name)} ${c.gray(`${sym.dot} ${project.label}${project.pm ? ` ${sym.dot} ${project.pm}` : ""} ${sym.dot} ${posix(relative(cwd, plan.entry))}`)}`);
     briefLines(`Adds ${PKG} ${VERSION} in ${o.mode ?? "observe"} mode${o.mode ? "" : ": it reports and never changes anything"}.`, (l) => l);
-    briefTelemetry(cfg);
-    briefAnalytics(cfg);
-    briefWatch(cfg);
+    briefWhatIsOn(cfg);
+    out();
   } else {
     telemetryNotice(cfg, cfgAt);
     analyticsNotice(cfg, cfgAt);
@@ -1487,8 +1487,13 @@ export async function init(o, ctx = {}) {
   out(`  ${c.bold("Changes")}`);
   out();
   printChanges(plan.changes);
+  for (const ch of also) {
+    if (ch.why) briefLines(ch.why, (l) => l);
+    printChange({ ...ch, file: ch.rel });
+  }
   if (install) commandLine("Install", installArgs(project.pm, spec, cwd).flat().join(" "));
   else if (needsPackage) out(`  ${c.yellow(sym.warn)} --no-install: ${older ? `upgrade ${PKG} yourself (${installArgs(project.pm, spec, cwd).flat().join(" ")})` : `add ${PKG} to your dependencies yourself`}.`);
+  for (const cmd of (install && ctx.also?.install) || []) commandLine("And", cmd);
   for (const n of plan.notes ?? []) out(`  ${c.yellow(sym.warn)} ${n}`);
   out();
 
@@ -1550,7 +1555,7 @@ export async function init(o, ctx = {}) {
   // a project created just now: keep its private link before writing anything else (it is shown only once)
   const saved = tk.created ? persistCreated(tk, cwd) : null;
   const undo = [];
-  for (const ch of changes) {
+  for (const ch of [...changes, ...also]) {
     try {
       const was = ch.kind === "create" ? null : readText(ch.file);
       writeChange(ch);
@@ -1578,10 +1583,11 @@ export async function init(o, ctx = {}) {
   // --brief, with the app in the person's account (no private link to show once): three lines, and the walk goes on
   if (brief && (tk.created?.account || tk.app)) {
     const site = project.framework === "html";
-    out(`  ${c.green(sym.ok)} ${c.bold(site ? `GenClass is in your ${changes.length === 1 ? "page" : `${changes.length} pages`}.` : "GenClass is in your app.")} ${c.gray(`(${changedFiles(changes)})`)}`);
+    out(`  ${c.green(sym.ok)} ${c.bold(site ? `GenClass is in your ${changes.length === 1 ? "page" : `${changes.length} pages`}.` : "GenClass is in your app.")}`);
+    briefLines(`Changed: ${changedFiles([...changes, ...also])}`);
     // how to see it run, then what is left: with a key on localhost the runtime always says one line (src/index.ts)
     const dev = project.pkg?.scripts?.dev ? "dev" : project.pkg?.scripts?.start ? "start" : null;
-    briefLines(`To see it: ${site || !dev ? "open your site on this computer" : `${runCmd(project.pm, dev)}, open the app`}, ${process.platform === "darwin" ? "press Option+Command+J (F12 on Windows)" : "press F12"} and look for [GenClass] in the console.`);
+    briefLines(`To see it: ${site || !dev ? "open your site on this computer" : `${runCmd(project.pm, dev)}, open the app`}, ${process.platform === "darwin" ? "press Option+Command+J (F12 on Windows)" : "press F12"} and look for the line that starts with [GenClass] in the console.`);
     briefLines(`Your dashboard starts with your live site: ${site ? `upload or deploy the changed file${changes.length === 1 ? "" : "s"}` : "commit and deploy"}, then open the site once.`);
     if (analyticsOn && HOST_CLI) briefLines(`Visitors are counted from then on too: ${CMD} analytics`);
     if (watchOn && HOST_CLI) briefLines(`And you can watch them: ${CMD} live, ${CMD} recordings`);
@@ -1701,7 +1707,7 @@ export async function remove(o, ctx = {}) {
     out();
     for (const ch of changes) printChange({ ...ch, file: ch.rel });
   }
-  if (uninstall) out(`  ${c.bold("Uninstall")}  ${c.cyan(uninstallArgs(project.pm, cwd).flat().join(" "))}`);
+  if (uninstall) commandLine("Uninstall", uninstallArgs(project.pm, cwd).flat().join(" "));
   else if (hasPkg) keptBecause();
   if (also.changes.length || also.kept.length) {
     if (changes.length || uninstall) out();
@@ -1756,7 +1762,7 @@ const SELF = HOST_CLI ? CMD : "genclass-runtime";
 /** The usage text, with the commands written the way they are typed here. */
 const usage = () => (HOST_CLI ? USAGE.replace(/^ {2}genclass-runtime /gm, `  ${CMD} `) : USAGE);
 
-/** Entry from bin/genclass-runtime.mjs. Returns the exit code. `ctx`: remove's, from a command that set up more. */
+/** Entry from bin/genclass-runtime.mjs. Returns the exit code. `ctx`: init's or remove's, from a command that sets up more. */
 export async function run(cmd, argv, ctx = {}) {
   let o;
   try {
@@ -1777,5 +1783,5 @@ export async function run(cmd, argv, ctx = {}) {
     err(`${SELF} ${cmd}: ${h.error}`);
     return 2;
   }
-  return cmd === "remove" ? remove(o, ctx) : init(o);
+  return cmd === "remove" ? remove(o, ctx) : init(o, ctx);
 }
