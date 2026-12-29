@@ -12,7 +12,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { documentTags, headStart } from "./html.mjs";
-import { readText } from "./text.mjs";
+import { maxSource, readText } from "./text.mjs";
 
 const HTML = /\.html?$/i;
 /** A file the script tag goes into as text: a page, or a template a server renders one from. */
@@ -22,13 +22,16 @@ const TEMPLATE = /\.(?:php|phtml|erb|ejs|hbs|handlebars|mustache|njk|liquid|twig
 
 const SKIP = new Set([
   "node_modules", "bower_components", "vendor", "third_party", "dist", "build", "out", "target", "coverage", "tmp", "temp", "cache", "var", "storage", "log", "logs",
-  "_site", "venv", "env", "virtualenv", "site-packages", "__pycache__", "storybook-static", "wp-admin", "wp-includes",
+  "_site", "_build", "staticfiles", "venv", "env", "virtualenv", "site-packages", "__pycache__", "storybook-static", "wp-admin", "wp-includes",
   "test", "tests", "__tests__", "spec", "e2e", "fixtures", "example", "examples", "demo", "demos", "playwright-report", "test-results", "htmlcov",
 ]);
 /** A path that names mail, PDF or print templates: what they render is no page in a browser. */
 const NOT_A_PAGE = /(?:^|[\\/_.-])(?:e?mails?|mailers?|newsletters?|pdfs?|invoices?|receipts?)(?=[\\/_.-]|$)/i;
 /** Folders a site's pages are usually in, when nothing else says that the folder above is a project. */
 const SITE_DIRS = ["public", "src", "site", "www", "web", "website", "html", "static", "app", "docs", "htdocs", "public_html"];
+
+/** Whether a path, relative to the project, is one of those; `emailTemplates` and `verifyEmail` count as words. */
+const isMail = (rel) => NOT_A_PAGE.test(rel.replace(/([a-z0-9])([A-Z])/g, "$1-$2"));
 
 const isDir = (p) => {
   try {
@@ -74,6 +77,9 @@ export function serverKind(dir, pkg = null) {
   return null;
 }
 
+/** Kinds told by a file no other folder has. The rest (a requirements.txt, a stray .php) may lie in a folder that holds projects. */
+export const SURE_KINDS = new Set(["wordpress", "shopify", "wordpress-theme", "django", "rails", "laravel", "phoenix", "hugo", "jekyll"]);
+
 /** Whether `dir` is a project's own folder, not one that merely holds projects. */
 function looksLikeProject(dir, kind) {
   if (dir === resolve(homedir()) || dirname(dir) === dir) return false;
@@ -82,8 +88,9 @@ function looksLikeProject(dir, kind) {
 
 /** Whether a file is a page of its own: a whole document; for a template only one that holds the <head> itself. */
 function isPage(file, template) {
+  if (statSync(file).size > maxSource(file)) return false;
   const text = readText(file);
-  if (text === null || text.length > 2_000_000 || !/<(?:!doctype|html|head)\b/i.test(text)) return false;
+  if (text === null || !/<(?:!doctype|html|head)\b/i.test(text)) return false;
   if (!template) return headStart(text) !== null;
   const t = documentTags(text);
   return !!t.head && !t.amp;
@@ -108,23 +115,28 @@ export function sitePages(dir, pkg = null, { docs = true } = {}) {
   const kind = serverKind(root, pkg);
   // WordPress's own files, and themes and plugins it updates, are not the person's to edit
   if (kind?.id === "wordpress") return { files: [], below: true, kind };
-  const own = htmlFiles(root);
+  // beside a server, a page of mail or a printed one in the folder itself is no visitor's page either
+  const own = htmlFiles(root).filter((f) => !kind || !isMail(basename(f)));
   const files = [...own];
   let from = [];
-  if (own.length || looksLikeProject(root, kind)) from = [root];
+  // a page that merely lies in a folder (saved.html among other sites) says nothing about what is below it
+  if (looksLikeProject(root, kind) || (own.some((f) => /^(?:index|home|default)\.html?$/i.test(basename(f))) && root !== resolve(homedir()))) from = [root];
+  else if (own.length) return { files, below: false, kind };
   else if (root !== resolve(homedir()) && dirname(root) !== root) from = SITE_DIRS.map((d) => join(root, d)).filter((d) => isDir(d) && !has(d, ".git", "package.json"));
   let seen = 0;
   const walk = (at, depth) => {
     const list = names(at).sort((a, b) => (a.name < b.name ? -1 : 1));
-    if (at !== root && list.some((e) => e.name === "package.json" || e.name === ".git" || e.name === "pyvenv.cfg")) return;
+    if (at !== root && list.some((e) => ["package.json", ".git", "pyvenv.cfg", "wp-config.php", "wp-login.php", "wp-content"].includes(e.name))) return;
     for (const e of list) {
       if (++seen > 20_000) return;
       const p = join(at, e.name);
       const rel = relative(root, p);
       if (e.isDirectory()) {
-        if (depth >= 8 || e.name.startsWith(".") || SKIP.has(e.name.toLowerCase()) || NOT_A_PAGE.test(rel)) continue;
+        if (depth >= 8 || e.name.startsWith(".") || SKIP.has(e.name.toLowerCase()) || isMail(rel)) continue;
         // Hugo's public/ and resources/ are what it builds
         if (kind?.id === "hugo" && at === root && (e.name === "public" || e.name === "resources")) continue;
+        // MkDocs writes the documentation it builds there
+        if (at === root && e.name === "site" && has(root, "mkdocs.yml", "mkdocs.yaml")) continue;
         if (!docs && at === root && /^(?:docs?|website)$/i.test(e.name)) continue;
         walk(p, depth + 1);
       } else if (e.isFile()) {
@@ -133,7 +145,7 @@ export function sitePages(dir, pkg = null, { docs = true } = {}) {
         if (at === root && !template) continue; // htmlFiles has these
         if (own.includes(p)) continue;
         // a server's own error pages (public/404.html), and what it sends by mail or prints
-        if (kind && (NOT_A_PAGE.test(rel) || /^\d{3}\.html?$/i.test(e.name))) continue;
+        if (kind && (isMail(rel) || /^\d{3}\.html?$/i.test(e.name))) continue;
         if (isPage(p, template)) files.push(p);
       }
     }

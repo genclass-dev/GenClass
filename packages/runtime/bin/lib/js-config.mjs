@@ -59,7 +59,8 @@ export function blank(text) {
       last = "`";
       continue;
     }
-    if (ch === "/" && (last === "" || "(,=:[!&|?{};+-*%<>~^".includes(last) || /^(?:return|typeof|case|in|of)$/.test(word))) {
+    // a slash that closes a JSX element (</body>, <a b={x} />) starts no regular expression
+    if (ch === "/" && !(last === "<" && text[i - 1] === "<") && !(last === "}" && text[i + 1] === ">") && (last === "" || "(,=:[!&|?{};+-*%<>~^".includes(last) || /^(?:return|typeof|case|in|of)$/.test(word))) {
       let k = i + 1;
       let set = false;
       while (k < text.length && text[k] !== "\n" && (set || text[k] !== "/")) {

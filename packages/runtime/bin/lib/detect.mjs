@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { htmlFiles, serverKind, sitePages } from "./pages.mjs";
-import { readText } from "./text.mjs";
+import { maxSource, readText } from "./text.mjs";
 
 export { htmlFiles, readText };
 export const isFile = (p) => {
@@ -72,7 +72,7 @@ export function walkSources(dir, max = 20000) {
       } else if (e.isFile() && SRC_EXT.test(e.name)) {
         const p = join(d, e.name);
         try {
-          if (statSync(p).size <= 1_000_000) outFiles.push(p);
+          if (statSync(p).size <= maxSource(p)) outFiles.push(p);
         } catch {
           /* ignore */
         }
@@ -132,7 +132,7 @@ export function walkSkipped(dir, max = 20000) {
         const p = join(d, e.name);
         if (seen.has(p)) continue;
         try {
-          if (statSync(p).size <= 1_000_000 && !bundleOutput(p)) outFiles.push(p);
+          if (statSync(p).size <= maxSource(p) && !bundleOutput(p)) outFiles.push(p);
         } catch {
           /* ignore */
         }
@@ -305,12 +305,14 @@ const VITE_FLAVORS = [
 /** The module script of an index.html (Vite's entry): `<script type="module" src="/src/main.tsx">`. */
 export function htmlModuleEntry(html) {
   const re = /<script\b([^>]*)>/gi;
+  const live = html.replace(/<!--[\s\S]*?-->/g, "");
   let m;
-  while ((m = re.exec(html))) {
+  while ((m = re.exec(live))) {
     const attrs = m[1];
     if (!/\btype\s*=\s*["']?module/i.test(attrs)) continue;
     const src = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(attrs);
-    if (src && !/^(https?:)?\/\//.test(src[1])) return src[1];
+    // one from a package (a web component's) is not the app's own
+    if (src && !/^(https?:)?\/\/|(?:^|\/)node_modules\//.test(src[1])) return src[1];
   }
   return null;
 }

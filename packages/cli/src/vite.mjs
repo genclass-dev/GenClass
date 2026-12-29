@@ -23,7 +23,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { firstFile, isRepoRoot, readJson, versionOf, walkSources } from "../../runtime/bin/lib/detect.mjs";
 import { readText as read } from "../../runtime/bin/lib/text.mjs";
-import { blank, closing, exportedObject, keysOf } from "./js-config.mjs";
+import { blank, closing, exportedObject, keysOf } from "../../runtime/bin/lib/js-config.mjs";
 
 export const VITE_MARK = "genclass:vite";
 const PKG = '"@genclass/runtime"';
@@ -31,7 +31,8 @@ const FORMAT = 'format: "es"';
 const EXCLUDE = `exclude: [${PKG}]`;
 const WORKER = `worker: { ${FORMAT} }`;
 const DEPS = `optimizeDeps: { ${EXCLUDE} }`;
-const exts = (name) => ["ts", "js", "mjs", "mts", "cjs", "cts"].map((e) => `${name}.${e}`);
+/** In the order Vite looks for its config: of two, the first is the one it reads. */
+const exts = (name, order = ["js", "mjs", "ts", "cjs", "mts", "cts"]) => order.map((e) => `${name}.${e}`);
 /** The first line of a config file this command creates. */
 const FILE_HEAD = `// ${VITE_MARK}: two settings GenClass needs on Vite 7 and earlier (npx genclass remove takes this file out)\n`;
 /** The whole file this command writes when a Vite app has no config. */
@@ -50,13 +51,20 @@ const HOME = {
   remix: { files: exts("vite.config") },
   "tanstack-start": { files: exts("vite.config") },
   "solid-start": { files: [...exts("app.config"), ...exts("vite.config")], key: "vite", via: ["@solidjs/start", "vinxi"] },
-  astro: { files: exts("astro.config"), key: "vite", create: ["astro.config.mjs", `${FILE_HEAD}export default { ${INNER} };\n`], via: ["astro"], known: 5 },
+  astro: { files: exts("astro.config", ["mjs", "js", "ts", "mts", "cjs", "cts"]), key: "vite", create: ["astro.config.mjs", `${FILE_HEAD}export default { ${INNER} };\n`], via: ["astro"], known: 5 },
   nuxt: { files: exts("nuxt.config"), key: "vite", create: ["nuxt.config.js", `${FILE_HEAD}export default defineNuxtConfig({ ${INNER} });\n`], via: ["nuxt", "@nuxt/vite-builder"], known: 3 },
 };
 /** electron-vite reads its own config, whose `renderer` holds the page's Vite settings. */
 const ELECTRON = { files: exts("electron.vite.config"), key: "renderer" };
 
-const loose = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/"/g, "[\"']").replace(/ /g, "\\s*");
+/** A piece as a pattern: also the way a formatter writes it over several lines, with other quotes or a last comma. */
+const loose = (s) =>
+  s
+    .replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+    .replace(/"/g, "[\"']")
+    .replace(/ ?(\\[}\]])/g, ",?\\s*$1")
+    .replace(/(\\\[)/g, "$1\\s*")
+    .replace(/ /g, "\\s*");
 const PIECES = [WORKER, DEPS, INNER, `renderer: { ${WORKER}, ${DEPS} }`, FORMAT, EXCLUDE, PKG].map(loose).join("|");
 const LINE = new RegExp(`^[ \\t]*(?:${PIECES}),?[ \\t]*// ${VITE_MARK}[ \\t]*(?:\\r?\\n|$)`, "gm");
 const INLINE = `(?:(?:${PIECES}), )+/\\* ${VITE_MARK} \\*/`;
@@ -65,10 +73,10 @@ const INLINE_RE = new RegExp(`(?<=[{[]) ${INLINE} (?=[}\\]])| ${INLINE}|${INLINE
 /** Vite's major version in this project, or null: its own dependency, else the copy its framework brings. */
 function viteMajor(cwd, project, home) {
   const own = versionOf(cwd, "vite", project.deps?.vite);
-  if (own) return own.major;
+  if (own && !home.via) return own.major;
   // the framework's Vite, as Node finds it: from the real folder of each package on the way (pnpm keeps them apart)
   let from = cwd;
-  for (const name of [...(home.via ?? []), "vite"]) {
+  for (const name of home.via ? [...home.via, "vite"] : []) {
     let found = null;
     for (let d = from; !found; d = dirname(d)) {
       const p = join(d, "node_modules", name);
@@ -76,6 +84,8 @@ function viteMajor(cwd, project, home) {
       else if (dirname(d) === d || (d !== from && isRepoRoot(d) && !d.includes(`${sep}node_modules`))) break;
     }
     if (!found) continue;
+    // a Vite at the top that another tool brought (vitest) says nothing while the framework itself is not installed
+    if (name === "vite" && from === cwd) break;
     if (name === "vite") return Number.parseInt(readJson(join(found, "package.json"))?.version, 10) || null;
     try {
       from = realpathSync(found);
@@ -85,7 +95,7 @@ function viteMajor(cwd, project, home) {
   }
   // not installed: a framework version that never came with Vite 8 (its own major is below that Vite's)
   const fw = home.via && versionOf(cwd, home.via[0], project.deps?.[home.via[0]]);
-  return fw && home.known && fw.major <= home.known ? 7 : null;
+  return fw && home.known && fw.major <= home.known ? 7 : (own?.major ?? null);
 }
 
 /** Whether the app starts a classic worker of its own: one bundled as a module would no longer start. */
@@ -129,10 +139,15 @@ function editConfig(before, key) {
       const v = m.get(name);
       return v && code[v.at] === open && closing(code, v.at) >= 0 ? { open: v.at, end: closing(code, v.at) } : null;
     };
+    // a spread, a computed key or a line further down may set it again: what is written here would then do nothing
+    const after = (m, name) => m.has("...") && !(m.has(name) && m.get(name).at > m.get("...").at);
+    const elsewhere = { why: "part of its settings comes from elsewhere" };
+    if (after(keys, key ?? "worker") || new RegExp(`\\.\\s*(?:worker|${key ?? "worker"})\\s*=(?!=)|\\bget\\s+(?:worker|${key ?? "worker"})\\b`).test(code)) return elsewhere;
     if (key && !keys.has(key)) return { text, root, holder: null };
     const holder = key ? objectOf(keys, key) : root;
     if (!holder) return { why: `its ${key} setting is not a plain object` };
     const inside = key ? keysOf(text, code, holder) : keys;
+    if (after(inside, "worker")) return elsewhere;
     return { text, code, root, holder, inside, objectOf };
   };
   const p = parse(before);
@@ -145,7 +160,9 @@ function editConfig(before, key) {
   else {
     const w = objectOf(inside, "worker");
     if (!w) return { why: "its worker setting is not a plain object" };
-    const format = keysOf(before, code, w).get("format");
+    const set = keysOf(before, code, w);
+    const format = set.get("format");
+    if (set.has("...") && !(format?.at > set.get("...").at)) return { why: "part of its worker setting comes from elsewhere" };
     if (!format) edits.push([w.open, FORMAT]);
     else if (!/^["']es["']/.test(before.slice(format.at))) return { why: "it sets worker.format to something else" };
   }
@@ -177,7 +194,9 @@ function configOf(cwd, project) {
   if (!home || (project.framework === "remix" && !project.details?.vite)) return null;
   // `vite build client` reads client/vite.config
   const root = project.details?.root;
-  return { home, path: firstFile(cwd, home.files) ?? (root && root !== cwd ? firstFile(root, home.files) : null) };
+  const path = firstFile(cwd, home.files) ?? (root && root !== cwd ? firstFile(root, home.files) : null);
+  // SolidStart on Vite's own config file: the settings go into it as they are
+  return { home: path && home.key && /[\\/]vite\.config\.\w+$/.test(path) ? { ...home, key: undefined } : home, path };
 }
 
 /**
@@ -193,10 +212,10 @@ export function planViteSettings(cwd, project) {
   const { home, path } = where;
   const major = viteMajor(cwd, project, home);
   if (!major || major >= 8) return null;
-  const file = path ? relative(cwd, path).split(sep).join("/") : (home.create?.[0] ?? home.files[1]);
+  const file = path ? relative(cwd, path).split(sep).join("/") : (home.create?.[0] ?? home.files[0]);
   const lines = home.key ? [`${home.key}: {`, `  ${WORKER},`, `  ${DEPS},`, "},"] : [`${WORKER},`, `${DEPS},`];
   const byHand = (why) => ({ major, file, lines, why, note: `Vite ${major} needs two settings for GenClass's model worker, or "vite build" fails. Add ${WORKER} and ${DEPS} to your Vite config (${why}).` });
-  if (!path) return home.create ? { major, change: { file, path: join(cwd, file), kind: "create", before: "", after: home.create[1] } } : byHand(`there is no ${home.files[1]} yet`);
+  if (!path) return home.create ? { major, change: { file, path: join(cwd, file), kind: "create", before: "", after: home.create[1] } } : byHand(`there is no ${home.files[0]} yet`);
   const before = read(path) ?? "";
   if (before.startsWith(FILE_HEAD)) return null;
   const r = editConfig(before, home.key);
@@ -211,7 +230,8 @@ export function planViteSettings(cwd, project) {
 
 /**
  * The reverse, for `genclass remove`: `{ file, path, kind: "delete" | "modify", after? }` for the config this command
- * wrote or edited, or null when there is nothing of it.
+ * wrote or edited, `{ file, path, kind: "kept", why }` when its lines were changed since, or null when there is
+ * nothing of it.
  */
 export function planViteRemoval(cwd) {
   const names = [...new Set([...Object.values(HOME), ELECTRON].flatMap((h) => h.files))];
@@ -224,7 +244,9 @@ export function planViteRemoval(cwd) {
     const file = relative(cwd, path).split(sep).join("/");
     if (Object.values(HOME).some((h) => h.create?.[1] === text.replace(/\r\n/g, "\n"))) return { file, path, kind: "delete" };
     const after = text.replace(LINE, "").replace(INLINE_RE, "");
-    if (after !== text) return { file, path, kind: "modify", after };
+    const line = after.split("\n").findIndex((l) => l.includes(VITE_MARK)) + 1;
+    if (line) return { file, path, kind: "kept", why: `the settings marked ${VITE_MARK} (line ${text.split("\n").findIndex((l) => l.includes(VITE_MARK)) + 1}) were changed since, so they are yours to delete` };
+    return { file, path, kind: "modify", after };
   }
   return null;
 }

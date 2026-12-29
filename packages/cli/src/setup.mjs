@@ -81,8 +81,11 @@ const upper = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 async function whichApp(cwd, ask = true) {
   const here = resolve(cwd ?? process.cwd());
   let below = { apps: [], more: 0 };
+  let library = false;
   try {
-    if (!detectProject(here).framework) below = appsBelow(here);
+    const at = detectProject(here);
+    library = !!at.refused;
+    if (!at.framework) below = appsBelow(here);
   } catch {
     return cwd;
   }
@@ -90,6 +93,8 @@ async function whichApp(cwd, ask = true) {
   if (!ask) {
     if (below.apps.length > 1 || below.more) return cwd;
     const [only] = below.apps;
+    // a library's example or a project's documentation is not the app somebody means
+    if (library || /(?:^|\/)(?:examples?|demos?|docs?|samples?|playgrounds?|fixtures|tests?|e2e|templates?)(?:\/|$)/i.test(only.dir)) return cwd;
     note(`This folder is not a web app. The one below it is set up: ${c.bold(only.dir)} (${only.label})`);
     out();
     return join(here, only.dir);

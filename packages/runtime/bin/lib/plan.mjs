@@ -2,18 +2,20 @@
 // ({ file, rel, kind: "create" | "modify", before, after }) without writing anything.
 
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { firstFile, isDir, isFile, moduleEntryOf, readText, walkSources, withExts } from "./detect.mjs";
 import { documentTags, headEnd, headStart } from "./html.mjs";
 import { mainPage, sitePages } from "./pages.mjs";
 import { keepChange, keepNote } from "./side-effects.mjs";
+import { maxSource } from "./text.mjs";
 import { HOST_CLI } from "./version.mjs";
 import {
   AUTO,
   CONFIG_COMMENT,
   MARK,
   MARK_INLINE,
+  NoPlace,
   START_CLIENT,
   appendEnd,
   bodyTagEnd,
@@ -301,8 +303,18 @@ function bodyFiles(srcDir, appDir) {
   const all = walkSources(srcDir, 5000).filter((f) => /\.[jt]sx?$/.test(f));
   const layouts = all.filter((f) => /[\\/]layout\.[jt]sx?$/.test(f) && f.startsWith(appDir + sep) && holds(f));
   if (layouts.length) return layouts;
-  if (!all.some((f) => /[\\/]layout\.[jt]sx?$/.test(f) && f.startsWith(appDir + sep))) return [];
-  const others = all.filter((f) => !/[\\/](?:global-)?(?:error|not-found|_document)\.[jt]sx?$|\.(?:test|spec|stories)\./.test(f) && holds(f));
+  // the files the layouts import, and those import (`@/components/shell`, `../ui/shell`): only one of them can hold it
+  const used = new Set(all.filter((f) => /[\\/]layout\.[jt]sx?$/.test(f) && f.startsWith(appDir + sep)));
+  const known = new Set(all);
+  for (const f of used) {
+    if (used.size > 500) break;
+    for (const m of (readText(f) ?? "").matchAll(/\b(?:from|import)\s*\(?\s*["']([^"'\n]+)["']/g)) {
+      const bases = /^\.\.?\//.test(m[1]) ? [resolve(dirname(f), m[1])] : /^[@~#]?\//.test(m[1]) ? [srcDir, dirname(srcDir)].map((d) => join(d, m[1].replace(/^[@~#]?\//, ""))) : [];
+      const hit = bases.flatMap((b) => [b, ...withExts(b, ["tsx", "jsx", "ts", "js"]), ...withExts(join(b, "index"), ["tsx", "jsx", "ts", "js"])]).find((x) => known.has(x));
+      if (hit) used.add(hit);
+    }
+  }
+  const others = [...used].filter(holds);
   return others.length === 1 ? others : [];
 }
 
@@ -458,9 +470,8 @@ const MAX_PAGES = 300;
 function withTag(before, tag) {
   const at = headStart(before);
   if (at === null) return null;
-  const line = (/^[^\r\n]*/.exec(before.slice(at)) ?? [""])[0];
-  // something else follows on the line: the tag goes right after <head ...>, on the same one
-  if (line.trim() !== "" || !/\n/.test(before.slice(at))) return before.slice(0, at) + `${tag}<!-- ${MARK_INLINE} -->` + before.slice(at);
+  // something else follows on the line (or a lone CR, which ends no line here): the tag goes right after <head ...>, on the same one
+  if (!/^[^\S\r\n]*\r?\n/.test(before.slice(at))) return before.slice(0, at) + `${tag}<!-- ${MARK_INLINE} -->` + before.slice(at);
   const li = lineIndexAt(before, at);
   const lines = linesOf(before);
   const next = lines.slice(li + 1).find((l) => l.trim() !== "");
@@ -552,13 +563,46 @@ export function configFileFor(p, entry) {
 /** The options file: one marked block setting window.GENCLASS_CONFIG. */
 export const configFileChange = (file, cfg) => createFile(file, [CONFIG_COMMENT, configStatement(cfg, /\.[cm]?tsx?$/.test(file))]);
 
+/**
+ * Why `ch` may not be made, or null: init only touches what `remove` finds again. `remove` reads the project's sources
+ * (walkSources): not dependencies or build output, not what is outside the folder or behind a link, not a file
+ * larger than maxSource. A line put there would stay for good.
+ */
+function outOfReach(ch, dir, sources) {
+  const rel = posix(relative(dir, ch.file));
+  if (rel.startsWith("../") || isAbsolute(rel)) return `${rel} is outside this folder`;
+  if (rel.split("/").includes("node_modules")) return `${rel} belongs to a package`;
+  let at = ch.file;
+  while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
+  if (realpathSync(at) !== join(realpathSync(dir), relative(dir, at))) return `${rel} is behind a link to another place`;
+  // package.json ("sideEffects") is put back by name, not found by its marker
+  if (ch.kind !== "modify" || rel === "package.json" || sources().has(ch.file)) return null;
+  return `${rel} is ${statSync(ch.file).size > maxSource(ch.file) ? "too large to edit" : "in a folder of generated files"}`;
+}
+
+/** The planner's answer, or the by-hand one when a file has no safe place for the line. */
+function planned(project, opts, ctx) {
+  try {
+    const r = PLANNERS[project.framework](project, opts, ctx);
+    let all = null;
+    const sources = () => (all ??= new Set(walkSources(project.dir)));
+    for (const ch of r.changes) {
+      const why = outOfReach(ch, project.dir, sources);
+      if (why) return { changes: [], manual: why, place: project.framework === "html" ? "head" : "page" };
+    }
+    return r;
+  } catch (e) {
+    if (e instanceof NoPlace) return { changes: [], manual: `the app's first file was left alone: ${e.message}`, place: "page" };
+    throw e;
+  }
+}
+
 /** { entry?, importer? (the file that imports GenClass, when it is not the entry), changes, notes?, manual?, place? (tagSnippet) } for the detected project. opts.config: { token?, telemetry?, analytics?, watch?, model?, sinks? } to write. */
 export function planInit(project, opts, ctx) {
-  const planner = PLANNERS[project.framework];
-  if (!planner) return { changes: [], manual: "the project type was not recognised" };
+  if (!PLANNERS[project.framework]) return { changes: [], manual: "the project type was not recognised" };
   // --telemetry alone writes nothing (it is the default)
   const cfg = writtenConfig(opts.config);
-  let r = planner(project, opts, ctx);
+  let r = planned(project, opts, ctx);
   if (!isEmptyConfig(cfg) && !r.manual && r.entry && project.framework !== "html") {
     if (project.framework === "astro") {
       for (const ch of r.changes) {
@@ -576,7 +620,8 @@ export function planInit(project, opts, ctx) {
     } else {
       const file = configFileFor(project, r.importer ?? r.entry);
       if (isFile(file)) return { changes: [], manual: `${posix(relative(project.dir, file))} already exists (init writes its options there)` };
-      r = planner(project, { ...opts, configFile: file }, ctx);
+      r = planned(project, { ...opts, configFile: file }, ctx);
+      if (r.manual) return r;
       r.changes.push(configFileChange(file, cfg));
       // "sideEffects": false would drop that file, and the key in it, from the production build
       const keep = keepChange(file, project.dir);

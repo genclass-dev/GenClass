@@ -103,7 +103,7 @@ describe("genclass remove: what this command set up (src/remove.mjs)", () => {
     const before = readFileSync(join(dir, "src/main.jsx"), "utf8");
     write(dir, { "src/main.jsx": `import "@genclass/runtime/auto"; // genclass:init\n${before}` });
     const agent = planAgentConfig(dir);
-    writeFileSync(agent.change.file, agent.change.after);
+    writeFileSync(agent.path, agent.change.after);
     expect(readFileSync(join(dir, ".mcp.json"), "utf8")).toContain("@genclass/mcp");
     writeSkill(dir);
     const back = process.cwd();

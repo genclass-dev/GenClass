@@ -4,7 +4,7 @@
 // wrong before it.
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -14,7 +14,9 @@ import { detectProject, detectPackageManager, projectName, versionOf, workspaceF
 // @ts-expect-error plain ESM module without types
 import { keepFormat, rewriteJson } from "../../bin/lib/json-text.mjs";
 // @ts-expect-error plain ESM module without types
-import { decode, encode, encodingOf } from "../../bin/lib/text.mjs";
+import { decode, encode, encodingOf, keepBytes } from "../../bin/lib/text.mjs";
+// @ts-expect-error plain ESM module without types
+import { headStart } from "../../bin/lib/html.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = resolve(HERE, "..", "..", "bin", "genclass-runtime.mjs");
@@ -164,6 +166,103 @@ describe("init and remove on the projects people have", () => {
     expect(r.out.match(/\+ .*genclass\.global/g)).toHaveLength(1);
     expect(r.out).toContain("The same line in 4 more pages");
     for (const n of ["a", "b", "c", "d"]) expect(r.out).toContain(`${n}.html`);
+  });
+});
+
+describe("only the person's own app is edited, and only what remove finds again (the review of 2026-12-29)", () => {
+  const MAIL = "export const html = (n) => `<html>\n<body style=\"margin:0\">\nHi ${n}\n</body></html>`;\n";
+  const SHELL = { ...NEXT14, "app/layout.jsx": 'import { Shell } from "@/components/shell";\nexport default ({ children }) => <Shell>{children}</Shell>;\n', "lib/mailer.js": MAIL };
+  const vite8 = (main: string) => ({ ...VITE, "src/main.jsx": main });
+  const express = (files: Files) => ({ "package.json": pkg({ express: "^4" }), ...files });
+  const ENTRY = ["src/genclass.config.js", "src/main.jsx"];
+
+  it.each<[string, Files, string[], string?]>([
+    ["Next 14: never the <body> in a mail's text", { ...SHELL, "app/layout.jsx": 'import { Shell } from "@acme/ui";\nexport default ({ children }) => <Shell>{children}</Shell>;\n' }, []],
+    ["Next 14: the component the layout imports", { ...SHELL, "components/shell.jsx": 'export const Shell = ({ children }) => (\n  <html lang="en">\n    <body>{children}</body>\n  </html>\n);\n' }, ["app/genclass-init.tsx", "app/genclass.config.js", "components/shell.jsx"]],
+    ["a directive with an import that goes on in the next line", vite8('"use client"; import {\n  useState,\n} from "react";\n'), []],
+    ["a directive with a comment that goes on in the next line", vite8('"use client"; /* The app\'s entry.\n   It mounts the page. */\nx();\n'), []],
+    ["a directive with a template that goes on in the next line", vite8('"use strict"; const css = `\na`;\n'), []],
+    ["a directive and a whole import on one line", vite8('"use client"; import a from "a";\nimport b from "b";\n'), ENTRY],
+    ["a string that starts an expression is no directive", vite8('"abc"\n  .split("").forEach(x);\n'), ENTRY],
+    ["a page of more than 1 MB", { "index.html": PAGE("a"), "big.html": PAGE("b").replace("<body>", `<body>${"x".repeat(1_300_000)}`) }, ["big.html", "index.html"]],
+    ["Vite with its root outside the folder", { "server/package.json": pkg({ vite: "^8.0.0" }), "server/vite.config.js": 'export default { root: path.resolve(__dirname, "../client") };\n', "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n" }, [], "server"],
+    ["the app's own module, not a package's or one in a comment", { ...vite8(MAIN), "index.html": HTML("/src/main.jsx").replace("<title>", '<!-- <script type="module" src="/src/old.js"></script> --><script type="module" src="/node_modules/icons/i.js"></script><title>'), "src/old.js": "old();\n", "node_modules/icons/i.js": "i();\n" }, ENTRY],
+    ["a WordPress in a folder of the site", { "index.html": PAGE("a"), "about/index.html": PAGE("b"), "blog/wp-login.php": PAGE("l"), "blog/wp-content/themes/x/header.php": PAGE("t") }, ["about/index.html", "index.html"]],
+    ["a saved page in a folder of sites", { "saved.html": PAGE("s"), "clientA/index.html": PAGE("a"), "clientB/index.html": PAGE("b") }, ["saved.html"]],
+    ["an empty folder under one with a requirements.txt", { "requirements.txt": "x\n", "siteA/index.html": PAGE("a"), "empty/x.txt": "" }, [], "empty"],
+    ["mail and printed pages, however they are named", express({ "email.html": PAGE("e"), "invoice.html": PAGE("i"), "views/index.ejs": PAGE("i"), "views/emailTemplates/welcome.ejs": PAGE("w"), "views/verifyEmail.ejs": PAGE("v") }), ["views/index.ejs"]],
+    ["what Sphinx, MkDocs and Django wrote", { "requirements.txt": "flask\n", "mkdocs.yml": "", "templates/base.html": PAGE("b"), "docs/_build/html/index.html": PAGE("d"), "site/index.html": PAGE("m"), "staticfiles/x.html": PAGE("s") }, ["templates/base.html"]],
+    ["a page PHP writes from strings", { "index.php": '<?php\necho "<?xml version=\\"1.0\\"?>\\n"; echo "<!DOCTYPE html>\\n<html>\\n<head>\\n<title>x</title></head>";\n' }, []],
+  ])("%s", (_name, files, changed, folder = ".") => {
+    const dir = project(files);
+    const before = bytes(dir);
+    const r = init(join(dir, folder));
+    const now = bytes(dir);
+    expect([...new Set([...Object.keys(before), ...Object.keys(now)])].filter((f) => before[f] !== now[f]).sort()).toEqual(changed);
+    expect(r.code).toBe(changed.length ? 0 : 1);
+    if (changed.length) expect(cli(join(dir, folder), "remove", "--yes", "--no-install").code).toBe(0);
+    expect(bytes(dir)).toEqual(before);
+    // a preview never prints a whole page that is one line
+    expect(r.out.length).toBeLessThan(20_000);
+  });
+
+  it.each([
+    ["a.ftl", "<#-- old <head> x -->\n"],
+    ["a.hbs", "{{!-- {{title}} <head> --}}\n"],
+    ["a.jsp", "<%-- <%= x %> <head> --%>\n"],
+    ["a.heex", "<%!-- <%= x %> <head> --%>\n"],
+    ["a.gohtml", "{{/* {{ }} <head> */}}\n"],
+    ["a.php", "<?php // don't <head> \n # it's\n $x = <<<EOT\n<head> ?> '\nEOT;\n /* ' */ ?>\n"],
+  ])("a comment in %s is no page", (name, comment) => {
+    expect(headStart(comment + PAGE("x"))).toBe((comment + PAGE("x")).indexOf("<head>", comment.length) + "<head>".length);
+    expect(headStart(comment), name).toBe(null);
+  });
+
+  it("a link to another place is not followed", () => {
+    const dir = project(vite8(MAIN));
+    const elsewhere = project({ "main.jsx": MAIN });
+    rmSync(join(dir, "src"), { recursive: true });
+    symlinkSync(elsewhere, join(dir, "src"));
+    const r = init(dir);
+    expect(r.out).toContain("src/main.jsx is behind a link to another place");
+    expect(bytes(elsewhere)).toEqual({ "main.jsx": MAIN });
+  });
+});
+
+describe("files are written all or none (bin/lib/text.mjs keepBytes)", () => {
+  it("puts back the bytes of every file, also of one a failed write emptied", () => {
+    const latin1 = Buffer.concat([Buffer.from("caf"), Buffer.from([0xe9])]);
+    const dir = project({ "a.html": latin1, "b.html": "b" });
+    const before = bytes(dir);
+    const putBack = keepBytes([join(dir, "a.html"), join(dir, "b.html"), join(dir, "new/deep/c.ts")]);
+    writeFileSync(join(dir, "a.html"), "");
+    mkdirSync(join(dir, "new/deep"), { recursive: true });
+    writeFileSync(join(dir, "new/deep/c.ts"), "c");
+    expect(putBack()).toEqual([]);
+    expect(bytes(dir)).toEqual(before);
+    expect(readdirSync(dir)).toEqual(["a.html", "b.html"]);
+  });
+
+  it("says which file it could not put back, and where a copy is", () => {
+    const dir = project({ "sub/a.html": "a" });
+    const file = join(dir, "sub", "a.html");
+    const putBack = keepBytes([file]);
+    rmSync(join(dir, "sub"), { recursive: true });
+    const [lost] = putBack();
+    expect(lost.file).toBe(file);
+    expect(readFileSync(lost.copy, "utf8")).toBe("a");
+    rmSync(dirname(lost.copy), { recursive: true });
+  });
+
+  it("remove changes nothing when one of its files is read-only", () => {
+    const dir = project({ "a.html": PAGE("a"), "index.html": PAGE("i") });
+    expect(init(dir).code).toBe(0);
+    const added = bytes(dir);
+    chmodSync(join(dir, "index.html"), 0o444);
+    const r = cli(dir, "remove", "--yes", "--no-install");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("index.html cannot be changed: it is read-only. Nothing was removed.");
+    expect(bytes(dir)).toEqual(added);
   });
 });
 

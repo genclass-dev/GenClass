@@ -124,6 +124,10 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
       ["export default defineConfig(({ command }) => {\n  if (command === 'serve') {\n    return { plugins: [] };\n  }\n  return { base: '/x/' };\n});\n", "not edit"],
       [MULTI.replace("server: { port: 3000 },", 'worker: { format: "iife" },'), "worker.format"],
       [MULTI.replace("server: { port: 3000 },", "worker: shared,"), "worker setting"],
+      // what comes later in the file would undo it
+      [MULTI.replace("server: { port: 3000 },", "...shared,"), "comes from elsewhere"],
+      [MULTI.replace("server: { port: 3000 },", "worker: { ...shared },"), "comes from elsewhere"],
+      ["const config = { plugins: [] };\nconfig.worker = { format: 'iife' };\nexport default config;\n", "comes from elsewhere"],
     ] as const) {
       const p = plan(app("^7.0.0", { "vite.config.js": text }))!;
       expect(p, text).toMatchObject({ major: 7, file: "vite.config.js" });
@@ -133,6 +137,32 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     }
     const workers = app("^7.0.0", { "vite.config.js": MULTI, "src/thumbs.js": 'export const w = new Worker(new URL("./resize.js", import.meta.url));\n' });
     expect(plan(workers)!.why).toContain("workers of its own");
+  });
+
+  it("a framework's own Vite counts, not a newer one another tool brought", () => {
+    const dir = tempDir();
+    write(dir, { "package.json": '{ "dependencies": { "astro": "^5.0.0" } }', "astro.config.mjs": "export default defineConfig({});\n", "node_modules/astro/package.json": '{ "version": "5.1.0" }', "node_modules/astro/node_modules/vite/package.json": '{ "version": "6.0.0" }', "node_modules/vite/package.json": '{ "version": "8.0.0" }' });
+    expect(plan(dir)!.major).toBe(6);
+  });
+
+  it("the config Vite reads first is the one that is edited, and SolidStart's own Vite config takes the settings as they are", () => {
+    expect(plan(app("^7.0.0", { "vite.config.ts": MULTI, "vite.config.js": MULTI }))!.change!.file).toBe("vite.config.js");
+    const solid = tempDir();
+    write(solid, { "package.json": '{ "dependencies": { "@solidjs/start": "^2.0.0", "vite": "^7.0.0" } }', "vite.config.ts": MULTI });
+    expect(plan(solid)!.change!.after).toContain('export default defineConfig({\n  worker: { format: "es" }, // genclass:vite\n');
+  });
+
+  it("remove takes the settings out as a formatter wrote them, and names the ones a person changed", () => {
+    const one = 'export default defineConfig({\n  integrations: [],\n});\n';
+    const dir = tempDir();
+    write(dir, { "package.json": '{ "dependencies": { "astro": "^5.0.0" } }', "astro.config.mjs": one.replace("  integrations", "  vite: {\n    worker: { format: 'es' },\n    optimizeDeps: {\n      exclude: ['@genclass/runtime'],\n    },\n  }, // genclass:vite\n  integrations") });
+    expect(planViteRemoval(dir)!.after).toBe(one);
+    const mine = app("^7.0.0", { "vite.config.js": MULTI });
+    writeFileSync(join(mine, "vite.config.js"), plan(mine)!.change!.after.replace('format: "es"', 'format: "es", plugins: () => []'));
+    expect(planViteRemoval(mine)).toMatchObject({ kind: "kept", why: expect.stringContaining("line 5") });
+    const left = planLeftovers(mine, { runGit: noGit });
+    expect(left.changes.map((c: { file: string }) => c.file)).not.toContain("vite.config.js");
+    expect(left.kept.map((k: { file: string }) => k.file)).toContain("vite.config.js");
   });
 
   it("the step shows the change and writes it on a yes; remove takes it out with the rest", async () => {

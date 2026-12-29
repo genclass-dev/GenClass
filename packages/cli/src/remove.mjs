@@ -61,7 +61,8 @@ export function planLeftovers(cwd, deps = {}) {
   }
   // the two Vite settings this command wrote (vite.mjs), or the config file when it created it
   const vite = planViteRemoval(cwd);
-  if (vite) changes.push({ ...vite, what: vite.kind === "delete" ? "the Vite config this command created" : "the two Vite settings GenClass needed; the rest of the file stays" });
+  if (vite?.kind === "kept") kept.push({ file: vite.file, why: vite.why });
+  else if (vite) changes.push({ ...vite, what: vite.kind === "delete" ? "the Vite config this command created" : "the two Vite settings GenClass needed; the rest of the file stays" });
   // 2. the skill, while it is the file this command wrote
   const skill = read(join(cwd, SKILL_PATH));
   if (skill !== null) {

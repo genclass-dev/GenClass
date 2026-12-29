@@ -140,6 +140,13 @@ export function diffLines(a, b) {
   return ops;
 }
 
+/** A line as it is shown: of a very long one (a page written on one line) the part around the marker, or its start. */
+function shown(text, max = 400) {
+  if (text.length <= max) return text;
+  const at = Math.max(0, text.indexOf("genclass") - 60);
+  return `${at ? "…" : ""}${text.slice(at, at + max)}${at + max < text.length ? "…" : ""}`;
+}
+
 /** Unified-diff hunks (3 lines of context) as coloured lines. */
 export function renderDiff(a, b, context = 3) {
   const ops = diffLines(a, b);
@@ -167,9 +174,9 @@ export function renderDiff(a, b, context = 3) {
     const bCount = slice.filter((o) => o[0] !== "-").length;
     lines.push(c.cyan(`@@ -${aCount ? aLine : aLine - 1},${aCount} +${bCount ? bLine : bLine - 1},${bCount} @@`));
     for (const [op, text] of slice) {
-      if (op === "+") lines.push(c.green(`+ ${text}`));
-      else if (op === "-") lines.push(c.red(`- ${text}`));
-      else lines.push(c.gray(`  ${text}`));
+      if (op === "+") lines.push(c.green(`+ ${shown(text)}`));
+      else if (op === "-") lines.push(c.red(`- ${shown(text)}`));
+      else lines.push(c.gray(`  ${shown(text)}`));
     }
   }
   return lines;

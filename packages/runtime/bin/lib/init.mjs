@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, isRepoRoot, readJson, readText, walkSkipped, walkSources, versionOf, workspaceFlag } from "./detect.mjs";
 import { keepFormat } from "./json-text.mjs";
-import { writeText } from "./text.mjs";
+import { keepBytes, writeText } from "./text.mjs";
 import { MARK, hasMarker, isEmptyConfig, planRemoval, removeMarked, sinkBase, sinkNoEvidence, switchMetaConfig, switchMode, switchTagConfig, updateConfigText, writtenConfig } from "./edit.mjs";
 import { AUTO, configFileChange, configFileFor, planInit, scriptTag, tagSnippet } from "./plan.mjs";
 import { CONFIG_FILE_RE, keepChange, keepNote, unkeepChange } from "./side-effects.mjs";
@@ -23,7 +23,7 @@ import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./ag
 import { createAccountProject, readCredentials } from "./account.mjs";
 import { apiHost, hostConfig, hostUrl } from "./host.mjs";
 import { LOCAL_FILE, PENDING_TOKEN, START_URL, TOKEN_RE, createProject, readLocal, saveLocal, tellInstalled, tokenInFiles } from "./token.mjs";
-import { isPageFile, serverKind } from "./pages.mjs";
+import { SURE_KINDS, isPageFile, serverKind } from "./pages.mjs";
 import { runProgram } from "./run.mjs";
 import { banner, c, confirm, err, interactive, more, out, printChange, row, sym } from "./ui.mjs";
 import { CMD, HOST_CLI, PKG, PKG_DIR, VERSION, compareVersions, distTags, installedVersion, versionInSpec, versionStatus } from "./version.mjs";
@@ -357,7 +357,10 @@ export function projectDir(o) {
   if (o.cwd || isFile(join(start, "package.json")) || htmlFiles(start).length || isRepoRoot(start) || serverKind(start)) return start;
   // never the home folder itself: a package.json left there by accident is no project
   for (let d = dirname(start); d !== dirname(d) && d !== resolve(homedir()); d = dirname(d)) {
-    if (isFile(join(d, "package.json")) || serverKind(d)) return d;
+    const kind = isFile(join(d, "package.json")) ? null : serverKind(d);
+    if (!kind && isFile(join(d, "package.json"))) return d;
+    // a requirements.txt in a folder of projects does not make them one: only a repository's own, or a sure sign
+    if (kind && (SURE_KINDS.has(kind.id) || isRepoRoot(d))) return d;
     if (isRepoRoot(d)) break;
   }
   return start;
@@ -390,6 +393,29 @@ function writeChange(ch) {
   if (after === null) return;
   mkdirSync(dirname(ch.file), { recursive: true });
   writeText(ch.file, after);
+}
+
+/**
+ * Writes `changes`, all of them or none. Null when it is done; else what a person is told: which file could not be
+ * written and why, and that every file is as it was, or which are not and where a copy of each is.
+ */
+export function writeChanges(changes) {
+  let at = null;
+  let putBack = () => [];
+  try {
+    putBack = keepBytes(changes.map((ch) => ch.file));
+    for (const ch of changes) {
+      at = ch;
+      writeChange(ch);
+    }
+    return null;
+  } catch (e) {
+    const rel = (file) => changes.find((ch) => ch.file === file)?.rel ?? file;
+    const lost = putBack();
+    return `Could not write ${at?.rel ?? "the files"} (${e?.message ?? e}). ${
+      lost.length ? `These could not be put back as they were: ${lost.map((x) => `${rel(x.file)}${x.copy ? ` (a copy from before: ${x.copy})` : ""}`).join(", ")}` : "Your files are as they were"
+    }`;
+  }
 }
 
 /** Removes directories left empty by deleted files, up to (not including) root. */
@@ -895,7 +921,12 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
       return { code: 1, applied: false, tk };
     }
   }
-  for (const ch of changes) writeChange(ch);
+  const failed = writeChanges(changes);
+  if (failed) {
+    err(`  ${c.red(sym.cross)} ${failed}.`);
+    out();
+    return { code: 1, applied: false, tk };
+  }
   const done = [what.mode ? `now starts in ${o.mode} mode` : null, what.options ? `options: ${what.options}` : null, what.kept && !what.mode && !what.options ? "keeps its options in production builds" : null].filter(Boolean).join("; ");
   out(`  ${c.green(sym.ok)} ${c.bold(`GenClass Runtime ${done}.`)} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
   out();
@@ -949,7 +980,12 @@ async function addAgentLink(o, project, cwd, files) {
       return 0;
     }
   }
-  for (const ch of plan.changes) writeChange(ch);
+  const failed = writeChanges(plan.changes);
+  if (failed) {
+    err(`  ${c.red(sym.cross)} ${failed}.`);
+    out();
+    return 1;
+  }
   out(`  ${c.green(sym.ok)} ${c.bold("Agent link added.")} ${c.gray(`(${plan.changes.map((ch) => ch.rel).join(", ")}; ${CMD} remove takes it out)`)}`);
   out();
   return 0;
@@ -1554,27 +1590,12 @@ export async function init(o, ctx = {}) {
   if (cfg.watch === true && !tk.token) out(`  ${c.yellow(sym.warn)} Live Watch was left off: it needs the app's token. It comes on when the app gets one: ${c.cyan(`${CMD} connect`)}`);
   // a project created just now: keep its private link before writing anything else (it is shown only once)
   const saved = tk.created ? persistCreated(tk, cwd) : null;
-  const undo = [];
-  for (const ch of [...changes, ...also]) {
-    try {
-      const was = ch.kind === "create" ? null : readText(ch.file);
-      writeChange(ch);
-      undo.push([ch.file, was]);
-    } catch (e) {
-      // all of it or nothing: what was written a moment ago is put back
-      for (const [file, was] of undo) {
-        try {
-          if (was === null) rmSync(file, { force: true });
-          else writeText(file, was);
-        } catch {
-          /* named below */
-        }
-      }
-      err(`  ${c.red(sym.cross)} Could not write ${ch.rel} (${e?.message ?? e}). Your files are as they were${install ? `; ${PKG} is installed` : ""}. Once it can be written, run ${c.cyan(CMD)} again${tk.token && !tk.account ? ` with ${c.cyan(`init --token ${tk.token}`)} to keep this app's token` : ""}.`);
-      out();
-      dashboardNotice(tk, cwd, true, false, saved);
-      return 1;
-    }
+  const failed = writeChanges([...changes, ...also]);
+  if (failed) {
+    err(`  ${c.red(sym.cross)} ${failed}${install ? `; ${PKG} is installed` : ""}. Once it can be written, run ${c.cyan(CMD)} again${tk.token && !tk.account ? ` with ${c.cyan(`init --token ${tk.token}`)} to keep this app's token` : ""}.`);
+    out();
+    dashboardNotice(tk, cwd, true, false, saved);
+    return 1;
   }
 
   out();
@@ -1721,6 +1742,13 @@ export async function remove(o, ctx = {}) {
     out();
     return 0;
   }
+  const stuck = unwritable([...changes, ...also.changes.map((ch) => ({ rel: ch.file, file: ch.path, kind: ch.kind }))]);
+  if (stuck) {
+    err(`  ${c.red(sym.cross)} ${c.bold(stuck.rel)} cannot be changed: ${stuck.why}. Nothing was removed.`);
+    err(`  Make it writable, then run this again.`);
+    out();
+    return 1;
+  }
   if (!o.yes) {
     const ok = await confirm("Remove GenClass?");
     if (ok === null) {
@@ -1735,11 +1763,14 @@ export async function remove(o, ctx = {}) {
     }
     out();
   }
-  ctx.applied = true;
-  for (const ch of changes) {
-    writeChange(ch);
-    if (ch.kind === "delete") pruneEmptyDirs(ch.file, cwd);
+  const failed = writeChanges(changes);
+  if (failed) {
+    err(`  ${c.red(sym.cross)} ${failed}. GenClass is still in your app.`);
+    out();
+    return 1;
   }
+  ctx.applied = true;
+  for (const ch of changes) if (ch.kind === "delete") pruneEmptyDirs(ch.file, cwd);
   if (uninstall && !uninstallPackage(project, cwd)) {
     err(`  ${c.red(sym.cross)} The files were restored, but uninstalling ${PKG} failed; run ${uninstallArgs(project.pm, cwd).flat().join(" ")} yourself.`);
     return 1;
