@@ -33,14 +33,23 @@ Three things to know first:
 | 2 | `npx --yes wrangler@4 d1 migrations list genclass-dashboard --remote` | exactly `0052` to `0061` are listed; stop if there is any other | nothing changed |
 | 3 | `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote` | the first query below gives 29; a dashboard still opens; an app's events still count | leave the tables |
 | 4 | `npx --yes wrangler@4 deploy --dry-run` | it builds; note the size | nothing changed |
-| 5 | `npx --yes wrangler@4 deploy` | "After the deploy" below, all of it, within ten minutes | check out the old commit, `npx --yes wrangler@4 deploy`, and see that three crons are left |
-| 6 | set `CLI_PLATFORM_FROM` in `wrangler.toml` to a time after step 5, in UTC and with its Z (`2027-01-05T14:00:00Z`), and deploy again | from the checkout, because the published command has no `issues` yet: in the app's folder, `node <checkout>/packages/cli/bin/genclass.mjs login` and then `... issues` answer; a terminal signed in before is asked to sign in again | empty the setting and deploy |
+| 5 | `npx --yes wrangler@4 deploy`, and in the same hour genclass-site's `/privacy` alone, saying what `PRIVACY.md` says since the merge | "After the deploy" below, all of it, within ten minutes; `/privacy` names errors, traces and logs | check out the old commit, `npx --yes wrangler@4 deploy`, and see that three crons are left |
+| 6 | set `CLI_PLATFORM_FROM` in `wrangler.toml` to a time after step 5, in UTC and with its Z (`2027-01-05T14:00:00Z`), commit that to `main`, and deploy again from the commit | from the checkout, because the published command has no `issues` yet: in the app's folder, `node <checkout>/packages/cli/bin/genclass.mjs login` and then `... issues` answer; a terminal signed in before is asked to sign in again | empty the setting, commit, deploy |
 | 7 | wait a day | "The first day" below | as step 5 |
-| 8 | release the packages, in the order below | `npm view <name> version` | a published version stays; release a fix |
-| 9 | deploy genclass-site with its `lib/` at the merge | its pages | deploy the site's old commit |
+| 8 | release the packages, in the order below; after the runtime, set `RUNTIME_ON_NPM` in `wrangler.toml` and `SNIPPET_RUNTIME` in `src/pages.ts` to its version, commit, and deploy the collector | `npm view <name> version`; the dashboard's setup names the new version | a published version stays; release a fix |
+| 9 | the rest of genclass-site, after the list below | its pages | deploy the site's old commit |
 
 Step 6 comes after step 5 because a terminal may only do what its approval page listed, and the page that lists the
-platform goes live with step 5. Until the setting holds a time, no terminal can read the platform.
+platform goes live with step 5. Until the setting holds a time, no terminal can read the platform. It has to be a commit:
+the next deploy from a clean `main` would empty it again, and with a local change in `wrangler.toml` git refuses to check
+out the old commit, which is the way back.
+
+### Before step 9, on genclass-site's branch
+
+1. Bring it up to date with its own `main`.
+2. Take `pip install genclass` out (`docs/monitoring`, two places): on PyPI that name is somebody else's package.
+3. Take the Sentry and OpenTelemetry steps out of its setup pages: setting up uses GenClass's own packages only.
+4. Set its `lib/` to the merge, build, and look at the pages that name the packages of step 8.
 
 ### The queries
 
@@ -73,7 +82,9 @@ platform goes live with step 5. Until the setting holds a time, no terminal can 
 ## Going back after a day or more
 
 - The old code works with the new rows there. Nothing sweeps the platform's tables while it runs, and an app deleted
-  then leaves its rows; the first daily run after going forward again deletes those.
+  then leaves its rows. The first daily run after going forward again deletes those of an app that has a job, an uptime
+  check, a setting or a source map, or that sent something in the last three days; the rest go when their time is up
+  (errors, releases and page speed after 90 days, the rest sooner).
 - **Before going forward again, empty `CLI_PLATFORM_FROM`**, and set a new time after that deploy (step 6 again). The
   old approval page does not list the platform, and a terminal it approved in between would pass with the old time.
 - What the new packages send is not kept while the old code is live.

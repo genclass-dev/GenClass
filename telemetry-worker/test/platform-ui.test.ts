@@ -545,7 +545,7 @@ describe("platform views: every state of an answer", () => {
     const buttons = () => [...p.el("pf-issues").querySelectorAll(".pf-acts button")].map((b) => b.textContent);
     expect(buttons()).toEqual(["Resolve", "Ignore", "Copy prompt for your coding agent"]);
     // what Resolve does later is said beside it, while the issue is open
-    const later = "It opens again when it happens in a release it was not seen in.";
+    const later = "It opens again when it happens in a release it was not seen in, or with no release named.";
     expect(p.el("pf-issues").querySelector(".pf-acts button + .pf-note")!.textContent).toBe(later);
     const prompt = p.el("pf-issues").querySelector("[data-copy]")!.getAttribute("data-copy")!;
     expect(prompt.startsWith("Fix an error GenClass recorded in production in this app (Shop).\n")).toBe(true);

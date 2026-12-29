@@ -1179,7 +1179,7 @@ function platformClient(plainText: (v: unknown, max?: number) => string): void {
           if (i.status === "open") {
             set("resolved", "Resolve", "");
             // beside Resolve, and not on an ignored issue, which nothing opens again (issues.ts)
-            put(acts, el("p", "pf-note", "It opens again when it happens in a release it was not seen in."));
+            put(acts, el("p", "pf-note", "It opens again when it happens in a release it was not seen in, or with no release named."));
             set("ignored", "Ignore", "ghost");
           } else {
             set("open", "Reopen", "ghost");
@@ -1883,7 +1883,7 @@ function platformClient(plainText: (v: unknown, max?: number) => string): void {
         put(ch, hourChart(hrs));
       }
       var sec = put(f, block("Lines", "Newest first"));
-      if (b.usage && b.usage.dropped > 0) put(sec, quiet(n(b.usage.dropped) + (b.usage.dropped === 1 ? " line" : " lines") + " of today (UTC) were not kept: an app keeps " + n(b.usage.quota) + " a day, and a tenth more at error and fatal."));
+      if (b.usage && b.usage.dropped > 0) put(sec, quiet(n(b.usage.dropped) + (b.usage.dropped === 1 ? " line of today (UTC) was" : " lines of today (UTC) were") + " not kept: an app keeps " + n(b.usage.quota) + " a day, and a tenth more at error and fatal."));
       v.more = null;
       v.none = null;
       if (!b.lines.length && !b.next) {
@@ -1980,7 +1980,7 @@ function platformClient(plainText: (v: unknown, max?: number) => string): void {
         metricChart(v, box, chosen);
       }
       var sec = put(f, block("Metrics", "Last 7 days"));
-      if (b.usage && b.usage.dropped > 0) put(sec, quiet(n(b.usage.dropped) + (b.usage.dropped === 1 ? " point" : " points") + " of today (UTC) were not kept: an app keeps " + n(b.usage.seriesMax) + " series a day, one for each name with its tags."));
+      if (b.usage && b.usage.dropped > 0) put(sec, quiet(n(b.usage.dropped) + (b.usage.dropped === 1 ? " point of today (UTC) was" : " points of today (UTC) were") + " not kept: an app keeps " + n(b.usage.seriesMax) + " series a day, one for each name with its tags."));
       if (!list.length) {
         put(sec, quiet("No metrics in the last 7 days."));
         put(sec, howTo("Metrics come from @genclass/node on a Node.js server, or GenClass's Python package."));

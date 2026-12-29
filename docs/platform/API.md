@@ -75,8 +75,8 @@ What is happening, what is breaking, what caused it, what was resolved, what nee
   that are new in 24 hours, back after a resolve in 7 days, or not caught by the app with an event in 7 days (by
   impact), then the measured regressions. An item is `{ kind, id, slug?, title, detail, since, link, why?, impact?,
   culprit?, check? }`; `kind` is `uptime`, `job`, `issue` or `check`.
-- `cause` has one entry per listed issue: where it is raised, its newest sample's trace and that trace's first
-  measured finding (`type: "check"`), or `null`.
+- `cause` has one entry per listed issue: where it is raised, its newest sample's trace and the first failed
+  step measured in that trace (`type: "check"`, `kind: "failed-span"`), or `null`.
 - `fixed` holds what was resolved. `resolved7d` counts the issues resolved in the last 7 days that are still
   resolved; of them, `resolvedByPerson7d` counts the ones a person marked resolved (`resolvedBy: "user"`) and
   `closedQuiet7d` the ones closed by the daily sweep after 14 days without an event (`resolvedBy: "auto"`). All three
