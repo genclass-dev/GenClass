@@ -114,6 +114,30 @@ describe("a crash of a renamed Android build", () => {
     expect(r.frames.map((f) => f.fn)).toEqual(["Handler.dispatchMessage", "Clickable.onClick", "Clinic.open", "Clinic.saveCard"]);
     expect(retitle(e.type, e.message, r.names)).toEqual({ type: "NoSlot", message: "no slot" });
   });
+  it("keeps two builds apart while their maps are not there, but only by a name the build made up", async () => {
+    const other = "ab12ab12-ab12-ab12-ab12-ab12ab12ab12";
+    const key = async (error: Record<string, unknown>) => fingerprintOf((await resolveNative(sql.api, bucket(), TOKEN, body(error), T0)).errors[0]!).key;
+    expect(await key({})).not.toBe(await key({ debugIds: { "classes.dex": other } }));
+    expect(await key({})).toBe(await key({}));
+    const frames = [{ fn: "dev.harbor.MainActivity.onCreate", file: "classes.dex", line: 2, app: true }];
+    expect(await key({ frames })).toBe(await key({ frames, debugIds: { "classes.dex": other } }));
+    expect((await resolveNative(sql.api, bucket(), TOKEN, body({ fingerprint: ["mine"] }), T0)).errors[0]!.fingerprint).toEqual(["mine"]);
+  });
+  it("reads a very large map once for all the errors of a report", async () => {
+    const b = bucket() as { get: (k: string) => Promise<unknown> };
+    const big = map();
+    // over what is kept between reports
+    big.r8.classes += `\ne\t2${"\tq 1 9 - aMethodOfALibraryWithALongName:27".repeat(450_000)}`;
+    expect(JSON.stringify(big).length).toBeGreaterThan(16 * 1024 * 1024);
+    expect(await putSourceMap(sql.api, b as never, TOKEN, { map: new Uint8Array(gzipSync(JSON.stringify(big))) }, T0)).toMatchObject({ ok: true });
+    clearSourceMapCache();
+    let reads = 0;
+    const counted = { ...b, get: (k: string) => (reads++, b.get(k)) } as never;
+    const one = body();
+    const r = await resolveNative(sql.api, counted, TOKEN, { ...one, errors: Array.from({ length: 5 }, () => one.errors[0]!) }, T0);
+    expect(r.errors.map((e) => e.type)).toEqual(Array(5).fill("NoSlot"));
+    expect(reads).toBe(1);
+  });
   it("cuts no long name in half before it was looked up, and keeps every stored name short", async () => {
     const pkg = `com.${"verylongcompanyname.".repeat(6)}`;
     const e = (await resolveNative(sql.api, bucket(), TOKEN, body({ type: `${pkg}Broken`, debugIds: undefined, frames: [{ fn: `${pkg}Clinic.saveCard`, line: 3 }] }), T0)).errors[0]!;

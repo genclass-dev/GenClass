@@ -1,5 +1,6 @@
 // A program that breaks on purpose, for the tests: `CrashSample <key> <endpoint> <what>`.
 
+import AVFoundation
 import Foundation
 import GenClass
 
@@ -49,6 +50,29 @@ case "handled":
   Thread.sleep(forTimeInterval: 2)
   GenClass.stop()
   Thread.sleep(forTimeInterval: 1)
+case "typed":
+  GenClass.report(NSError(domain: "Booking", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not book “Mara Lind” for 'Dr O'Brien'"]))
+  GenClass.log("called +1 416 555 0199", ["password": "hunter22", "from": "mara@example.com", "share": Double.nan])
+  Thread.sleep(forTimeInterval: 1)
+  GenClass.stop()
+  Thread.sleep(forTimeInterval: 1)
+case "long": fatalError(String(repeating: "予約が見つかりません。", count: 60))
+case "waiting":
+  GenClass.log("chose a time")
+  Thread.sleep(forTimeInterval: 3)
+  addCard()
+case "loop":
+  for _ in 0..<500 { do { try book() } catch { GenClass.report(error) } }
+  Thread.sleep(forTimeInterval: 2)
+case "video":
+  // a film kept for later: its task raises when it is asked for its request
+  let s = AVAssetDownloadURLSession(configuration: .background(withIdentifier: "dev.genclass.sample.\(getpid())"), assetDownloadDelegate: nil, delegateQueue: nil)
+  let t = s.makeAssetDownloadTask(asset: AVURLAsset(url: URL(string: a[4])!), assetTitle: "Film", assetArtworkData: nil, options: nil)
+  t?.resume()
+  Thread.sleep(forTimeInterval: 1)
+  t?.cancel()
+  Thread.sleep(forTimeInterval: 1)
+  print(t == nil ? "no task" : "task \(t!.state.rawValue)")
 case "request":
   let done = DispatchSemaphore(value: 0)
   URLSession.shared.dataTask(with: URL(string: a[4])!) { _, _, _ in done.signal() }.resume()

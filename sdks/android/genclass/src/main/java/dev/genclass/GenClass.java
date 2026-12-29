@@ -166,9 +166,12 @@ public final class GenClass {
   }
 
   /**
-   * Starts timing a piece of work that does not fit in one block. In Kotlin, also around suspending calls:
+   * Starts timing a piece of work that does not fit in {@link #measure}, such as one that suspends. In Kotlin:
    *
-   * <pre>{@code GenClass.begin("Find a time").use { clinic.times() }}</pre>
+   * <pre>{@code
+   * val t = GenClass.begin("Find a time")
+   * try { clinic.times() } catch (e: Throwable) { t.failed(); throw e } finally { t.close() }
+   * }</pre>
    */
   public static Timing begin(String name) {
     return new Timing(Client.shared, name == null ? "" : name);

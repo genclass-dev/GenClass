@@ -285,7 +285,11 @@ export async function symbols(o, deps) {
   if (named && !existsSync(at)) return fail(`${named} is not there.`, 2);
   // a named mapping.txt, or a folder with one in it, is an Android build; anything else that is named is Apple's
   let mappings = at ? (isMapping(at) ? [at] : isMapping(join(at, "mapping.txt")) ? [join(at, "mapping.txt")] : statSync(at).isDirectory() ? findMappings(at) : []) : findMappings(cwd);
-  mappings = mappings.filter(isMapping).slice(0, BUILDS_MAX);
+  mappings = mappings.filter(isMapping);
+  if (mappings.length > BUILDS_MAX) {
+    if (!o.json) process.stderr.write(`genclass symbols: only the ${BUILDS_MAX} newest of ${mappings.length} builds are sent. For another, name it: npx genclass symbols path/to/mapping.txt\n`);
+    mappings = mappings.slice(0, BUILDS_MAX);
+  }
   const archive = at ? (mappings.length ? null : at) : mac && (!mappings.length || xcodeProjects(cwd).length) ? newestArchive(cwd) : null;
   if (archive && !mac) return fail("an Apple build is read with Xcode's tools, so this runs on a Mac.");
   const dsyms = archive ? findDsyms(archive) : [];
@@ -321,7 +325,7 @@ export async function symbols(o, deps) {
 }
 
 /** Android builds read at once: an app's variants, the newest first. */
-const BUILDS_MAX = 10;
+const BUILDS_MAX = 100;
 
 function list(dir) {
   try {

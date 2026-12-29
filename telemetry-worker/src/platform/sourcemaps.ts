@@ -97,6 +97,8 @@ export const MAPS_PER_CALL = 4;
 /** Decoded maps kept in memory per isolate, and the largest map (decoded bytes) that is kept. */
 export const CACHE_MAPS = 2;
 export const CACHE_RAW_MAX = 8 * 1024 * 1024;
+/** The same for an Android build's names, which are two strings in memory and nothing more: two of these fit. */
+export const CACHE_R8_RAW_MAX = 16 * 1024 * 1024;
 /** Lines of source shown before and after a mapped frame's line, and the characters kept of each. */
 export const CONTEXT_LINES = 5;
 export const CONTEXT_LINE_MAX = 200;
@@ -676,7 +678,7 @@ function cached(key: string): SourceMapIndex | null | undefined {
 }
 
 function remember(key: string, v: SourceMapIndex | null, rawBytes: number): void {
-  if (rawBytes > CACHE_RAW_MAX) return;
+  if (rawBytes > (v?.r8 ? CACHE_R8_RAW_MAX : CACHE_RAW_MAX)) return;
   cache.delete(key);
   cache.set(key, v);
   while (cache.size > CACHE_MAPS) cache.delete(cache.keys().next().value!);
@@ -954,9 +956,16 @@ interface MapRow {
   uniq: number;
 }
 
+/** The last Android build's names one call read: the errors of a phone's report share a build, however large it is. */
+interface Held {
+  key?: string;
+  index?: SourceMapIndex;
+}
+
 /** The decoded map of a row: from this isolate's cache, else read from R2. null when it is missing or broken. */
-async function loadMap(bucket: BucketLike, token: string, row: MapRow): Promise<SourceMapIndex | null> {
+async function loadMap(bucket: BucketLike, token: string, row: MapRow, held: Held = {}): Promise<SourceMapIndex | null> {
   const key = `${token}/${row.id}`;
+  if (held.key === key) return held.index ?? null;
   const hit = cached(key);
   if (hit !== undefined) return hit;
   if (!bucket.get) return null;
@@ -971,6 +980,7 @@ async function loadMap(bucket: BucketLike, token: string, row: MapRow): Promise<
   const parsed = parseSourceMap(textOf(raw));
   const index = parsed.ok ? parsed.index : null;
   remember(key, index, raw.byteLength);
+  if (index?.r8) Object.assign(held, { key, index });
   return index;
 }
 
@@ -986,6 +996,7 @@ export async function symbolicate(
   frames: PFrame[],
   hints: { debugIds?: Record<string, string>; release?: string | null; type?: string },
   now: Date,
+  held?: Held,
 ): Promise<{ frames: MappedFrame[]; mapped: number; names?: R8Index }> {
   const list: PFrame[] = Array.isArray(frames) ? frames : [];
   const out: MappedFrame[] = list.map((f) => ({ ...f }));
@@ -1057,7 +1068,7 @@ export async function symbolicate(
     for (const { row, frames: js } of chosen.values()) {
       let index: SourceMapIndex | null = null;
       try {
-        index = await loadMap(bucket, token, row);
+        index = await loadMap(bucket, token, row, held);
       } catch {
         index = null;
       }
@@ -1121,6 +1132,18 @@ const readable = (f: PFrame): PFrame[] => {
   return f.fn.includes("$$ExternalSynthetic") ? [] : [{ ...f, fn: cut(shortJavaName(f.fn), FN_MAX) }];
 };
 
+/**
+ * The build an Android error was raised in, when the place it is grouped by has a name the build made up ("k2.x.a"):
+ * the next build gives that name to something else. A class that kept its name ("MainActivity") says the same in every
+ * build, and its errors stay one issue.
+ */
+function renamedIn(e: PError): string | undefined {
+  const f = e.frames.findLast((x) => x.app) ?? e.frames[e.frames.length - 1];
+  if (!f?.fn || !f.file || !DEX.test(f.file)) return undefined;
+  const cls = f.fn.slice(0, Math.max(0, f.fn.lastIndexOf(".")));
+  return cls.slice(cls.lastIndexOf(".") + 1).length <= 3 ? debugIdOf(e.debugIds?.[f.file])?.slice(0, 8) : undefined;
+}
+
 /** What an SDK sends as the message when the program holds no reason for the stop (sdks/apple CrashReport.swift). */
 export const NO_REASON = "A check in the app's own code failed";
 
@@ -1133,15 +1156,17 @@ export async function resolveNative(db: D1Like, bucket: BucketLike, token: strin
   const android = isAndroidSdk(batch.sdk);
   if (!android && (!isAppSdk(batch.sdk) || !batch.errors.some((e) => e.debugIds))) return batch;
   const errors: PError[] = [];
+  const held: Held = {};
   for (const sent of batch.errors) {
     // the names a build did not change are whole, with the package in front: made readable here, once
     let e = android ? { ...sent, frames: sent.frames.flatMap(readable) } : sent;
-    const { frames, mapped, names } = e.debugIds ? await symbolicate(db, bucket, token, e.frames, { debugIds: e.debugIds, release: batch.release, type: e.type }, now) : { frames: [], mapped: 0, names: undefined };
+    const { frames, mapped, names } = e.debugIds ? await symbolicate(db, bucket, token, e.frames, { debugIds: e.debugIds, release: batch.release, type: e.type }, now, held) : { frames: [], mapped: 0, names: undefined };
     // a class the build renamed keeps its new name in full until the map is there: it cannot be looked up without
     if (android && (names || !e.debugIds)) e = { ...e, ...retitle(e.type, e.message, names) };
     if (android) e = { ...e, type: cut(e.type, 60) };
     if (!mapped) {
-      errors.push(e);
+      const build = android && !names && !e.fingerprint ? renamedIn(e) : undefined;
+      errors.push(build ? { ...e, fingerprint: ["{{default}}", build] } : e);
       continue;
     }
     const why = frames[frames.length - 1]?.orig?.why;

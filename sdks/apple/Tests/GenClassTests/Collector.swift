@@ -8,6 +8,8 @@ final class Collector: @unchecked Sendable {
   private let lock = NSLock()
   private var got: [[String: Any]] = []
   var status = 202
+  /// Where the collector says it has moved to.
+  var moved: String?
   /// Headers and status for any path but the collector's own.
   var app: (status: Int, headers: [String: String]) = (200, [:])
   private(set) var appHeaders: [String] = []
@@ -58,7 +60,7 @@ final class Collector: @unchecked Sendable {
         self.appHeaders = head.components(separatedBy: "\r\n")
       }
       let code = own ? self.status : self.app.status
-      let extra = own ? "" : self.app.headers.map { "\($0.key): \($0.value)\r\n" }.joined()
+      let extra = own ? self.moved.map { "location: \($0)\r\n" } ?? "" : self.app.headers.map { "\($0.key): \($0.value)\r\n" }.joined()
       c.send(content: Data("HTTP/1.1 \(code) X\r\n\(extra)content-length: 2\r\nconnection: close\r\n\r\n{}".utf8), completion: .contentProcessed { _ in c.cancel() })
     }
   }

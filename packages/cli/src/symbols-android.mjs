@@ -10,6 +10,7 @@
 //               a method is a range of lines in the new build (-1: no lines are known) and what is there, the
 //               innermost first:
 //                 <new name> <from> <to> <flags>[ <frame>]...
+//               (-2: this map is too large for the lines of libraries, and has only the function here)
 //               flags: `s` the outermost is the compiler's own, `o` shared code cut out of several places (R8 calls it an outline),
 //               `n<k>`: in a NullPointerException raised here the first k frames are not real,
 //               `p<line>=<line>,...`: the line to go on from, by the line in the shared code that was called. `-`: none.
@@ -160,7 +161,8 @@ export async function readMapping(lines) {
     // no range at all is -1: a range can begin at line 0, which is what a frame without a line has
     const from = a === undefined ? -1 : Number(a);
     const end = b === undefined ? -1 : Number(b);
-    const frame = { name, sign: name + args, line: x === undefined ? 0 : Number(x), end: y === undefined ? null : Number(y) };
+    // a range without lines of its own has the build's: they were not changed
+    const frame = { name, sign: name + args, line: x === undefined ? Math.max(from, 0) : Number(x), end: x === undefined ? (from >= 0 ? end : null) : y === undefined ? null : Number(y) };
     // lines of one range are one place: the innermost function first, then what it was written into
     if (group && group.to === to && group.from === from && group.end === end && from >= 0) group.frames.push(frame);
     else {
@@ -189,15 +191,24 @@ export function mapOfBuild({ id, classes, files }, { sources = { ends: new Map()
     const pkg = dot < 0 ? "" : `${cls.slice(0, dot).replace(/\./g, "/")}/`;
     let file = files.get(cls) ?? files.get(cls.replace(/\$.*$/, ""));
     if (!file || !/\.(kt|java)$/.test(file)) file = undefined;
-    // Kotlin does not ask for a folder per package: a file name only one file of the project has is that file
-    const mine = !LIBRARY.test(cls);
-    const own = mine ? (sources.classes.get(cls.replace(/\$.*$/, "")) ?? (file ? (sources.ends.get(pkg + file) ?? sources.ends.get(file)) : undefined)) : undefined;
+    const ours = sources.packages.has(cls.slice(0, Math.max(0, dot)));
+    // what the project declares is its own, whatever it is called; "org." is a library's only when it is not the project's
+    const declared = sources.classes.get(cls.replace(/\$.*$/, ""));
+    const mine = !!declared || (ours && cls.startsWith("org.")) || !LIBRARY.test(cls);
+    // Kotlin does not ask for a folder per package: in one of the project's, a file name only one file has is that file
+    const own = mine ? (declared ?? (file ? (sources.ends.get(pkg + file) ?? (ours ? sources.ends.get(file) : undefined)) : undefined)) : undefined;
     // generated code has no file here, but its package is the project's
-    const app = own || (mine && (!sources.packages.size || sources.packages.has(cls.slice(0, Math.max(0, dot)))));
+    const app = own || (mine && (!sources.packages.size || ours));
     i = places.push(`${cls}\t${own ?? (file ? pkg + file : "")}\t${app ? 1 : ""}`) - 1;
     index.set(cls, i);
     return i;
   };
+  /** The class a frame is in: "<class>.<method>" names it when it is another one's; R8 writes this class's own shorter. */
+  const holderOf = (c, name) => {
+    const holder = name.slice(0, Math.max(0, name.lastIndexOf(".")));
+    return !holder || holder === c.from || (!known.has(holder) && c.from.endsWith(`.${holder}`)) ? null : holder;
+  };
+  const library = (cls) => LIBRARY.test(cls) && !places[place(cls)].endsWith("\t1");
   const build = (lean) => {
     const out = [];
     for (const c of classes) {
@@ -208,22 +219,25 @@ export function mapOfBuild({ id, classes, files }, { sources = { ends: new Map()
         const own = name.slice(name.lastIndexOf(".") + 1);
         if (to !== own) parts.push(`.${to} ${own}`);
       }
-      const plain = lean && LIBRARY.test(c.from);
+      // the app's own code written into a library's class is what a crash is about: such a class stays whole
+      const plain = lean && library(c.from) && c.groups.every((g) => !g.o && g.frames.every((f) => library(holderOf(c, f.name) ?? c.from)));
       const had = new Set();
       for (const g of c.groups) {
-        const flags = `${c.made.has(g.frames.at(-1).sign) ? "s" : ""}${g.o ? "o" : ""}${g.n ? `n${g.n}` : ""}${g.p ? `p${Object.entries(g.p).map(([k, v]) => `${k}=${v}`).join(",")}` : ""}` || "-";
         if (plain) {
-          if (had.has(g.to)) continue;
-          had.add(g.to);
+          // every function the build calls so, once: when they are two, none is named
+          const f = g.frames.findLast((x) => !c.made.has(x.sign)) ?? g.frames.at(-1);
+          const holder = holderOf(c, f.name);
+          const one = `${g.to} -2 -2 - ${holder ? `${b36(place(holder))}#` : ""}${f.name.slice(f.name.lastIndexOf(".") + 1)}:0`;
+          if (!had.has(one)) parts.push(one);
+          had.add(one);
+          continue;
         }
-        const frames = (plain ? g.frames.slice(-1) : g.frames).map((f) => {
-          // "<class>.<method>" names the class when it is another one's; R8 writes this class's own shorter
-          const dot = f.name.lastIndexOf(".");
-          const holder = dot < 0 ? null : f.name.slice(0, dot);
-          const mine = !holder || holder === c.from || (!known.has(holder) && c.from.endsWith(`.${holder}`));
-          return `${mine ? "" : `${b36(place(holder))}#`}${f.name.slice(dot + 1)}:${plain ? 0 : f.line}${!plain && f.end !== null && f.end !== f.line ? `:${f.end}` : ""}`;
+        const flags = `${c.made.has(g.frames.at(-1).sign) ? "s" : ""}${g.o ? "o" : ""}${g.n ? `n${g.n}` : ""}${g.p ? `p${Object.entries(g.p).map(([k, v]) => `${k}=${v}`).join(",")}` : ""}` || "-";
+        const frames = g.frames.map((f) => {
+          const holder = holderOf(c, f.name);
+          return `${holder ? `${b36(place(holder))}#` : ""}${f.name.slice(f.name.lastIndexOf(".") + 1)}:${f.line}${f.end !== null && f.end !== f.line ? `:${f.end}` : ""}`;
         });
-        parts.push(`${g.to} ${plain ? -1 : g.from} ${plain ? -1 : g.end} ${flags} ${frames.join(" ")}`);
+        parts.push(`${g.to} ${g.from} ${g.end} ${flags} ${frames.join(" ")}`);
       }
       out.push([c.to, parts.join("\t")]);
     }

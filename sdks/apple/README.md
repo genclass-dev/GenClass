@@ -7,7 +7,12 @@ before it, and a prompt for your coding agent.
 **Not released yet.** It lives in this folder and is not in any registry. It has run in the iPhone simulator and on a
 Mac; it has not run on a physical iPhone, an Apple TV or a Vision Pro.
 
+genclass.dev does not take these reports yet either. To try it today, use the collector in this repository as its
+endpoint ("Try it, test it" below), and run the `symbols` command from this repository too.
+
 ## Add it
+
+It needs iOS, iPadOS or tvOS 14, macOS 11 or visionOS 1, or later.
 
 1. In Xcode choose File, Add Package Dependencies, and add this folder.
 2. Start it first thing, with your project key:
@@ -23,6 +28,9 @@ struct HarborApp: App {
 }
 ```
 
+   With an `AppDelegate`, put that line first in `application(_:didFinishLaunchingWithOptions:)`. From Objective-C, call
+   it from a small Swift file. An extension is a program of its own: start it there too.
+
 3. When you make a release build, send its line numbers from the project's folder:
 
 ```bash
@@ -34,16 +42,17 @@ never your source. Send them before people use the build: a crash that arrives f
 it, but stays under its unexplained name in the list. In CI, set `GENCLASS_SECRET_KEY`.
 
 To see it work, call `GenClass.testCrash()` without the debugger attached, then open the app again.
+`GenClass.testCrash(inRelease: true)` also crashes a release build: use it once, to see that its line numbers arrived.
 
 ## What it does by itself
 
 | | |
 |---|---|
-| Crashes | A missing value, an index out of range, bad memory, stack overflow, `fatalError`, uncaught exceptions, on any thread. Sent the next time the app opens. An app that crashes within 10 seconds of opening sends its last crash first, for at most 2 seconds. |
-| Freezes | The main thread busy for more than 2 seconds, with what it was doing. |
-| Failed requests | A `URLSession` request answered with 500 or above, with the server's own trace when the server runs GenClass. |
-| Screens | UIKit screens by name, as the steps before an error. In SwiftUI, name them: `.genclassScreen("Bookings")`. |
-| Sessions | How many ended in a crash, for each version. |
+| Crashes | A missing value, an index out of range, bad memory, `fatalError`, uncaught exceptions, on any thread, and a stack overflow on the main thread (not on Apple TV). Sent the next time the app opens. An app that crashes within 10 seconds of opening sends its last crash first, for at most 2 seconds. |
+| Freezes | The main thread busy for more than 2 seconds while the app is in front, with what it was doing, also when the system or the person then closed the app. |
+| Failed requests | A `URLSession` request answered with 500 or above, with the server's own trace when the server runs GenClass. Its time ends when the whole answer is there. |
+| Screens | UIKit screens by name, as the steps before an error. In SwiftUI, name them: `.genclassScreen("Bookings")`. Also which UIKit controls were used, by the name of their action in your code, never their text. |
+| Sessions | How many times the app was opened, and how many of those ended in a crash, for each version. A start in the background is not counted. |
 
 And when you ask:
 
@@ -54,13 +63,19 @@ GenClass.count("bookings")
 let times = await GenClass.measure("Find a time") { await clinic.times() }
 ```
 
+Work that begins in one place and ends in another: `let t = GenClass.begin("Find a time")`, then `t.end()`, or
+`t.end(failed: true)`.
+
 ## What it does not do
 
 - It holds, changes and repairs nothing in your app. It only watches. No header is added to your requests.
 - It never sees crashes the system causes without a signal, such as an app ended for using too much memory. It reports
   one as likely when the system had warned the app and the same version was on screen.
+- It sends the same error at most ten times a minute.
+- On a Mac with an Intel chip, a crash of a release build shows no function names.
 - It does not record the screen, what people type, or request and response bodies. Of a request it keeps the method, the
-  host and the path, with the parts that look like an id left out.
+  host and the path, with the parts that look like an id left out. A name in plain letters, as in `/users/jane-smith`,
+  cannot be told from the name of a page: it is kept.
 - In messages it leaves out, on the device, everything in quotes, e-mail and web addresses, tokens, long numbers and
   home folders, because an error often repeats what somebody typed. Beyond that, your own messages, log values and
   screen names are sent as you wrote them: keep names out of them.
@@ -80,7 +95,9 @@ var o = GenClass.Options()
 o.environment = "staging"
 o.sampleRate = 0.1      // share of timings that are kept
 o.requests = false      // do not watch URLSession
-o.hangSeconds = 0       // do not watch for freezes
+o.screens = false       // do not note screens and controls
+o.freezeSeconds = 0     // do not watch for freezes
+o.debug = true          // say in the console what is sent
 GenClass.start(key: "gc_...", options: o)
 ```
 

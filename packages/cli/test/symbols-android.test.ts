@@ -158,6 +158,54 @@ describe("genclass symbols, Android: the map", () => {
     expect(lean).toBe(true);
     expect(real(r8, [["dev.harbor.MainActivity.onCreate", 3]])).toEqual(["* MainActivity.onCreate dev/harbor/MainActivity.kt:42"]);
   });
+  it("names a library's function in a very large app only when it can be one, never with the build's line", async () => {
+    const big = `${mapping()}okhttp3.Call -> c.d:
+# {"id":"sourceFile","fileName":"Call.kt"}
+    1:9:void enqueue():100:108 -> a
+    10:14:void cancel():200:204 -> a
+    4:8:void okhttp3.Pool.trim():31:35 -> b
+    4:8:void clean():103 -> b
+`;
+    const make = async (max: number) => {
+      const { map, lean } = mapOfBuild((await readMapping(big.split("\n"))) as never, { sources: sourcesOf(project()), max });
+      const r = parseSourceMap(JSON.stringify(map));
+      if (!r.ok || !r.index.r8) throw new Error("no map");
+      return { r8: r.index.r8 as R8Index, lean };
+    };
+    const whole = await make(1e6);
+    const small = await make(100);
+    expect([whole.lean, small.lean]).toEqual([false, true]);
+    expect(real(whole.r8, [["c.d.a", 12]])).toEqual(["okhttp3.Call.cancel okhttp3/Call.kt:202"]);
+    expect(real(small.r8, [["c.d.a", 12]])).toEqual(["okhttp3.Call.a okhttp3/Call.kt"]);
+    expect(real(small.r8, [["c.d.b", 5]])).toEqual(["okhttp3.Call.clean okhttp3/Call.kt"]);
+    // the app's own functions, written into a library's class
+    expect(real(small.r8, [["b9.run", 3]])).toEqual(real(whole.r8, [["b9.run", 3]]));
+  });
+  it("takes what the project declares as its own, whatever it is called, and nobody else's file of the same name", async () => {
+    const dir = project();
+    mkdirSync(join(dir, "app/src/main/java/org/harbor/util"), { recursive: true });
+    writeFileSync(join(dir, "app/src/main/java/org/harbor/util/Logger.kt"), "package org.harbor.util\nclass Logger\n");
+    const text = `# compiler: R8
+# pg_map_id: ${ID}
+org.harbor.util.Logger -> a:
+# {"id":"sourceFile","fileName":"Logger.kt"}
+    1:1:void log():9:9 -> a
+org.harbor.util.Logger_Impl -> b:
+    1:1:void log():9:9 -> a
+org.koin.core.Koin -> c:
+# {"id":"sourceFile","fileName":"Koin.kt"}
+    1:1:void get():9:9 -> a
+com.stripe.android.Logger -> d:
+# {"id":"sourceFile","fileName":"Logger.kt"}
+    1:1:void log():311:311 -> a
+    22:24:void same() -> b
+`;
+    const { map } = mapOfBuild((await readMapping(text.split("\n"))) as never, { sources: sourcesOf(dir) });
+    expect(map.r8.places).toEqual(["org.harbor.util.Logger\torg/harbor/util/Logger.kt\t1", "org.harbor.util.Logger_Impl\t\t1", "org.koin.core.Koin\torg/koin/core/Koin.kt\t", "com.stripe.android.Logger\tcom/stripe/android/Logger.kt\t"]);
+    // a range the build says no lines of has the build's
+    const r = parseSourceMap(JSON.stringify(map));
+    expect(r.ok && real(r.index.r8 as R8Index, [["d.b", 23]])).toEqual(["com.stripe.android.Logger.same com/stripe/android/Logger.kt:23"]);
+  });
   it("without a project next to it, takes what is no known library as the app's own", async () => {
     const { map } = mapOfBuild((await readMapping(mapping().split("\n"))) as never);
     expect((map.r8.places as string[]).filter((p) => p.endsWith("\t1")).map((p) => p.split("\t").slice(0, 2).join(" "))).toEqual(expect.arrayContaining(["dev.harbor.Booking dev/harbor/Clinic.kt", "dev.harbor.Clinic "]));

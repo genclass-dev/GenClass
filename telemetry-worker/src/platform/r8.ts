@@ -151,7 +151,8 @@ export class R8Index {
         const from = all.length ? all : groups;
         const names = new Set(from.map((x) => `${x.frames.at(-1)!.cls}#${x.frames.at(-1)!.method}`));
         if (names.size === 1) g = { ...from[0]!, skip: 0, frames: from[0]!.frames.slice(-1) };
-        known = all.length === 1 && all[0]!.frames.length === 1;
+        // a library's in a very large app (-2) has no line, and the build's is none of the source's
+        known = all.length === 1 && all[0]!.from === -1 && all[0]!.frames.length === 1;
       }
       if (!g) {
         const p = this.place(own);

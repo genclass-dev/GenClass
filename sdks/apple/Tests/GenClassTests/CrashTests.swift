@@ -3,6 +3,8 @@
 
 import XCTest
 
+@testable import GenClass
+
 final class CrashTests: XCTestCase {
   static var key: String { "gc_" + String((UUID().uuidString + UUID().uuidString).filter { $0.isLetter || $0.isNumber }.prefix(22)) }
 
@@ -139,6 +141,78 @@ final class CrashTests: XCTestCase {
     c.status = 202
     try Self.run(key, c, "nothing")
     XCTAssertEqual(c.all("errors").count, 1)
+  }
+
+  func testAReportIsNotSentAfterAnAddressTheAppNeverNamed() throws {
+    let c = try Collector(), other = try Collector(), key = Self.key
+    try Self.run(key, c, "nil")
+    (c.status, c.moved) = (307, other.origin + "/api/v1/ingest")
+    try Self.run(key, c, "nothing")
+    XCTAssertEqual(other.bodies.count, 0)
+    (c.status, c.moved) = (202, nil)
+    try Self.run(key, c, "nothing")
+    XCTAssertEqual(c.all("errors").count, 1)
+  }
+
+  func testNothingAPersonTypedArrives() throws {
+    let c = try Collector()
+    try Self.run(Self.key, c, "typed")
+    XCTAssertEqual(c.all("errors").first?["message"] as? String, "Could not book [text] for [text]")
+    let l = try XCTUnwrap(c.all("logs").first), all = String(describing: c.bodies)
+    XCTAssertEqual(l["body"] as? String, "called [number]")
+    XCTAssertEqual((l["attrs"] as? [String: Any])?["password"] as? String, "[hidden]")
+    for x in ["Mara", "mara", "Brien", "0199", "hunter"] { XCTAssertFalse(all.contains(x), x) }
+  }
+
+  func testALongReasonInAnyLanguage() throws {
+    let (e, _, _) = try crash("long", SIGTRAP)
+    XCTAssertTrue((e["message"] as? String)?.hasPrefix("予約が見つかりません。") == true)
+  }
+
+  func testWhatWaitedArrivesAfterACrash() throws {
+    let (_, _, c) = try crash("waiting", SIGTRAP)
+    XCTAssertEqual(c.all("logs").compactMap { $0["body"] as? String }, ["chose a time"])
+  }
+
+  func testAnErrorInALoopIsSentAFewTimes() throws {
+    let c = try Collector()
+    try Self.run(Self.key, c, "loop")
+    // ten a minute, and a minute may end in between
+    XCTAssertTrue([10, 20].contains(c.all("errors").count), "\(c.all("errors").count)")
+  }
+
+  func testAFilmKeptForLaterIsLeftAlone() throws {
+    let c = try Collector()
+    let r = try Self.run(Self.key, c, "video", c.origin + "/film.m3u8")
+    XCTAssertEqual(r.status, 0, r.out)
+    XCTAssertFalse(r.signalled, r.out)
+    print("film:", r.out.split(separator: "\n").last ?? "")
+  }
+
+  func testWaitsLongerEachTime() {
+    XCTAssertTrue((30...35).contains(Transport.wait(0, 0)))
+    XCTAssertTrue((120...125).contains(Transport.wait(2, 60)))
+    XCTAssertTrue((300...305).contains(Transport.wait(0, 300)))
+    XCTAssertTrue((3600...3605).contains(Transport.wait(50, 9e9)))
+    XCTAssertTrue((30...35).contains(Transport.wait(0, .nan)))
+  }
+
+  func testTheEndOfARunIsKeptWhenOthersHaveToGo() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // nobody listens there
+    let t = Transport(key: "gc_x", endpoint: URL(string: "http://127.0.0.1:9/api")!, dir: dir, debug: false)
+    t.keep(["errors": ["the crash"]], end: true)
+    for i in 0..<60 { t.keep(["logs": [i]]) }
+    let tried = expectation(description: "tried")
+    t.send { wait in
+      XCTAssertGreaterThan(wait, 0)
+      tried.fulfill()
+    }
+    wait(for: [tried], timeout: 10)
+    let left = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+    XCTAssertEqual(left.count, 40)
+    XCTAssertEqual(left.filter { $0.hasSuffix("-end.gz") }.count, 1)
   }
 
   func testAnErrorTheAppCaught() throws {
