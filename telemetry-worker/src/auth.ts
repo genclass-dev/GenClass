@@ -1891,6 +1891,8 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   await forgetInstall(c.db, p.token);
   // and its firsts and round numbers (migration 0047, src/milestones.ts)
   await forgetMilestones(c.db, id);
+  // and what Cyber Safe kept for it: its stack and the last check (migration 0032, src/cyber.ts)
+  await c.db.prepare("DELETE FROM cyber_stacks WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
   await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
@@ -2011,6 +2013,8 @@ async function deleteAccount(c: C): Promise<Response> {
   await c.db.prepare("DELETE FROM founder_emails WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // and their firsts and round numbers (migration 0047, src/milestones.ts)
   await c.db.prepare(`DELETE FROM milestones WHERE project_id IN (${owned} AND private_link = 0)`).bind(id).run().catch(() => undefined);
+  // and what Cyber Safe kept for them (migration 0032, src/cyber.ts)
+  await c.db.prepare(`DELETE FROM cyber_stacks WHERE project_id IN (${owned})`).bind(id).run().catch(() => undefined);
   await c.db.batch([
     // paid features of every app in the account (apps that keep a private link leave without them)
     c.db.prepare(`DELETE FROM integrations WHERE project_id IN (${owned})`).bind(id),

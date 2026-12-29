@@ -44,6 +44,7 @@ import {
   emailLinks,
   everyOf,
   hourlyWorthSending,
+  MAX_APPS,
   measuredApps,
   MODEL_EVERY_MS,
   nextSlot,
@@ -149,7 +150,8 @@ async function markAlerted(db: D1Like, items: Item[], now: Date): Promise<void> 
 /**
  * The P0 items of the apps that sent something in the last 30 hours, per account, that no email told their owner
  * about in the last day. Reads the 24-hour stats of at most ALERT_APPS apps (the most recent first). Only accounts
- * with alerts on and reports not 'off'; never `skip` (accounts whose report went out this run).
+ * with alerts on and reports not 'off'; never an app that the report of its account covered this run (`skip`: the
+ * accounts whose report went out, each covering its first MAX_APPS apps).
  */
 export async function dueAlerts(env: Env, now: Date, skip: Set<string>): Promise<Map<string, Item[]>> {
   const db = env.DB!;
@@ -163,11 +165,12 @@ export async function dueAlerts(env: Env, now: Date, skip: Set<string>): Promise
   const out = new Map<string, Item[]>();
   const access = new Map<string, Awaited<ReturnType<typeof accountProjectsAccess>>>();
   for (const p of apps) {
-    if (!p.account_id || !p.id || skip.has(p.account_id)) continue;
+    if (!p.account_id || !p.id) continue;
     try {
       if (!access.has(p.account_id)) access.set(p.account_id, await accountProjectsAccess(db, p.account_id, env, now));
-      const acc = access.get(p.account_id)!.find((x) => x.row.id === p.id)?.access;
-      if (!acc) continue;
+      const i = access.get(p.account_id)!.findIndex((x) => x.row.id === p.id);
+      if (i < 0 || (i < MAX_APPS && skip.has(p.account_id))) continue;
+      const acc = access.get(p.account_id)![i]!.access;
       const s = await stats(db, p, "24h", now);
       const app = appReport(p, acc, s, origin, "daily");
       // an app without what Pro had (app.pro: every plan since plans.json version 10 but a locked app) is alerted to the
@@ -190,7 +193,7 @@ async function runAlert(env: Env, accountId: string, fresh: Item[], now: Date, f
   const db = env.DB!;
   const a = await db.prepare(`SELECT ${ACCOUNT_REPORT_COLUMNS} FROM accounts WHERE id = ?`).bind(accountId).first<AccountRow>();
   if (!a) return false;
-  const built = await buildReport(env, a, { kind: "alert", now, model: false, fetch: f });
+  const built = await buildReport(env, a, { kind: "alert", now, model: false, fetch: f, must: new Set(fresh.map((i) => i.appId)) });
   if (!built) return false;
   const want = new Set(fresh.map((i) => `${i.appId}\t${i.rule}`));
   const r = { ...built.report, items: built.report.items.filter((i) => want.has(`${i.appId}\t${i.rule}`)) };
