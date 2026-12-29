@@ -211,6 +211,7 @@ export const SWEEP_CRON = "*/20 * * * *";
 /**
  * A job's context. Its `f` starts no request to GitHub once JOB_MS have passed since `startedMs` (the REST client
  * reports that as a network error, so the job fails the ordinary way), and no request waits past the time the job has.
+ * A shorter limit the caller set (its `signal`) still holds.
  */
 export function jobContext(base: Omit<Ctx, "deadline">, startedMs: number): Ctx {
   const deadline = startedMs + JOB_MS;
@@ -221,7 +222,9 @@ export function jobContext(base: Omit<Ctx, "deadline">, startedMs: number): Ctx 
     // a read is given up at the deadline; a write that has started is given time to be answered, so that the id of
     // what it made (a check run, a comment) is not lost
     const left = ((init?.method ?? "GET") === "GET" ? deadline : hard) - nowMs;
-    return base.f(input, left < FETCH_MS ? { ...init, signal: AbortSignal.timeout(left) } : init);
+    if (left >= FETCH_MS) return base.f(input, init);
+    const mine = AbortSignal.timeout(left);
+    return base.f(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, mine]) : mine });
   };
   return { ...base, f, deadline };
 }

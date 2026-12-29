@@ -7,7 +7,7 @@
 // The pure parts first, then the read of the default branch against the fake GitHub, then everything through the
 // worker's real webhook handler.
 import { readFileSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installationClient } from "../src/github/api.js";
 import { githubApp } from "../src/github/config.js";
 import { BASELINE_WORKFLOW_MISSES, baselineEvidence, MAX_BASELINE_CALLS, MAX_BASELINE_PROBES, type CiEvidence } from "../src/github/evidence.js";
@@ -1485,6 +1485,46 @@ describe("github app: reviews against the default branch's race files (src/githu
       expect(await finished(s, run.id, SHA1)).toBe("findings");
       expect(rows(gh.summary(12)!).map((l) => l.split(" | ")[1])).toEqual(["Already on the default branch", "Already on the default branch"]);
     }
+  });
+
+  it("late in the job, a request for the default branch that hangs is given up when the time kept for the review's own writes begins", async () => {
+    const gh = fakeGithub();
+    const s = await installed("comment: always\n", gh);
+    gh.addBaseRun(BASE1);
+    await pullRequest(s.env, gh, "opened", 12, SHA1);
+    const run = gh.addRun(SHA1);
+    // AbortSignal.timeout by the test's clock: a request that hangs moves the clock on until its own signal ends it
+    const timers: { at: number; stop: AbortController }[] = [];
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const stop = new AbortController();
+      timers.push({ at: now().getTime() + ms, stop });
+      return stop.signal;
+    });
+    const started = now().getTime();
+    let first = true;
+    let gaveUp = 0;
+    const fetch: Fake["fetch"] = async (input, init) => {
+      // the pull request's own read took ten and a half of the job's 20 seconds
+      if (first) advance(10_500);
+      first = false;
+      if (new URL(input).searchParams.get("branch") !== "main") return gh.fetch(input, init);
+      for (const t of [...timers].sort((a, b) => a.at - b.at)) {
+        if (init!.signal!.aborted) break;
+        advance(Math.max(0, t.at - now().getTime()));
+        t.stop.abort();
+      }
+      gaveUp = now().getTime() - started;
+      throw new Error("aborted");
+    };
+    try {
+      expect(await finished(s, run.id, SHA1, fetch)).toBe("findings");
+    } finally {
+      timeout.mockRestore();
+    }
+    // six seconds are kept for the writes, and the review used them
+    expect(gaveUp).toBe(14_000);
+    expect(gh.summary(12)).toContain("No baseline was read: the default branch's race files could not be read this time");
+    expect(s.sql.rows("SELECT lease, due FROM github_prs")).toEqual([{ lease: null, due: null }]);
   });
 });
 
