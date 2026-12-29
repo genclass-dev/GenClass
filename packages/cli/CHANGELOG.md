@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.3.32
+
+- **`genclass brief`: what goes wrong for visitors of your live site, the worst first, with the file and line behind each.**
+  The one command a coding agent (or you) starts a bug from. It reads the recorded visits and the dashboard's problems, puts
+  what belongs together into one list with how many visits met it, and looks up the page's file, the button's line and both
+  ends of a request in the folder it runs in (Next.js, Nuxt, SvelteKit, Astro, Remix and React Router, plain HTML, routers,
+  Express, Flask, Django, Laravel). `genclass brief 1` is one of them in full, with what visitors did just before;
+  `genclass brief /checkout` is one page; `genclass brief --since <commit or day>` says which are gone since a fix, which are
+  still there, and how many more visits it takes to know. What only looks like a problem is left out and counted: a fast
+  click the page answered, a button that works for most people, a visitor whose own connection dropped, a browser's notice.
+  Your code is read on your machine and never sent.
+- **What a visitor sent in a request is no longer shown or kept by the command.** A finding could name a request with part
+  of what was in it. `recordings`, `recording`, `heatmap` (its fix prompt too), `sessions` and `brief` now cut that out as it
+  arrives, and out of the visits already kept on this computer when they are next read.
+- **Shorter answers, for coding agents.** `--json` of `genclass sessions` gives the first 20 of each list and how many more
+  there are (`--all` for everything). `genclass <command> --help`, `genclass help <command>` and a wrong option print that
+  command's part of the help; a word that is no command prints three ways on.
+- **`genclass sessions` reads every recorded visit at once.** Where visits end and the last thing people did there, clicks
+  after which nothing changed, what visitors ran into, every page, the ways through the site; one page in full
+  (`sessions /pricing`), a funnel over any pages (`sessions funnel / /pricing`), a search through every step (`sessions find
+  "words"`), the visits themselves (`sessions read`), and all of it as data (`--json`, `--out visits.jsonl`). Filters by page,
+  place, device, clicked words, kind of trouble, clicks, days and a file of ids. The stories are kept on this computer
+  (mode 600, beside the sign-in) until the visit is deleted or 30 days old; `genclass logout` deletes them.
+- **Setup no longer makes a second app for the one you named on genclass.dev.** An app whose name differs only in
+  capitals, spaces or dashes is that app; so is the only app made in the last day that still waits for its install.
+  Asked at a terminal, said in a line with `--yes`.
+- **An empty dashboard gets a reason.** While an installed app has never sent anything, `genclass status` and the setup read
+  the live site (its page and that page's own scripts) and say which it is: not published yet, another app's key, no
+  key, the site's Content-Security-Policy, or only waiting for a visit. `genclass status --url <address>` names the site.
+
+## 0.3.31
+
+- **Installs `@genclass/runtime` 1.0.0**, which decides with GenClass 1, a small network inside the package (its CHANGELOG says what
+  changes for an app). An app that asks for `^0.3` stays on 0.3.6 until it is set up again or its version is changed.
+- The command names the two actions that only GenClass 1 takes: "Showed the newest data again" and "Ignored a second press".
+
 ## 0.3.30
 
 - **`genclass suggest` never reads a government website, and keeps limits on the site it reads.** A government

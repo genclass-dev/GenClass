@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { interventionLine, detectionLine } from "../src/decide/report.js";
+import { actTitle, diagTitle, splitReport } from "../src/devtools/ui.js";
 import { GenClass } from "../src/index.js";
-import type { Report } from "../src/types.js";
+import { BUILTIN_ACTIONS, PASSIVE, REFLEX_ACTIONS } from "../src/situation/questions.js";
+import type { Report, TriggerKind } from "../src/types.js";
+import { makeAction, makeDecision } from "./browser/ui/mock-runtime.js";
 import { defaultScript, setup } from "./helpers.js";
 
 describe("reporting, explain, undo (CONTRACT §0.5, §8)", () => {
@@ -61,7 +65,7 @@ describe("reporting, explain, undo (CONTRACT §0.5, §8)", () => {
     expect(group).toHaveBeenCalledTimes(1);
     expect(String(group.mock.calls[0][0])).toMatch(/^\[GenClass\] Prevented a stale write/);
     const logged = log.mock.calls.map((c) => String(c[0])).join("\n");
-    expect(logged).toMatch(/Situation sent to the model:/);
+    expect(logged).toMatch(/The situation in words:/);
     expect(logged).toMatch(/Undo: GenClass\.runtime\.interventions\(\)\.find/);
     expect(logged).toMatch(/Deny this action: GenClass\.init\(\{ policy: \{ deny: \["discard"\] \} \}\)/);
     await clock.advance(61_000);
@@ -137,5 +141,29 @@ describe("GenClass.init and the kill switch", () => {
     g.location = { search: "?genclass=observe", href: "http://x/?genclass=observe", pathname: "/" };
     rt = GenClass.init({ model: false, report: "silent", mode: "guard", observe: { fetch: false, timers: false } });
     expect(rt.mode).toBe("observe");
+  });
+});
+
+describe("what only Reflex can choose has words of its own", () => {
+  it("every built-in action has one, in the console and in the devtools", () => {
+    const passive = new Set(Object.values(PASSIVE));
+    for (const action of Object.keys(BUILTIN_ACTIONS).filter((a) => !passive.has(a))) {
+      const d = makeDecision({ trigger: "delivery", probabilities: { [action]: 0.9, deliver: 0.1 }, diagnosisProbabilities: { stale: 0.9, expected: 0.1 } });
+      expect(interventionLine(d, makeAction(d)), action).not.toMatch(/Handled/);
+      expect(actTitle(action, "stale", "delivery"), action).not.toMatch(/^Ran /);
+    }
+    for (const [trigger, names] of Object.entries(REFLEX_ACTIONS) as [TriggerKind, string[]][]) for (const n of names) expect(BUILTIN_ACTIONS[n], `${trigger} ${n}`).toBeDefined();
+  });
+  it("a change shown before it was saved is named as that, not as a broken relation", () => {
+    const d = makeDecision({ trigger: "inconsistency", diagnosisProbabilities: { inconsistent: 0.9, expected: 0.1 }, probabilities: { resync: 0.9, ignore: 0.1 }, subject: 'a change shown before it was saved by PATCH /api/tasks/:id', facts: ["The page still shows the change."] });
+    const a = makeAction(d, { changed: "Asked the app to load its data again." });
+    expect(interventionLine(d, a)).toMatch(/^\[GenClass\] Repaired a change shown before it was saved: The page still shows the change\. Asked the app to load its data again\. \(inconsistent, /);
+    expect(detectionLine(d)).toMatch(/^\[GenClass\] Flagged a change shown before it was saved: /);
+    expect(splitReport(interventionLine(d, a), a.changed)).toEqual({ title: "Repaired a change shown before it was saved", body: "The page still shows the change." });
+    expect(actTitle("resync", "inconsistent", "inconsistency", false, d.subject)).toBe("Repaired a change shown before it was saved");
+    expect(diagTitle("inconsistent", "inconsistency", d.subject)).toBe("Change shown before it was saved");
+    // a relation that broke keeps its name
+    expect(diagTitle("inconsistent", "inconsistency", "relation cart.total = sum(cart.items)")).toBe("Inconsistent state");
+    expect(detectionLine({ ...d, subject: "relation cart.total = sum(cart.items)" })).toMatch(/Flagged inconsistent state: /);
   });
 });

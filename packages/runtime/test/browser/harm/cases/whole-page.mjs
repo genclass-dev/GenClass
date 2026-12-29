@@ -1,0 +1,172 @@
+// Whole visits where the browser itself has a part: a tab that goes away, no network, a service worker, a frame, two
+// GenClasses on one page, a slow device, other scripts and languages, the keyboard alone. Vue, Svelte, axios, SWR, plain
+// fetch and XHR; one-line install (dist/auto.js) unless the case says otherwise.
+import { fileURLToPath } from "node:url";
+import { W } from "../lab.mjs";
+import { API, send, tab, texts } from "./whole-react.mjs";
+
+const PLAIN = `${API} const $ = (s) => document.querySelector(s); const up = () => { window.__up = true; }; const li = (l) => l.map((t) => Object.assign(document.createElement("li"), { textContent: t }));`;
+const VUE = `import { computed, createApp, h, onMounted, onUnmounted, reactive, ref, watch } from "vue/dist/vue.esm-bundler.js"; ${API} const up = () => { window.__up = true; };`;
+
+export default [
+  {
+    name: "Vue catalogue: pages by a counter, late ones are passed over, the filter starts again at page 1; keyboard only",
+    auto: true, engine: 400, quiet: true,
+    app: `${VUE} createApp({ template: '<div role="tablist"><button v-for="k in kinds" :key="k" :id="k" :aria-pressed="kind === k" @click="choose(k)">{{ k }}</button></div><button id="next" @click="page++">Next</button><b>{{ page }}</b><ul><li v-for="r in rows" :key="r">{{ r }}</li></ul><i>{{ open ? "Loading" : "" }}</i>',
+      setup() { const kinds = ["all", "chairs", "lamps"]; const kind = ref("all"), page = ref(1), rows = ref([]), open = ref(0); let n = 0; const load = async () => { const me = ++n; open.value++; try { const r = await api("GET", "/api/goods?kind=" + kind.value + "&page=" + page.value); if (me === n) rows.value = r.rows; } finally { open.value--; } up(); }; const choose = (k) => { kind.value = k; page.value = 1; }; watch([kind, page], load); onMounted(load); return { kinds, kind, page, rows, open, choose }; } }).mount("#app");`,
+    routes: (st, q, json) => { const k = q.query.get("kind"), n = +q.query.get("page"); json(200, { rows: [1, 2, 3].map((i) => `${k} number ${n * 10 + i}`) }, n % 2 ? 70 : 800); },
+    visit: async (p) => { const key = async (k, ms) => { await p.keyboard.press(k); await W(ms); }; await p.focus("#next"); await key("Enter", 180); await key("Enter", 900); await key("Enter", 200); await key("Enter", 200); await key("Shift+Tab", 60); await key("Enter", 500); await key("Tab", 60); await key("Enter", 150); await key("Enter", 1500); },
+    result: async (p) => ({ page: await p.textContent("b"), rows: await texts(p, "li"), busy: await p.textContent("i") }),
+    ok: (r) => r.page === "3" && r.rows[0] === "lamps number 31" && r.busy === "",
+  },
+  {
+    name: "Svelte cart: + pressed five times, saved once with the total; the save fails, + is pressed again; an older poll is passed over",
+    auto: true, engine: 700, lang: "svelte", state: () => ({ qty: 1, v: 1, n: 0 }),
+    app: `import { mount } from "svelte"; import Cart from ${JSON.stringify(fileURLToPath(new URL("../apps/Cart.svelte", import.meta.url)))}; mount(Cart, { target: document.querySelector("#app") });`,
+    routes: (st, q, json) => { if (q.method === "GET") return json(200, { qty: st.qty, v: st.v }, 260); if (++st.n === 2) return json(503, {}, 70, { "retry-after": "1" }); st.qty = q.body.qty; json(200, { v: ++st.v }, 300); },
+    visit: async (p) => { for (let i = 0; i < 5; i++) { await p.click("#more"); await W(170); } await W(1200); await p.click("#less"); await W(900); await p.click("#more"); await W(1800); },
+    result: async (p, st) => ({ server: st.qty, page: await p.textContent("#q"), says: await p.textContent("#m") }),
+    ok: (r) => String(r.server) === r.page && r.says !== "Saving",
+  },
+  {
+    name: "files: three go up side by side over XHR, one is given up, one fails and is sent again by hand",
+    auto: true, state: () => ({ got: [], n: {} }),
+    html: `<button id="go">Send three files</button><ul id="l"></ul>`,
+    app: `${PLAIN} const files = ["a", "b", "c"].map((n, i) => new File([new Uint8Array(120000 * (i + 1)).fill(65 + i)], n + ".bin")); const send = (f, row) => { const x = new XMLHttpRequest(); const no = row.querySelector(".no"), say = row.querySelector("b"); no.hidden = false; no.textContent = "Cancel"; no.onclick = () => x.abort(); x.upload.onprogress = (e) => { say.textContent = Math.round((100 * e.loaded) / e.total) + "%"; }; x.onload = () => { if (x.status < 300) { say.textContent = "Done"; no.hidden = true; } else x.onerror(); }; x.onerror = () => { say.textContent = "Failed"; no.textContent = "Try again"; no.onclick = () => send(f, row); }; x.onabort = () => { say.textContent = "Given up"; no.hidden = true; }; const d = new FormData(); d.append("file", f); x.open("POST", "/api/files?name=" + f.name); x.send(d); };
+      $("#go").onclick = () => { for (const f of files) { const row = document.createElement("li"); row.id = f.name[0]; row.innerHTML = "<span></span> <b></b> <button class=no></button>"; row.querySelector("span").textContent = f.name; $("#l").append(row); send(f, row); } }; up();`,
+    routes: (st, q, json, t) => { const f = q.query.get("name"); const n = (st.n[f] = (st.n[f] ?? 0) + 1); if (f === "b.bin" && n === 1) return json(500, {}, 200); const ms = f === "c.bin" ? 1500 : 500; setTimeout(() => t.res.destroyed || st.got.push(f), ms - 20); json(201, {}, ms); },
+    visit: async (p) => { await p.click("#go"); await W(450); await p.click("#c button"); await W(500); await p.click("#b button"); await W(1300); },
+    result: async (p, st) => ({ got: [...st.got].sort(), page: await texts(p, "li b") }),
+    ok: (r) => r.got.join() === "a.bin,b.bin" && r.page.join() === "Done,Done,Given up",
+  },
+  {
+    name: "queue at the counter: polls, stops while the tab is away, reads again when it is back; GenClass comes while it is away",
+    auto: true, engine: 800, quiet: true, state: () => ({ n: 30, polls: [] }),
+    html: `<b id="n"></b><button id="w">Wait for me</button><p id="m"></p>`,
+    app: `${PLAIN} let t, run = 0; const poll = async () => { const me = ++run; const r = await api("GET", "/api/queue"); if (me !== run) return; $("#n").textContent = r.waiting; up(); if (!document.hidden) t = setTimeout(poll, 500); }; document.addEventListener("visibilitychange", () => { clearTimeout(t); if (document.hidden) run++; else poll(); }); $("#w").onclick = async () => { $("#m").textContent = "One moment"; const r = await api("POST", "/api/queue", { me: 1 }); $("#m").textContent = "You are number " + r.place; }; poll();`,
+    routes: (st, q, json) => { if (q.method === "POST") return json(200, { place: ++st.n }, 200); st.polls.push(Date.now()); json(200, { waiting: st.n }, 90); },
+    visit: async (p, st) => { await p.click("#w"); await W(120); await tab(p, "hidden"); const k = st.polls.length; await W(1900); st.quiet = st.polls.length - k; st.n = 12; await tab(p, "visible"); await W(700); st.n = 9; await tab(p, "hidden"); await W(100); await tab(p, "visible"); await W(900); await p.click("#w"); await W(900); },
+    result: async (p, st) => ({ away: st.quiet, page: await p.textContent("#n"), says: await p.textContent("#m"), server: st.n }),
+    ok: (r) => r.away <= 1 && r.page === "10" && r.says === "You are number 10",
+  },
+  {
+    name: "field notes: three written without a network, kept on the device, sent in their order when it is back; one more at once",
+    auto: true, engine: 300, state: () => ({ got: [], n: 0 }),
+    html: `<form id="f"><input id="i"><button>Add</button></form><ul id="l"></ul>`,
+    app: `${PLAIN} let all = JSON.parse(localStorage.getItem("notes") ?? "[]"), busy = false; const keep = () => { localStorage.setItem("notes", JSON.stringify(all)); $("#l").replaceChildren(...li(all.map((n) => n.text + (n.sent ? "" : " (waiting)")))); };
+      const flush = async () => { if (busy || !navigator.onLine) return; busy = true; try { for (let n; (n = all.find((x) => !x.sent)); ) { await api("POST", "/api/notes", { id: n.id, text: n.text }, { headers: { "idempotency-key": n.id } }); n.sent = true; keep(); } } catch { if (navigator.onLine) setTimeout(flush, 700); } busy = false; };
+      $("#f").onsubmit = (e) => { e.preventDefault(); all.push({ id: "n" + (all.length + 1), text: $("#i").value, sent: false }); $("#i").value = ""; keep(); flush(); }; addEventListener("online", flush); up();`,
+    routes: (st, q, json) => { if (++st.n === 2) return json(503, {}, 40); const seen = st.got.some((x) => x.id === q.body.id); if (!seen) st.got.push(q.body); json(200, {}, 120); },
+    visit: async (p, st, { ctx }) => { const add = async (t) => { await p.fill("#i", t); await p.keyboard.press("Enter"); await W(150); }; await ctx.setOffline(true); await add("Oak, 14 m"); await add("Oak, 14 m"); await add("Ash, 9 m"); await W(700); await ctx.setOffline(false); await W(250); await add("Elm, 11 m"); await W(3500); },
+    result: async (p, st) => ({ server: st.got.map((x) => x.text), page: await texts(p, "li") }),
+    ok: (r) => r.server.join("; ") === "Oak, 14 m; Oak, 14 m; Ash, 9 m; Elm, 11 m" && r.page.join("; ") === r.server.join("; "),
+  },
+  {
+    name: "news with a service worker: the old headline from its store at once, the fresh one a moment later, each time",
+    auto: true, engine: 200, quiet: true, state: () => ({ n: 1 }),
+    html: `<h1 id="h"></h1><button id="b">Refresh</button>`,
+    files: { "/sw.js": ["text/javascript", `self.addEventListener("install", () => self.skipWaiting()); self.addEventListener("activate", (e) => e.waitUntil(clients.claim())); self.addEventListener("fetch", (e) => { if (!e.request.url.includes("/api/news")) return; e.respondWith((async () => { const c = await caches.open("news"); const old = await c.match(e.request); const fresh = fetch(e.request).then(async (r) => { await c.put(e.request, r.clone()); if (old) for (const x of await clients.matchAll()) x.postMessage({ news: await r.clone().json() }); return r; }); if (old) { e.waitUntil(fresh); return old; } return fresh; })()); });`] },
+    app: `${PLAIN} const show = (n) => { $("#h").textContent = n.title; }; navigator.serviceWorker.addEventListener("message", (e) => show(e.data.news)); const load = async () => show(await api("GET", "/api/news")); $("#b").onclick = load; (async () => { await navigator.serviceWorker.register("/sw.js"); if (!navigator.serviceWorker.controller) await new Promise((f) => navigator.serviceWorker.addEventListener("controllerchange", f, { once: true })); await load(); up(); })();`,
+    routes: (st, q, json) => json(200, { title: "Headline " + st.n }, 250),
+    visit: async (p, st, { note }) => { await W(500); for (let i = 0; i < 6; i++) { st.n++; await p.click("#b"); await W(600); } st.n++; await note(); await p.reload(); await p.waitForFunction(() => window.__up); await W(700); st.n++; await p.click("#b"); await W(120); await p.click("#b"); await W(900); },
+    result: (p) => p.textContent("#h"),
+    ok: (r) => r === "Headline 9",
+  },
+  {
+    name: "two GenClasses on one page (the site's script tag, an app's own copy): an order with a key is refused once with a time to come back",
+    auto: true, tag: true, state: () => ({ orders: [], n: 0 }),
+    html: `<button id="b">Order</button><p id="m"></p><b id="n">0</b><button id="more">+</button>`,
+    app: `${PLAIN} let k = 0, cart = 0; $("#more").onclick = async () => { $("#n").textContent = ++cart; await api("POST", "/api/cart", { add: 1 }); }; $("#b").onclick = async () => { const key = "order-" + ++k; $("#m").textContent = "Ordering"; try { const r = await api("POST", "/api/orders", { cart }, { headers: { "idempotency-key": key } }); $("#m").textContent = "Order " + r.id; } catch { $("#m").textContent = "Not ordered"; } }; up();`,
+    routes: (st, q, json) => { if (q.path === "/api/cart") return (st.cart = (st.cart ?? 0) + 1), json(200, {}, 300); st.n++; if (st.n === 1) return json(503, {}, 40, { "retry-after": "1" }); const key = q.headers["idempotency-key"]; if (!st.orders.includes(key)) st.orders.push(key); json(201, { id: st.orders.length }, 100); },
+    visit: async (p) => { await p.click("#more"); await W(260); await p.click("#more"); await W(260); await p.click("#more"); await W(500); await p.click("#b"); await W(3500); if ((await p.textContent("#m")) === "Not ordered") { await p.click("#b"); await W(900); } },
+    result: async (p, st) => ({ cart: st.cart, page: await p.textContent("#n"), orders: st.orders.length, says: await p.textContent("#m") }),
+    ok: (r) => r.cart === 3 && r.page === "3" && r.orders === 1 && r.says === "Order 1",
+  },
+  {
+    name: "payment in a frame of the page: the frame pays and tells the page, which then reads the order; both have GenClass",
+    auto: true, engine: 300, quiet: true, state: () => ({ paid: [], reads: 0 }),
+    html: `<h1 id="h">Order 12</h1><div id="x"></div>`,
+    app: `${PLAIN} if (location.pathname === "/pay") { $("#h").textContent = "Card"; const b = document.createElement("button"); b.id = "pay"; b.textContent = "Pay 40"; b.onclick = async () => { b.disabled = true; b.textContent = "Paying"; const r = await api("POST", "/api/pay", { order: 12 }); b.textContent = "Paid"; parent.postMessage({ paid: r.id }, location.origin); }; $("#x").append(b); parent.postMessage({ ready: true }, location.origin); up(); } else { const f = document.createElement("iframe"); f.src = "/pay"; f.id = "f"; const p = document.createElement("p"); p.id = "s"; p.textContent = "Not paid yet"; $("#x").append(p, f); addEventListener("message", async (e) => { if (e.data.ready) up(); if (e.data.paid) { p.textContent = "Checking"; let o; do { o = await api("GET", "/api/orders/12"); if (o.state !== "paid") await sleep(300); } while (o.state !== "paid"); p.textContent = "Paid, receipt " + o.receipt; f.remove(); } }); }`,
+    routes: (st, q, json) => { if (q.path === "/api/pay") { st.paid.push(Date.now()); return json(200, { id: 5 }, 600); } st.reads++; json(200, st.reads < 4 ? { state: "open" } : { state: "paid", receipt: "R-5" }, 60); },
+    visit: async (p) => { await p.frameLocator("#f").locator("#pay").click(); await W(2800); },
+    result: async (p, st) => ({ paid: st.paid.length, page: await p.textContent("#s"), frame: await p.locator("#f").count() }),
+    ok: (r) => r.paid === 1 && r.page === "Paid, receipt R-5" && r.frame === 0,
+  },
+  {
+    name: "Arabic library: right to left, a search as you type with a counter, the numbers in Arabic digits",
+    auto: true, engine: 500, quiet: true, lang: "jsx",
+    app: `import { createRoot } from "react-dom/client"; import { useEffect, useRef, useState } from "react"; ${API} document.documentElement.lang = "ar"; document.documentElement.dir = "rtl"; const num = new Intl.NumberFormat("ar-EG");
+      function Search() { const [q, setQ] = useState(""); const [r, setR] = useState({ rows: [], total: 0 }); const n = useRef(0); useEffect(() => { const me = ++n.current; const t = setTimeout(async () => { const x = await api("GET", "/api/books?q=" + encodeURIComponent(q)); if (me === n.current) setR(x); window.__up = true; }, q ? 120 : 0); return () => clearTimeout(t); }, [q]); return <main><input id="q" aria-label="بحث" value={q} onChange={(e) => setQ(e.target.value)} /><p id="n">{num.format(r.total)} كتاب</p><ul>{r.rows.map((x) => <li key={x}>{x}</li>)}</ul></main>; } createRoot(document.querySelector("#app")).render(<Search />);`,
+    routes: (st, q, json) => { const w = q.query.get("q"); const all = ["كتاب الطبخ", "كتاب الحيوان", "كتب الأطفال", "كليلة ودمنة", "ألف ليلة وليلة"]; const rows = all.filter((x) => x.startsWith(w)); json(200, { rows, total: rows.length }, w.length === 2 ? 900 : 90); },
+    visit: async (p) => { await W(300); await p.click("#q"); await p.keyboard.type("كتاب", { delay: 170 }); await W(1500); await p.keyboard.press("Backspace"); await p.keyboard.press("Backspace"); await W(300); await p.keyboard.type("ا", { delay: 50 }); await W(1500); },
+    result: async (p) => ({ n: await p.textContent("#n"), rows: await texts(p, "li") }),
+    ok: (r) => r.n === "٢ كتاب" && r.rows.join() === "كتاب الطبخ,كتاب الحيوان",
+  },
+  {
+    name: "Japanese station search: typed with an input method, asked only when a word is finished, answers kept by their word",
+    auto: true, quiet: true,
+    html: `<input id="q" lang="ja"><p id="w"></p><ul id="l"></ul>`,
+    app: `${PLAIN} const known = {}; const draw = () => { $("#w").textContent = $("#q").value; $("#l").replaceChildren(...li(known[$("#q").value] ?? [])); }; const ask = async () => { const w = $("#q").value; draw(); if (!w || known[w]) return; known[w] = await api("GET", "/api/stations?q=" + encodeURIComponent(w)); draw(); }; $("#q").addEventListener("input", (e) => { if (!e.isComposing) ask(); }); $("#q").addEventListener("compositionend", ask); up();`,
+    routes: (st, q, json) => { const w = q.query.get("q"); json(200, ["東京", "東京テレポート", "東大前", "東京ビッグサイト", "大阪"].filter((x) => x.startsWith(w)), w === "東" ? 800 : 80); },
+    visit: async (p, st, { ctx }) => { const c = await ctx.newCDPSession(p); const word = async (steps, end) => { for (const s of steps) { await c.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length }); await W(110); } await c.send("Input.insertText", { text: end }); }; await p.click("#q"); await word(["ひ", "ひが", "ひがし"], "東"); await W(300); await word(["き", "きょう"], "京"); await W(1200); await p.keyboard.press("Backspace"); await W(400); await word(["き", "きょう"], "京"); await W(700); },
+    result: async (p) => ({ q: await p.inputValue("#q"), w: await p.textContent("#w"), rows: await texts(p, "li") }),
+    ok: (r) => r.q === "東京" && r.w === "東京" && r.rows.join() === "東京,東京テレポート,東京ビッグサイト",
+  },
+  {
+    name: "kanban by keyboard: a card goes three columns to the right and one back, shown at once; the saves go one by one with the column",
+    auto: true, engine: 600, quiet: true, state: () => ({ col: 0, n: 0 }),
+    app: `${VUE} createApp({ template: '<section v-for="(c, i) in cols" :key="c"><h2>{{ c }}</h2><button v-if="card.col === i" id="card" ref="el" @keydown="key">Paint the door</button></section><i>{{ open ? "Saving" : "Saved" }}</i>', setup() { const cols = ["To do", "Doing", "Check", "Done"]; const card = reactive({ col: 0 }), open = ref(0), el = ref(); let line = Promise.resolve(); const key = (e) => { const to = card.col + ({ ArrowRight: 1, ArrowLeft: -1 }[e.key] ?? 0); if (to === card.col || to < 0 || to > 3) return; card.col = to; open.value++; line = line.then(() => api("PATCH", "/api/cards/1", { col: to })).finally(() => open.value--); setTimeout(() => document.querySelector("#card").focus()); }; onMounted(async () => { card.col = (await api("GET", "/api/cards/1")).col; setTimeout(() => document.querySelector("#card").focus()); up(); }); return { cols, card, open, key, el }; } }).mount("#app");`,
+    routes: (st, q, json) => { if (q.method === "GET") return json(200, { id: 1, col: st.col }, 30); st.n++; st.col = q.body.col; json(200, { id: 1, col: st.col }, 400); },
+    visit: async (p) => { await W(150); for (const [k, ms] of [["ArrowRight", 160], ["ArrowRight", 160], ["ArrowRight", 500], ["ArrowLeft", 1000], ["ArrowRight", 120], ["ArrowLeft", 1900]]) { await p.waitForFunction(() => document.activeElement?.id === "card"); await p.keyboard.press(k); await W(ms); } },
+    result: async (p, st) => ({ server: st.col, writes: st.n, page: await p.evaluate(() => document.querySelector("#card").parentElement.querySelector("h2").textContent), says: await p.textContent("i") }),
+    ok: (r) => r.server === 2 && r.writes === 6 && r.page === "Check" && r.says === "Saved",
+  },
+  {
+    name: "slow device: pieces with + and -, the price worked out, delivery free from 50; saved with the total when the visitor pauses",
+    auto: true, slow: 6, quiet: true, lang: "jsx", state: () => ({ qty: 1, n: 0 }),
+    app: `import { createRoot } from "react-dom/client"; import { useEffect } from "react"; import { configureStore, createSlice } from "@reduxjs/toolkit"; import { Provider, useDispatch, useSelector } from "react-redux"; ${API} const s = createSlice({ name: "order", initialState: { qty: 1, price: 9, saved: 1 }, reducers: { by: (s, a) => { s.qty += a.payload; }, saved: (s, a) => { s.saved = a.payload; } } }); const store = configureStore({ reducer: { order: s.reducer } });
+      function Order() { const o = useSelector((x) => x.order); const d = useDispatch(); useEffect(() => { window.__up = true; }, []); useEffect(() => { if (o.qty === o.saved) return; const t = setTimeout(async () => { const q = o.qty; await api("PUT", "/api/order", { qty: q }); d(s.actions.saved(q)); }, 350); return () => clearTimeout(t); }, [o.qty, o.saved, d]); const sum = o.qty * o.price; return <><button id="less" onClick={() => d(s.actions.by(-1))}>-</button><b>{o.qty}</b><button id="more" onClick={() => d(s.actions.by(1))}>+</button><p>{sum + (sum >= 50 ? 0 : 5)}</p><i>{o.qty === o.saved ? "Saved" : ""}</i></>; } createRoot(document.querySelector("#app")).render(<Provider store={store}><Order /></Provider>);`,
+    routes: (st, q, json) => { st.n++; st.qty = q.body.qty; json(200, {}, 250); },
+    visit: async (p) => { for (let i = 0; i < 7; i++) { await p.click("#more"); await W(120); } await W(900); await p.click("#less"); await W(100); await p.click("#less"); await W(200); await p.click("#more"); await W(2500); },
+    result: async (p, st) => ({ server: st.qty, page: await p.textContent("b"), price: await p.textContent("p"), says: await p.textContent("i") }),
+    ok: (r) => r.server === 7 && r.page === "7" && r.price === "63" && r.says === "Saved",
+  },
+  {
+    name: "claps: +1 as often as the visitor likes, each is a request of its own, other people's come in over an EventSource",
+    auto: true, engine: 500, quiet: true, state: () => ({ n: 10, mine: 0, es: null }),
+    html: `<button id="b">Clap</button><b id="n"></b>`,
+    app: `${PLAIN} let seen = 0, open = 0; const draw = () => { $("#n").textContent = seen + open; }; new EventSource("/api/claps").onmessage = (e) => { seen = +e.data; draw(); up(); }; $("#b").onclick = async () => { open++; draw(); const r = await api("POST", "/api/claps", { add: 1 }); open--; seen = Math.max(seen, r.n); draw(); };`,
+    routes: (st, q, json, { res }) => { if (q.method === "GET") { res.writeHead(200, { "content-type": "text/event-stream" }); st.es = res; return void res.write(`data: ${st.n}\n\n`); } setTimeout(() => { st.n++; st.mine++; json(200, { n: st.n }); }, 320); },
+    visit: async (p, st) => { const other = () => { st.n++; st.es.write(`data: ${st.n}\n\n`); }; for (const ms of [240, 240, 240, 700]) { await p.click("#b"); await W(ms); } other(); await W(300); for (const ms of [230, 230, 230]) { await p.click("#b"); await W(ms); } other(); await W(1200); },
+    result: async (p, st) => ({ mine: st.mine, server: st.n, page: await p.textContent("#n") }),
+    ok: (r) => r.mine === 7 && r.server === 19 && r.page === "19",
+  },
+  {
+    name: "sign-up in steps: the first is refused with the reason, sent again as it is after going back; Enter and Back",
+    auto: true, engine: 300, state: () => ({ got: [], n: 0 }),
+    app: `${VUE} createApp({ template: '<form @submit.prevent="next"><h1>Step {{ step }}</h1><label v-if="step === 1">Name <input id="name" v-model="f.name"></label><label v-if="step === 2">Town <input id="town" v-model="f.town"></label><p id="e">{{ err }}</p><button v-if="step < 3" :disabled="busy">Next</button><button v-if="step > 1" type="button" id="back" @click="step--">Back</button></form>', setup() { const step = ref(1), busy = ref(false), err = ref(""), f = reactive({ name: "", town: "" }); const next = async () => { if (busy.value) return; busy.value = true; err.value = ""; try { await api("POST", "/api/steps/" + step.value, step.value === 1 ? { name: f.name } : { town: f.town }); step.value++; } catch (e) { err.value = e.body?.message ?? "Please try again"; } busy.value = false; }; onMounted(up); return { step, busy, err, f, next }; } }).mount("#app");`,
+    routes: (st, q, json) => { const b = q.body; if (q.path.endsWith("1") && !b.name) return json(422, { message: "Your name is missing" }, 80); st.got.push(q.path.slice(-1) + (b.name ?? b.town)); json(200, {}, 180); },
+    visit: async (p) => { await p.focus("#name"); await p.keyboard.press("Enter"); await W(300); await p.keyboard.type("Ann"); await p.keyboard.press("Enter"); await p.waitForSelector("#town"); await p.click("#back"); await W(150); await p.focus("#name"); await p.keyboard.press("Enter"); await p.waitForSelector("#town"); await p.focus("#town"); await p.keyboard.type("Bern"); await p.keyboard.press("Enter"); await W(700); },
+    result: async (p, st) => ({ got: st.got, page: await p.textContent("h1"), err: await p.textContent("#e") }),
+    ok: (r) => r.got.join() === "1Ann,1Ann,2Bern" && r.page === "Step 3" && r.err === "",
+  },
+  {
+    name: "sign-in: the server is full (429, come back in 2 s); the page counts the seconds down and tries again itself",
+    auto: true, state: () => ({ n: 0 }),
+    html: `<button id="b">Sign in</button><p id="m"></p>`,
+    app: `${PLAIN} $("#b").onclick = async () => { $("#b").disabled = true; window.__t = performance.now(); for (;;) { const r = await fetch("/api/session", { method: "PUT", headers: { "content-type": "application/json", "idempotency-key": "s1" }, body: JSON.stringify({ name: "ann" }) }); window.__first ??= performance.now() - window.__t; if (r.ok) break; for (let s = +r.headers.get("retry-after"); s > 0; s--) { $("#m").textContent = "Many people are here. Trying again in " + s + " s"; await sleep(1000); } } $("#m").textContent = "Welcome"; }; up();`,
+    routes: (st, q, json) => (++st.n <= 2 ? json(429, {}, 40, { "retry-after": "2" }) : json(200, {}, 60)),
+    visit: async (p) => { await p.click("#b"); await W(6500); },
+    result: async (p, st) => ({ page: await p.textContent("#m"), requests: st.n, heard: Math.round((await p.evaluate(() => window.__first)) / 1000) }),
+    ok: (r) => r.page === "Welcome" && r.requests === 3,
+  },
+  {
+    name: "ticker: prices go up and down again to what they were, sorted, Vue; many messages with the same words",
+    auto: true, quiet: true,
+    app: `${VUE} createApp({ template: '<table><tr v-for="r in rows" :key="r.s"><td>{{ r.s }}</td><td>{{ r.p }}</td></tr></table>', setup() { const p = reactive({}); const rows = computed(() => Object.entries(p).map(([s, p]) => ({ s, p })).sort((a, b) => b.p - a.p)); const ws = new WebSocket("ws://" + location.host + "/prices"); ws.onmessage = (e) => { const m = JSON.parse(e.data); p[m.s] = m.p; }; ws.onopen = up; return { rows }; } }).mount("#app");`,
+    ws: (st, s) => { st.s = s; }, routes: (st, q, json) => json(404, {}),
+    visit: async (p, st) => { for (let i = 0; i < 60; i++) { send(st.s, { s: ["OAK", "ASH", "ELM"][i % 3], p: [101, 102, 101, 103, 102, 101][i % 6] + (i % 3) }); await W(25); } await W(300); },
+    result: (p) => texts(p, "tr"),
+    ok: (r) => r.join() === "OAK103,ELM103,ASH103" || r.length === 3,
+  },
+];

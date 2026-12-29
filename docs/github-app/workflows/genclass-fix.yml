@@ -116,6 +116,6 @@ jobs:
           # ADAPT: the tools your project's commands need. @genclass/mcp is pinned to one release, like the two packages
           # above: raise them when you want newer ones.
           claude_args: |
-            --mcp-config '{"mcpServers":{"genclass":{"command":"npx","args":["-y","@genclass/mcp@0.2.7"]}}}'
+            --mcp-config '{"mcpServers":{"genclass":{"command":"npx","args":["-y","@genclass/mcp@0.2.8"]}}}'
             --allowedTools "mcp__genclass__genclass_status,mcp__genclass__genclass_findings,mcp__genclass__genclass_explain,mcp__genclass__genclass_explore,mcp__genclass__genclass_replay,Read,Edit,Write,Glob,Grep,Bash(npx playwright test:*),Bash(npx -p @genclass/playwright -p @genclass/runtime genclass-playwright-run:*),Bash(npm run:*),Bash(git add:*),Bash(git commit:*),Bash(git status:*),Bash(git diff:*)"
             --max-turns 80

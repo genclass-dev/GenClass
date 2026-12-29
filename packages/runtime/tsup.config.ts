@@ -22,7 +22,7 @@ const pkg = JSON.parse(readFileSync(resolve("package.json"), "utf8")) as { versi
 // The script-tag builds write into dist/ next to the main build, whose clean leaves them alone (the configs run in
 // parallel): remove their old outputs here, before any build starts.
 try {
-  for (const f of readdirSync("dist")) if (f.startsWith("genclass.global")) rmSync(join("dist", f), { force: true });
+  for (const f of readdirSync("dist")) if (f.startsWith("genclass.global") || f.startsWith("text-")) rmSync(join("dist", f), { force: true });
 } catch {
   /* no dist yet */
 }
@@ -52,7 +52,10 @@ const ortNoAssets = {
   setup(build: { onLoad(o: { filter: RegExp }, cb: (a: { path: string }) => Promise<{ contents: string; loader: "js" }>): void }) {
     build.onLoad({ filter: /[\\/]onnxruntime-web[\\/]dist[\\/][^\\/]+\.m?js$/ }, async (args) => {
       const src = await readFile(args.path, "utf8");
-      return { contents: `const ${ORT_URL_VAR} = [import.meta.url][0];\n${src.split("import.meta.url").join(ORT_URL_VAR)}`, loader: "js" };
+      // Its Node branches go through a `typeof require ? require : ...` shim. An ES module has no `require` but a global
+      // one: named so, esbuild no longer sees one here and leaves its own copy of the shim out of an app's first load.
+      const text = src.replace(/(typeof |\?|return )require\b/g, "$1globalThis.require");
+      return { contents: `const ${ORT_URL_VAR} = [import.meta.url][0];\n${text.split("import.meta.url").join(ORT_URL_VAR)}`, loader: "js" };
     });
   },
 };
@@ -65,6 +68,42 @@ const ortFromCdnDir = {
   name: "genclass-ort-from-cdn-dir",
   setup(build: { onResolve(o: { filter: RegExp }, cb: (a: { path: string }) => { path: string; external: boolean }): void }) {
     build.onResolve({ filter: /^onnxruntime-web\/(webgpu|wasm)$/ }, (args) => ({ path: `./cdn/ort-${args.path.endsWith("/wasm") ? "wasm" : "webgpu"}.js`, external: true }));
+  },
+};
+
+// The text model's host is a build of its own (dist/text-model.js and its text-* chunks). In the main build it would
+// share chunks with the runtime, and every app would load it at start although only src/model/start.ts asks for it, when
+// an app uses the text model.
+// Its error classes are the main build's (dist/model/errors.js): `instanceof` on the exported classes would fail on a copy.
+const sharedErrors = {
+  name: "genclass-shared-errors",
+  setup(build: { onResolve(o: { filter: RegExp }, cb: (a: { path: string; importer: string }) => { path: string; external: boolean } | undefined): void }) {
+    build.onResolve({ filter: /^\.\/error-types\.js$/ }, (args) => (args.importer.includes(`${sep}src${sep}model${sep}`) ? { path: "./model/errors.js", external: true } : undefined));
+  },
+};
+const textModel = {
+  name: "genclass-text-model",
+  setup(build: { onResolve(o: { filter: RegExp }, cb: (a: { path: string }) => { path: string; external: boolean; sideEffects: boolean }): void }) {
+    build.onResolve({ filter: /^\.\/(model\/)?lazy\.js$/ }, () => ({ path: "./text-model.js", external: true, sideEffects: false }));
+  },
+};
+
+// The default model (dist/reflex/index.js), the flow expectations (dist/learn/flows.js) and the situation code
+// (dist/situation/index.js) are builds of their own for the same reason: they use some of the runtime's helpers
+// (src/situation/, src/util.ts). Shared with the main build,
+// those helpers became files of their own in every app's first load, each compressed alone (1.5 KB gzip more). Here each
+// file carries its own copy of the few it needs (6 KB gzip in the model's, which loads after init) and imports nothing;
+// the copies hold no state the runtime would miss.
+const ownFiles = {
+  name: "genclass-own-files",
+  setup(build: { onResolve(o: { filter: RegExp }, cb: (a: { path: string; importer: string; kind: string }) => { path: string; external: boolean } | undefined): void }) {
+    build.onResolve({ filter: /^\.\/(index|learn\/flows|situation\/index)\.js$/ }, (args) => {
+      if (args.kind !== "dynamic-import") return undefined;
+      if (args.path !== "./index.js") return { path: args.path, external: true };
+      return args.importer.endsWith(`${sep}reflex${sep}start.ts`) ? { path: "./reflex/index.js", external: true } : undefined;
+    });
+    // the weights stay a file next to the model (src/reflex/index.ts `load`)
+    build.onResolve({ filter: /^\.\/weights\.js$/ }, (args) => (args.kind === "dynamic-import" ? { path: args.path, external: true } : undefined));
   },
 };
 
@@ -90,14 +129,22 @@ const SINK_ENTRIES = {
 // inlines dynamic imports in IIFE output, which would put the whole chunk in the script tag: the stub's
 // `import("./index.js")` stays external there (never called: src/cdn/global.ts registers a loader that fetches
 // dist/visual/index.js from the script's base URL, as for the devtools overlay).
-// The interaction analytics chunk (dist/analytics/index.js, docs/runtime/ANALYTICS.md) is kept out the same way.
+// The interaction analytics chunk (dist/analytics/index.js, docs/runtime/ANALYTICS.md) is kept out the same way. The
+// situation code (src/situation/index.ts) too, also for the tag's createRuntime(), which the ESM one has inside. And the
+// text model's code (dist/text-model.js) and the flow expectations (dist/learn/flows.js): few pages turn them on.
 const visualExternal = {
   name: "genclass-visual-external",
-  setup(build: { onResolve(o: { filter: RegExp }, cb: (a: { path: string; importer: string }) => { path: string; external: boolean } | undefined): void }) {
+  setup(build: {
+    onResolve(o: { filter: RegExp }, cb: (a: { path: string; importer: string; kind: string }) => { path: string; external?: boolean; namespace?: string } | undefined): void;
+    onLoad(o: { filter: RegExp; namespace: string }, cb: () => { contents: string }): void;
+  }) {
     build.onResolve({ filter: /^\.\/index\.js$/ }, (args) => {
-      for (const dir of ["visual", "analytics", "watch"]) if (args.importer.endsWith(`${sep}${dir}${sep}start.ts`)) return { path: `./${dir}/index.js`, external: true };
+      for (const dir of ["visual", "analytics", "watch", "reflex"]) if (args.importer.endsWith(`${sep}${dir}${sep}start.ts`)) return { path: `./${dir}/index.js`, external: true };
       return undefined;
     });
+    build.onResolve({ filter: /^\.\/situation\/index\.js$/ }, (args) => (args.kind === "dynamic-import" ? { path: args.path, external: true } : { path: args.path, namespace: "genclass-none" }));
+    build.onResolve({ filter: /^\.\/(lazy|learn\/flows)\.js$/ }, (args) => (args.kind === "dynamic-import" ? { path: args.path, external: true } : undefined));
+    build.onLoad({ filter: /.*/, namespace: "genclass-none" }, () => ({ contents: "export const situationCode = undefined;" }));
   },
 };
 
@@ -133,6 +180,7 @@ export default defineConfig([
       "devtools/index": "src/devtools/index.ts",
       discover: "src/discover/entry.ts",
       worker: "src/model/worker.ts",
+      "model/errors": "src/model/error-types.ts",
       ...SINK_ENTRIES,
       // measured visual checks: the lazy chunk (one file, no static imports) and the public checkPage entry
       "visual/index": "src/visual/index.ts",
@@ -152,16 +200,53 @@ export default defineConfig([
     platform: "browser",
     splitting: true,
     sourcemap: true,
-    // the CDN builds below write into dist/ too, in parallel
-    clean: ["!cdn/**", "!genclass.global*"],
-    treeshake: true,
+    // the builds below write into dist/ too, in parallel
+    clean: ["!cdn/**", "!genclass.global*", "!text-*", "!reflex/**", "!learn/**", "!situation/**"],
+    // a chunk is imported only for what it exports (package.json "sideEffects" says the same to an app's bundler): a bare
+    // `import "./chunk"` that is left over would put, for example, the text model's error classes into every first load
+    treeshake: { moduleSideEffects: "no-external" },
     external: ["react", "redux", "zustand"],
     // onnxruntime-web is a dependency, which tsup would leave external as is: ortFromCdnDir rewrites it instead
     noExternal: [/^onnxruntime-web/],
-    esbuildPlugins: [ortFromCdnDir as never],
+    esbuildPlugins: [ortFromCdnDir as never, textModel as never, ownFiles as never],
     // the version as a constant for modules that must not import src/version.ts (src/sinks/webhook.ts: an adapter
     // that shared a chunk with the runtime would split that chunk out of every app's first load)
     define: { __GENCLASS_PKG_VERSION__: JSON.stringify(pkg.version) },
+  },
+  {
+    entry: { "text-model": "src/model/lazy.ts" },
+    format: ["esm"],
+    target: "es2022",
+    platform: "browser",
+    splitting: true,
+    sourcemap: true,
+    clean: false,
+    dts: false,
+    treeshake: true,
+    noExternal: [/^onnxruntime-web/],
+    esbuildPlugins: [ortFromCdnDir as never, sharedErrors as never],
+    esbuildOptions: (o) => void (o.chunkNames = "text-[name]-[hash]"),
+  },
+  {
+    entry: {
+      // the default model, loaded right after init: features, inference and request order first, its int8 weights next
+      "reflex/index": "src/reflex/index.ts",
+      "reflex/weights": "src/reflex/weights.ts",
+      // the flow expectations, loaded only with learn.expectations
+      "learn/flows": "src/learn/flows.ts",
+      // the situation code, loaded with the text model or an app's own decider (Reflex carries its own copy)
+      "situation/index": "src/situation/index.ts",
+    },
+    format: ["esm"],
+    target: "es2022",
+    platform: "browser",
+    splitting: false, // one file each: no chunk between them either
+    minify: true, // the script tag loads them as they are
+    sourcemap: true,
+    clean: false,
+    dts: false,
+    treeshake: true,
+    esbuildPlugins: [ownFiles as never],
   },
   globalBuild(false),
   globalBuild(true),

@@ -35,10 +35,10 @@ export const ANALYTICS_RUNTIME = "0.3.0-beta.1";
 /**
  * The runtime the snippets install: always the newest release on npm, prerelease or not (release.yml: set it with
  * RUNTIME_ON_NPM after each publish). The script tag pins it: the unversioned jsDelivr URL serves npm's `latest`
- * and may serve an older release from the CDN cache. 0.3.5 is `latest` (2026-12-25), so the npm and npx commands name
+ * and may serve an older release from the CDN cache. 1.0.0 is `latest` (2026-12-27), so the npm and npx commands name
  * no dist-tag; if a later line ships as prereleases first, RUNTIME_PKG names its tag (`@beta`) until its release.
  */
-export const SNIPPET_RUNTIME = "0.3.5";
+export const SNIPPET_RUNTIME = "1.0.0";
 export const RUNTIME_PKG = "@genclass/runtime";
 /** Turns live fixing on in an app that is set up: init again, which switches what it added to guard, in place. Never heal, which is experimental. */
 export const FIX_COMMAND = `npx ${RUNTIME_PKG} init --mode guard`;
@@ -76,7 +76,7 @@ export const LOGO =
   `<a class="logo" href="https://genclass.dev/">${markSvg(24)}GenClass</a>`;
 
 /** The MCP server for coding agents, pinned as its own install blocks pin it (packages/mcp/src/clients.ts). */
-export const MCP_PKG = "@genclass/mcp@0.2.7";
+export const MCP_PKG = "@genclass/mcp@0.2.8";
 
 /** The package names and URLs installPrompt names; passed in, so the page script runs the same function. */
 export interface PromptNames {
@@ -1281,6 +1281,7 @@ const DASH_JS = `
   var SLOTS = ["duplicate", "stale", "failing", "slow", "conflict"], BASE_SLOTS = SLOTS;
   var ACTIONS = { coalesce: "Merged a repeated request", discard: "Dropped a stale write", defer: "Waited for related requests", delay: "Delayed a request",
     retry: "Retried a failed request", serve_cached: "Answered from cache", block: "Blocked a request", hedge: "Sent a backup request", rollback: "Rolled back a write", resync: "Re-synced state",
+    again: "Showed the newest data again", skip: "Ignored a second press",
     check_fix: "Fixed a measured check" };
   // a card shows the usual fix's first sentence; the copied prompts and the Markdown keep all of it
   function first(s){ var i = (s || "").search(/\\. [A-Z]/); return i < 0 ? s || "" : s.slice(0, i + 1); }

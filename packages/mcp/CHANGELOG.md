@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.8 (2026-12-27)
+
+- **Likely detections, possible ones, and those about a response the page ignored are separate findings.** The first one
+  seen kept its title and evidence, so an old answer that the page ignored could hide a later one that it really wrote.
+  `genclass_explain` says when the page wrote no state from the response (from runtime 1.0.0 on).
+- Runs and prints `@genclass/runtime` 1.0.0.
+
 ## 0.2.7 (2026-12-25)
 
 - **`genclass_scan` is for your own site or one you have permission to check.** The server's instructions and the

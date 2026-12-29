@@ -40,7 +40,7 @@ results are in section 7 and in [RESULTS.md](RESULTS.md) section 18.
 ## 1. Setup
 
 ```bash
-claude mcp add genclass -- npx -y @genclass/mcp@0.2.7   # or: npx -y @genclass/mcp@0.2.7 init  (writes .mcp.json and .claude/skills/genclass/SKILL.md)
+claude mcp add genclass -- npx -y @genclass/mcp@0.2.8   # or: npx -y @genclass/mcp@0.2.8 init  (writes .mcp.json and .claude/skills/genclass/SKILL.md)
 ```
 
 Or as a Claude Code plugin from this repository's marketplace (`.claude-plugin/marketplace.json`; the plugin is
@@ -52,7 +52,7 @@ the procedure (section 4.2) and does not need the plugin: `init` writes it into 
 `npx skills add genclass-dev/GenClass` installs the repository-root copy (`skills/genclass/SKILL.md`, kept
 identical to the plugin's by the version sync) through a skill directory. Other clients
 (Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Cline, Goose, Zed, JetBrains, OpenCode): the install blocks in
-[packages/mcp/README.md](../../packages/mcp/README.md#install), or `npx -y @genclass/mcp@0.2.7 config <client>`.
+[packages/mcp/README.md](../../packages/mcp/README.md#install), or `npx -y @genclass/mcp@0.2.8 config <client>`.
 Every launcher is pinned to the release. `packages/mcp/server.json` is the entry for the official MCP Registry
 (published by the release workflow with GitHub OIDC after the npm package); the listings for other directories are
 drafted in [docs/adoption/listings/mcp.md](../adoption/listings/mcp.md).
@@ -79,7 +79,7 @@ idempotent and returns that runtime here. `genclass_setup` prints this form, bec
 production, where `GenClass.init()` would run for every visitor and send anonymous diagnostics from public hosts by default.
 
 An app that already has GenClass gets the link written for it: `npx @genclass/runtime init --agent-link`
-(`bin/lib/agent-link.mjs`; `npx -y @genclass/mcp@0.2.7 init` and the `genclass` command's coding agent step run it) puts
+(`bin/lib/agent-link.mjs`; `npx -y @genclass/mcp@0.2.8 init` and the `genclass` command's coding agent step run it) puts
 three lines right after the `/auto` import, or after a top-level `const rt = GenClass.init(...)`, with init's marker:
 `import { GenClass } from "@genclass/runtime"`, `import { connectAgent } from "@genclass/runtime/agent"` and
 `if (import.meta.env.DEV && GenClass.runtime) connectAgent(GenClass.runtime)` (Next.js and webpack:
@@ -134,7 +134,8 @@ lists. It never writes to the event log and never feeds a situation, a decision 
 - **Errors** with their stack (read from the page's own `error` / `unhandledrejection` dispatch of that error, never
   an older one with the same message) and the causal chain (newest first: request keys and user actions).
 - **Snapshots** at quiet points (no event for `settleMs`, default 400 ms; nothing in flight or held; no pending app
-  timer of at most 1 s, so a debounced search is not snapshotted before its request): store fields (registered or
+  timer of at most 1 s, so a debounced search is not snapshotted before its request; no report still waiting for what
+  the page does with a response, for at most two seconds, CONTRACT.md section 8): store fields (registered or
   discovered) as the runtime's redacted summary, at most 1,000 of them and 96,000 characters, taken in an order that
   does not depend on when they were written (registered stores, then discovered component state, then other discovered
   stores such as Redux; shallower paths first, so a cache's deep records go last; then by path), with the count left
@@ -252,7 +253,7 @@ start), `clear`. Local processes of the same user only (section 6).
 
 ### 4.4 Command and push
 
-- `genclass-mcp` is the command inside `@genclass/mcp`, run as `npx -y @genclass/mcp@0.2.7 <command>`: give npx
+- `genclass-mcp` is the command inside `@genclass/mcp`, run as `npx -y @genclass/mcp@0.2.8 <command>`: give npx
   the package's name, as in that line.
 - `genclass-mcp` runs the server on stdio. `genclass-mcp init [--hook] [--no-skill]` adds it to `.mcp.json`
   (merging), writes the `genclass` skill to `.claude/skills/genclass/SKILL.md` (the package's copy with a

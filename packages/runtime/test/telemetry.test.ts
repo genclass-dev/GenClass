@@ -296,6 +296,28 @@ describe("telemetry: batching, flush and page exit", () => {
 });
 
 describe("telemetry: event shapes and the situation text", () => {
+  it("a report that waited for what the page does with an answer (CONTRACT §8) is sent once, for the page it was decided on", async () => {
+    const { rt, clock, transport, server, g, fetch } = tsetup({ mode: "observe", script: defaultScript({ delivery: { diagnosis: "stale", action: "discard" } }) });
+    server.on("GET", "/api/search", (r) => ({ body: { items: [r.url.search] }, latency: r.url.search === "?q=a" ? 600 : 100 }));
+    const st = rt.atom("search", { items: [] as string[] });
+    const load = (q: string) => rt.user({ kind: "type", target: "input", value: q }, () => void fetch(`/api/search?q=${q}`).then(async (r) => ((await r.json()) as { items: string[] })).then((d) => void (q === "a" || st.set(d))));
+    load("z");
+    await clock.advance(300);
+    load("a");
+    await clock.advance(20);
+    load("ab");
+    await clock.advance(700);
+    expect(rt.decisions()).toHaveLength(1);
+    (g.location as { pathname: string }).pathname = "/checkout"; // the user moves on while the report waits
+    await clock.advance(2000);
+    await rt.telemetry!.flush();
+    expect(ofType(transport, "decision")).toMatchObject([{ trigger: "delivery", route: "/search" }]);
+    const sent = ofType(transport, "detect") as Record<string, unknown>[];
+    expect(sent).toMatchObject([{ diagnosis: "stale", p: 0.97, tier: "possible" }]);
+    // TELEMETRY.md: why it is "possible" is not sent
+    expect(Object.keys(sent[0]).filter((k) => sent[0][k] !== undefined).sort()).toEqual(expect.not.arrayContaining(["wroteNothing"]));
+  });
+
   it("with include.situation, a decision carries the exact redacted situation text the model received, its answers and the gate", async () => {
     const { rt, clock, transport, decider } = tsetup(
       { triage: "always", policy: { holdWrites: true }, script: defaultScript({ mutation: { diagnosis: "stale", action: "discard" } }) },
@@ -565,6 +587,17 @@ describe("telemetry: volume (TELEMETRY.md, Volume): routine decision records sam
     expect(all.decisions).toHaveLength(20);
   });
 
+  it("an engine without a per-minute limit sends no more detections than the text model could: 30 a minute, all counted", async () => {
+    const r = await run(240, 500, { script: STALE }, { maxDecisions: Infinity, decisionSample: 1 }); // two minutes at 2 a second
+    expect(r.detects).toHaveLength(60);
+    expect(r.detects.map((e) => e.decision)).toEqual(r.decisions.map((e) => e.id));
+    expect(r.sum.counts.detections).toBe(240);
+    expect(r.sum.telemetry).toMatchObject({ decisionRecords: 60, decisionsCapped: 180 });
+    // what GenClass did is never left out
+    const vetoed = await run(80, 500, { mode: "guard", onBeforeAction: () => false, script: STALE });
+    expect(ofType(vetoed.transport, "veto")).toHaveLength(80);
+  });
+
   it("detections after the routine cap is reached still go, with their decision records", async () => {
     // 10 routine decisions fill a cap of 3, then 5 detections, then routine again
     let stale = false;
@@ -603,7 +636,7 @@ describe("telemetry: volume (TELEMETRY.md, Volume): routine decision records sam
     const rt = createRuntime({
       clock,
       global: makeGlobal(new FakeServer(clock), { navigator: { deviceMemory: 2 }, crypto: globalThis.crypto }),
-      model: {},
+      model: { engine: "text" },
       report: "silent",
       observe: { fetch: false, timers: false },
       telemetry: { transport },

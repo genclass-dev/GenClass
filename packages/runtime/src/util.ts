@@ -286,6 +286,59 @@ export function isSensitivePath(path: string, value?: unknown): boolean {
 /** Default redactor: values whose leaf field names a secret (see isSensitivePath). */
 export const defaultRedact: Redactor = (path, value) => (isSensitivePath(path, value) ? REDACTED : value);
 
+/** Query and fragment values of URLs in free text → "…" (sink evidence, OPTIONS-SPEC §4.10). */
+export function redactUrlText(t: string): string {
+  return String(t).replace(/([?&#][^=&#\s"]+)=([^&#\s"]*)/g, (_m, k: string) => `${k}=…`);
+}
+
+/** Where the value at `i` ends: a quoted text, a list or an object as a whole, else a word (`phrase`: until the clause ends). */
+function valueEnd(s: string, i: number, phrase: boolean): number {
+  if (s[i] !== "[" && s[i] !== "{") {
+    const one = phrase ? /"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|(?:[^,;}&\n.]|\.(?!\s|$))*/y : /"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|(?:(?:Bearer|Basic) )?[^\s,;}&]*/y;
+    one.lastIndex = i;
+    one.exec(s);
+    return one.lastIndex;
+  }
+  for (let depth = 0; i < s.length; i++) {
+    if (s[i] === '"') i = valueEnd(s, i, false) - 1;
+    else if ("[{".includes(s[i])) depth++;
+    else if ("]}".includes(s[i]) && !--depth) return i + 1;
+  }
+  return i;
+}
+
+/**
+ * Text an app wrote itself (the message of an error, a button's words) without what looks like a secret: the values in
+ * a URL, what stands behind a name that means one (`token: …`, `"password":"…"`, `Bearer …`), in an object also what
+ * says who somebody is (`"phone":"…"`), e-mail addresses, phone, card, bank account and social security numbers, opaque
+ * credentials, and the piece of a text that JSON.parse() could not read. A name or an address in prose stays.
+ */
+export function scrub(t: string): string {
+  const named = /([\w-]{1,40}(?: [\w-]{1,40})?)(\\*["']?\s*[:=]\s*\\*| ["'`]?(?=[^\s"'`]{0,99}\d))/g;
+  const s = redactUrlText(t.slice(0, 2000))
+    .replace(/\/\/[^\s/@]{1,99}@/g, `//${REDACTED}@`)
+    .replace(/[\w.+-]{1,64}(?:@|%40)[\w-]+(\.[\w-]+)+/gi, REDACTED)
+    .replace(/(, (?:\.{3})?")[^<][^]*("(?:\.{3})? is not valid JSON)/, "$1…$2")
+    .replace(/\b(code:? )\d{6}\b/gi, `$1${REDACTED}`);
+  let out = "";
+  let from = 0;
+  for (let m = named.exec(s); m; m = named.exec(s)) {
+    const [all, name, sep] = m;
+    const at = (named.lastIndex = m.index + all.length); // ("failed: token=…": the value may be the next name)
+    const is = /[:=]/.test(sep);
+    const secret = (isSensitiveName(name) && !/^unexpected /i.test(name)) || /credential|phrase|mnemonic|^bearer$/i.test(name);
+    if (!secret && !(is && /["']/.test(sep + s[at]) && /^((first|last|full|user|sur)[_-]?)?name$|phone|mobile|address|street|birth|^dob$/i.test(name))) continue;
+    const end = is ? valueEnd(s, at, sep.includes(":") && /pass|pwd|secret|phrase|mnemonic/i.test(name)) : at + /^[^\s"'`,;)]*/.exec(s.slice(at))![0].length;
+    if (!is && end - at < 4) continue; // ("token 3")
+    out += s.slice(from, at) + REDACTED;
+    named.lastIndex = from = end;
+  }
+  return (out + s.slice(from))
+    .replace(/\b[A-Z]{2}\d\d(?: ?[A-Z\d]{4}){2,7}(?: ?[A-Z\d]{1,4})?\b|\b\d(?:[ -]?\d){12,18}\b|\b\d{3}-\d\d-\d{4}\b|\+\d[\d ().-]{7,}\d|\(?\b\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b/g, REDACTED)
+    .replace(/[\w.+=-]{20,}/g, (w) => ((w.match(/\d/g) ?? []).length > 2 && /[A-Za-z]/.test(w) && !/\.(m?js|css|html?)$/.test(w) ? REDACTED : w))
+    .replace(/\/([\w%~-]{8,})(?![\w.%~-])/g, (w, seg: string) => (/[a-z]/i.test(seg) && isIdSegment(seg) ? "/:id" : w));
+}
+
 // -------------------------------------------------------------------------------------- descriptions
 
 const ID_KEYS = ["id", "_id", "key", "uuid", "slug", "name", "title", "label"];

@@ -194,7 +194,7 @@ Limits, as they are today:
   runtime next to the fixture's. The fixture's sees network, user actions and what automatic discovery finds; stores
   the app registered with `rt.atom` or `rt.guard` on its own runtime are not visible to it. React component state is
   one of the things discovery finds, and two runtimes on a page have to share React's hooks for that: they do when the
-  one your tests use is newer than 0.3.5. With 0.3.5 or older the fixture's runtime cannot tell which response wrote
+  one your tests use is 0.3.6 or newer. With 0.3.5 or older the fixture's runtime cannot tell which response wrote
   React's state, and the file says so (not checked in full, below), so update `@genclass/runtime` in the project the
   tests run from. An app integrated through the script tag (`window.GenClass`) shares the fixture's runtime.
 - The witnesses need writes the runtime can attribute to a response (registered or discovered state). Apps whose

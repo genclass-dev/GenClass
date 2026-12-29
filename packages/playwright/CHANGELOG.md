@@ -22,7 +22,7 @@ Changes to `@genclass/playwright`, the Playwright reporter for
   recorded. GenClass was only on the blank page that such a window shows first.
 - **An app that starts GenClass itself from npm** (`import "@genclass/runtime/auto"`) hid which response wrote React's
   state from the fixture's runtime, so a stale response over newer React state was not reported there. The fix is in
-  the runtime (the release after 0.3.5); with an older one the race file and the report now say that the test was not
+  the runtime (0.3.6); with an older one the race file and the report now say that the test was not
   checked in full, and what to update.
 - **`genclass-playwright-run` stops when the runtime it found is older than 0.3.0-beta.1** (exit code 2, nothing is
   run, and the message names the version, the directory and what to install), like the fixture. It ran the suite,
