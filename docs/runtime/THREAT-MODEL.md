@@ -1,7 +1,7 @@
 # GenClass threat model
 
 What could go wrong, or be made to go wrong, when `@genclass/runtime` runs in a web app; what the code does about it;
-and what remains. It covers the runtime on `main` (1.0.0 is npm's `latest`), its built-in decision engine
+and what remains. It covers the runtime on `main` (the 0.3 line is npm's `latest`), its built-in decision engine
 (Reflex, 1.0.0), the text model package it loads on demand (`@genclass/runtime-model` 0.2.0), the telemetry collector
 and the CLI's account commands. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x. Companion documents:

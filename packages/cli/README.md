@@ -427,8 +427,9 @@ The first `npx genclass` or `npx genclass setup` on a terminal also installs it 
 | `npx genclass remove` | take GenClass out of the app again, this command with it |
 | `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
-Options: `--app <name>`, `--range 24h|7d|30d|90d|1y` (recordings are kept 30 days, so `sessions` and `brief` take up to
-`30d`), `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
+Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
+
+Recordings are kept 30 days, so `sessions` and `brief` take a range of up to `30d`.
 
 Exit codes: 0 when the command did its work, 1 when it failed (`scan`: when it found problems), 2 for a command, an
 option or a value it cannot use, and for a scan that could not run. Signed out, a command that needs the
