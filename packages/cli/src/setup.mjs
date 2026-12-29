@@ -185,16 +185,21 @@ export async function status(o = {}) {
     if (look) (look.found === "here" ? note : warn)(siteWords(look));
     else if (waits) note(`Published it already? ${hint("status --url <address>")} and I read the live site and say why nothing has arrived.`);
     for (const l of commandLines(state)) note(l);
+    if (live(state)) out(`  ${c.gray("Bugs to fix, with their code:")} ${c.cyan(homeOpen() ? "brief" : "npx genclass brief")}`);
     if (!o.all) out(`  ${c.gray("Every part:")} ${c.cyan(homeOpen() ? "status --all" : "npx genclass status --all")}`);
     out();
   } else {
     const lines = commandLines(state);
     if (lines.length) out();
     for (const l of lines) note(l);
+    if (live(state)) out(`  ${c.gray("Bugs to fix, with their code:")} ${c.cyan(homeOpen() ? "brief" : "npx genclass brief")}`);
     closing(state);
   }
   return 0;
 }
+
+/** Whether this folder's app has sent something: only then is there anything to brief on. */
+const live = (state) => !!state.app.token && state.steps.find((s) => s.id === "dashboard")?.state === "done";
 
 /**
  * `genclass setup` (and `genclass` on a terminal): walks the steps. `runSuggest` runs the suggestions step (passed in

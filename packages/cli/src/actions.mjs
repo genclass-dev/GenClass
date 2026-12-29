@@ -30,6 +30,7 @@ import { BUILD, SKILL_FILE, WORKFLOW_FILE } from "./assets.mjs";
 import { planAgentLink } from "../../runtime/bin/lib/agent-link.mjs";
 import { accountPaid, agentConfigs, appPlanOffer, freeCovers, MORE_APPS, WORKFLOW_PATH } from "./state.mjs";
 import { agree, bad, clean, good, note, planCard, PROMPT, spinner, typed, warn } from "./tui.mjs";
+import { nameKey } from "./name.mjs";
 import { lookAtSite, publicUrl, siteOf, siteWords } from "./live-site.mjs";
 import { keepCommand } from "./repo.mjs";
 import { saveNotes } from "./store.mjs";
@@ -359,9 +360,6 @@ export async function addRuntime(state, o = {}) {
   }
   return (await addViteSettings(state, o)) === "failed" ? "failed" : "done";
 }
-
-/** A name without what people write differently: capitals, spaces, dashes, the address's scheme. */
-const nameKey = (s) => String(s).toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/[^\p{L}\p{N}]+/gu, "");
 
 /**
  * The account's app that a fresh project is, or null: the one with its name; else the only one with that name written
