@@ -52,6 +52,14 @@ describe("embedded Checkout: which page (a publishable key of the secret key's m
 });
 
 describe("POST /api/billing/checkout with embedded Checkout: ui_mode embedded, a return_url, the client secret", () => {
+  it("the checkout page keeps a margin at the sides, so nothing touches a phone's edge", async () => {
+    const { env } = setup(EMBEDDED);
+    const ada = await signedIn(env);
+    const html = await text(call(env, "GET", "/account/billing/start?plan=solo-dev", { cookie: ada.cookie }));
+    const side = /\.co\{[^}]*padding:[\d.]+px ([\d.]+)(?:px)? /.exec(html);
+    expect(Number(side?.[1])).toBeGreaterThanOrEqual(16);
+  });
+
   it("Solo Dev's first checkout: the plan's 7 days free, a card up front, the return page; the client secret, never a URL; a second click gets the same session", async () => {
     const { env } = setup(EMBEDDED);
     const ada = await signedIn(env);

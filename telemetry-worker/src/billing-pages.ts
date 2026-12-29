@@ -1260,7 +1260,7 @@ export interface CheckoutView {
 }
 
 const CHECKOUT_CSS =
-  ".co{max-width:560px;margin:0 auto;padding:12px 0 48px}.co h1{font-size:28px;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em}.co .lead{margin:0;color:var(--ink2);font-size:15px}" +
+  ".co{box-sizing:border-box;max-width:592px;margin:0 auto;padding:12px 16px 48px}.co h1{font-size:28px;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em}.co .lead{margin:0;color:var(--ink2);font-size:15px}" +
   ".co .lead.test{margin-top:6px;font-size:13px;color:var(--ink3)}#checkout{margin-top:24px}#cowait{margin-top:24px;color:var(--ink3);font-size:14px}.co .err{margin-top:20px}.co .err:empty{display:none}" +
   ".co .back{margin-top:20px;font-size:13px}.co .back a{color:var(--ink3)}.co .back a+a{margin-left:16px}.co .acts{margin-top:24px}.co .acts[hidden]{display:none}";
 
