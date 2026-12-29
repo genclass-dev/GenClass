@@ -1022,7 +1022,7 @@ function protectDialog(): string {
 const EVERYWHERE: { group: string; label: string; href: string; icon: IconName; also: string; account?: boolean }[] = [
   { group: "Set up", label: "Install GenClass in an app", href: "https://genclass.dev/docs#start", icon: "plug", also: "setup set up add connect start quickstart npx command script tag onboarding" },
   { group: "Set up", label: "Try it on your own computer", href: "https://genclass.dev/docs#localhost", icon: "plug", also: "localhost local test development" },
-  { group: "Set up", label: "Plans and billing", href: "/account/billing", icon: "file", also: "price pricing cost upgrade cancel refund invoice card trial seats", account: true },
+  { group: "Set up", label: "Plans and billing", href: "/account/billing", icon: "file", also: "price pricing cost upgrade cancel refund invoice card seats", account: true },
   { group: "Privacy", label: "What GenClass sends", href: "https://genclass.dev/docs/telemetry", icon: "lock", also: "privacy data telemetry gdpr collected diagnostics opt out" },
   { group: "Privacy", label: "What is recorded, and how to hide more", href: "https://genclass.dev/docs/session-replay", icon: "lock", also: "privacy mask masking hide sensitive recording replay gdpr consent" },
   { group: "Privacy", label: "Privacy policy", href: "https://genclass.dev/privacy", icon: "lock", also: "gdpr legal delete data cookies terms" },
@@ -1039,8 +1039,17 @@ function commandMenu(o: StudioOptions): string {
   for (const m of o.menus ?? []) for (const g of m.groups) for (const i of g.items) add(m.title, i.label, i.href, i.icon ?? "file");
   for (const c of o.commands ?? []) add(c.group, c.label, c.href, c.icon ?? "file");
   for (const p of o.projects ?? []) add("Apps", p.name, `/account/apps/${p.id}`, "box");
-  const all = Object.values(groups).flat().join("");
-  for (const e of EVERYWHERE) if ((!e.account || o.org) && !all.includes(`href="${esc(e.href)}"`)) add(e.group, e.label, e.href, e.icon, e.also);
+  for (const e of EVERYWHERE) {
+    if (e.account && !o.org) continue;
+    // a page whose own menu has the link keeps that one entry, and takes the words people type for it
+    const link = `<li><a href="${esc(e.href)}"`;
+    const list = Object.values(groups).find((items) => items.some((i) => i.startsWith(link)));
+    if (!list) add(e.group, e.label, e.href, e.icon, e.also);
+    else {
+      const at = list.findIndex((i) => i.startsWith(link));
+      if (!list[at]!.startsWith(`${link} data-also=`)) list[at] = `${link} data-also="${esc(e.also)}"${list[at]!.slice(link.length)}`;
+    }
+  }
   const list = Object.entries(groups)
     .map(([g, items]) => `<li class="grp">${esc(g)}</li>${items.join("")}`)
     .join("");

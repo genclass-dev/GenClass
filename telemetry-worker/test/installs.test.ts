@@ -190,3 +190,21 @@ describe("the waiting pages say what init reported", () => {
     expect(html).not.toContain("<b>)");
   });
 });
+
+describe("Get started: the menu's count says what the page ticks", () => {
+  const steps = async (env: Env, cookie: string) => {
+    const g = (await (await call(env, "GET", "/api/account/glance", { cookie })).json()) as { steps: { key: string; done: boolean }[] };
+    return g.steps.filter((x) => x.done).map((x) => x.key);
+  };
+
+  it("an app init reported counts \"Add GenClass\", with no terminal signed in; a signed-in terminal alone does not", async () => {
+    resetClock();
+    const { env } = setup();
+    const s = await signedIn(env);
+    const app = await createApp(env, s.cookie, "Shop");
+    await cliToken(env, s.cookie);
+    expect(await steps(env, s.cookie)).toEqual(["app"]);
+    expect((await post(env, { token: app.token, framework: "Vite + React", runtime: "1.0.0", mode: "observe" })).status).toBe(204);
+    expect(await steps(env, s.cookie)).toEqual(["app", "runtime"]);
+  });
+});

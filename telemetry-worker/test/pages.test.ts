@@ -326,6 +326,15 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     return { doc, words, links, close: () => win.happyDOM.close() };
   }
 
+  it("on the Apps page, whose own menu has the plans, the words people type for them still find that one entry", () => {
+    const { doc, close } = parse(accountPage("n", view));
+    const plans = [...doc.querySelectorAll('#m-cmd a[href="/account/billing"]')];
+    expect(plans).toHaveLength(1);
+    const words = `${plans[0]!.textContent} ${plans[0]!.getAttribute("data-also")}`.toLowerCase();
+    for (const typed of ["price", "pricing", "refund", "cancel"]) expect(words).toContain(typed);
+    close();
+  });
+
   it("signed in: the brand, the workspace switcher, Get started, Home, the page's own menu, the plan card, Documentation and Help (no app list)", async () => {
     const { doc, words, links, close } = parse(accountPage("n", view));
     const side = doc.querySelector(".sb-shell > .sb-rail > .sb-side")!;
