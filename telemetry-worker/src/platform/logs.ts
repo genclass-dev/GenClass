@@ -18,8 +18,8 @@
 //   index) and stops after `limit` + 1 lines. With one (minLevel, service, search) it reads at most LOG_SCAN
 //   (10,000) lines per call: a page may then hold fewer than `limit` lines and still have a next cursor, which goes
 //   on after the oldest line looked at. logCounts is one statement over at most LOG_COUNT_HOURS_MAX (744) hours.
-// - Search is a plain substring of the body, at most LOG_SEARCH_MAX (80) characters, with %, _ and \ escaped for
-//   LIKE. SQLite's LIKE ignores case for ASCII letters only.
+// - Search is a plain substring of the body, at most LOG_SEARCH_MAX (80) characters, compared with instr() in lower
+//   case (SQLite's lower() changes ASCII letters only). Never with LIKE: D1 refuses a LIKE pattern over 50 bytes.
 // - Retention. sweepLogs deletes the lines more than keepDays back (7 by default), at most `max` (LOG_SWEEP_MAX) per
 //   call, and says whether more are left; forgetLogs deletes all of an app's lines and counters. One db.batch each.
 // - Time is the `now` passed in; no clock is read here.
@@ -183,10 +183,9 @@ function parseCursor(v: unknown): { ts: number; seq: number } | undefined {
   return Number.isSafeInteger(ts) && Number.isSafeInteger(seq) ? { ts, seq } : undefined;
 }
 
-/** A search as a LIKE pattern: its first LOG_SEARCH_MAX characters (whole code points), with \, % and _ escaped. */
-export function likePattern(search: string): string {
-  const s = [...search].slice(0, LOG_SEARCH_MAX).join("");
-  return `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+/** What a search looks for: its first LOG_SEARCH_MAX characters (whole code points). */
+export function searchText(search: string): string {
+  return [...search.slice(0, LOG_SEARCH_MAX * 2)].slice(0, LOG_SEARCH_MAX).join("");
 }
 
 interface Row {
@@ -329,8 +328,8 @@ export async function queryLogs(db: D1Like, token: string, query: LogQuery = {})
     filters.push(`service = ?${params.length}`);
   }
   if (typeof o.search === "string" && o.search) {
-    params.push(likePattern(o.search));
-    filters.push(`body LIKE ?${params.length} ESCAPE '\\'`);
+    params.push(searchText(o.search));
+    filters.push(`instr(lower(body), lower(?${params.length})) > 0`);
   }
 
   if (!filters.length) {

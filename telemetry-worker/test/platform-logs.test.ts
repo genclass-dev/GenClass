@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { D1Like, D1Stmt } from "../src/dashboard.js";
 import {
   forgetLogs,
-  likePattern,
+  searchText,
   LINES_PER_INSERT,
   LOG_COUNT_HOURS_MAX,
   LOG_LIST_MAX,
@@ -354,12 +354,21 @@ describe("logs: reading newest first with a cursor (queryLogs)", () => {
     expect(await find("A_B")).toEqual(["a_b"]); // ASCII letters in either case
     expect(await find("done")).toEqual(["100% done", "1000 done"]);
     expect(await find("' OR 1=1 --")).toEqual([]);
-    expect(likePattern("50%_\\")).toBe("%50\\%\\_\\\\%");
     // the first 80 characters are used
     const long = `${"x".repeat(80)}y`;
     await recordLogs(sql.api, TOK, batchOf([{ body: long, level: "info", ts: T - 500 }]), NOW);
     expect(await find(`${"x".repeat(80)}zzzz`)).toEqual([long]);
-    expect(likePattern("\u{1f600}".repeat(100))).toBe(`%${"\u{1f600}".repeat(80)}%`);
+    expect(searchText("\u{1f600}".repeat(100))).toBe("\u{1f600}".repeat(80));
+  });
+
+  it("finds a whole sentence: D1 refuses a LIKE pattern over 50 bytes, so no search is one", async () => {
+    const sql = d1();
+    const body = "payment for order o_8842 was declined by the bank: insufficient funds, retry later";
+    await recordLogs(sql.api, TOK, batchOf([{ body, level: "error", ts: T - 1000 }]), NOW);
+    const asked: string[] = [];
+    const db = { ...sql.api, prepare: (q: string) => (asked.push(q), sql.api.prepare(q)) };
+    expect((await queryLogs(db, TOK, { search: "ORDER o_8842 was declined by the bank: insufficient funds" })).lines.map((l) => l.body)).toEqual([body]);
+    expect(asked.join("\n")).not.toMatch(/\bLIKE\b/);
   });
 
   it("filters by level, service, trace and time, together", async () => {
