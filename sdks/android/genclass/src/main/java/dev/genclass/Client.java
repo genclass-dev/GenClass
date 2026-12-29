@@ -57,25 +57,48 @@ final class Client {
   private final Freezes freezes;
   private volatile String service;
 
+  private static JSONObject clean(JSONObject values) throws JSONException {
+    JSONObject o = new JSONObject();
+    for (java.util.Iterator<String> i = values.keys(); i.hasNext(); ) {
+      String k = i.next();
+      Object v = values.get(k);
+      o.put(Scrub.text(k, 60), v instanceof String ? Scrub.text((String) v, 200) : v);
+    }
+    return o;
+  }
+
   /** Records not yet in a file. Guarded by itself. */
   private final class Waiting {
     JSONArray errors = new JSONArray(), spans = new JSONArray(), logs = new JSONArray(), sessions = new JSONArray();
     Map<String, JSONObject> metrics = new HashMap<>();
 
     /** Everything, as a body to send, and nothing is waiting any more; null when nothing was. */
-    synchronized JSONObject take() throws JSONException {
-      if (errors.length() + spans.length() + logs.length() + sessions.length() + metrics.size() == 0) return null;
+    JSONObject take() throws JSONException {
       JSONObject b = head(run.release, run.environment);
-      if (errors.length() > 0) b.put("errors", errors);
-      if (spans.length() > 0) b.put("spans", spans);
-      if (logs.length() > 0) b.put("logs", logs);
-      if (sessions.length() > 0) b.put("sessions", sessions);
-      if (!metrics.isEmpty()) b.put("metrics", new JSONArray(metrics.values()));
-      errors = new JSONArray();
-      spans = new JSONArray();
-      logs = new JSONArray();
-      sessions = new JSONArray();
-      metrics = new HashMap<>();
+      JSONArray said;
+      Map<String, JSONObject> counted;
+      synchronized (this) {
+        if (errors.length() + spans.length() + logs.length() + sessions.length() + metrics.size() == 0) return null;
+        if (errors.length() > 0) b.put("errors", errors);
+        if (spans.length() > 0) b.put("spans", spans);
+        if (sessions.length() > 0) b.put("sessions", sessions);
+        said = logs;
+        counted = metrics;
+        errors = new JSONArray();
+        spans = new JSONArray();
+        logs = new JSONArray();
+        sessions = new JSONArray();
+        metrics = new HashMap<>();
+      }
+      // cleaned here, on no thread of the app's and with nothing locked: an app may count in the middle of its busiest work
+      for (int i = 0; i < said.length(); i++) {
+        JSONObject l = said.getJSONObject(i);
+        l.put("body", Scrub.text(l.optString("body"), 1000));
+        if (l.has("attrs")) l.put("attrs", clean(l.getJSONObject("attrs")));
+      }
+      for (JSONObject m : counted.values()) m.put("name", Scrub.text(m.optString("name"), 100)).put("tags", clean(m.getJSONObject("tags")));
+      if (said.length() > 0) b.put("logs", said);
+      if (!counted.isEmpty()) b.put("metrics", new JSONArray(counted.values()));
       return b;
     }
 
@@ -362,7 +385,7 @@ final class Client {
     if (!run.screen.isEmpty()) e.put("route", run.screen);
     JSONArray c = run.crumbs(ts);
     if (c.length() > 0) e.put("crumbs", c);
-    Timing t = Timing.current.get();
+    Timing t = Timing.now();
     if (t != null && !e.has("traceId")) e.put("traceId", t.traceId).put("spanId", t.spanId);
   }
 
@@ -412,18 +435,18 @@ final class Client {
   }
 
   void log(String message, GenClass.Level level, Map<String, ?> values) throws JSONException {
-    JSONObject o = new JSONObject().put("ts", System.currentTimeMillis()).put("level", level.word).put("body", Scrub.text(message, 1000));
+    JSONObject o = new JSONObject().put("ts", System.currentTimeMillis()).put("level", level.word).put("body", Scrub.cut(message, 2000));
     if (values != null && !values.isEmpty()) {
       JSONObject a = new JSONObject();
       for (Map.Entry<String, ?> v : values.entrySet()) {
         if (a.length() >= 16) break;
         Object x = v.getValue();
         boolean plain = x instanceof Boolean || x instanceof Integer || x instanceof Long || (x instanceof Number && !Double.isNaN(((Number) x).doubleValue()) && !Double.isInfinite(((Number) x).doubleValue()));
-        a.put(v.getKey(), plain ? x : Scrub.text(String.valueOf(x), 200));
+        a.put(String.valueOf(v.getKey()), plain ? x : Scrub.cut(String.valueOf(x), 2000));
       }
       o.put("attrs", a);
     }
-    Timing t = Timing.current.get();
+    Timing t = Timing.now();
     if (t != null) o.put("traceId", t.traceId).put("spanId", t.spanId);
     if (level.compareTo(GenClass.Level.WARNING) >= 0) crumb("log", message, 0, -1);
     synchronized (waiting) {

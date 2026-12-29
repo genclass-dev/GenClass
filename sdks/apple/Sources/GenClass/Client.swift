@@ -264,10 +264,10 @@ final class Client: @unchecked Sendable {
       switch v {
       case let b as Bool: attrs[k] = b
       case let n as NSNumber: attrs[k] = n
-      default: attrs[k] = Scrub.text(String(describing: v), max: 200)
+      default: attrs[k] = String(String(describing: v).prefix(2000))
       }
     }
-    var o: [String: Any] = ["ts": nowMs(), "level": level.rawValue, "body": Scrub.text(message, max: 1000), "attrs": attrs]
+    var o: [String: Any] = ["ts": nowMs(), "level": level.rawValue, "body": String(message.prefix(2000)), "attrs": attrs]
     if let s = Span.current {
       o["traceId"] = s.traceId
       o["spanId"] = s.spanId
@@ -424,8 +424,23 @@ final class Client: @unchecked Sendable {
       var body = head(release: release, environment: environment)
       if !errors.isEmpty { body["errors"] = errors }
       if !spans.isEmpty { body["spans"] = spans }
-      if !logs.isEmpty { body["logs"] = logs }
-      if !metrics.isEmpty { body["metrics"] = Array(metrics.values) }
+      // cleaned here, on no thread of the app's: an app may count in the middle of its busiest work
+      if !logs.isEmpty {
+        body["logs"] = logs.map { l in
+          var l = l
+          l["body"] = Scrub.text(l["body"] as? String ?? "", max: 1000)
+          l["attrs"] = Scrub.values(l["attrs"] as? [String: Any] ?? [:])
+          return l
+        }
+      }
+      if !metrics.isEmpty {
+        body["metrics"] = metrics.values.map { m in
+          var m = m
+          m["name"] = Scrub.text(m["name"] as? String ?? "", max: 100)
+          m["tags"] = Scrub.values(m["tags"] as? [String: Any] ?? [:])
+          return m
+        }
+      }
       if !sessions.isEmpty { body["sessions"] = Array(sessions.prefix(50)) }
       transport.keep(body)
       (errors, spans, logs, metrics, sessions) = ([], [], [], [:], [])

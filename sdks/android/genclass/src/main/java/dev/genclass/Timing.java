@@ -6,7 +6,18 @@ import java.util.concurrent.ThreadLocalRandom;
 
 /** A running measurement: close it when the work is done, and call {@link #failed()} first when it did not work. */
 public final class Timing implements AutoCloseable {
-  static final ThreadLocal<Timing> current = new ThreadLocal<>();
+  private static final ThreadLocal<Timing> current = new ThreadLocal<>();
+
+  /** The one this thread is inside of. One that a coroutine ended on another thread is still here, and over. */
+  static Timing now() {
+    Timing t = current.get(), is = t;
+    while (is != null && is.over) is = is.outer;
+    if (is != t) {
+      if (is == null) current.remove();
+      else current.set(is);
+    }
+    return is;
+  }
 
   private final Client client;
   final String name;
@@ -17,14 +28,13 @@ public final class Timing implements AutoCloseable {
   final long start = System.currentTimeMillis();
   private final long from = System.nanoTime();
   private final Timing outer;
-  private final Thread thread = Thread.currentThread();
   private boolean ok = true;
-  private boolean over;
+  private volatile boolean over;
 
   Timing(Client client, String name) {
     this.client = client;
     this.name = name;
-    outer = current.get();
+    outer = now();
     traceId = outer != null ? outer.traceId : hex(16);
     spanId = hex(8);
     parentId = outer != null ? outer.spanId : null;
@@ -47,11 +57,8 @@ public final class Timing implements AutoCloseable {
   public void close() {
     if (over) return;
     over = true;
-    // a coroutine can end on another thread than it began on: only the thread that has this one as its own lets go of it
-    if (Thread.currentThread() == thread && current.get() == this) {
-      if (outer != null) current.set(outer);
-      else current.remove();
-    }
+    // lets go of this one, when it is this thread's
+    now();
     if (client == null || client != Client.shared) return;
     try {
       client.span(this, ok, "internal", "function", null, null, start, (System.nanoTime() - from) / 1e6);

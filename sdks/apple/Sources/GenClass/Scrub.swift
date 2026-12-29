@@ -35,6 +35,10 @@ enum Scrub {
     return String(t.trimmingCharacters(in: .whitespaces).prefix(max))
   }
 
+  static func values(_ v: [String: Any]) -> [String: Any] {
+    Dictionary(v.map { (text($0.key, max: 60), $0.value is String ? text($0.value as? String ?? "", max: 200) : $0.value) }, uniquingKeysWith: { a, _ in a })
+  }
+
   /// A path with the parts that name one thing as `:id`, without a query.
   static func route(_ path: String) -> String {
     let parts = path.split(separator: "/").prefix(12).map { p -> String in
