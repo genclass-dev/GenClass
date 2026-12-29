@@ -94,12 +94,13 @@ arrives it shows the key and these same two ways to connect it; you can also sig
 there, and pass its key yourself ([below](#how-do-i-pass-a-token-myself)). Signed in, `init` first asks whether a
 new app goes into your account instead of getting a private link (`--yes`: it does).
 
-## How do I delete an app and its data?
+### How do I delete an app and its data?
 
 Signed in, open the app: Project Settings, Delete project. Its stats, visits, recordings, integrations and export
 copies are deleted, its key stops counting at once and its links stop working. The raw batches it sent expire 90 days
-after they arrived. For an app with only a private link, write to the contact in [PRIVACY.md](../../PRIVACY.md) with its
-token.
+after they arrived. A site that still runs GenClass keeps sending them, so take GenClass out as well
+(`npx @genclass/runtime remove`). An app with a paid plan of its own is deleted only once that plan is cancelled. For
+an app with only a private link, write to the contact in [PRIVACY.md](../../PRIVACY.md) with its token.
 
 ### Account command flags
 

@@ -363,11 +363,10 @@ answers 429 or 503. GenClass does not check government websites. What each GenCl
 [docs/runtime/SCANNING.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/SCANNING.md).
 
 **What leaves your machine.** Requests to your own site, and, to get the plan, the checks that failed with their
-evidence lines and how many passed, plus your app's name, framework, address, payment provider and host, and the
-site's title and description. No source code, no file
-contents, no secrets. The command shows this before the first time it sends it for a project; `--no-model` sends
-nothing. genclass.dev passes it to the model that writes the plan, and keeps the plan it writes for your app, not
-what was sent.
+evidence lines and how many passed or could not be checked, plus your app's name, framework, address, payment provider
+and host, and the site's title and description. No source code, no file contents, no secrets. The command shows this
+before the first time it sends it for a project; `--no-model` sends nothing. genclass.dev passes it to the model that
+writes the plan, and keeps the plan it writes for your app, not what was sent.
 
 **What every plan shows.** Every check, with its evidence, and the plan for all of them: why it matters for your app, the
 first step and the agent prompt, with the model's own ideas and website designs.
@@ -426,11 +425,11 @@ The first `npx genclass` or `npx genclass setup` on a terminal also installs it 
 | `npx genclass remove` | take GenClass out of the app again, this command with it |
 | `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
-Options: `--app <name>`, `--range 24h|7d|30d|90d|1y` (visits are kept 30 days, so `sessions` and `brief` take up to
+Options: `--app <name>`, `--range 24h|7d|30d|90d|1y` (recordings are kept 30 days, so `sessions` and `brief` take up to
 `30d`), `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
 
-Exit codes: 0 when the command did its work, 1 when it failed (`scan`: when it found problems), 2 for a command or an
-option it does not know, and for a scan that could not run.
+Exit codes: 0 when the command did its work, 1 when it failed (`scan`: when it found problems), 2 for a command, an
+option or a value it cannot use, and for a scan that could not run.
 
 ## For coding agents
 

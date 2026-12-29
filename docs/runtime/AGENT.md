@@ -493,13 +493,16 @@ or an API's response controls those strings.
   and the prompt hook carry the finding's id and kind first and quote the rest. The server's instructions say the
   same to the model. Generated test code gets page strings only as string literals. None of this makes a string safe
   to obey; it keeps it short, printable and visibly quoted.
-- **What leaves the machine.** Nothing by default. Two exceptions you turn on: `GENCLASS_REPORT` sends the log of the
-  loop to your own dashboard (ids, kinds, page paths and verdicts), and `genclass_scan` with `hosted: true` sends the URL
-  to the genclass.dev page check. Else the page talks to a loopback address; the bridge writes only its state
-  directory (`state.json`, its own `.gitignore`, the hook's cursor; fresh temporary names, mode 0600) and its token
-  file, and `init` merges into `.mcp.json` and `.claude/settings.json`. `genclass_analytics` `production` reads the
-  developer's own dashboard with the link they configured. The agent link is not telemetry and does not change what
-  telemetry sends ([TELEMETRY.md](../../packages/runtime/TELEMETRY.md)).
+- **What leaves the machine.** Nothing by default. What you turn on: `GENCLASS_REPORT` sends the log of the
+  loop to your own dashboard (ids, kinds, page paths and verdicts); with `GENCLASS_DASHBOARD`, `genclass_analytics`
+  `production`, `genclass_sessions` and `genclass_heatmap` ask that dashboard and send it nothing but its link and what
+  was asked for; `genclass_scan` with `hosted: true` sends the URL to the genclass.dev page check. `init` without
+  `--no-link`, in an app without GenClass, creates an app at genclass.dev once you approve its diff (section 1). Else
+  the page talks to a loopback address; the bridge writes only its state directory (`state.json`, its own `.gitignore`,
+  the hook's cursor; fresh temporary names, mode 0600) and its token file, and `init` merges into `.mcp.json` and
+  `.claude/settings.json`. `genclass_analytics` `production` reads the developer's own dashboard with the link they
+  configured. The agent link is not telemetry and does not change what telemetry sends
+  ([TELEMETRY.md](../../packages/runtime/TELEMETRY.md)).
 - **Where it runs.** Pages served from this machine by default, from a development-only import; inert elsewhere. Its
   own requests are passed through by the runtime's fetch observer (no op, no event).
 
@@ -603,4 +606,4 @@ This is one page and one bug class, a proof of the mechanism, not a recall figur
   nothing with it).
 - **Rule 7 (dependencies).** None added: `@genclass/mcp` has no runtime dependencies.
 - **Rule 8 (telemetry).** Telemetry is unchanged. Nothing else is sent off the machine unless the developer sets
-  `GENCLASS_REPORT` or the agent passes `hosted: true` to `genclass_scan` (section 6).
+  `GENCLASS_REPORT` or `GENCLASS_DASHBOARD`, or the agent passes `hosted: true` to `genclass_scan` (section 6).

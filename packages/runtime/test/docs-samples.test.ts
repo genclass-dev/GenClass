@@ -301,7 +301,7 @@ describe("the commands in the docs", () => {
           if (!source) continue;
           for (const [, flag] of part.split(/ (?:--|#|&&|\|) /)[0].matchAll(/(?<=[\s[(|])--([a-z][a-z-]*)/g)) {
             seen++;
-            if (!new RegExp(`(--|["'\\s{])${flag}(?![\\w-])`).test(source)) wrong.push(`${page}:${i + 1} ${part} (--${flag})`);
+            if (!new RegExp(`--${flag}(?![\\w-])`).test(source)) wrong.push(`${page}:${i + 1} ${part} (--${flag})`);
           }
         }
       });

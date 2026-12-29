@@ -48,7 +48,7 @@ npm install @genclass/runtime@1.0.0
 
 In the app's browser entry, development builds only. Vite: `src/main.ts` or `src/main.tsx`. SvelteKit:
 `src/hooks.client.ts` (create it if the app has none). Next.js 15.3 or later: `instrumentation-client.ts` in the
-project's root; before 15.3, a client component loaded once from the root layout:
+project's root, or in `src/` when the app is there; before 15.3, a client component loaded once from the root layout:
 
 ```ts
 import { GenClass } from "@genclass/runtime";
