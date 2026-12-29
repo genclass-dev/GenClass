@@ -78,7 +78,8 @@ def _flush_as_child_ends(client: "Client") -> None:
     """In a multiprocessing child, before its work starts: what it records is sent before it ends (os._exit skips atexit)."""
     util = sys.modules.get("multiprocessing.util")
     if util is not None:
-        util.Finalize(None, client.flush_at_exit, args=(CHILD_FLUSH_SECONDS,), exitpriority=0)
+        client._exit_seconds = CHILD_FLUSH_SECONDS
+        util.Finalize(None, client.flush_at_exit, exitpriority=0)
 
 
 if hasattr(os, "register_at_fork"):
@@ -239,6 +240,7 @@ class Client:
         self._kinds: Set[Tuple[Any, ...]] = set()
         #: When the exit wait that is running ends (the client's monotonic clock), or None.
         self._exit_until: Optional[float] = None
+        self._exit_seconds = EXIT_FLUSH_SECONDS
         self.hooks = Hooks(self)
 
         key = key if key is not None else _env("GENCLASS_KEY")
@@ -400,10 +402,10 @@ class Client:
             except Exception:
                 pass
 
-    def flush_at_exit(self, seconds: float = EXIT_FLUSH_SECONDS) -> bool:
+    def flush_at_exit(self) -> bool:
         """
         Sends what is held as the process ends. The uncaught-exception hook and the atexit handler that follows it
-        share one wait of `seconds` in all, counted from the first of them. A call that comes more than
+        share one wait of `_exit_seconds` in all, counted from the first of them. A call that comes more than
         EXIT_GAP_SECONDS after that wait ended (the process went on: other threads ran, or the hook was called by
         something that did not end it) gets a wait of its own.
         """
@@ -414,7 +416,7 @@ class Client:
             with self._lock:
                 until = self._exit_until
                 if until is None or now > until + EXIT_GAP_SECONDS:
-                    until = now + seconds
+                    until = now + self._exit_seconds
                     self._exit_until = until
             return self.transport.flush(max(0.0, until - now))
         except Exception:

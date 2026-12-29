@@ -317,7 +317,7 @@ print(json.dumps({"code": os.waitpid(pid, 0)[1]}))
 """
 
 HUNG_CHILD_SCRIPT = """
-import json, multiprocessing, socket, time
+import json, multiprocessing, socket, sys, time
 import genclass
 from collector_stub import KEY
 # takes connections and never answers
@@ -327,6 +327,7 @@ silent.listen(16)
 genclass.init(key=KEY, endpoint="http://127.0.0.1:%d" % silent.getsockname()[1])
 def job():
     genclass.capture_exception(ValueError("job"))
+    sys.excepthook(ValueError, ValueError("told by hand"), None)
 p = multiprocessing.get_context("fork").Process(target=job)
 at = time.monotonic()
 p.start()
