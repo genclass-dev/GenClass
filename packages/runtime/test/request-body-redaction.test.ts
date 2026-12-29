@@ -5,7 +5,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import "./discover-register.js"; // registers autoState (the zero-code entries do this)
 import { createRuntime } from "../src/index.js";
+import { bodyInfo } from "../src/observe/fetch.js";
 import type { RuntimeImpl } from "../src/runtime.js";
+import { defaultRedact, describe as summary } from "../src/util.js";
 import { defaultScript, drain, FakeClock, FakeServer, ScriptedDecider } from "./helpers.js";
 import { loadReact, type ReactMods } from "./discover-react-load.js";
 
@@ -88,5 +90,15 @@ describe("request body summary (CONTRACT §5: values are redacted)", () => {
       expect(text).toContain(": [redacted]");
       expect(text).toContain("basic");
     }
+  });
+
+  it("a request without such a value keeps its text, letter for letter, also after a field held one", async () => {
+    await send({ type: "password" }, PASSWORD, { current: PASSWORD });
+    const host = { redact: () => defaultRedact, uniqueId: () => "u1" };
+    const of = (body: unknown) => bodyInfo(JSON.stringify(body), host).summary;
+    expect(of({ current: PASSWORD })).toBe("{current: [redacted]}");
+    for (const body of [{ qty: 2, sku: "A-1", price: 4999.5, gift: false, note: null }, [5000], [{ id: 7 }, { id: 8 }], ["a", "b"], { q: "hunter", tags: ["x", "y"], at: { x: 1200 } }, { password: "x", token: "t" }, {}, []])
+      expect(of(body), JSON.stringify(body)).toBe(summary(body, "body", defaultRedact, 60));
+    expect(bodyInfo("not json", host).summary).toBe("8 bytes");
   });
 });
