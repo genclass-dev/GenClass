@@ -15,6 +15,7 @@ import {
   claimSend,
   KINDS,
   nextSlot,
+  PRIORITY_WORDS,
   promptSignature,
   setupOnly,
   setupReminderDue,
@@ -208,16 +209,16 @@ describe("reports: one account's report", () => {
   it("before an app sends anything, the report is about that app: no generic ideas, what the next reports hold", async () => {
     const { env, sql } = world();
     const { cookie, account } = await signedIn(env);
-    grantPro(sql, (await createApp(env, cookie, "Glyco site")).id);
+    grantPro(sql, (await createApp(env, cookie, "Harbor site")).id);
     const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
     const { subject, html, text } = renderReport(r);
-    expect(subject).toBe("Connect Glyco site to GenClass");
-    expect(html).toContain("Glyco site is in your account, but GenClass has not had a page load from it yet.");
+    expect(subject).toBe("Connect Harbor site to GenClass");
+    expect(html).toContain("Harbor site is in your account, but GenClass has not had a page load from it yet.");
     expect(html).toContain("Your first report follows within a day.");
     for (const generic of ["Sites to learn from", "Website design", "Suggestions for your app", "Ideas before the data"]) expect(html).not.toContain(generic);
     expect(text).not.toContain("WEBSITE DESIGN");
     // once it has measured data, the ideas and the showcase come back
-    await sendBatch(env, (sql.db.prepare("SELECT token FROM projects WHERE name = 'Glyco site'").get() as { token: string }).token, [page("/")]);
+    await sendBatch(env, (sql.db.prepare("SELECT token FROM projects WHERE name = 'Harbor site'").get() as { token: string }).token, [page("/")]);
     const later = renderReport((await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report);
     expect(later.html).toContain("Sites to learn from");
     expect(later.html).not.toContain("Ideas before the data");
@@ -489,7 +490,7 @@ describe("reports: the email's layout, summary first (the owner, 2026-11-15)", (
       // the example is the rules' own wording, framed and labelled
       expect(h2(m.html, "What a report looks like")).toBeGreaterThan(0);
       for (const body of [m.html, m.text]) expect(body).toContain("An example, not your data. Your report lists each problem with the pages it happened on and how often, and what went well.");
-      for (const t of [`${KINDS.duplicate!.name} on a payment page (/checkout)`, `${KINDS.failing!.name} on /api/orders`, KINDS.failing!.what, `${KINDS.stale!.name} on /search`, KINDS.stale!.what]) {
+      for (const t of [`${KINDS.duplicate!.name} on a payment page (/checkout)`, `${KINDS.failing!.name} on /products`, KINDS.failing!.what, `${KINDS.stale!.name} on /search`, KINDS.stale!.what]) {
         expect(m.html).toContain(esc(t));
         expect(m.text).toContain(t);
       }
@@ -516,6 +517,22 @@ describe("reports: the email's layout, summary first (the owner, 2026-11-15)", (
     expect(one.html).toContain("Your first report follows within a day.");
     expect(renderReport({ ...r, every: "weekly" }).html).toContain("Your first report follows on Monday.");
     expect(renderReport({ ...r, every: "weekly" }).text).not.toContain("within a day");
+  });
+
+  it("a setup reminder's example names three problems as a report names them: the same priority, title and words", async () => {
+    const { env, sql } = world();
+    const { account } = await signedIn(env);
+    const { text } = renderReport((await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report);
+    const lines = text.slice(text.indexOf("To fix:\n") + 8, text.indexOf("\nGoing well:")).split("\n");
+    expect(lines).toHaveLength(3);
+    // an app with those problems on those pages, through the report's own rules
+    const s = fakeStats({ kinds: [["duplicate", "/checkout", 3], ["failing", "/products", 3], ["stale", "/search", 3]] });
+    const real = appItems(fakeApp(s), s, null, "https://genclass.dev", NOW).filter((i) => i.section === "problems");
+    for (const x of lines) {
+      const i = real.find((y) => x.startsWith(`- ${PRIORITY_WORDS[y.p]}: ${y.title}. `));
+      expect(i, x).toBeDefined();
+      expect(i!.detail).toContain(x.slice(`- ${PRIORITY_WORDS[i!.p]}: ${i!.title}. `.length));
+    }
   });
 
   it("an important account event before any data is still a report: the classic layout, with its security section", async () => {

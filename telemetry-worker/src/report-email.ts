@@ -94,7 +94,7 @@ const onlyCosmetic = (r: Report): boolean => !reporting(r).length && !counted(r)
 const measured = measuredApps;
 /** Whether GenClass knows anything about the account's sites: a measured app, or a genclass suggest answer. */
 const knowsSites = (r: Report): boolean => measured(r).length > 0 || r.suggestions.length + r.suggestionsHidden + r.designs.length + r.designsHidden > 0;
-/** "Glyco site" or "3 apps": what the report is about, by name when there is one. */
+/** "Harbor site" or "3 apps": what the report is about, by name when there is one. */
 const appsName = (r: Report): string => (r.apps.length === 1 ? r.apps[0]!.name : plural(r.apps.length, "app", "apps"));
 /** The headline when no app has measured data: the apps by name. */
 const notSending = (r: Report): string => (r.apps.length === 1 ? `${r.apps[0]!.name} isn't sending data yet` : `${plural(r.apps.length, "app isn't", "apps aren't")} sending data yet`);
@@ -726,7 +726,7 @@ function isReminder(r: Report): boolean {
 /** Three problems and two good things in the rules' own words (src/report.ts KINDS and appItems, src/wins.ts goodNews), as an example of a report. */
 const EXAMPLE: { p: Priority; title: string; detail: string }[] = [
   { p: 0, title: `${KINDS.duplicate!.name} on a payment page (/checkout)`, detail: "On a page that takes money, this can charge someone twice or lose an order." },
-  { p: 0, title: `${KINDS.failing!.name} on /api/orders`, detail: KINDS.failing!.what },
+  { p: 0, title: `${KINDS.failing!.name} on /products`, detail: KINDS.failing!.what },
   { p: 1, title: `${KINDS.stale!.name} on /search`, detail: KINDS.stale!.what },
 ];
 const EXAMPLE_GOOD = [countWords({ kind: "purchase", name: null, steps: [] }, 9), "38 visits came from ChatGPT"];
