@@ -28,7 +28,7 @@ import { detectProject } from "../../runtime/bin/lib/detect.mjs";
 import { apiHost } from "../../runtime/bin/lib/host.mjs";
 import { accountLabel } from "../../runtime/bin/lib/init.mjs";
 import { c, err, interactive, out } from "../../runtime/bin/lib/ui.mjs";
-import { addRuntime, addWorkflow, chooseAppPlan, choosePlan, connectAgent, connectGithubApp, signIn, watchFirstPage } from "./actions.mjs";
+import { addRuntime, addWorkflow, chooseAppPlan, choosePlan, connectAgent, connectGithubApp, showByHand, signIn, watchFirstPage } from "./actions.mjs";
 import { reportOnboard } from "./api.mjs";
 import { brand, canDraw } from "./art.mjs";
 import { BUILD } from "./assets.mjs";
@@ -56,11 +56,14 @@ export function show(state, details = false, welcome = false) {
   if (blocked) {
     out();
     const below = state.app.below ?? { apps: [], more: 0 };
-    if (!below.apps.length) note(`${upper(blocked.detail)}. Run npx genclass inside your web app's folder, or name it: ${c.cyan("npx genclass --cwd <folder>")}`);
+    // without a terminal only --yes does anything, so that is the command named there
+    const cmd = interactive() ? "npx genclass" : "npx genclass setup --yes";
+    if (!below.apps.length) note(`${upper(blocked.detail)}. Run ${cmd} inside your web app's folder, or name it: ${c.cyan(`${cmd} --cwd <folder>`)}`);
     else {
       note(`${upper(blocked.detail)}. ${below.apps.length === 1 && !below.more ? "There is one below it:" : "Web apps below it:"}`);
-      const pad = Math.min(48, Math.max(...below.apps.map((a) => a.dir.length)) + 2);
-      for (const a of below.apps) out(`    ${c.cyan(`npx genclass --cwd ${a.dir.padEnd(pad)}`)}${c.gray(a.label)}`);
+      const dirs = below.apps.map((a) => (/[^\w./@-]/.test(a.dir) ? `"${a.dir}"` : a.dir));
+      const pad = Math.min(48, Math.max(...dirs.map((d) => d.length)) + 2);
+      below.apps.forEach((a, i) => out(`    ${c.cyan(`${cmd} --cwd ${dirs[i].padEnd(pad)}`)}${c.gray(a.label)}`));
       if (below.more) out(`    ${c.gray(`and ${below.more} more`)}`);
     }
   }
@@ -69,11 +72,12 @@ export function show(state, details = false, welcome = false) {
 const upper = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 
 /**
- * On a terminal, in a folder that is not a web app but has some below it: asks which one, so the walk goes on there
- * instead of ending at "no web app in this folder". Returns the folder to work in (the same one when nothing is
- * picked, or nothing can be).
+ * In a folder that is not a web app but has some below it (a monorepo's root, the folder above the app): on a
+ * terminal (`ask`) it asks which one, so the walk goes on there instead of ending at "no web app in this folder";
+ * without one, the only app below is the one meant, and of several none is guessed (show() lists them). Returns the
+ * folder to work in (the same one when nothing is picked, or nothing can be).
  */
-async function whichApp(cwd) {
+async function whichApp(cwd, ask = true) {
   const here = resolve(cwd ?? process.cwd());
   let below = { apps: [], more: 0 };
   try {
@@ -82,6 +86,13 @@ async function whichApp(cwd) {
     return cwd;
   }
   if (!below.apps.length) return cwd;
+  if (!ask) {
+    if (below.apps.length > 1 || below.more) return cwd;
+    const [only] = below.apps;
+    note(`This folder is not a web app. The one below it is set up: ${c.bold(only.dir)} (${only.label})`);
+    out();
+    return join(here, only.dir);
+  }
   out();
   out(`  ${c.bold(brand("GenClass"))}`);
   out();
@@ -116,13 +127,16 @@ export function closing(state) {
   out();
   const waiting = state.steps.filter((s) => s.state === "waiting");
   const blocked = state.steps.find((s) => s.state === "blocked");
+  // the build fails until the person has done this: the last thing on the screen, never "nothing more to do"
+  const byHand = state.steps.find((s) => s.byHand && s.state !== "done")?.byHand;
   if (blocked) {
     /* show() has said where to run it */
   } else if (!state.signedIn) {
     // the sign-in did not finish (the code expired, the browser said no): the way back is one command
     out(`  ${c.bold("Not signed in yet.")}`);
     note("Run npx genclass again for a new code: setup goes on from the sign-in.");
-  } else if (state.complete) out(`  ${c.green("Everything is set up.")}`);
+  } else if (byHand) showByHand(byHand);
+  else if (state.complete) out(`  ${c.green("Everything is set up.")}`);
   else if (waiting.length) {
     out(`  ${c.bold("Nothing more to do here right now.")}`);
     for (const s of waiting) note(`${s.title}: ${s.human ?? s.detail}.`);
@@ -178,10 +192,16 @@ export async function status(o = {}) {
   if (step) {
     showNext(step, !!o.all);
     // inside the prompt a command is typed without npx genclass in front
-    const cmd = step.run ?? "npx genclass setup";
+    const cmd = commandFor(step, o);
     const typedHere = homeOpen() && cmd.startsWith("npx genclass ");
-    barPara(`${c.gray(typedHere ? "Type" : "Run")} ${c.cyan(typedHere ? cmd.slice("npx genclass ".length) : cmd)}${step.human ? c.gray(`  (then: ${step.human})`) : ""}`, (l) => l);
+    if (step.byHand) {
+      out();
+      showByHand(step.byHand);
+    } else barPara(`${c.gray(typedHere ? "Type" : "Run")} ${c.cyan(typedHere ? cmd.slice("npx genclass ".length) : cmd)}${step.human ? c.gray(`  (then: ${step.human})`) : ""}`, (l) => l);
     out();
+    // `setup` typed where nobody can answer a question: it has only looked (the 2026-12-29 first-time users: a coding
+    // agent ran it again and again, waiting for the change)
+    if (o.asked) note(`This is not a terminal, so nothing was changed. ${c.cyan("npx genclass setup --yes")} does every step that needs no person, and prints the sign-in link for one.`);
     if (look) (look.found === "here" ? note : warn)(siteWords(look));
     else if (waits) note(`Published it already? ${hint("status --url <address>")} and I read the live site and say why nothing has arrived.`);
     for (const l of commandLines(state)) note(l);
@@ -198,6 +218,16 @@ export async function status(o = {}) {
   return 0;
 }
 
+/**
+ * The command that does a step, as it can be run here: the walk (`setup`) for the sign-in, the runtime and every step
+ * of its own; with --yes where nobody can answer a question, since without it nothing is written there.
+ */
+function commandFor(step, o = {}) {
+  const run = step.run ?? "npx genclass setup";
+  if (step.id !== "account" && step.id !== "runtime" && run !== "npx genclass setup") return run;
+  return `npx genclass setup${interactive() ? "" : " --yes"}${o.noAnalytics ? " --no-analytics" : ""}${o.noWatch ? " --no-watch" : ""}`;
+}
+
 /** Whether this folder's app has sent something: only then is there anything to brief on. */
 const live = (state) => !!state.app.token && state.steps.find((s) => s.id === "dashboard")?.state === "done";
 
@@ -210,7 +240,7 @@ const live = (state) => !!state.app.token && state.steps.find((s) => s.id === "d
  */
 export async function setup(o = {}, deps = {}) {
   const auto = !!o.yes;
-  if (!auto && !interactive()) return status(o);
+  if (!auto && !interactive()) return status({ ...o, asked: true });
   // --json: the walk's view goes to stderr, so stdout is the JSON alone and parses
   if (o.json) {
     const write = process.stdout.write;
@@ -279,6 +309,9 @@ export async function onboard(code, o = {}, deps = {}) {
   };
   note(`Your dashboard shows each step as it runs: ${apiHost().replace(/^https?:\/\//, "")}/account/get-started`);
   out();
+  // which app is the one thing only a person knows: asked when there is one at the terminal, before the walk that asks
+  // nothing
+  if (interactive()) o = { ...o, cwd: await whichApp(o.cwd) };
   const exit = await walk({ ...o, yes: true, report }, {}, true);
   await report({ type: "state", state: await readState({ cwd: o.cwd, noAnalytics: o.noAnalytics, noWatch: o.noWatch }) });
   await send({ end: true, exit });
@@ -290,7 +323,7 @@ async function walk(o, deps, auto) {
   const skip = [];
   let failed = false;
   let details = !!o.all;
-  if (!auto) o = { ...o, cwd: await whichApp(o.cwd) };
+  o = { ...o, cwd: await whichApp(o.cwd, !auto) };
   let welcomed = false;
   let signInTries = 0;
   let offered = false;
@@ -357,7 +390,11 @@ async function walk(o, deps, auto) {
       // someone is at a terminal: the command stays open (home.mjs); otherwise it says what is left and ends
       if (!auto && o.home !== false && deps.home) {
         const waiting = state.steps.filter((s) => s.state === "waiting");
-        if (state.complete) out(`\n  ${c.green("Everything is set up.")}`);
+        const byHand = state.steps.find((s) => s.byHand && s.state !== "done")?.byHand;
+        if (byHand) {
+          out();
+          showByHand(byHand);
+        } else if (state.complete) out(`\n  ${c.green("Everything is set up.")}`);
         else if (waiting.length) {
           out();
           for (const s of waiting) note(`${s.title}: ${s.human ?? s.detail}.`);
@@ -366,6 +403,8 @@ async function walk(o, deps, auto) {
         return deps.home({ ...o, cwd: state.cwd, app: state.app.name ?? "" });
       }
       closing(state);
+      // nothing was set up here: a script or a coding agent must not read that as done
+      if (auto && rt.state === "blocked") failed = true;
       break;
     }
     if (!go) continue;

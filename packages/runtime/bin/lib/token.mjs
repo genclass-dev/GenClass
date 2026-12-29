@@ -9,9 +9,10 @@
 // in a signed-in account (account.mjs) has no secret link, so nothing is saved for it here.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_HOST, apiHost, hostUrl } from "./host.mjs";
+import { readText as read, writeText } from "./text.mjs";
 
 export const TOKEN_RE = /^gc_[A-Za-z0-9]{22}$/;
 const TOKEN_IN_TEXT = /\bgc_[A-Za-z0-9]{22}\b/;
@@ -36,13 +37,6 @@ export const LOCAL_FILE = ".genclass.local";
 export const PENDING_TOKEN = "gc_new-token-created-when-you-apply";
 const TIMEOUT_MS = 10_000;
 
-const read = (f) => {
-  try {
-    return readFileSync(f, "utf8");
-  } catch {
-    return null;
-  }
-};
 
 /** { token?, dashboardUrl? } from <dir>/.genclass.local (KEY=value lines), or null. */
 export function readLocal(dir) {
@@ -111,7 +105,7 @@ export function saveLocal(dir, { token, dashboardUrl, name, created }) {
   }
   if (g.split(/\r?\n/).some((l) => /^\/?\.genclass\.local\s*$/.test(l.trim()))) return { file, gitignore: "listed" };
   const eol = g.includes("\r\n") ? "\r\n" : "\n";
-  writeFileSync(gi, `${g}${g === "" || g.endsWith("\n") ? "" : eol}${LOCAL_FILE}${eol}`);
+  writeText(gi, `${g}${g === "" || g.endsWith("\n") ? "" : eol}${LOCAL_FILE}${eol}`);
   return { file, gitignore: "added" };
 }
 

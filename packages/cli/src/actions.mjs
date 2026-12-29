@@ -454,6 +454,15 @@ async function switchOption(s, on, o) {
   return runInit("init", ["--cwd", st.cwd, ...(o.yes ? ["--yes"] : []), on ? `--${s.flag}` : `--no-${s.flag}`]);
 }
 
+/** The two Vite settings as a block to paste, for a config this command does not edit: which file, and why by hand. */
+export function showByHand({ major, file, lines, why }) {
+  warn(`Your build fails until two settings are in ${c.bold(file)}.`);
+  note(`Vite ${major} needs them with GenClass in the app. Add them by hand: ${why}.`);
+  out();
+  for (const l of lines) out(`    ${c.cyan(l)}`);
+  out();
+}
+
 /** Shows the two Vite settings and writes them on a yes (--yes, or one question on a terminal). */
 export async function addViteSettings(state, o = {}) {
   let plan = null;
@@ -464,12 +473,12 @@ export async function addViteSettings(state, o = {}) {
   }
   if (!plan) return "done";
   out();
-  if (plan.note) {
-    warn(plan.note);
+  if (!plan.change) {
+    showByHand(plan);
     return "skipped";
   }
-  warn(`Vite ${plan.major} needs two settings for the model's worker.`);
-  note('Without them "vite build" fails.');
+  warn(`Vite ${plan.major} needs two settings with GenClass in the app.`);
+  note("Without them your build fails.");
   out();
   printChange(plan.change);
   // in the walk (o.confirmed) the step's Enter was the yes: adding GenClass, whose build fails without these two
@@ -490,7 +499,7 @@ export async function addViteSettings(state, o = {}) {
     bad(`Could not write ${plan.change.file}: ${e?.message ?? e}`);
     return "failed";
   }
-  good(`${plan.change.kind === "create" ? "Wrote" : "Updated"} ${c.bold(plan.change.file)} ${c.gray("(your build and dev server now handle the model's worker)")}`);
+  good(`${plan.change.kind === "create" ? "Wrote" : "Updated"} ${c.bold(plan.change.file)} ${c.gray("(your build and dev server now take GenClass's worker)")}`);
   note("Vite 8 needs neither setting. npx genclass remove takes them out again.");
   return "done";
 }
@@ -751,6 +760,8 @@ export async function connectAgent(state, o = {}) {
       ? `Left to do: ${reload}, and open your app's dev server. npx genclass fix needs neither reload: it starts Claude Code and Codex with GenClass attached.`
       : link === "manual"
         ? `Left to do: add the lines above to your app, then ${reload}.`
+        : link === "none"
+          ? `Left to do: ${reload}.`
         : link === "fresh"
           ? `Left to do: ${reload}. Once GenClass is in your app (npx genclass setup), this step also connects your running app.`
           : `Left to do: the lines that connect your running app (npx genclass setup offers them again), then ${reload}.`,
@@ -760,7 +771,8 @@ export async function connectAgent(state, o = {}) {
 
 /**
  * The agent link in the app's entry (runtime bin/lib/agent-link.mjs): "linked" (now or before), "fresh" (no GenClass
- * in the app yet: nothing to link), "manual" (no known place: the lines were printed) or "declined".
+ * in the app yet: nothing to link), "none" (GenClass is a script tag here: no build that could tell a development page
+ * from the live site, so there is no line to add), "manual" (no known place: the lines were printed) or "declined".
  */
 async function linkApp(state, o) {
   let st;
@@ -770,6 +782,7 @@ async function linkApp(state, o) {
     return "fresh";
   }
   if (st.fresh || st.project.refused || !st.project.framework) return "fresh";
+  if (["html", "by-hand"].includes(st.project.framework)) return "none";
   const plan = planAgentLink(st.project, st.cwd, st.files);
   if (plan.done) return "linked";
   out();

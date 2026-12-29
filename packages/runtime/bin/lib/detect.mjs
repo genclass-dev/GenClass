@@ -3,7 +3,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { htmlFiles, sitePages } from "./pages.mjs";
+import { htmlFiles, serverKind, sitePages } from "./pages.mjs";
 import { readText } from "./text.mjs";
 
 export { htmlFiles, readText };
@@ -439,8 +439,15 @@ export function detectProject(cwd) {
   if (bundler) {
     // a bundler alone does not make a browser app: Node servers, CLIs and libraries use them too
     const lib = libraryEvidence(pkg);
-    if (lib) return { ...p, refused: asLibrary(`${bundler} is a dependency`, lib) };
+    // Rails, Laravel or Phoenix bundling its own scripts: the pages are the server's templates
+    const served = () => {
+      const kind = serverKind(dir);
+      const site = kind && kind.id !== "node" ? pages() : null;
+      return site?.framework ? site : null;
+    };
+    if (lib) return served() ?? { ...p, refused: asLibrary(`${bundler} is a dependency`, lib) };
     const evidence = browserEvidence(dir, pkg);
+    if (!evidence && served()) return served();
     if (evidence) return { ...p, framework: "webpack", label: `${bundler} project`, details: { bundler, evidence } };
     return {
       ...p,

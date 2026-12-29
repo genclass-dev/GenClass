@@ -407,6 +407,30 @@ function pruneEmptyDirs(file, root) {
 }
 
 /**
+ * The changes as diffs. A site of many pages gets the same line in each: the first page's diff, then the others by
+ * name, so the change can be read whole (every file is named).
+ */
+function printChanges(changes) {
+  const added = (ch) => {
+    const was = new Set((ch.before ?? "").split(/\r?\n/));
+    return ch.kind === "modify" ? (ch.after ?? "").split(/\r?\n/).filter((l) => !was.has(l)).join("\n").trim() : null;
+  };
+  const first = changes.find((ch) => ch.kind === "modify");
+  const line = first ? added(first) : null;
+  const same = line ? changes.filter((ch) => ch !== first && added(ch) === line) : [];
+  const folded = new Set(same.length > 1 ? same : []);
+  for (const ch of changes) if (!folded.has(ch)) printChange({ ...ch, file: ch.rel });
+  if (folded.size) {
+    out(`  ${c.bold(`The same line in ${folded.size} more pages`)}`);
+    for (const ch of folded) out(`    ${ch.rel}`);
+    out();
+  }
+}
+
+/** The files a run changed, in a few words: all of them, or the first ones and how many more. */
+const changedFiles = (changes) => (changes.length > 4 ? `${changes.slice(0, 3).map((ch) => ch.rel).join(", ")} and ${changes.length - 3} more` : changes.map((ch) => ch.rel).join(", "));
+
+/**
  * The first change that cannot be written, as `{ rel, why }`, or null: asked before anything is installed, sent or
  * written, so a read-only file never leaves a project half set up.
  */
@@ -455,13 +479,10 @@ async function byHand(o, project, cwd, { why, place, lead }, tk, cfg) {
   out();
   if (token) {
     briefLines("The key in it is public: it ships in your page.");
-    const on = [options.analytics === true ? "visitor analytics" : null, options.watch === true ? "Live Watch" : null].filter(Boolean);
-    if (on.length) {
-      if (options.analytics === true) briefAnalytics(options);
-      if (options.watch === true) briefWatch(options);
-      briefLines(`Without ${on.length === 2 ? "them" : "it"}: leave out ${[options.analytics === true ? 'data-analytics="on"' : null, options.watch === true ? 'data-watch="on"' : null].filter(Boolean).join(" and ")}.`);
-    }
+    briefAnalytics(options, "leave out data-analytics");
+    briefWatch(options, "leave out data-watch");
   }
+  out();
   out(`  Not connected yet. When the line is in: ${c.cyan(HOST_CLI ? `${CMD} status` : `${CMD} doctor`)}`);
   out();
   return 1;
@@ -662,11 +683,11 @@ function analyticsNotice(cfg, where) {
 }
 
 /** The same disclosure for --brief (the `genclass` command's walk). Nothing is left out that analyticsNotice says. */
-function briefAnalytics(cfg) {
+function briefAnalytics(cfg, off = ANALYTICS_OFF) {
   if (cfg.analytics !== true) return;
   briefLines(`Visitor analytics are on: ${ANALYTICS_WHAT}`);
   briefLines(ANALYTICS_CONSENT);
-  out(`  ${c.gray(`Off: ${ANALYTICS_OFF}`)}`);
+  out(`  ${c.gray(`Off: ${off}`)}`);
 }
 
 /** What Live Watch records and never reads, in a few words (TELEMETRY.md "Live Watch and recordings" is the full list). */
@@ -692,11 +713,11 @@ function watchNotice(cfg, where) {
 }
 
 /** The same disclosure for --brief (the `genclass` command's walk). Nothing is left out that watchNotice says. */
-function briefWatch(cfg) {
+function briefWatch(cfg, off = WATCH_OFF) {
   if (cfg.watch !== true) return;
   briefLines(`Live Watch is on: ${WATCH_WHAT}`);
   briefLines(WATCH_CONSENT);
-  out(`  ${c.gray(`Off: ${WATCH_OFF}`)}`);
+  out(`  ${c.gray(`Off: ${off}`)}`);
 }
 
 /**
@@ -1427,7 +1448,11 @@ export async function init(o, ctx = {}) {
     return linked ? { ...p, changes: linked } : { ...p, notes: [...(p.notes ?? []), `The agent link was not added (${devCondition(project) ? "no auto import to put it after" : "no known way to tell this project's development builds"}). By hand, in a development-only part of the app: ${agentLinkLines().join(" ")}`] };
   };
   const plan = planFor(cfg);
-  if (plan.manual || !plan.changes.length) return byHand(o, project, cwd, { why: plan.manual ?? "nothing to change", place: plan.place }, tk, cfg);
+  if (plan.manual || !plan.changes.length) {
+    // the account is known before the line is printed: the app's key goes into it
+    if (!ctx.creds) tk = await offerAccount(o, tk);
+    return byHand(o, project, cwd, { why: plan.manual ?? "nothing to change", place: plan.place }, tk, cfg);
+  }
   const stuck = o.dryRun ? null : unwritable(plan.changes);
   if (stuck) {
     out(`  ${c.red(sym.cross)} ${c.bold(stuck.rel)} cannot be changed: ${stuck.why}. Nothing was written.`);
@@ -1461,7 +1486,7 @@ export async function init(o, ctx = {}) {
   out();
   out(`  ${c.bold("Changes")}`);
   out();
-  for (const ch of plan.changes) printChange({ ...ch, file: ch.rel });
+  printChanges(plan.changes);
   if (install) commandLine("Install", installArgs(project.pm, spec, cwd).flat().join(" "));
   else if (needsPackage) out(`  ${c.yellow(sym.warn)} --no-install: ${older ? `upgrade ${PKG} yourself (${installArgs(project.pm, spec, cwd).flat().join(" ")})` : `add ${PKG} to your dependencies yourself`}.`);
   for (const n of plan.notes ?? []) out(`  ${c.yellow(sym.warn)} ${n}`);
@@ -1552,8 +1577,12 @@ export async function init(o, ctx = {}) {
   const told = await reportInstalled(o, tk, project);
   // --brief, with the app in the person's account (no private link to show once): three lines, and the walk goes on
   if (brief && (tk.created?.account || tk.app)) {
-    out(`  ${c.green(sym.ok)} ${c.bold("GenClass is in your app.")} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
-    briefLines("What it finds shows in the browser console as [GenClass] lines, and on your dashboard once the site is deployed.");
+    const site = project.framework === "html";
+    out(`  ${c.green(sym.ok)} ${c.bold(site ? `GenClass is in your ${changes.length === 1 ? "page" : `${changes.length} pages`}.` : "GenClass is in your app.")} ${c.gray(`(${changedFiles(changes)})`)}`);
+    // how to see it run, then what is left: with a key on localhost the runtime always says one line (src/index.ts)
+    const dev = project.pkg?.scripts?.dev ? "dev" : project.pkg?.scripts?.start ? "start" : null;
+    briefLines(`To see it: ${site || !dev ? "open your site on this computer" : `${runCmd(project.pm, dev)}, open the app`}, press F12 and look for [GenClass] in the console.`);
+    briefLines(`Your dashboard starts with your live site: ${site ? `upload or deploy the changed file${changes.length === 1 ? "" : "s"}` : "commit and deploy"}, then open the site once.`);
     if (analyticsOn && HOST_CLI) briefLines(`Visitors are counted from then on too: ${CMD} analytics`);
     if (watchOn && HOST_CLI) briefLines(`And you can watch them: ${CMD} live, ${CMD} recordings`);
     printMoneyAdvice(money, cfgAt);
@@ -1563,7 +1592,7 @@ export async function init(o, ctx = {}) {
     out();
     return 0;
   }
-  out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is set up.")} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
+  out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is set up.")} ${c.gray(`(${changedFiles(changes)})`)}`);
   if (told) out(`  ${c.green(sym.ok)} ${INSTALLED_LINE}`);
   out();
   dashboardNotice(tk, cwd, true, false, saved);

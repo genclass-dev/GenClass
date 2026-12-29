@@ -14,6 +14,7 @@
 
 import { readdirSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { detectProject } from "../../runtime/bin/lib/detect.mjs";
 import { rewriteJson } from "../../runtime/bin/lib/json-text.mjs";
 import { readText as read, writeText } from "../../runtime/bin/lib/text.mjs";
 import { c, out } from "../../runtime/bin/lib/ui.mjs";
@@ -21,7 +22,7 @@ import { SKILL_MARK, SKILL_PATH, workflowFor } from "./actions.mjs";
 import { gitInfo } from "./git.mjs";
 import { installedVersion } from "./name.mjs";
 import { asTyped, changePackages, planRemoval } from "./repo.mjs";
-import { WORKFLOW_PATH } from "./state.mjs";
+import { appsBelow, WORKFLOW_PATH } from "./state.mjs";
 import { bad, clean, good, note, spinner } from "./tui.mjs";
 import { planViteRemoval } from "./vite.mjs";
 
@@ -118,9 +119,25 @@ export async function remove(args, deps = {}) {
   const runtime = deps.runtime ?? (async (ctx) => (await import("../../runtime/bin/lib/init.mjs")).run("remove", args, ctx));
   if (args.some((a) => a === "--help" || a === "-h")) return runtime();
   // from a folder inside the app, the app's own folder (the runtime's remove walks up the same way)
-  const { parse, projectDir } = await import("../../runtime/bin/lib/init.mjs");
+  const { inspectProject, parse, projectDir } = await import("../../runtime/bin/lib/init.mjs");
   const o = parse(args);
-  const dir = projectDir(o);
+  let dir = projectDir(o);
+  // at a monorepo's root, the one app below it, as setup does there (setup.mjs whichApp)
+  if (!deps.runtime && !detectProject(dir).framework) {
+    const { apps, more } = appsBelow(dir);
+    const mine = apps.filter((a) => !inspectProject({ cwd: join(dir, a.dir) }).fresh);
+    if (mine.length === 1 && !more) {
+      dir = join(dir, mine[0].dir);
+      args = [...args.filter((a, i) => a !== "--cwd" && args[i - 1] !== "--cwd" && !a.startsWith("--cwd=")), "--cwd", dir];
+      note(`GenClass is in ${c.bold(mine[0].dir)}, the app below this folder.`);
+    } else if (mine.length) {
+      out();
+      note("GenClass is in more than one app below this folder. Take it out of each:");
+      for (const a of mine) out(`    ${c.cyan(`npx genclass remove --cwd ${/[^\w./@-]/.test(a.dir) ? `"${a.dir}"` : a.dir}`)}`);
+      out();
+      return 1;
+    }
+  }
   const plan = planLeftovers(dir, { ...deps, keepPackage: o.noInstall || o.keepPackage });
   // one preview and one question for all of it: what this command's other steps wrote is listed with the runtime's
   // own changes, and goes on the same yes
@@ -135,7 +152,11 @@ export async function remove(args, deps = {}) {
         // one folder is removed whole: GenClass's own, by its exact name in the project's folder
         rmSync(ch.path, ch.file === ".genclass/" ? { recursive: true } : {});
         prune(dirname(ch.path), dir);
-      } else if (ch.after !== undefined) writeText(ch.path, ch.after);
+      } else {
+        // package.json was written by the runtime's uninstall a moment ago: the edit is made on what is there now
+        const after = ch.file === "package.json" ? planRemoval(dirname(ch.path)).after : ch.after;
+        if (typeof after === "string") writeText(ch.path, after);
+      }
       if (ch.command) {
         const sp = spinner("Taking the genclass command out of this project");
         const r = await changePackages(ch.command, dirname(ch.path), deps.install);
