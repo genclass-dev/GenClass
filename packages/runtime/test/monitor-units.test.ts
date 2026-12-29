@@ -16,6 +16,7 @@ import {
   lcpParts,
   normalizeError,
   NOTICE,
+  notTheApps,
   parseSentryTrace,
   parseStack,
   parseTraceparent,
@@ -105,6 +106,35 @@ describe("stack frames (TELEMETRY.md Monitor: errors with their stack)", () => {
     expect(normalizeError("order 991", { message: "something else" }, O)?.message).toBe("Non-Error value (string)");
     // the browser's own text, with no error value
     expect(normalizeError("ResizeObserver loop completed", { message: "ResizeObserver loop completed", error: null }, O)?.message).toBe("ResizeObserver loop completed");
+  });
+
+  it("what the window reports but is not the app's: the ResizeObserver notice, an extension's script, a request given up", () => {
+    const judge = (raw: unknown, ev?: unknown) => notTheApps(raw, normalizeError(raw, ev, O)!);
+    const thrown = (stack: string, name = "TypeError") => Object.assign(new Error("x is undefined"), { name, stack: `${name}: x is undefined\n${stack}` });
+    const EXT = "    at hook (chrome-extension://aapbdbdomjkkjkaonfhkkikfgjllcleb/content.js:3:9)";
+    const APP = "    at save (https://shop.example/assets/app.js:10:5)";
+    // the browser's own text, on an event with no thrown value
+    for (const m of ["ResizeObserver loop completed with undelivered notifications.", "ResizeObserver loop limit exceeded"]) {
+      expect(judge(m, { message: m, error: null })).toBe(true);
+      expect(judge(m, { message: m })).toBe(true);
+      // the same words in an error the app threw are the app's
+      expect(judge(new Error(m), { message: `Uncaught Error: ${m}`, error: new Error(m) })).toBe(false);
+    }
+    // an extension's own script, in every browser's address form, from the stack or the event's file
+    expect(judge(thrown(EXT))).toBe(true);
+    expect(judge(Object.assign(new Error("x"), { stack: "hook@moz-extension://0a1b2c3d-1111-4222-8333-444455556666/content.js:3:9\n" }))).toBe(true);
+    expect(judge(Object.assign(new Error("x"), { stack: "hook@safari-web-extension://0A1B2C3D/content.js:3:9\n" }))).toBe(true);
+    expect(judge(Object.assign(new Error("x"), { stack: "hook@webkit-masked-url://hidden/:3:9\n" }))).toBe(true);
+    expect(judge("Script error in extension", { message: "Script error in extension", error: null, filename: "chrome-extension://aapb/content.js", lineno: 3 })).toBe(true);
+    // called by the app's code, or calling it: the app is part of it
+    expect(judge(thrown(`${EXT}\n${APP}`))).toBe(false);
+    expect(judge(thrown(`${APP}\n${EXT}`))).toBe(false);
+    // a script of another site (a tag, a CDN) is the app's choice, and counts
+    expect(judge(thrown("    at t (https://cdn.example/tag.js:1:1)"))).toBe(false);
+    expect(judge(thrown("    at t (https://shop.example/chrome-extension:/x.js:1:1)"))).toBe(false);
+    // a request the app gave up
+    for (const name of ["AbortError", "CanceledError", "CancelledError"]) expect(judge(thrown(APP, name))).toBe(true);
+    expect(judge(thrown(APP, "TimeoutError"))).toBe(false);
   });
 
   // review fixes: what is not code never comes back as a frame or a message

@@ -609,13 +609,15 @@ in batches with the app's token, `source: "browser"`, `sdk: "genclass-runtime/<v
 **Never sent**: page text, typed values, input values, the query string or fragment of the page or of a request,
 request or response bodies or headers (a request header is only read for an app-set trace id, and is never changed),
 cookies, local variables, source lines, the user agent, an IP address, any visitor id, what a `data:` address holds
-(a frame's, a script's or an image's: only its media type is sent). A value thrown that is not an `Error` is sent as
+(a frame's, a script's or an image's: only its media type is sent), and three things the browser reports as uncaught
+errors although nothing of the app failed: its ResizeObserver notice, an error raised in a browser extension's script,
+and an aborted or cancelled request (each is sent when the app itself passes it to `runtime.reportError`). A value thrown that is not an `Error` is sent as
 `Non-Error value (<its class>)`, never with its content (its own `name` included). The collector cleans every record
 again before it stores it (PROTOCOL.md section 4).
 
 **How it sends**: its own requests, never through the page's observed `fetch` (text/plain, no cookies, `sendBeacon`
 when the page is hidden or left): 2 s after the last error, at 20 records, and when the page is hidden. At most 60 kB
-per request (the oldest spans are left out first) and 30 requests per page load. A 429, or a 503 with Retry-After,
+per request, 16 kB in the one sent as the page is hidden (the oldest spans are left out first), and 30 requests per page load. A 429, or a 503 with Retry-After,
 pauses it and drops what it holds; a 403 stops it for the page, and so do 3 failed sends in a row (no answer, or an
 error status). It never stops or delays the other telemetry, and nothing it reads reaches a decision, a situation or
 the model: it adds no header and holds, delays or changes no request, response or page. `runtime.monitor` reports `{ enabled, reason? }` (reasons: option, telemetry-off, no-token,
