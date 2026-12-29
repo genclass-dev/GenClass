@@ -148,6 +148,37 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     }
   });
 
+  it.each([
+    ["a quoted key next door", "...base,", 'import base from "./base.js";\n', { "base.js": 'export default { "worker": { plugins: () => [] } };\n' }],
+    ["a .json file", "...base,", 'import base from "./base.json";\n', { "base.json": '{ "worker": {} }\n' }],
+    ["set on the object next door", "...base,", 'import { base } from "./base.js";\n', { "base.js": "export const base = {};\nbase.worker = {};\n" }],
+    ["a function's result", "...base,", 'import { make } from "./base.js";\nconst base = make();\n', { "base.js": 'const k = "wor" + "ker";\nexport const make = () => ({ [k]: {} });\n' }],
+    ["a call in the spread", "...make(),", 'import { make } from "./base.js";\n', { "base.js": "export const make = () => ({});\n" }],
+    ["a package's object", "...base,", 'import base from "@acme/vite";\n', {}],
+    ["a lazy import", "...base,", 'const base = await import("./base.js");\n', { "base.js": "export const x = 1;\n" }],
+    ["a quoted key in this file", '...(process.env.CI ? { "worker": {} } : {}),', "", {}],
+  ])("a spread that may hold a worker setting goes in by hand: %s", (_name, spread, head, files) => {
+    const dir = app("^7.0.0", { "vite.config.js": head + MULTI.replace("server: { port: 3000 },", spread), ...(files as Record<string, string>) });
+    expect(plan(dir)!.change).toBeUndefined();
+    expect(plan(dir)!.why).toContain("comes from elsewhere");
+  });
+
+  it.each([
+    ["GenClass's Astro integration, in the config itself", { "astro.config.mjs": 'import genclass from "@genclass/astro";\nexport default {\n  integrations: [genclass()],\n};\n' }, "astro.config.mjs"],
+    ["a page's module script", { "index.html": '<script type="module">import "@genclass/runtime/auto";</script>\n' }, "index.html"],
+    ["an import that is commented out", { "src/a.js": '// import "@genclass/runtime/auto";\n/* import "@genclass/runtime"; */\n' }, null],
+    ["a test", { "src/a.test.js": 'import { GenClass } from "@genclass/runtime";\n' }, null],
+    ["a script tag, which Vite leaves alone", { "index.html": '<script src="/genclass.global.min.js"></script>\n' }, null],
+  ])("what counts as still using GenClass: %s", (_name, files, by) => {
+    const astro = "astro.config.mjs" in files;
+    const dir = app("^7.0.0", { ...(astro ? {} : { "vite.config.js": MULTI }), ...(files as Record<string, string>) });
+    if (astro) writeFileSync(join(dir, "astro.config.mjs"), readFileSync(join(dir, "astro.config.mjs"), "utf8").replace("export default {\n", 'export default {\n  vite: { worker: { format: "es" }, optimizeDeps: { exclude: ["@genclass/runtime"] } }, // genclass:vite\n'));
+    else writeFileSync(join(dir, "vite.config.js"), plan(dir)!.change!.after);
+    const left = planLeftovers(dir, { runGit: noGit });
+    expect(left.changes.length).toBe(by ? 0 : 1);
+    expect(left.kept.map((k) => k.why.split(" ")[0])).toEqual(by ? [by] : []);
+  });
+
   it("remove leaves the settings while the app still uses GenClass, since its build needs them, and the next one takes them", async () => {
     const dir = app("^7.0.0", { "vite.config.js": MULTI, "src/store.js": 'import { GenClass } from "@genclass/runtime";\nGenClass.init();\n' });
     writeFileSync(join(dir, "vite.config.js"), plan(dir)!.change!.after);

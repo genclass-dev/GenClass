@@ -6,7 +6,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { firstFile, isDir, isFile, moduleEntryOf, readText, walkSources, withExts } from "./detect.mjs";
 import { documentTags, headEnd, headStart } from "./html.mjs";
-import { mainPage, sitePages } from "./pages.mjs";
+import { isMail, mainPage, sitePages } from "./pages.mjs";
 import { keepChange, keepNote } from "./side-effects.mjs";
 import { maxSource } from "./text.mjs";
 import { HOST_CLI } from "./version.mjs";
@@ -305,14 +305,17 @@ function bodyFiles(srcDir, appDir, root) {
   if (layouts.length) return layouts;
   // the files the layouts import, and those import (`@/components/shell`, `../ui/shell`): only one of them can hold it
   const used = new Set(all.filter((f) => /[\\/]layout\.[jt]sx?$/.test(f) && f.startsWith(appDir + sep)));
-  const known = new Set(all);
+  // (never an e-mail's: an action the layout imports may import one, and that has a <body> too)
+  const known = new Set(all.filter((f) => !isMail(relative(srcDir, f))));
   // tsconfig's or jsconfig's own names for folders: "@ui/*": ["./src/ui/*"], from its baseUrl
   const conf = ["tsconfig.json", "jsconfig.json"].map((f) => readText(join(root, f)) ?? "").join("\n");
-  const from = join(root, /"baseUrl"\s*:\s*"([^"]+)"/.exec(conf)?.[1] ?? ".");
+  const baseUrl = /"baseUrl"\s*:\s*"([^"]+)"/.exec(conf)?.[1];
+  const from = join(root, baseUrl ?? ".");
   const names = [...conf.matchAll(/"([^"\n]+)"\s*:\s*\[\s*"([^"\n]+)"/g)].map((m) => [m[1].split("*")[0], m[1].includes("*"), m[2].split("*")[0]]);
   const places = (spec) => [
     ...names.filter(([k, star]) => (star ? spec.startsWith(k) : spec === k)).map(([k, star, to]) => join(from, to, star ? spec.slice(k.length) : "")),
-    ...[...new Set([from, srcDir, dirname(srcDir)])].map((d) => join(d, spec.replace(/^[@~#]?\//, ""))),
+    // a name with nothing before it is a package, unless a baseUrl makes it a folder's
+    ...(/^[@~#]?\//.test(spec) ? [...new Set([from, srcDir, dirname(srcDir)])] : baseUrl ? [from] : []).map((d) => join(d, spec.replace(/^[@~#]?\//, ""))),
   ];
   for (const f of used) {
     if (used.size > 500) break;

@@ -854,6 +854,12 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
 }
 
 /**
+ * Whether the app sets window.GENCLASS_CONFIG in lines of its own. An options file next to its import would replace
+ * that whole object, with the person's token and mode in it: nothing is written then.
+ */
+const setsOwnConfig = (cwd) => walkSources(cwd).some((f) => /GENCLASS_CONFIG/.test(removeMarked(readText(f) ?? "")));
+
+/**
  * Whether a hand-written setup (`manual`: its files, manualRefs) can be given its key without touching the person's
  * code: it brings GenClass in with `import "@genclass/runtime/auto"` (or /auto/<mode>) in a JS or TS module and has no
  * options file next to it yet, so the key goes into init's own options file, imported right before that line. A
@@ -862,6 +868,7 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
 export function keyFitsHandWritten(project, cwd, manual) {
   if (!manual?.length) return false;
   try {
+    if (setsOwnConfig(cwd)) return false;
     return planConfigSwitch(project, cwd, manual, { token: PENDING_TOKEN }, readText).changes.length > 0;
   } catch {
     return false;
@@ -1421,7 +1428,7 @@ export async function init(o, ctx = {}) {
     // --no-telemetry / --telemetry / --model-url again: change (or add) the options init wrote, on top of a mode switch
     // (on a hand-written setup too when they were asked for and fit next to its import, like its key)
     const asked = handWritten && !keyed && !isEmptyConfig(writtenConfig(cfg));
-    if ((marked.length || keyed || asked) && !isEmptyConfig(cfg)) {
+    if ((marked.length || keyed || (asked && !setsOwnConfig(cwd))) && !isEmptyConfig(cfg)) {
       const byFile = new Map(switches.map((ch) => [ch.file, ch]));
       const sw = planConfigSwitch(project, cwd, marked.length ? marked : manual, cfg, (f) => byFile.get(f)?.after ?? readText(f));
       for (const ch of sw.changes) {
@@ -1442,7 +1449,7 @@ export async function init(o, ctx = {}) {
     analyticsNotice({ ...currentConfig(marked), ...cfg }, null);
     watchNotice({ ...currentConfig(marked), ...cfg }, null);
     tokenRow(tk);
-    if (unwritten) row("Options", `not written: GenClass is set up by hand here, so they go into your own GenClass.init() or script tag (${o.noTelemetry ? 'telemetry: false, or data-telemetry="off"' : "docs/runtime/API.md"})`, c.yellow(sym.warn));
+    if (unwritten) row("Options", `not written: GenClass is set up by hand here, so they go into your own GenClass.init(), GENCLASS_CONFIG or script tag (${o.noTelemetry ? 'telemetry: false, or data-telemetry="off"' : "docs/runtime/API.md"})`, c.yellow(sym.warn));
     const overlay = o.devtools && !HOST_CLI ? null : overlayHint(project, overlayFiles(marked).map((f) => posix(relative(cwd, f))));
     if (overlay) row("Overlay", overlay, c.yellow(sym.warn));
     if (tk.token && !tk.app && !ctx.creds && readCredentials()) more(c.gray(`Signed in: ${CMD} connect adds this app to your account if it is not there yet.`));
@@ -1463,7 +1470,7 @@ export async function init(o, ctx = {}) {
     }
     out();
     out(`  ${older ? `${PKG} ${older} is older than this init.` : `${PKG} is not in package.json yet.`} Will run: ${c.cyan(installArgs(project.pm, spec, cwd).flat().join(" "))}`);
-    if (o.dryRun) return 0;
+    if (o.dryRun) return unwritten ? 1 : 0;
     if (!o.yes) {
       const ok = await confirm(older ? "Upgrade it?" : "Install it?");
       if (ok === null) {
@@ -1472,7 +1479,7 @@ export async function init(o, ctx = {}) {
       }
       if (!ok) return 0;
     }
-    return installPackage(project, spec, cwd) ? 0 : 1;
+    return installPackage(project, spec, cwd) && !unwritten ? 0 : 1;
   }
 
   // nothing init sets up is drawn on a page unless asked for (--devtools; never through a host CLI such as genclass):

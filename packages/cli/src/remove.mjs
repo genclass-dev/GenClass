@@ -15,10 +15,11 @@
 import { readdirSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { detectProject, walkSources } from "../../runtime/bin/lib/detect.mjs";
+import { removeMarked } from "../../runtime/bin/lib/edit.mjs";
 import { rewriteJson } from "../../runtime/bin/lib/json-text.mjs";
 import { readText as read, writeText } from "../../runtime/bin/lib/text.mjs";
 import { manualRefs } from "../../runtime/bin/lib/init.mjs";
-import { isPageFile } from "../../runtime/bin/lib/pages.mjs";
+import { blank } from "../../runtime/bin/lib/js-config.mjs";
 import { c, out } from "../../runtime/bin/lib/ui.mjs";
 import { SKILL_MARK, SKILL_PATH, workflowFor } from "./actions.mjs";
 import { gitInfo } from "./git.mjs";
@@ -27,6 +28,22 @@ import { asTyped, changePackages, planRemoval } from "./repo.mjs";
 import { appsBelow, WORKFLOW_PATH } from "./state.mjs";
 import { bad, clean, good, note, spinner } from "./tui.mjs";
 import { planViteRemoval } from "./vite.mjs";
+
+/**
+ * A file whose own lines (outside init's markers) bring GenClass into the app's build, or undefined: an import that is
+ * not commented out, in the config file itself too (GenClass's Astro and Nuxt integrations) and in a page's module
+ * script. Not a page's script tag, which Vite does not bundle, and not a test, which no build has.
+ */
+function stillBuilt(cwd) {
+  const uses = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']@genclass\/(?:runtime|nuxt|astro)\b|["']@genclass\/nuxt["']/g;
+  return manualRefs(walkSources(cwd)).find((f) => {
+    if (/(?:^|[\\/])(?:__tests__|__mocks__|tests?|e2e|cypress)[\\/]|\.(?:test|spec|cy|stories)\.\w+$/.test(relative(cwd, f))) return false;
+    const text = removeMarked(read(f) ?? "");
+    const code = /\.[cm]?[jt]sx?$/.test(f) ? blank(text) : text.replace(/<!--[\s\S]*?-->/g, (x) => " ".repeat(x.length));
+    // (a comment is blank there; of a string only the quotes are left)
+    return [...text.matchAll(uses)].some((m) => code[m.index] === text[m.index]);
+  });
+}
 
 /**
  * What this command's steps left in the project, as changes to make and files to keep.
@@ -64,7 +81,7 @@ export function planLeftovers(cwd, deps = {}) {
   // the two Vite settings this command wrote (vite.mjs), or the config file when it created it
   const vite = planViteRemoval(cwd);
   // lines a person wrote stay in the app (init.mjs remove): its build still needs the settings then
-  const user = vite && manualRefs(walkSources(cwd)).find((f) => f !== vite.path && !isPageFile(f));
+  const user = vite && stillBuilt(cwd);
   if (user) kept.push({ file: vite.file, why: `${relative(cwd, user).split(sep).join("/")} still uses GenClass, and your build fails without these two settings. Delete it there, then run remove again` });
   else if (vite?.kind === "kept") kept.push({ file: vite.file, why: vite.why });
   else if (vite) changes.push({ ...vite, what: vite.kind === "delete" ? "the Vite config this command created" : "the two Vite settings GenClass needed; the rest of the file stays" });

@@ -132,23 +132,48 @@ function insertFirst(text, open, pieces) {
 }
 
 /**
- * Whether what a config takes in at `spread` (`...base`, `...(CI ? {} : {})`) plainly holds no `name` setting: it is
- * written in this file or comes from a file next to it, and neither has the word. A package's, or a computed key: no.
+ * Whether what a config takes in at `spread` plainly holds no `name` setting. Only what can be read here counts: an
+ * object written in the spread, a const of this file, or one imported by its name from a file next to it, each a plain
+ * object with no spread of its own, in files where `name` is no key, no property and no text in quotes. A function's
+ * result, a package's object, a .json file or a computed key is unknown, so the settings go in by hand.
  */
 function harmless(text, code, spread, name, path) {
-  const src = code.slice(spread.at, spread.end);
-  if (!src.startsWith("...")) return false;
-  const holds = (t) => new RegExp(`\\b${name}\\s*["']?\\s*[:(,}]|\\brequire\\s*\\(`).test(t);
-  if (holds(code)) return false;
-  for (const id of new Set(src.match(/[A-Za-z_$][\w$]*/g))) {
-    const from = [...text.matchAll(/\bimport\s+([^;"']*?)\s*from\s*["']([^"']+)["']/g)].find((m) => m[1].split(/[^\w$]+/).includes(id))?.[2];
-    if (!from || from === "vite") continue;
-    const base = from.startsWith(".") && join(dirname(path), from);
-    const file = base && [base, ...["ts", "js", "mjs", "mts", "cjs", "cts"].map((e) => `${base.replace(/\.[cm]?js$/, "")}.${e}`)].find((f) => /\.\w+$/.test(f) && existsSync(f));
-    const its = file && blank(read(file) ?? "");
-    if (!its || holds(its) || /\.\.\.|\bfrom\b/.test(its)) return false;
+  // (of the text itself: in the blanked one a quoted key is gone)
+  const unsure = (t) => new RegExp(`\\b${name}\\b["'\`]?\\s*[:(,}\\]=.?]|\\]\\s*[:=]|\\bObject\\s*\\.|\\bReflect\\b`).test(t);
+  if (!code.startsWith("...", spread.at) || unsure(text)) return false;
+  // `a ? {..} : b`, `a && b`, `b`: the condition's own value is no object that is taken in
+  let rest = "";
+  for (let i = spread.at + 3; i < spread.end; i++) {
+    const end = code[i] === "{" ? closing(code, i) : -1;
+    if (end >= 0 && code.slice(i, end).includes("...")) return false;
+    rest += end >= 0 ? "{}" : code[i];
+    if (end >= 0) i = end - 1;
   }
-  return true;
+  rest = rest.trim();
+  while (rest.startsWith("(") && closing(rest, 0) === rest.length) rest = rest.slice(1, -1).trim();
+  const one = "(\\{\\}|[A-Za-z_$][\\w$]*)";
+  const m = new RegExp(`^(?:[^?{}|]+\\?\\s*${one}\\s*:\\s*${one}|[^?{}|]+&&\\s*${one}|${one})$`).exec(rest);
+  if (!m) return false;
+  /** The object literal that starts in `t` (blanked) where `re` ends: plain, and all there is to its value. */
+  const plain = (t, re) => {
+    const at = re.exec(t);
+    const end = at ? closing(t, at.index + at[0].length - 1) : -1;
+    return end >= 0 && !t.slice(at.index, end).includes("...") && /^\s*(?:;|$|as\b|satisfies\b|\n)/.test(t.slice(end).replace(/^[ \t]*\r?\n[\s\S]*/, "\n"));
+  };
+  const named = (id) => new RegExp(`\\bconst\\s+${id.replace(/\$/g, "\\$&")}\\s*(?::[^={]+)?=\\s*\\{`);
+  return m.slice(1).every((id) => {
+    if (!id || id === "{}") return true;
+    if (plain(code, named(id))) return true;
+    for (const [, what, from] of text.matchAll(/\bimport\s+([^;"'()]*?)\s*from\s*["'](\.[^"']*)["']/g)) {
+      const byDefault = new RegExp(`^${id.replace(/\$/g, "\\$&")}\\s*(?:,|$)`).test(what);
+      if (!byDefault && !(/\{([^}]*)\}/.exec(what)?.[1] ?? "").split(",").some((x) => x.trim() === id)) continue;
+      const base = join(dirname(path), from);
+      const file = [base, ...["ts", "js", "mjs", "mts", "cjs", "cts"].map((e) => `${base.replace(/\.[cm]?js$/, "")}.${e}`)].find((f) => /\.[cm]?[jt]s$/.test(f) && existsSync(f));
+      const its = file ? (read(file) ?? "") : "";
+      return !!file && !unsure(its) && plain(blank(its), byDefault ? /\bexport\s+default\s*\{/ : new RegExp(`\\bexport\\s+${named(id).source}`));
+    }
+    return false;
+  });
 }
 
 /** The two settings put into the config text (of the file at `path`): { after } (null: they are there), or { why } it was left alone. */

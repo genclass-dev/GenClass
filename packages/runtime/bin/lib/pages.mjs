@@ -31,7 +31,7 @@ const NOT_A_PAGE = /(?:^|[\\/_.-])(?:e?mails?|mailers?|newsletters?|pdfs?|invoic
 const SITE_DIRS = ["public", "src", "site", "www", "web", "website", "html", "static", "app", "docs", "htdocs", "public_html"];
 
 /** Whether a path, relative to the project, is one of those; `emailTemplates` and `verifyEmail` count as words. */
-const isMail = (rel) => NOT_A_PAGE.test(rel.replace(/([a-z0-9])([A-Z])/g, "$1-$2"));
+export const isMail = (rel) => NOT_A_PAGE.test(rel.replace(/([a-z0-9])([A-Z])/g, "$1-$2"));
 
 const isDir = (p) => {
   try {

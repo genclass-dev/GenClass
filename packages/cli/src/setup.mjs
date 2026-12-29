@@ -85,8 +85,9 @@ async function whichApp(cwd, ask = true) {
   let library = false;
   try {
     const at = detectProject(here);
-    // a workspace's root with a bundler of its own (esbuild, rollup) is no library
-    library = !!at.refused && !at.pkg?.workspaces && !existsSync(join(here, "pnpm-workspace.yaml"));
+    // a workspace's root with a bundler of its own (esbuild, rollup) is no library, unless it is a package others install
+    const workspace = !!at.pkg?.workspaces || existsSync(join(here, "pnpm-workspace.yaml"));
+    library = !!at.refused && (!workspace || (!at.pkg?.private && !!(at.pkg?.exports || at.pkg?.main || at.pkg?.module)));
     if (!at.framework) below = appsBelow(here);
   } catch {
     return cwd;

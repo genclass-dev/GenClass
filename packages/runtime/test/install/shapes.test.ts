@@ -184,6 +184,7 @@ describe("only the person's own app is edited, and only what remove finds again 
     ["a directive with a template that goes on in the next line", vite8('"use strict"; const css = `\na`;\n'), []],
     ["a directive and a whole import on one line", vite8('"use client"; import a from "a";\nimport b from "b";\n'), ENTRY],
     ["Next 14: the component by a name of tsconfig's paths", { ...SHELL, "tsconfig.json": '{ "compilerOptions": { "paths": { "@ui/*": ["./packages/ui/*"] } } }\n', "app/layout.jsx": 'import { Shell } from "@ui/shell";\nexport default ({ children }) => <Shell>{children}</Shell>;\n', "packages/ui/shell.jsx": 'export const Shell = ({ children }) => (\n  <html lang="en">\n    <body>{children}</body>\n  </html>\n);\n' }, ["app/genclass-init.tsx", "app/genclass.config.ts", "packages/ui/shell.jsx"]],
+    ["Next 14: an e-mail that an action of the layout imports is no page", { ...SHELL, "app/layout.jsx": 'import { act } from "@/lib/act";\nimport { Shell } from "@acme/ui";\nexport default ({ children }) => <Shell act={act}>{children}</Shell>;\n', "lib/act.js": 'import Welcome from "../emails/welcome";\nexport const act = () => Welcome;\n', "emails/welcome.jsx": "export default () => (\n  <html>\n    <body>Hi</body>\n  </html>\n);\n" }, []],
     ["a string that starts an expression is no directive", vite8('"abc"\n  .split("").forEach(x);\n'), ENTRY],
     ["a page of more than 1 MB", { "index.html": PAGE("a"), "big.html": PAGE("b").replace("<body>", `<body>${"x".repeat(1_300_000)}`) }, ["big.html", "index.html"]],
     ["Vite with its root outside the folder", { "server/package.json": pkg({ vite: "^8.0.0" }), "server/vite.config.js": 'export default { root: path.resolve(__dirname, "../client") };\n', "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n" }, [], "server"],
@@ -234,6 +235,13 @@ describe("only the person's own app is edited, and only what remove finds again 
     expect(r2.code).toBe(1);
     expect(r2.out).toContain("not written: GenClass is set up by hand here");
     expect(r2.out).not.toMatch(/Telemetry\s+off/);
+    // options of the person's own: a second object would replace theirs, with the token and the mode in it
+    const theirs = project({ ...vite8('import "./settings.js";\nimport "@genclass/runtime/auto";\n' + MAIN), "src/settings.js": 'window.GENCLASS_CONFIG = { token: "x", mode: "guard" };\n' });
+    const was = bytes(theirs);
+    const r3 = cli(theirs, "init", "--no-telemetry", "--yes", "--no-install");
+    expect(r3.code).toBe(1);
+    expect(r3.out).toContain("not written: GenClass is set up by hand here");
+    expect(bytes(theirs)).toEqual(was);
   });
 
   it("says that pages below a lone page were left alone", () => {
