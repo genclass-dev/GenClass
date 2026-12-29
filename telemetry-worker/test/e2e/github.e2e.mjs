@@ -97,7 +97,7 @@ const BASELINE = zip(Object.fromEntries(["search-1.json", "search-2.json"].map((
 
 // --------------------------------------------------------------------------------------------- the stand-in for GitHub
 
-const seen = { calls: [], checks: new Map(), comments: new Map(), reactions: [], storageAuth: [], baseLists: 0, jwtOk: null, tokens: new Map() };
+const seen = { calls: [], checks: new Map(), comments: new Map(), reactions: [], storageAuth: [], baseLists: [], jwtOk: null, tokens: new Map() };
 let nextId = 1000;
 
 function standIn() {
@@ -147,9 +147,11 @@ function standIn() {
       if (rest === "/contents/.github/genclass.yml") return send(200, { type: "file", encoding: "base64", content: Buffer.from("min_seeds: 2\ncomment: findings\n").toString("base64") });
       if (rest === "/pulls/12" && req.method === "GET") return send(200, pull());
       if (rest === "/actions/runs" && url.searchParams.get("branch") === "main") {
-        // the default branch's finished runs: one, started by a push, with race files
-        seen.baseLists++;
-        return send(200, { workflow_runs: [{ id: 5002, name: "e2e", head_sha: BASE_SHA, status: "completed", conclusion: "success", html_url: "https://example.test/run", workflow_id: 1, created_at: new Date().toISOString(), event: "push", head_branch: "main", head_repository: { id: REPO.id } }] });
+        // the default branch's finished runs: one, started by a push, with race files. The schedule started none
+        const event = url.searchParams.get("event");
+        seen.baseLists.push(event);
+        if (event !== "push") return send(200, { total_count: 0, workflow_runs: [] });
+        return send(200, { total_count: 1, workflow_runs: [{ id: 5002, name: "e2e", head_sha: BASE_SHA, status: "completed", conclusion: "success", html_url: "https://example.test/run", workflow_id: 1, created_at: new Date().toISOString(), event: "push", head_branch: "main", head_repository: { id: REPO.id } }] });
       }
       if (rest === "/actions/runs") return send(200, { workflow_runs: [{ id: 5001, name: "e2e", head_sha: SHA, status: "completed", conclusion: "success", html_url: "https://example.test/run", workflow_id: 1, created_at: new Date().toISOString(), event: "pull_request", head_branch: "feature", head_repository: { id: REPO.id } }] });
       if (rest === "/actions/runs/5001/artifacts") return send(200, { artifacts: [{ id: 61, name: "genclass-races", size_in_bytes: ARTIFACT.length, expired: false }] });
@@ -290,7 +292,7 @@ try {
   check("workerd signed the app's JWT with the PKCS#1 key (RS256, verified with the public key)", seen.jwtOk === true);
   check("the installation token was asked for this repository only", [...seen.tokens.values()].every((r) => r.length === 1 && r[0] === REPO.id));
   check("the pull request's artifact and the default branch's were fetched from storage without the token", seen.storageAuth.length === 2 && seen.storageAuth.every((a) => a === ""), JSON.stringify(seen.storageAuth));
-  check("the default branch's runs were listed once, by its name", seen.baseLists === 1, String(seen.baseLists));
+  check("the default branch's runs were listed once each: those a push started and its schedule's", seen.baseLists.join() === "push,schedule", seen.baseLists.join());
   const checkRun = [...seen.checks.values()][0] ?? {};
   check("the check: neutral, 2 findings, 1 reproducible, 1 already on the default branch", checkRun.conclusion === "neutral" && checkRun.output?.title === "2 findings, 1 reproducible, 1 already on the default branch", JSON.stringify(checkRun.output?.title));
   const comment = [...seen.comments.values()][0] ?? "";
@@ -308,7 +310,7 @@ try {
   await until("the second review to read the artifact", () => seen.storageAuth.length === 3);
   await sleep(1500);
   check("a second review of the same evidence writes nothing", writes() === before && seen.comments.size === 1, `${writes()} vs ${before}`);
-  check("within two minutes the default branch is not asked about again: the second review compares with what the worker kept", seen.baseLists === 1 && seen.storageAuth.length === 3, `${seen.baseLists} lists, ${seen.storageAuth.length} downloads`);
+  check("within two minutes the default branch is not asked about again: the second review compares with what the worker kept", seen.baseLists.length === 2 && seen.storageAuth.length === 3, `${seen.baseLists.length} lists, ${seen.storageAuth.length} downloads`);
 
   // 4. a command
   await deliver("issue_comment", { action: "created", issue: { number: 12, state: "open", user: { id: 77, login: "ada" }, pull_request: {} }, comment: { id: 555, body: "@genclass-dev replay 1", user: { id: 77, login: "ada", type: "User" }, author_association: "MEMBER" }, repository: REPO, installation: { id: 9001 }, sender: { id: 77, login: "ada", type: "User" } });
