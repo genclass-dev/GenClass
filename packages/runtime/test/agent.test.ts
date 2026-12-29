@@ -110,6 +110,38 @@ describe("agent: schedules (AGENT.md §3)", () => {
     expect(c.recorded().steps.find((x) => x.k === "recv")).toMatchObject({ key: "GET /api/a#1", forced: true });
   });
 
+  it("the gap between releases never stretches a hold past maxHoldMs: 80 parallel responses all land within their bound, in fifo order", async () => {
+    const s = setup({ mode: undefined });
+    bridge(s);
+    for (let i = 0; i < 80; i++) s.server.on("GET", `/api/w${i}`, { body: { i }, latency: 100 });
+    const c = connectAgent(s.rt, { schedule: "fifo" });
+    const t0 = s.clock.now();
+    const got: number[] = [];
+    for (let i = 0; i < 80; i++) void s.fetch(`/api/w${i}`).then(() => got.push(s.clock.now() - t0));
+    await s.clock.advance(5000);
+    expect(got).toHaveLength(80);
+    // answered at 100 ms; default maxHoldMs 1500: the last one reaches the app by 1600 ms, not 80 gaps later
+    expect(Math.max(...got)).toBeLessThanOrEqual(1601);
+    const recv = c.recorded().steps.filter((x) => x.k === "recv") as { key: string; held?: number; forced?: boolean }[];
+    expect(Math.max(...recv.map((r) => r.held ?? 0))).toBeLessThanOrEqual(1500);
+    expect(c.recorded().order).toEqual(Array.from({ length: 80 }, (_, i) => `GET /api/w${i}#1`));
+    // the ones the gap could not space out in time are marked: the run did not follow the schedule exactly
+    expect(c.recorded().forced).toBeGreaterThan(0);
+    expect(recv.filter((r) => r.forced).length).toBe(c.recorded().forced);
+  });
+
+  it("the scheduler alone: a gap longer than maxHoldMs never holds a ready response past its limit", async () => {
+    const clock = new FakeClock();
+    const held: Record<string, [number, boolean]> = {};
+    const sc = new Scheduler(clock, { order: "fifo", gapMs: 1000, maxHoldMs: 50 }, (d) => (held[d.key] = [d.heldMs, d.forced]));
+    for (let i = 1; i <= 3; i++) sc.started({ id: i, name: "GET /a", start: i });
+    await clock.advance(10);
+    for (let i = 1; i <= 3; i++) sc.gate({ id: i, name: "GET /a", start: i }, (landed) => landed());
+    await clock.advance(5000);
+    expect(held).toEqual({ "GET /a#1": [0, false], "GET /a#2": [50, true], "GET /a#3": [50, true] });
+    expect(sc.forced).toBe(2);
+  });
+
   it("a failed request stops blocking: fifo does not wait for a response that will never be delivered", async () => {
     const s = setup({ mode: undefined });
     bridge(s);

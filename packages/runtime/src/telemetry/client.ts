@@ -126,6 +126,7 @@ function compact(o: Ev): Ev {
 
 export class TelemetryClient implements TelemetryStatus {
   readonly enabled = true;
+  /** Mutated in place only: the analytics chunk's stop() removes its `interactions` events from it (consent withdrawn). */
   private queue: Ev[] = [];
   private seq = 0;
   private readonly t0: number;

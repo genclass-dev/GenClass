@@ -1354,7 +1354,7 @@ interface ScheduleSpec {
   focus?: string[];          // seeded: signatures delivered after every overlapping response
   delay?: { minMs: number; maxMs: number };   // extra latency per response, hashed from seed and key
   maxHoldMs?: number;        // default 1500, beyond the response's own delay: then delivered, and the run is marked forced
-  gapMs?: number;            // default 30: time between two releases
+  gapMs?: number;            // default 30: time between two releases (never past a response's maxHoldMs: then it goes, forced)
 }
 
 interface AgentConnection {

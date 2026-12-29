@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Analytics: `rt.analytics.stop()` also drops the interaction counts that wait for the next batch.
+- Coding-agent link: with many responses at once, the gap between releases (`gapMs`) no longer holds one past
+  `maxHoldMs`. It goes at the limit and the run is marked forced.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the
