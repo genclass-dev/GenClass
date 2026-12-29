@@ -306,11 +306,45 @@ describe("metrics: the daily series cap", () => {
       { name: "b", n: 1 },
       { name: "c", n: 1 },
     ]);
-    // another app has its own cap, and the next UTC day starts a new list
+    // another app has its own cap, and the next UTC day starts a new list (a cap of 5 holds 4 places: one is a newcomer's)
     expect(await recordMetrics(sql.api, OTHER, batchOf([pt("x", 1), pt("y", 1), pt("z", 1)]), NOW, 3)).toEqual({ kept: 3, dropped: 0 });
     const next = new Date(Date.UTC(2026, 11, 6, 0, 0, 5));
-    expect(await recordMetrics(sql.api, TOK, batchOf([pt("d", 1, { ts: next.getTime() }), pt("e", 1, { ts: next.getTime() })], next.getTime()), next, 3)).toEqual({ kept: 2, dropped: 0 });
+    expect(await recordMetrics(sql.api, TOK, batchOf([pt("d", 1, { ts: next.getTime() }), pt("e", 1, { ts: next.getTime() })], next.getTime()), next, 5)).toEqual({ kept: 2, dropped: 0 });
     expect(await metricUsage(sql.api, TOK, next)).toEqual({ day: "2026-12-06", series: 2, kept: 2, dropped: 0 });
+  });
+
+  /** One point of each name, arrived at `at`. */
+  const send = (sql: ReturnType<typeof d1>, at: number, names: string[]) => recordMetrics(sql.api, TOK, batchOf(names.map((n) => pt(n, 1, { ts: at })), at), new Date(at));
+  const many = (tag: string, n = 500): string[] => Array.from({ length: n }, (_, i) => `${tag}.${i}`);
+
+  it("a series the app already had is kept whatever arrives first on the next days, and the list stays within the cap", async () => {
+    const sql = d1();
+    const midnight = Date.UTC(2026, 11, 5);
+    await send(sql, midnight + 12 * H, ["orders", "checkout.ms", "refunds"]);
+    for (let d = 1; d <= 20; d++) {
+      const at = midnight + d * D;
+      // the first second of the day: 500 names made up for it, and those of the day before once more
+      await send(sql, at + 500, many(`junk${d}`));
+      await send(sql, at + 600, many(`junk${d - 1}`));
+      // `refunds` comes every seventh day only
+      const names = d % 7 ? ["orders", "checkout.ms"] : ["orders", "checkout.ms", "refunds"];
+      expect(await send(sql, at + 10 * H, names), `day ${d}`).toEqual({ kept: names.length, dropped: 0 });
+      expect(Number(sql.rows("SELECT COUNT(*) AS n FROM metric_series WHERE day = ?", new Date(at).toISOString().slice(0, 10))[0]!.n)).toBeLessThanOrEqual(METRIC_SERIES_CAP);
+    }
+  });
+
+  it("a tag with a value per customer leaves the app's other series alone, and room each day for a new one", async () => {
+    const sql = d1();
+    const noon = Date.UTC(2026, 11, 5, 12);
+    await send(sql, noon, ["orders"]);
+    for (let d = 0; d < 3; d++) await send(sql, noon + d * D + H, many(`login${d}`));
+    expect(await send(sql, noon + 2 * D + 2 * H, ["orders"])).toEqual({ kept: 1, dropped: 0 });
+    // the places are taken, by names that no longer come; a metric added now has the day's room for newcomers
+    expect(await send(sql, noon + 3 * D, ["signups"])).toEqual({ kept: 1, dropped: 0 });
+    expect(sql.rows("SELECT held FROM metric_series WHERE name = 'signups'")).toEqual([{ held: 0 }]);
+    // seven days after the last of them their places are free again, and the new one has its own
+    expect(await send(sql, noon + 10 * D, ["signups"])).toEqual({ kept: 1, dropped: 0 });
+    expect(sql.rows("SELECT held FROM metric_series WHERE name = 'signups' ORDER BY day")).toEqual([{ held: 0 }, { held: 1 }]);
   });
 
   it("in one call, new series join in the order of their first point until the cap", async () => {
@@ -635,7 +669,28 @@ describe("metrics: retention (sweepMetrics, forgetMetrics)", () => {
     expect(old).toMatch(/metric_points USING COVERING INDEX metric_points_by_hour \(token=\? AND hour<\?\)/);
     expect(old).toMatch(/metric_points USING PRIMARY KEY \(token=\? AND name=\? AND hour=\? AND tags=\?\)/);
     expect(old).not.toMatch(/TEMP B-TREE FOR ORDER BY/);
-    expect(plan(sql, s.sql[0]!, 1, 100)).toMatch(/metric_buckets USING PRIMARY KEY \(token=\? AND name=\? AND hour=\? AND tags=\?\)/);
+    expect(plan(sql, s.sql[0]!, 1, 100, 500)).toMatch(/SEARCH b USING PRIMARY KEY \(token=\? AND name=\? AND hour=\? AND tags=\?\)/);
+    expect(plan(sql, s.sql[0]!, 1, 100, 500)).toMatch(/metric_buckets USING PRIMARY KEY \(token=\? AND name=\? AND hour=\? AND tags=\? AND bucket=\?\)/);
+  });
+
+  it("deletes a bounded number of buckets per call too, and a point row only with the last of its own", async () => {
+    const sql = d1();
+    const at = T - 40 * D;
+    // 2 series with 300 sizes each: 2 point rows, 600 buckets
+    for (const name of ["a", "b"]) await recordMetrics(sql.api, TOK, batchOf(Array.from({ length: 300 }, (_, i) => pt(name, 2 ** ((i - 0.5) / 8), { type: "distribution", ts: at })), at), new Date(at));
+    const left = () => [sql.rows("SELECT COUNT(*) AS n FROM metric_points")[0]!.n, sql.rows("SELECT COUNT(*) AS n FROM metric_buckets")[0]!.n];
+    expect(left()).toEqual([2, 600]);
+    const seen: unknown[] = [];
+    for (let i = 0; i < 10; i++) {
+      const { more } = await sweepMetrics(sql.api, NOW, 30, 50);
+      seen.push([...left(), more]);
+      if (!more) break;
+    }
+    expect(seen).toEqual([
+      [2, 350, true],
+      [1, 100, true],
+      [0, 0, false],
+    ]);
   });
 
   it("forgetMetrics deletes one app's rows, nothing of another's", async () => {

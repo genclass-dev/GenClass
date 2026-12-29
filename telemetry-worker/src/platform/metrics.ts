@@ -13,11 +13,15 @@
 //   so that order holds within a millisecond too. A distribution's points also add to metric_buckets. A write never
 //   reads first, so calls at the same time add up. A sum is held within the largest finite double.
 // - The series cap. An app may have at most `cap` (METRIC_SERIES_CAP, 500, by default; a parameter) distinct series
-//   per UTC day of the collector's clock. The day's list is metric_series: a series on it is always kept; a new one
-//   joins it, in the order of its first point in the call, while the list is shorter than the cap. That is decided in
-//   the statement that writes the list, so calls at the same time never pass the cap between them. The points of a
-//   series that did not fit are not stored; they are counted in the answer and, per day, in metric_usage (points
-//   offered less the points the day's series kept).
+//   per UTC day of the collector's clock. The day's list is metric_series: a series on it is always kept. A project
+//   key is public and one bad tag makes a series per customer, so the first to come each day must not push out what
+//   the app already had: four fifths of the cap are places that are held (metric_series.held). A series that has one
+//   keeps it until it sent nothing for HELD_DAYS (7) days, and is always let in; a new one gets one, in the order of
+//   its first point in the call, while fewer are held; past that it is a newcomer of that day only, in the fifth that
+//   is left. Places held over those days never pass the four fifths, so the list never passes the cap. All of it is
+//   decided in the statement that writes the list, so calls at the same time never pass the cap between them. The
+//   points of a series that did not fit are not stored; they are counted in the answer and, per day, in metric_usage
+//   (points offered less the points the day's series kept).
 // - A series' hour takes the type of its first point and the first unit given; a point of another type still adds to
 //   count, sum, min, max and last, and only a distribution point adds to the buckets.
 // - The bucket quota. The scale has about 33,600 buckets, so points spread over many sizes could make one bucket row
@@ -39,8 +43,9 @@
 // - Reads. listMetrics is one statement (at most METRICS_LISTED names). queryMetric is one db.batch of 2 statements,
 //   one round trip, over at most METRIC_HOURS_MAX (744) hours or METRIC_DAYS_MAX (366) days; no read returns a
 //   histogram.
-// - Retention. sweepMetrics deletes the hours more than keepDays back (30 by default), at most `max` point rows (with
-//   their buckets) per call, and says whether more are left; forgetMetrics deletes all of an app's rows. One
+// - Retention. sweepMetrics deletes the hours more than keepDays back (30 by default), at most `max` point rows and
+//   five times as many of their buckets per call, a point row only with the last of its buckets, and says whether more
+//   are left; forgetMetrics deletes all of an app's rows. One
 //   db.batch each.
 // - Time is the `now` passed in and each point's own time as model.ts kept it; no clock is read here.
 
@@ -62,13 +67,19 @@ export const METRIC_HOURS_MAX = 24 * 31;
 export const METRIC_DAYS_MAX = 366;
 /** Names listMetrics returns, at most (by name). */
 export const METRICS_LISTED = 500;
-/** Point rows one sweepMetrics call deletes, at most, by default (with their buckets). */
+/** Point rows one sweepMetrics call deletes, at most, by default (each once its buckets are gone). */
 export const METRIC_SWEEP_MAX = 20_000;
+/** Bucket rows one sweepMetrics call deletes, at most, for each point row it may delete. */
+const SWEEP_BUCKETS = 5;
 /** Buckets per doubling of a value's size. */
 export const BUCKETS_PER_DOUBLING = 8;
 
 const H = 3_600_000;
 const D = 86_400_000;
+/** The part of the series cap for a day's newcomers, series with no place of their own: one in this many. */
+const NEWCOMERS = 5;
+/** Days a series that sent nothing keeps its place. */
+const HELD_DAYS = 7;
 const TS_MAX = 8.64e15;
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_.:/-]{0,99}$/;
 const UNIT_RE = /^[A-Za-z%/_.{}0-9-]{1,24}$/;
@@ -77,7 +88,7 @@ const TAGS_MAX = 8;
 const TYPE_SET: ReadonlySet<string> = new Set(METRIC_TYPES);
 
 /** Statements' bound values: shared ones first, then per row; at most 100 per statement (D1). */
-const SERIES_PER_STMT = Math.floor((100 - 3) / 2); // token, day, cap; name, tags
+const SERIES_PER_STMT = Math.floor((100 - 4) / 2); // token, day, places held, newcomers; name, tags
 const POINTS_PER_STMT = Math.floor((100 - 2) / 7); // token, day; name, tags, unit, sum, min, max, last
 const CELLS_PER_STMT = Math.floor((100 - 3) / 2); // token, day, bucket quota; name, tags
 
@@ -267,7 +278,7 @@ interface Cell {
 
 /**
  * Adds a batch's metric points for an app: folded per series and hour, then upserted. A point of a series that is not
- * on the app's list for the UTC day of `now` and does not fit under `cap` (METRIC_SERIES_CAP by default) is dropped,
+ * on the app's list for the UTC day of `now`, has no place held and does not fit under `cap` (METRIC_SERIES_CAP by default) is dropped,
  * as are points past LIMITS.metrics in this call and any that are not valid points; all of them are counted in
  * `dropped`. A distribution point adds to its bucket; a bucket row that does not exist yet is added only while the
  * app's new bucket rows that UTC day are fewer than `buckets` (METRIC_BUCKET_QUOTA by default), else the point is
@@ -327,24 +338,34 @@ export async function recordMetrics(
   const day = dayOf(nowMs);
   const stmts: D1Stmt[] = [];
   const seriesList = [...series.values()];
+  const newcomers = Math.floor(limit / NEWCOMERS);
+  const held = limit - newcomers;
+  // the days a place is held, today last, as literals: dates made here
+  const days = Array.from({ length: HELD_DAYS + 1 }, (_, i) => `'${dayOf(Math.max(0, nowMs - (HELD_DAYS - i) * D))}'`);
+  const LISTED = "SELECT 1 FROM metric_series AS s WHERE s.token = ?1 AND s.name = v.column1 AND s.tags = v.column2 AND";
+  // what is left for series that are not known: places to hold, then places for today only
+  const OWN = `max(0, ?3 - (SELECT count(*) FROM (SELECT DISTINCT name, tags FROM metric_series WHERE token = ?1 AND day IN (${days.join(", ")}) AND held LIMIT ?3)))`;
+  const TODAY = "max(0, ?4 - (SELECT count(*) FROM metric_series WHERE token = ?1 AND day = ?2 AND NOT held))";
   for (let i = 0; i < seriesList.length; i += SERIES_PER_STMT) {
-    const params: unknown[] = [token, day, limit];
+    const params: unknown[] = [token, day, held, newcomers];
     const rows: string[] = [];
     for (const s of seriesList.slice(i, i + SERIES_PER_STMT)) {
       const k = params.length;
       rows.push(`(?${k + 1}, ?${k + 2}, ${s.points}, ${s.ord})`);
       params.push(s.name, s.tags);
     }
-    // a series already on the day's list is kept; a new one while the list, with the new ones before it, fits the cap
+    // a series on the day's list, or with a place held for it, is kept; the others, in their order, while there is room
     stmts.push(
       db
         .prepare(
-          "INSERT INTO metric_series (token, day, name, tags, points) SELECT ?1, ?2, name, tags, n FROM (" +
-            "SELECT name, tags, n, old, sum(1 - old) OVER (ORDER BY ord ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS fresh FROM (" +
+          `WITH room AS MATERIALIZED (SELECT ${OWN} AS own, ${TODAY} AS today) ` +
+            "INSERT INTO metric_series (token, day, name, tags, points, held) " +
+            "SELECT ?1, ?2, name, tags, n, CASE WHEN known THEN 1 ELSE fresh <= (SELECT own FROM room) END FROM (" +
+            "SELECT name, tags, n, known, sum(1 - known) OVER (ORDER BY ord ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS fresh FROM (" +
             "SELECT v.column1 AS name, v.column2 AS tags, v.column3 AS n, v.column4 AS ord, " +
-            "EXISTS (SELECT 1 FROM metric_series AS s WHERE s.token = ?1 AND s.day = ?2 AND s.name = v.column1 AND s.tags = v.column2) AS old " +
+            `(EXISTS (${LISTED} s.day = ?2) OR EXISTS (${LISTED} s.day IN (${days.slice(0, -1).join(", ")}) AND s.held)) AS known ` +
             `FROM (VALUES ${rows.join(", ")}) AS v)) ` +
-            "WHERE old OR fresh + (SELECT count(*) FROM metric_series WHERE token = ?1 AND day = ?2) <= ?3 " +
+            "WHERE known OR fresh <= (SELECT own + today FROM room) " +
             "ON CONFLICT (token, day, name, tags) DO UPDATE SET points = points + excluded.points RETURNING name, tags",
         )
         .bind(...params),
@@ -531,8 +552,9 @@ const APPS = "SELECT DISTINCT token FROM metric_usage";
 
 /**
  * The daily sweep: point rows (and their buckets) of hours more than `keepDays` before `now` are deleted, at most
- * `max` point rows per call (METRIC_SWEEP_MAX by default); `more` says that old rows are left and the sweep should be
- * called again. Series lists older than keepDays are deleted; a usage row once its day is more than keepDays + 1 back
+ * `max` point rows per call (METRIC_SWEEP_MAX by default) and SWEEP_BUCKETS times as many buckets: one point row can
+ * have hundreds, and a statement that takes too long would fail the same way every hour. A point row whose buckets are
+ * not all gone waits for the next call. `more` says that old rows are left and the sweep should be called again. Series lists older than keepDays are deleted; a usage row once its day is more than keepDays + 1 back
  * and its app has no point row that old left. One db.batch of 5 statements. A `keepDays` that is not a number of at
  * least 1 sweeps nothing.
  */
@@ -544,9 +566,10 @@ export async function sweepMetrics(db: D1Like, now: Date, keepDays: number = MET
   const lim = intIn(max, 1, 1_000_000) ?? METRIC_SWEEP_MAX;
   // the same rows for both deletes: the oldest by the (token, hour) index's order, which the buckets delete leaves as it is
   const OLD = `SELECT token, name, hour, tags FROM metric_points WHERE token IN (${APPS}) AND hour < ?1 ORDER BY token, hour, name, tags LIMIT ?2`;
+  const THEIRS = "b.token = o.token AND b.name = o.name AND b.hour = o.hour AND b.tags = o.tags";
   const out = await db.batch([
-    db.prepare(`DELETE FROM metric_buckets WHERE (token, name, hour, tags) IN (${OLD})`).bind(hour, lim),
-    db.prepare(`DELETE FROM metric_points WHERE (token, name, hour, tags) IN (${OLD})`).bind(hour, lim),
+    db.prepare(`DELETE FROM metric_buckets WHERE (token, name, hour, tags, bucket) IN (SELECT b.token, b.name, b.hour, b.tags, b.bucket FROM (${OLD}) AS o CROSS JOIN metric_buckets AS b ON ${THEIRS} LIMIT ?3)`).bind(hour, lim, lim * SWEEP_BUCKETS),
+    db.prepare(`DELETE FROM metric_points WHERE (token, name, hour, tags) IN (SELECT o.token, o.name, o.hour, o.tags FROM (${OLD}) AS o WHERE NOT EXISTS (SELECT 1 FROM metric_buckets AS b WHERE ${THEIRS}))`).bind(hour, lim),
     db.prepare(`DELETE FROM metric_series WHERE token IN (${APPS}) AND day < ?1`).bind(dayOf(cutoff)),
     // a point may be up to 5 minutes ahead of the day it arrived: its usage row is kept a day longer than its hour
     db.prepare("DELETE FROM metric_usage WHERE day < ?2 AND NOT EXISTS (SELECT 1 FROM metric_points AS p WHERE p.token = metric_usage.token AND p.hour < ?1)").bind(hour, dayOf(Math.max(0, cutoff - D))),

@@ -35,15 +35,15 @@ CREATE TABLE IF NOT EXISTS logs (
 -- The lines of one trace, newest first. Only lines with a trace are in it.
 CREATE INDEX IF NOT EXISTS logs_by_trace ON logs (token, trace_id, ts, seq) WHERE trace_id IS NOT NULL;
 
--- log_quota: the daily quota's counter. One upsert per request moves `used` up to at most the quota and adds what did
--- not fit to `dropped`; `granted` is what that request was given, read by the same request's inserts (one
--- transaction). Kept as long as the app still has lines that old, and at least the kept days plus one.
+-- log_quota: the daily quota's counter. One upsert per request moves `used` up to at most the quota (a tenth more for
+-- fatal and error lines) and adds what did not fit to `dropped`; `granted` is what that request was given, read by the
+-- same request's inserts (one transaction). Kept as long as the app still has lines that old, and at least the kept days plus one.
 CREATE TABLE IF NOT EXISTS log_quota (
   token   TEXT NOT NULL,    -- the app's project key
   day     TEXT NOT NULL,    -- YYYY-MM-DD (UTC) of the collector's clock when the lines arrived
   used    INTEGER NOT NULL, -- lines kept that day
   dropped INTEGER NOT NULL, -- lines that arrived past the quota that day
-  granted INTEGER NOT NULL, -- lines the latest request was allowed: its first `granted` lines are kept
+  granted INTEGER NOT NULL, -- lines the latest request was allowed: its fatal and error lines first, then the others
   PRIMARY KEY (token, day)
 ) WITHOUT ROWID;
 
@@ -83,14 +83,16 @@ CREATE TABLE IF NOT EXISTS metric_buckets (
   PRIMARY KEY (token, name, hour, tags, bucket)
 ) WITHOUT ROWID;
 
--- metric_series: the series (a name and its tags) an app was allowed on a day of the collector's clock. A point of a
--- series not yet on the day's list is kept only while the list is shorter than the cap (500 by default).
+-- metric_series: the series (a name and its tags) an app was allowed on a day of the collector's clock, at most the cap
+-- (500 by default). Most of the cap is places that are held: a series that has one is let in again on each of the next
+-- 7 days, whatever else arrives first; the rest of the cap is for the day's newcomers.
 CREATE TABLE IF NOT EXISTS metric_series (
   token  TEXT NOT NULL,    -- the app's project key
   day    TEXT NOT NULL,    -- YYYY-MM-DD (UTC) of the collector's clock
   name   TEXT NOT NULL,    -- the metric's name
   tags   TEXT NOT NULL,    -- as metric_points.tags
   points INTEGER NOT NULL, -- points of the series kept that day
+  held   INTEGER NOT NULL, -- 1: a place is held for the series for the next 7 days; 0: a newcomer of that day only
   PRIMARY KEY (token, day, name, tags)
 ) WITHOUT ROWID;
 
