@@ -14,6 +14,15 @@
   before this change, on a page that draws a list of 60 rows anew at each click, that was the largest single item of the runtime
   (3.7 ms for ten clicks, of 26 ms of JavaScript in all). Where the pressed button stays, it now reads them only while it
   remembers a row that an earlier click took out. What it finds is the same.
+- **What a password, card or one-time-code field holds, or held, is redacted in the short summary of a small JSON request
+  body too**, under any key. Until now the summary (at most 60 characters) was redacted by key name only. It works where
+  GenClass finds React state by itself (`autoState`: `/auto`, the script tag); elsewhere, and in form-encoded bodies, texts
+  directly inside a list, query strings and WebSocket messages, redaction still goes by name. It compares values, so it is a
+  best effort, and an unrelated value that equals a secret one, or its first three characters or more, is hidden too. The summary is in `rt.history()`, in the text
+  model's questions and, for apps that opted into situation text, in telemetry. Its wording and format are unchanged
+  (`situation-v2.3`), and a request without such a value is summarised as before. GenClass 1 reads no text. It takes one
+  thing from the summary: whether the request asked for the value that a late answer writes. A redacted value does not count.
+  Tests: `request-body-redaction.test.ts`.
 
 ## 1.0.0 (2026-12-27)
 

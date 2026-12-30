@@ -23,7 +23,8 @@ import type { ReqMeta, FailureInfo } from "../situation/env.js";
 import { isRead, type OpRec } from "../trace/ops.js";
 import { opLabel } from "../situation/describe.js";
 import { parseJsonBody } from "../situation/content.js";
-import { describe, fnv1a, IDEMPOTENT_METHODS, parseUrl, redactSearch, requestSignature, secs, stableStringify, truncate } from "../util.js";
+import { discoveryRegistry } from "../discover/registry.js";
+import { REDACTED, describe, fnv1a, IDEMPOTENT_METHODS, parseUrl, redactSearch, requestSignature, secs, stableStringify, truncate } from "../util.js";
 import { blockedResponse, bufferResponse, makeResponse, type Buffered, BUFFER_WAIT_MS } from "./cache.js";
 
 type FetchFn = (input: unknown, init?: Record<string, unknown>) => Promise<Response>;
@@ -157,6 +158,10 @@ interface Call {
   headers?: Map<string, string>;
 }
 
+/** The bytes of a buffer or of a view of one (not a copy); null for anything else. */
+const bytesOf = (b: unknown): Uint8Array | null =>
+  b instanceof ArrayBuffer ? new Uint8Array(b) : ArrayBuffer.isView(b) ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : null;
+
 /** A copy of a request body the app could change after its call; throws when there is none, or it is not cheap. */
 export function copyBody(b: unknown, max: number): unknown {
   if (b === undefined || b === null || typeof b === "string" || (typeof Blob !== "undefined" && b instanceof Blob)) return b;
@@ -166,7 +171,7 @@ export function copyBody(b: unknown, max: number): unknown {
     b.forEach((v, k) => f.append(k, v as string)); // files cannot change
     return f;
   }
-  const view = b instanceof ArrayBuffer ? new Uint8Array(b) : ArrayBuffer.isView(b) ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : null;
+  const view = bytesOf(b);
   if (!view || view.byteLength > max) throw new Error("not copied");
   return view.slice();
 }
@@ -203,7 +208,8 @@ function json(s: string, max = SUMMARY_PARSE_MAX): unknown {
 function summarizeText(s: string, redact: NetHost["redact"]): string {
   const v = json(s.trim());
   try {
-    if (v) return describe(v, "body", redact(), 60);
+    // by name, and by value: what a password, card or one-time-code input held is redacted under any key
+    if (v) return describe(v, "body", (p, x) => (discoveryRegistry.held?.(x) ? REDACTED : redact()(p, x)), 60);
   } catch {
     /* the app's own redact() */
   }
@@ -243,12 +249,7 @@ export function bodyInfo(body: unknown, host: Pick<NetHost, "redact" | "uniqueId
   if (body === undefined || body === null) return { key: "", bytes: 0, replayable: true, summary: "" };
   if (typeof body === "string") {
     const key = body.length <= 256 ? "s:" + body : body.length <= STRING_BODY_MAX ? `S:${fnv1a(body)}:${body.length}` : host.uniqueId();
-    const info: BodyInfo = { key, bytes: body.length, replayable: true, summary: summarizeText(body, host.redact) };
-    const keys = jsonObjectKeys(body);
-    if (keys) info.jsonKeys = keys;
-    const gql = graphql(body);
-    if (gql) info.gql = gql;
-    return info;
+    return { key, bytes: body.length, replayable: true, summary: summarizeText(body, host.redact), jsonKeys: jsonObjectKeys(body), gql: graphql(body) };
   }
   if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
     const s = body.toString();
@@ -275,13 +276,8 @@ export function bodyInfo(body: unknown, host: Pick<NetHost, "redact" | "uniqueId
     else info.pending = body.arrayBuffer().then((b) => bytesKey(new Uint8Array(b)));
     return info;
   }
-  if (body instanceof ArrayBuffer) {
-    return { key: body.byteLength <= IDENTITY_BODY_MAX ? bytesKey(new Uint8Array(body)) : host.uniqueId(), bytes: body.byteLength, replayable: true, summary: `${body.byteLength} bytes` };
-  }
-  if (ArrayBuffer.isView(body)) {
-    const u8 = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
-    return { key: u8.length <= IDENTITY_BODY_MAX ? bytesKey(u8) : host.uniqueId(), bytes: body.byteLength, replayable: true, summary: `${body.byteLength} bytes` };
-  }
+  const u8 = bytesOf(body);
+  if (u8) return { key: u8.length <= IDENTITY_BODY_MAX ? bytesKey(u8) : host.uniqueId(), bytes: u8.length, replayable: true, summary: `${u8.length} bytes` };
   if (typeof ReadableStream !== "undefined" && body instanceof ReadableStream) return { key: host.uniqueId(), bytes: 0, replayable: false, summary: "stream" };
   const s = stableStringify(body, 4096);
   return { key: "j:" + fnv1a(s), bytes: s.length, replayable: true, summary: truncate(s, 40) };
