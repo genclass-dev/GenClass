@@ -407,6 +407,7 @@ const KNOWN_PRICES: Record<string, { plan: string; id: string }> = {
   genclass_custom_monthly: { plan: "custom", id: "price_custom0001" },
   genclass_individual_monthly: { plan: "individual", id: "price_indiv00001" },
   genclass_team_monthly: { plan: "team", id: "price_team000001" },
+  genclass_team_yearly: { plan: "team", id: "price_team000002" },
   genclass_business_monthly: { plan: "business", id: "price_busi000001" },
   genclass_business_yearly: { plan: "business", id: "price_busi000002" },
   genclass_team_zz_monthly: { plan: "team", id: "price_teamzz00001" },

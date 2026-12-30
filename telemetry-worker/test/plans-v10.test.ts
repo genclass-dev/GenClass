@@ -29,7 +29,7 @@ beforeEach(() => {
 
 describe("plans.json version 10: every plan one tier up", () => {
   it("Free has version 9's Solo Dev, Solo Dev has Startup's, Startup has Enterprise's; prices, seats and trials stay", () => {
-    expect(PLANS_FILE.version).toBe(10);
+    expect(PLANS_FILE.version).toBe(11);
     const [free, solo, startup, ent] = ["free", "team", "business", "enterprise"].map((id) => planById(id));
     const { recordings_per_month: rec, ...v9solo } = v9("team").limits as Record<string, unknown>;
     expect(free.limits).toEqual({ ...v9solo, recordings_per_month: rec });
@@ -44,7 +44,8 @@ describe("plans.json version 10: every plan one tier up", () => {
     expect(ent.limits).toEqual(v9("enterprise").limits);
     for (const p of PLANS) {
       const before = v9(p.id);
-      expect(p.price_usd_cents, p.id).toEqual(before.price_usd_cents);
+      // version 11 added Solo Dev's yearly price and changed no other
+      expect(p.price_usd_cents, p.id).toEqual(p.id === "team" ? { ...before.price_usd_cents, yearly: 25000 } : before.price_usd_cents);
       expect(p.per_seat ?? false, p.id).toBe(before.per_seat ?? false);
       expect(p.trial_days ?? null, p.id).toBe((before as { trial_days?: number }).trial_days ?? null);
       expect(p.entitlements.cli, p.id).toBe(true);

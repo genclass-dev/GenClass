@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CLI_ACCOUNT_FROM } from "../src/cli.js";
 import { resetTokenCache } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
-import { countryOf, planById, planByLookupKey, planForPrice, priceFor, priceText, problemsLock, usePrivatePlans } from "../src/plans.js";
+import { countryOf, planById, planByLookupKey, planForPrice, priceFor, priceText, shownInterval, yearlyCents, problemsLock, usePrivatePlans } from "../src/plans.js";
 import { resetStripeCache } from "../src/stripe.js";
 import { call, cliToken, createApp, fakeStripe, GENCLASS_PORTAL, price, resetClock, setNow, setup, signedIn, WEBHOOK_SECRET } from "./account-helpers.js";
 
@@ -74,7 +74,9 @@ describe("private prices (PLANS_PRIVATE)", () => {
     expect(priceText(planById("free"), "ZZ")).toBe("$0");
     expect(priceText(planById("enterprise"), "ZZ")).toBe("By agreement");
     expect(problemsLock("https://genclass.dev/account/billing", "ZZ").price).toBe("$20 / month");
-    expect(problemsLock("https://genclass.dev/account/billing").price).toBe("$25 / month");
+    expect(problemsLock("https://genclass.dev/account/billing").price).toBe("$250 / year or $25 / month");
+    // twelve of ZZ's months cost less than the year, so a year is not offered there
+    expect([yearlyCents(PRO, "ZZ"), yearlyCents(PRO, "US"), shownInterval(PRO, null, "ZZ"), shownInterval(PRO, "yearly", "ZZ"), shownInterval(PRO, null, "US")]).toEqual([null, 25000, "monthly", "monthly", "yearly"]);
   });
 
   it("countryOf reads Cloudflare's request.cf.country, and nothing else", () => {
@@ -134,7 +136,7 @@ describe("private prices (PLANS_PRIVATE)", () => {
     expect(zz).not.toContain("$25");
     const us = await (await call(b.env, "GET", "/account/billing", { cookie: b.cookie, country: "US" })).text();
     expect(us).toContain("$25<small> a month</small>");
-    expect(us).not.toContain("$20");
+    expect(us).not.toMatch(/\$20(?!\.83)/); // $20.83: a month of the yearly price
     expect(us).not.toContain("Zedland");
     setNow(new Date(Date.parse(CLI_ACCOUNT_FROM) + 3_600_000));
     const t = setup(LIVE);
@@ -142,7 +144,7 @@ describe("private prices (PLANS_PRIVATE)", () => {
     const token = await cliToken(t.env, me.cookie);
     // the command is Free's too since plans.json version 10 (entitlement cli): what it offers is Solo Dev, at the
     // visitor's price (test/private-prices-v9.test.ts: the price of the command itself, on a Free without it)
-    for (const [country, want] of [["ZZ", "$20 / month"], ["FR", "$25 / month"]] as const) {
+    for (const [country, want] of [["ZZ", "$20 / month"], ["FR", "$250 / year or $25 / month"]] as const) {
       const res = await call(t.env, "GET", "/api/cli/account", { bearer: token, origin: null, country });
       const cli = (await res.json()) as any;
       expect(res.status, JSON.stringify(cli)).toBe(200);

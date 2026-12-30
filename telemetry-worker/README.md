@@ -7,7 +7,7 @@ password, or GitHub, with passkeys as extra security) which keep several apps in
 ([Accounts](#accounts)). There are four plans (`billing/plans.json` version 10, since 2026-12-04, when every plan
 moved up one tier): Free, US$0 for one developer and up to 3 apps, with every problem and its fix prompt, the genclass
 command, `genclass ask`, visitor analytics, forwarding, export, Live Watch, private repositories for the GitHub App and
-90 days of history; Solo Dev (plan id `team`), US$25 a month for one developer, up to 10 apps and 180 days, with 7
+90 days of history; Solo Dev (plan id `team`), US$25 a month or US$250 a year for one developer, up to 10 apps and 180 days, with 7
 days free at the first Checkout; Startup (id `business`), US$79 a seat a month or US$790 a seat a year, 5 to 200 seats
 ([Teams](#teams)), any number of apps, a year of history and a custom model trained by GenClass, with no
 trial; and Enterprise, Startup on agreed terms (a contract, invoices, self-hosting) ([Paid plans](#paid-plans)). What
@@ -778,7 +778,7 @@ price and get their plan's new limits. The version paragraphs after this one are
 
 | | Free | Solo Dev (`team`) | Startup (`business`) | Enterprise (a grant) |
 |---|---|---|---|---|
-| price | US$0 | US$25 a month, one developer, 7 days free at the first Checkout | US$79 a seat a month or US$790 a year, 5 to 200 seats, no trial | by agreement, no Checkout |
+| price | US$0 | US$25 a month or US$250 a year, one developer, 7 days free at the first Checkout | US$79 a seat a month or US$790 a year, 5 to 200 seats, no trial | by agreement, no Checkout |
 | apps per account (`limits.apps`) | 3 | 10 | any number (the 200-app abuse cap stays) | any number |
 | history shown (`limits.history_days`) | 90 days | 180 days | a year | a year |
 | recordings a month per app | 5,000 | 20,000 | no limit | no limit |
@@ -811,6 +811,22 @@ price for the country Cloudflare reports for the request and records it on the s
 open Checkout page for another price is closed and a new one made. Without the secret every buyer gets the plan's own
 price. A price on its own product (`stripe_product`) keeps the Billing Portal's seat changes, which allow one monthly
 price per product.
+
+**Version 11 (2026-12-29, the owner's call: "an annual offer on all the genclass pricing, and have it be the
+default").** Solo Dev has a yearly price, US$250 (`genclass_team_yearly`, two months free, Startup's rule), so every plan
+sold on Stripe has both, and every screen that sells one opens on Yearly with one Monthly / Yearly switch: the billing
+page, an app's plan page and the Shopify app's Plan page (`src/plans.ts` shownInterval, `src/billing-pages.ts`
+billSwitch). `?interval=monthly` opens it on Monthly. No other price changed, and a subscription stays on the price it
+was bought at. `POST /api/billing/checkout` buys what the page showed; a request with no `interval` still buys a month,
+because the pages that sent none quoted the month's price. `?start=1` opens Checkout by itself only when the link also
+names the interval, for the same reason. How an account is billed is kept in `accounts.billing_interval`, so the page
+says "$250 / year" to someone who pays that. The offer to stay is never made on a yearly plan: 15% off for 6 months
+would run out before the next yearly payment. A country whose twelve monthly payments cost no more than the year's
+price is shown the monthly price only (`yearlyCents`). Before the collector's deploy: apply migration 0052
+(`migrations/0052_billing_interval.sql`, one added column), and make the yearly price in Stripe with
+`scripts/stripe-setup.mjs` (US$250 a year on the product Solo Dev's own monthly price is on, lookup key
+`genclass_team_yearly`, metadata genclass=1 and genclass_plan=team). Until that price exists, Checkout for a year of
+Solo Dev answers 503.
 
 **Version 7 (2026-11-24, the owner's call: "four plans for real").** Every plan is flat for the account
 (`per_seat` false): Pro (id `team`, kept so every Pro subscription stays Pro) US$25 a month for one developer
@@ -845,7 +861,7 @@ page once, a paying account's too: "Continue with Pro" (`POST /api/billing/proje
 cancelling switched off (`scripts/stripe-setup.mjs`). "Cancel plan" on the billing page (or on the plan page of an
 app with a subscription of its own) opens up to three popups: a warning that the subscription will end, one offer to
 stay (15% off for 6 months, the coupon `genclass_stay_15`; never more than that, once per customer, never on top of
-another discount such as a promotion code's free months: `src/stripe.ts` retentionOffer), and a last confirmation.
+another discount such as a promotion code's free months, never on a yearly plan: `src/stripe.ts` retentionOffer), and a last confirmation.
 A cancel ends the plan that day (the owner, 2026-11-18), a trial and a paid plan alike: a trial is charged nothing
 (the owner, 2026-11-15), and a discount or a promotion code's free months end with it. A cancel within 3 days of a
 renewal (the charge at the end of the trial and each month's after it, never the charge that starts a subscription)

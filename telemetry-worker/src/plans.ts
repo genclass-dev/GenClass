@@ -313,17 +313,42 @@ export function priceText(plan: Plan, country?: string | null): string {
 /** How a plan is billed: each month (every paid plan) or once a year (a plan with a yearly price: Business, version 8). */
 export type Interval = "monthly" | "yearly";
 
-/** The interval a request or a link names ("yearly"), when `plan` sells it; anything else is monthly. */
+/**
+ * The interval a Checkout request names ("yearly"), when `plan` sells it; anything else is monthly. A request that names
+ * none is monthly on purpose: it comes from a page that showed the monthly price, so it never buys a year unasked.
+ */
 export const intervalOf = (plan: Plan, v: unknown): Interval => (v === "yearly" && hasYearly(plan) ? "yearly" : "monthly");
 
 /** `plan` has a yearly price on Stripe (its own price and lookup key; country prices are monthly only). */
 export const hasYearly = (plan: Plan): boolean => (plan.price_usd_cents.yearly ?? 0) > 0 && !!plan.stripe_lookup_keys.yearly;
+
+/**
+ * A plan's yearly price in US cents for the visitor's country, or null when it is not offered there: the plan has none,
+ * or a private monthly price (priceFor) makes twelve months cost no more than the year.
+ */
+export function yearlyCents(plan: Plan, country?: string | null): number | null {
+  if (!hasYearly(plan)) return null;
+  const y = plan.price_usd_cents.yearly!;
+  return y < 12 * (priceFor(plan, country).price_usd_cents.monthly ?? 0) ? y : null;
+}
+
+/** What a screen that sells `plan` opens on: yearly wherever it is offered (the owner, 2026-12-29), unless `v` says monthly. */
+export const shownInterval = (plan: Plan, v: unknown, country?: string | null): Interval => (v !== "monthly" && yearlyCents(plan, country) !== null ? "yearly" : "monthly");
+
+/** `v` names an interval this plan sells here, so a link that carries it may open Checkout without asking again. */
+export const namesInterval = (plan: Plan, v: unknown, country?: string | null): boolean => yearlyCents(plan, country) === null || v === "monthly" || v === "yearly";
 
 /** "$790 / seat / year": a plan's yearly price, or null when it has none. */
 export function yearlyText(plan: Plan): string | null {
   if (!hasYearly(plan)) return null;
   return `${dollars(plan.price_usd_cents.yearly!)}${plan.per_project === true ? " / project" : plan.per_seat === true ? " / seat" : ""} / year`;
 }
+
+/** What a plan on offer costs, both ways it is sold: "$250 / year or $25 / month"; the monthly price alone without a yearly one. */
+export const offerText = (plan: Plan, country?: string | null): string => (yearlyCents(plan, country) === null ? "" : `${yearlyText(plan)} or `) + priceText(plan, country);
+
+/** What a subscription costs as it is billed (accounts.billing_interval): "$250 / year", else the monthly price. */
+export const billedText = (plan: Plan, interval: string | null | undefined, country?: string | null): string => (interval === "yearly" ? yearlyText(plan) : null) ?? priceText(plan, country);
 
 /**
  * A plan's feature lines for a pitch (an app's plan page, a new account's trial screen): the available ones, without
@@ -408,9 +433,11 @@ export interface Billing {
   cancel_at_period_end: number;
   /** The Stripe mode the ids belong to ('test' or 'live'), null when there are none. */
   stripe_mode: string | null;
+  /** How the subscription is billed (migration 0052), null without one or when it was last written before that. */
+  billing_interval: string | null;
 }
 
-const NO_BILLING: Billing = { plan: "free", stripe_customer_id: null, subscription_id: null, subscription_status: null, current_period_end: null, cancel_at_period_end: 0, stripe_mode: null };
+const NO_BILLING: Billing = { plan: "free", stripe_customer_id: null, subscription_id: null, subscription_status: null, current_period_end: null, cancel_at_period_end: 0, stripe_mode: null, billing_interval: null };
 
 /** The SQL test for "this account's plan counts under the current key" (`?` binds the key's mode, or ''). */
 export const MODE_OK_SQL = "(a.stripe_mode IS NULL OR a.stripe_mode <> 'test' OR ? = 'test')";
@@ -430,7 +457,7 @@ export function inMode(b: Billing, env: Env): Billing {
 /** The account's billing row; with `env`, as the current Stripe key sees it (inMode). Without, as stored. */
 export async function accountBilling(db: D1Like, accountId: string, env?: Env): Promise<Billing> {
   const row = await db
-    .prepare("SELECT plan, stripe_customer_id, subscription_id, subscription_status, current_period_end, cancel_at_period_end, stripe_mode FROM accounts WHERE id = ?")
+    .prepare("SELECT plan, stripe_customer_id, subscription_id, subscription_status, current_period_end, cancel_at_period_end, stripe_mode, billing_interval FROM accounts WHERE id = ?")
     .bind(accountId)
     .first<Billing>();
   if (!row) return NO_BILLING;
@@ -694,7 +721,7 @@ export const hasCli = (a: Access): boolean => a.plan.entitlements.cli === true;
 /** What a stats answer says when the problems are left out: the plan that shows them, its trial, and where to start it. */
 export const problemsLock = (upgradeUrl: string, country?: string | null, e: "problems" | "prompts" = "problems"): { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null } => {
   const p = firstPaidWith(e);
-  return { plan: p?.name ?? null, upgrade_url: upgradeUrl, trial_days: p?.trial_days ?? null, price: p ? priceText(p, country) : null };
+  return { plan: p?.name ?? null, upgrade_url: upgradeUrl, trial_days: p?.trial_days ?? null, price: p ? offerText(p, country) : null };
 };
 /** The first plan on sale with an entitlement a plan file can leave out (problems, ask, prompts): for "comes with Pro". */
 export const firstPaidWith = (e: "problems" | "ask" | "prompts"): Plan | null => PAID_PLANS.find((p) => p.entitlements[e] !== false) ?? null;

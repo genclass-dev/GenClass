@@ -55,6 +55,7 @@ import {
   countryOf,
   entitled,
   hasYearly,
+  namesInterval,
   intervalOf,
   isLifetime,
   MAX_SEATS,
@@ -69,6 +70,7 @@ import {
   planParam,
   projectAccess,
   accountProjectsAccess,
+  shownInterval,
   stripeMode,
   type Access,
   type Entitlement,
@@ -270,13 +272,16 @@ export async function routeBilling(request: Request, url: URL, path: string, env
         const fromCli = url.searchParams.get("from") === "cli";
         const isNew = url.searchParams.get("new") === "1";
         const a = await webSession(c);
-        if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/billing?project=${encodeURIComponent(pid)}${start ? "&start=1" : ""}${fromCli ? "&from=cli" : ""}${isNew ? "&new=1" : ""}`)}`);
+        const every = url.searchParams.get("interval");
+        const billed = every === "monthly" || every === "yearly" ? `&interval=${every}` : "";
+        if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/billing?project=${encodeURIComponent(pid)}${billed}${start ? "&start=1" : ""}${fromCli ? "&from=cli" : ""}${isNew ? "&new=1" : ""}`)}`);
         const p = await ownedProject(c, a.account.id, pid);
         if (!p || !p.id) return redirect("/account/billing#projects");
         const access = await projectAccess(c.db, p, env, c.now);
         const row = await c.db.prepare("SELECT subscription_status, current_period_end, cancel_at_period_end, plan_chosen FROM projects WHERE id = ?").bind(p.id).first<{ subscription_status: string | null; current_period_end: string | null; cancel_at_period_end: number | null; plan_chosen: string | null }>();
         const apps = (await accountProjects(c, a.account.id)).map((x) => ({ id: x.id!, name: x.name }));
         const usage = await liveFixUsage(c.db, p.token, access.plan, c.now).catch(() => null);
+        const own = await accountBilling(c.db, a.account.id, env);
         const trialDays = PAID_PLANS[0] && access.source === null ? await trialFor(c.db, a.account.id, PAID_PLANS[0]) : 0;
         return page(200, (n) =>
           projectPlanPage(n, {
@@ -291,7 +296,9 @@ export async function routeBilling(request: Request, url: URL, path: string, env
             testMode: stripeMode(env) === "test",
             country: countryOf(c.req),
             done: url.searchParams.get("done") === "1",
-            go: start,
+            billed: own.billing_interval,
+            interval: PAID_PLANS[0] ? shownInterval(PAID_PLANS[0], every, countryOf(c.req)) : "monthly",
+            go: start && (!PAID_PLANS[0] || namesInterval(PAID_PLANS[0], every, countryOf(c.req))),
             fromCli,
             isNew,
             chosen: !!row?.plan_chosen,
@@ -300,9 +307,13 @@ export async function routeBilling(request: Request, url: URL, path: string, env
         );
       }
       const picked = pickedPlan(url.searchParams.get("plan"));
-      // ?start=1 with a plan: the person chose it a moment ago (in the genclass command's plan step), so the page
-      // opens that plan's checkout itself instead of waiting for one more click
-      const go = !!picked && url.searchParams.get("start") === "1";
+      // ?start=1 with a plan: the person chose it a moment ago (on the pricing page), so the page opens that plan's
+      // checkout itself instead of waiting for one more click ... but only when the address says how it is billed: a
+      // link from before the yearly price quoted the month's, and the genclass command quotes both, so those open on
+      // the choice (yearly picked) and one click starts it
+      const country = countryOf(c.req);
+      const every = url.searchParams.get("interval");
+      const go = !!picked && url.searchParams.get("start") === "1" && namesInterval(picked, every, country);
       // ?next=/scan?url=...: started from a page check's "Start 7 days free"; Stripe and this page send the person back
       const next = scanNext(url.searchParams.get("next"));
       // ?offer=<code> with the plan it is for: an offer link's days free (src/plans.ts offerFor); an unknown code is dropped
@@ -312,8 +323,8 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       // the plan picked on the pricing page (and where to go after) survives the sign-in
       // ... with the seats and the billing picked there (a per_seat plan, a plan with a yearly price)
       const seatsAsked = picked?.per_seat === true ? seatsToBuy(picked, Number(url.searchParams.get("seats"))) : null;
-      const yearlyAsked = !!picked && intervalOf(picked, url.searchParams.get("interval")) === "yearly";
-      const asked = `${seatsAsked ? `&seats=${seatsAsked}` : ""}${yearlyAsked ? "&interval=yearly" : ""}${offer ? `&offer=${encodeURIComponent(offerCode!)}` : ""}`;
+      const intervalAsked = picked && hasYearly(picked) && (every === "monthly" || every === "yearly") ? every : null;
+      const asked = `${seatsAsked ? `&seats=${seatsAsked}` : ""}${intervalAsked ? `&interval=${intervalAsked}` : ""}${offer ? `&offer=${encodeURIComponent(offerCode!)}` : ""}`;
       // ... and so does where the visitor came from (the site's plan buttons carry ?src= and ?from=; src/source.ts)
       if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(`/account/billing${picked ? `?plan=${planParam(picked)}${asked}${go ? "&start=1" : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}` : ""}`)}`);
       // already on Pro (its own, a grant, a team's seat): no second checkout, straight back to the report
@@ -361,7 +372,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
           ...(offer ? { offer: offerCode! } : {}),
           // the pricing page's seat picker and Monthly/Yearly toggle (Business, version 8): kept only when they fit the plan
           ...(picked && picked.per_seat === true ? { seats: seatsToBuy(picked, Number(url.searchParams.get("seats"))) } : {}),
-          ...(picked ? { interval: intervalOf(picked, url.searchParams.get("interval")) } : {}),
+          ...(picked && intervalAsked ? { interval: intervalAsked } : {}),
           next,
           switchTo: pickedPlan(url.searchParams.get("to"))?.id ?? null,
           managedPlans: PAID_PLANS.filter((p) => managedPayments(env, p)).map((p) => p.name),
@@ -501,7 +512,7 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
     if (n === null) return fail(400, `seats is a whole number from ${minSeats(plan)} to ${MAX_SEATS}; for a larger team email ${PLANS_FILE.contact}`);
     seats = n;
   }
-  // monthly, or yearly for a plan with a yearly price (Business since version 8)
+  // monthly, or yearly for a plan with a yearly price (Business since version 8, Solo Dev since version 11)
   if (body.interval !== undefined && body.interval !== "monthly" && intervalOf(plan, body.interval) !== "yearly") {
     return fail(400, `the ${plan.name} plan is billed monthly${hasYearly(plan) ? " or yearly" : ""}`);
   }
@@ -578,7 +589,7 @@ async function portal(c: C, f: Fetch): Promise<Response> {
     await c.db
       .prepare(
         "UPDATE accounts SET stripe_customer_id = NULL, stripe_mode = NULL, plan = 'free', subscription_id = NULL, subscription_status = NULL, " +
-          "current_period_end = NULL, cancel_at_period_end = 0 WHERE id = ? AND stripe_customer_id = ?",
+          "current_period_end = NULL, cancel_at_period_end = 0, billing_interval = NULL WHERE id = ? AND stripe_customer_id = ?",
       )
       .bind(a.account.id, customer)
       .run();
@@ -663,7 +674,7 @@ const cancelWho = (t: CancelTarget): string =>
 
 /**
  * GET /api/billing/cancel: what the cancel popups say before anything changes. The plan ends the day it is cancelled.
- * `trial`: it is in its free trial, so nothing was charged; else `ends` is the day the paid month would have run to
+ * `trial`: it is in its free trial, so nothing was charged; else `ends` is the day the paid month (or year) would have run to
  * (the days up to it are lost). `refund`: the last payment, as text, when the cancel is within 3 days of a renewal and
  * gives it back (src/stripe.ts refundableOnCancel), else null. `discount`: the subscription has a discount (a promotion code's free
  * months, the offer to stay), which ends with it. `offer`: the discount for staying, when this subscription can have

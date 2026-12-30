@@ -121,6 +121,7 @@ describe("scripts/stripe-setup.mjs: private prices (GENCLASS_PLANS_PRIVATE)", ()
     ]);
     expect([...a.prices.values()].map((x) => [x.lookup_key, x.product, x.unit_amount, x.currency, x.recurring.interval, x.nickname])).toEqual([
       ["genclass_team_monthly", "genclass_team_alt", 2500, "usd", "month", "Solo Dev monthly"],
+      ["genclass_team_yearly", "genclass_team_alt", 25000, "usd", "year", "Solo Dev yearly"],
       ["genclass_team_zz_monthly", "genclass_team", 2000, "usd", "month", "Solo Dev monthly (Zedland)"],
       ["genclass_business_monthly", "genclass_business", 7900, "usd", "month", "Startup monthly"],
       ["genclass_business_yearly", "genclass_business", 79000, "usd", "year", "Startup yearly"],
@@ -154,6 +155,7 @@ describe("scripts/stripe-setup.mjs: private prices (GENCLASS_PLANS_PRIVATE)", ()
     expect([...a.prices.values()].filter((x) => x.active).map((x) => [x.lookup_key, x.product])).toEqual([
       ["genclass_team_zz_monthly", "prod_earlier00001"],
       ["genclass_team_monthly", "genclass_team_alt"],
+      ["genclass_team_yearly", "genclass_team_alt"],
       ["genclass_business_monthly", "genclass_business"],
       ["genclass_business_yearly", "genclass_business"],
     ]);

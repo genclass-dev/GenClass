@@ -40,7 +40,7 @@
 //   has never had a subscription (billing.ts checkoutProject), never on a switch or a later one. Every Checkout still
 //   collects a payment method up front (payment_method_collection "always"), and a subscription in Stripe's trialing
 //   status that the account has not been granted yet counts only with a saved payment method (cardOnFile); Stripe
-//   charges the first month when the trial ends unless it is cancelled before. A cancel during the trial ends it at
+//   charges the first month (or year) when the trial ends unless it is cancelled before. A cancel during the trial ends it at
 //   once: Stripe's portal schedules it for the trial's end, and the webhook then cancels the subscription now
 //   (trialCancelled). A paid subscription set to end later in Stripe itself (the dashboard) still runs to that day.
 // - Cancelling is on GenClass's own pages (the owner, 2026-11-18; src/billing.ts cancel routes), not in Stripe's portal,
@@ -284,7 +284,7 @@ export async function ensureCustomer(env: Env, f: Fetch, db: D1Like, a: BillingA
     await db
       .prepare(
         "UPDATE accounts SET stripe_customer_id = ?, stripe_mode = ?, plan = 'free', subscription_id = NULL, subscription_status = NULL, " +
-          "current_period_end = NULL, cancel_at_period_end = 0 WHERE id = ? AND stripe_customer_id = ?",
+          "current_period_end = NULL, cancel_at_period_end = 0, billing_interval = NULL WHERE id = ? AND stripe_customer_id = ?",
       )
       .bind(c.id, mode, a.id, stored)
       .run();
@@ -550,11 +550,14 @@ export interface RetentionOffer {
  * The offer to stay for this subscription, as Stripe's coupon has it now, or null: only for a subscription that bills
  * or is in its trial and is not set to end, that carries no discount (a promotion code's months free are not topped
  * up), on a customer none of whose subscriptions (`subs`, any status) took the offer before, and only while the coupon
- * is GenClass's (metadata genclass=1), valid, a percentage within RETENTION_MAX and for a set number of months.
+ * is GenClass's (metadata genclass=1), valid, a percentage within RETENTION_MAX and for a set number of months. Never
+ * for a yearly plan: its next payment is up to a year away, after the coupon's months have run out, so the person would
+ * stay for a discount that never comes (and in a trial it would take 15% off a whole year, more than RETENTION_MAX).
  */
 export async function retentionOffer(env: Env, f: Fetch, sub: Obj, subs: Obj[]): Promise<RetentionOffer | null> {
   if (sub?.status !== "active" && sub?.status !== "trialing") return null;
-  if (subscriptionState(sub).cancelAtPeriodEnd) return null;
+  const state = subscriptionState(sub);
+  if (state.cancelAtPeriodEnd || state.interval === "yearly") return null;
   if ((Array.isArray(sub?.discounts) && sub.discounts.length > 0) || sub?.discount) return null;
   if (subs.some((s) => typeof s?.metadata?.[RETENTION_MARK] === "string" && s.metadata[RETENTION_MARK] !== "")) return null;
   let c: Obj;
@@ -723,6 +726,8 @@ export interface SubscriptionState {
    * plans.json version 7): the quantity of its subscription item (1 to MAX_SEATS; a larger one reads as MAX_SEATS). Else null.
    */
   seats: number | null;
+  /** How its GenClass price is billed; null without one. */
+  interval: Interval | null;
 }
 
 const isoOf = (s: unknown): string | null => (typeof s === "number" && Number.isFinite(s) && s > 0 ? new Date(s * 1000).toISOString() : null);
@@ -737,6 +742,7 @@ export function subscriptionState(sub: Obj, o: { pastDueSince?: string | null; n
   let priced: Plan | null = null;
   let lookupKey: string | null = null;
   let quantity: unknown = null;
+  let interval: Interval | null = null;
   for (const it of items) {
     const k = it?.price?.lookup_key;
     // a genclass_ lookup key and the product's genclass_plan metadata (a price the setup script replaced keeps its
@@ -746,6 +752,7 @@ export function subscriptionState(sub: Obj, o: { pastDueSince?: string | null; n
       priced = p;
       lookupKey = typeof k === "string" ? k : null;
       quantity = it?.quantity;
+      interval = it?.price?.recurring?.interval === "year" || (lookupKey !== null && lookupKey === p.stripe_lookup_keys.yearly) ? "yearly" : "monthly";
       break;
     }
     if (typeof k === "string" && !lookupKey) lookupKey = k;
@@ -764,6 +771,7 @@ export function subscriptionState(sub: Obj, o: { pastDueSince?: string | null; n
     periodEnd: isoOf(end),
     cancelAtPeriodEnd: status !== "canceled" && (sub?.cancel_at_period_end === true || typeof sub?.cancel_at === "number"),
     seats: priced && (byQuantity(priced) || (typeof quantity === "number" && quantity > 1)) ? (cleanSeats(quantity) ?? (typeof quantity === "number" && quantity > MAX_SEATS ? MAX_SEATS : 1)) : null,
+    interval,
   };
 }
 
@@ -1250,11 +1258,11 @@ export async function applySubscription(x: EventContext, account: BillingAccount
       // apps_kept (migration 0021, what a subscription from before version 5 covered) ends with that subscription: when
       // it ends, or another one replaces it (SET reads the row as it was)
       "UPDATE accounts SET plan = ?, subscription_id = ?, subscription_status = ?, past_due_since = ?, current_period_end = ?, cancel_at_period_end = ?, " +
-        "stripe_mode = ?, seats = ?, apps_kept = CASE WHEN ? = 'free' OR subscription_id IS NOT ? THEN NULL ELSE apps_kept END WHERE id = ? AND stripe_customer_id = ?",
+        "stripe_mode = ?, billing_interval = ?, seats = ?, apps_kept = CASE WHEN ? = 'free' OR subscription_id IS NOT ? THEN NULL ELSE apps_kept END WHERE id = ? AND stripe_customer_id = ?",
     )
     // the seats follow the subscription like the plan: a plan that is not sold per seat (unless the subscription pays
     // for more than one: bought per seat before version 7), or that ended, has none
-    .bind(s.plan, subId, s.status, pastDueSince, s.periodEnd, s.cancelAtPeriodEnd ? 1 : 0, stripeMode(x.env), s.plan === "free" ? null : s.seats, s.plan, subId, account.id, customer)
+    .bind(s.plan, subId, s.status, pastDueSince, s.periodEnd, s.cancelAtPeriodEnd ? 1 : 0, stripeMode(x.env), s.interval, s.plan === "free" ? null : s.seats, s.plan, subId, account.id, customer)
     .run();
   return { status: "applied", ours: true, account: account.id, plan: s.plan };
 }

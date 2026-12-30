@@ -75,7 +75,7 @@ describe("genclass command: GET /api/cli/overview (src/cli.ts)", () => {
     expect(offered.offer).toEqual({
       // the plan id stays team; its name is Pro since 2026-11-12
       plan: { id: "team", name: "Solo Dev" },
-      price: "$25 / month",
+      price: "$250 / year or $25 / month",
       summary: teamPlan.summary,
       features: teamPlan.features.filter((f) => f.available && !/^Everything in /.test(f.text)).map((f) => f.text).slice(0, 12),
       // Pro is the account's (plans.json version 5), bought on the plan page of its first app on Free
@@ -262,7 +262,7 @@ describe("genclass command: POST /api/cli/suggest (src/suggest.ts header)", () =
       cached_at: null,
       // nothing left out, so no plan page to start; the paid plan the command names is still said
       upgrade_url: null,
-      upgrade_plan: { name: "Solo Dev", price: "$25 / month", trial_days: 7 },
+      upgrade_plan: { name: "Solo Dev", price: "$250 / year or $25 / month", trial_days: 7 },
       remaining_today: FREE.suggestions!.per_day,
       limited: false,
     });
