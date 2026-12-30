@@ -16,6 +16,25 @@ false-intervention rate next to every recall number, is in the runtime's
 
 ## Install
 
+<!-- @genclass/astro on npm: delete from here to "end of the note" -->
+**`@genclass/astro` is not on npm yet**, so the two commands below fail today. Until it is, put the line the integration
+injects in the `<head>` of your layout:
+
+```bash
+npm install @genclass/runtime
+```
+
+```astro
+<!-- src/layouts/Layout.astro, inside <head> -->
+<script>import "@genclass/runtime/auto";</script>
+```
+
+`npx @genclass/runtime init --no-token` does both for you, in every layout that has a `<head>`, and shows the change
+first. Instead of the integration's options: import `@genclass/runtime/auto/guard` for guard mode, and add
+`<meta name="genclass" content="telemetry=off" />` above the script to send no diagnostics. Once the integration is
+released, take the script out and use it:
+<!-- end of the note -->
+
 ```bash
 npx astro add @genclass/astro
 ```
@@ -68,13 +87,15 @@ export default defineConfig({
 
 `token` and `telemetry` are passed to the runtime as `window.GENCLASS_CONFIG`, the page configuration it documents, by
 a virtual module the script imports before the runtime. Everything else GenClass offers (`policy`, `sinks`, `routes`,
-`aggressiveness`, ...) still works the way it does without the integration: a `<meta name="genclass" content="...">`
-tag in a layout's head, or `window.GENCLASS_CONFIG` set from a head script, is read as usual; keys set there win over
-the integration's.
+`aggressiveness`, ...) still works the way it does without the integration: set it in `window.GENCLASS_CONFIG` from an
+inline head script (`<script is:inline>`); keys set there win over the integration's. A
+`<meta name="genclass" content="...">` tag in a layout's head is read too, but only for the short options (`mode`,
+`sinks`, `visual`, ...; not `policy`, `routes` or `aggressiveness`), and the integration's `token` and `telemetry` win
+over it.
 
 ## What it sees in an Astro site
 
-GenClass watches the network and user input on every page: stale typeahead responses, duplicate submits, failure
+GenClass watches the network, user input and what the page shows: stale typeahead responses, duplicate submits, failure
 storms, retries and stalls, whether the code is a plain `<script>` or a framework island. For React islands it also
 finds component state on its own (automatic state discovery: `useState`, `useReducer`, Redux, Zustand), so it can tell
 when a late response overwrites newer data. Vue, Svelte, Solid and Preact state is not discovered yet; decisions that
@@ -117,7 +138,9 @@ npm test             # the generated script, the hook's calls, and one astro bui
 ```
 
 Tested with Astro 7.4; the integration uses only `injectScript("page", ...)` and `updateConfig`, available since
-Astro 4, which is what the peer range says. A starter site with the integration installed is in
+Astro 4, which is what the peer range says. Astro 4 to 6 build with Vite 7 or earlier and also need
+`vite: { worker: { format: "es" } }` in `astro.config.mjs`; without it the build stops with
+`Invalid value "iife" for option "worker.format"`. A starter site with the integration installed is in
 [templates/astro](https://github.com/genclass-dev/GenClass/tree/main/templates/astro).
 
 ## License

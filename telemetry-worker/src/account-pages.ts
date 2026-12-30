@@ -13,6 +13,7 @@ import { DASH_CSS, embed, esc, LOGO, orgName, RUNTIME_PKG, setupCommand, shell, 
 import { connectWays, setupRail, WAYS_CSS, WAYS_GLASS_CSS, WAYS_JS } from "./connect-ways.js";
 import { GLASS_BACK, GLASS_CSS, GLASS_JS } from "./glass.js";
 import { DISCORD_URL } from "./help.js";
+import { publicHost } from "./cyber-detect.js";
 import { VIBE_FOOT } from "./vibe-ui.js";
 import type { Install } from "./installs.js";
 import { icon, studioPage, type ProductMenu, type RailItem } from "./studio.js";
@@ -334,6 +335,12 @@ function gcPasskeyButton(b, err, then){
 
 // --------------------------------------------------------------------------------------------- /login, /signup
 
+/** The website typed on genclass.dev ("Check your site"), from where the sign-up goes next (/account/new?site=<host>); else null. */
+export function siteOfNext(next: string | null): string | null {
+  if (!next || !/^\/account\/new\?/.test(next)) return null;
+  return publicHost(new URLSearchParams(next.slice(next.indexOf("?") + 1)).get("site") ?? "");
+}
+
 /**
  * The one way in (owner, 2026-11-05: "it feels weird to have two sign-in pages"): /login and /signup are one page, with
  * Sign in or Create account picked at the top, in place. GitHub, Google, a passkey (sign in with one, or create the
@@ -345,8 +352,10 @@ function entryPage(nonce: string, o: AuthPageOptions, mode: "in" | "up"): string
     `<a role="tab" href="${href}${q(o.next, o.source)}" data-m="${m}" aria-selected="${mode === m}">${label}</a>`;
   // what the page's script sends on with a sign-up: where to go next, and where the visitor came from when the address said
   const cfg = { next: o.next, ...sourceFields(o.source) };
+  const site = siteOfNext(o.next);
   const inner = `
-<h1>Welcome to GenClass</h1>
+<h1>${site ? `Let's look at ${esc(site)}` : "Welcome to GenClass"}</h1>
+${site ? `<p class="notice">A free account, no card. Then GenClass checks ${esc(site)} for you.</p>` : ""}
 ${o.notice ? `<p class="notice" role="status">${esc(o.notice)}</p>` : ""}
 <div class="entry" id="entry" data-mode="${mode}">
 <div class="seg" role="tablist" aria-label="Sign in or create an account">${tab("in", "/login", "Sign in")}${tab("up", "/signup", "Create account")}</div>
@@ -1171,7 +1180,7 @@ ${VIBE_FOOT}
     parts.forEach(function(p){ p.classList.toggle("vh", (" " + p.getAttribute("data-v") + " ").indexOf(" " + v + " ") < 0); });
     [].slice.call(document.querySelectorAll(".snav a")).forEach(function(a){ var h = a.getAttribute("href") || ""; a.setAttribute("aria-current", String(h === "/account#" + v)); });
     [].slice.call(document.querySelectorAll(".sb-pm a")).forEach(function(a){ a.setAttribute("aria-current", String(a.getAttribute("href") === "#" + id)); });
-    document.title = (v === "settings" ? "Account settings" : "Projects") + " | GenClass";
+    document.title = (v === "settings" ? "Account settings" : "Apps") + " | GenClass";
     if (jump) { var t = document.getElementById(id); if (t && id !== v && t.scrollIntoView) t.scrollIntoView(); else if (window.scrollTo) window.scrollTo(0, 0); }
     if (document.body) document.body.classList.remove("sb-open");
     return true;
@@ -1499,7 +1508,7 @@ export function getStartedPage(nonce: string, v: GetStartedView): string {
   const body = `${GLASS_BACK}
 <div class="sb-page gs" id="mc" tabindex="-1">
 <div class="gs-top"><h1>${step === 3 ? "You're set up" : "Get started"}</h1><p>${step === 3 ? `GenClass is watching ${esc(f?.name ?? "your app")}.` : "Three steps, and GenClass is watching your app."}</p></div>
-${setupRail(step)}
+${setupRail(step, !!v.install)}
 ${card}
 ${more}
 ${v.mail && v.account.email && v.mail.state === "unconfirmed" && !v.mail.off ? `<p class="gs-mail" id="gs-mail">${v.mail.asked ? `We sent a link to ${esc(v.account.email)}. Open it and press Confirm to get reports and alerts there.` : `Confirm ${esc(v.account.email)} to get reports and alerts there.`} <a href="/account/report">${v.mail.asked ? "Send it again" : "Send the link"}</a></p>\n` : ""}<p class="gs-help"><a href="https://genclass.dev/docs/cli" target="_blank" rel="noopener">Setup guide</a>${step === 2 ? "" : `<a href="${DISCORD_URL}" target="_blank" rel="noopener">Ask on Discord</a>`}<a href="/account">All apps</a></p>

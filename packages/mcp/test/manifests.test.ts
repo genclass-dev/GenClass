@@ -124,6 +124,7 @@ const PINS: Pin[] = [
   { file: "docs/adoption/listings/mcp.md", text: (s) => s.replace(PINNED, pinned(V)) },
   { file: "docs/runtime/AGENT.md", text: (s) => s.replace(PINNED, pinned(V)) },
   { file: "README.md", text: (s) => s.replace(PINNED, pinned(V)) },
+  { file: "docs/runtime/OVERVIEW.md", text: (s) => s.replace(PINNED, pinned(V)) },
   { file: "packages/runtime/README.md", text: (s) => s.replace(PINNED, pinned(V)) },
 ];
 

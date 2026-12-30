@@ -328,9 +328,13 @@ To remove it: delete `.claude/skills/genclass/` (or the directory the skill tool
 
 Then connect the app's development build (once). `init` does it for you: it runs the runtime CLI at the version it
 pins with `init --agent-link`, which shows the lines it adds after GenClass's import in your entry file and asks
-first (`--no-link` skips it). By hand: the agent link needs `@genclass/runtime`
+first (`--no-link` skips it, `--yes` answers yes for you). In an app that has no GenClass yet, that command sets
+GenClass up for your live site too: the `/auto` import, a new app and token on genclass.dev, telemetry and Live Watch
+on. It shows all of it before it asks. For development only, use `init --no-link` and add the lines below by hand. The
+agent link needs `@genclass/runtime`
 0.3.0-beta.1 or later: `npm install @genclass/runtime@1.0.0`, the version this release was tested with (the older
-0.2.x has no agent entry):
+0.2.x has no agent entry). Put the lines in the file the browser loads first: `src/main.ts` or `src/main.tsx` (Vite),
+`src/hooks.client.ts` (SvelteKit), `instrumentation-client.ts` (Next.js 15.3 or later):
 
 ```ts
 import { GenClass } from "@genclass/runtime";
@@ -346,6 +350,24 @@ if (import.meta.env.DEV) {
 A production build drops all of this (measured with Vite, esbuild and Next.js 15; the package's `sideEffects` list names
 neither entry). Load a page of the dev server and ask the agent for `genclass_status`. The agent can also ask `genclass_setup`,
 which reads your `package.json` and shows the lines for your framework.
+
+These lines record clicks, requests and errors, but not what a response wrote into your state, so `genclass_findings`
+lists no `stale-write` from them alone. With the `/auto` import, which `init` writes, React, Redux and Zustand state is
+found by itself; register other state with `rt.atom` or `rt.guard`. `genclass_explore` needs neither: it compares what
+the page shows.
+
+A plain HTML page has no build step, so neither `import.meta.env` nor `process.env` exists there. Use the script tag, and
+load the agent entry of the same version on your machine only. Keep both out of the page you publish:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0" data-telemetry="off"></script>
+<script type="module">
+  if (["localhost", "127.0.0.1"].includes(location.hostname)) {
+    const { connectAgent } = await import("https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0/dist/agent.js");
+    connectAgent(GenClass.runtime);
+  }
+</script>
+```
 
 The skill and the server's instructions tell the agent to show you each of these and wait for your yes: running that
 install or adding those lines; `npx playwright install chromium` and `npm i -D playwright`; `genclass_scan` with `hosted: true`; writing a fix or a
@@ -392,7 +414,7 @@ both slow baselines show and it does not is named as what a slow response alone 
 | `genclass_trace` | `{id?, route?, min_ms?, errors_only?, limit?}`: one trace as a text waterfall (each span under its parent with its start, duration and failure; the services; the measured checks with the spans they name), or without `id` the kept traces, newest first |
 | `genclass_performance` | `{days?, route?, device?}`: Web Vitals per page at the 75th percentile with their rating, the change against the period before, where the time goes and the elements and scripts behind it; the slowest server routes and browser requests; and what got slower with the newest release (a measured check) |
 | `genclass_setup` | the lines to add for your framework, and the config lines for the client it runs in |
-| `genclass_scan` | `{url, phone?, hosted?, maxLoads?, concurrency?, delay?}`: audit a page (the dev server, your own site or one you have permission to check; never a government website: the server refuses one before it runs anything) with the 23 measured visual checks in headless Chromium: a score and each problem with its element, selector and a suggested CSS fix, plus the JSON report. Runs `npx @genclass/runtime@1.0.0 scan --json --local` (or the project's own runtime), the address never through a shell; a site you do not run is scanned only with a runtime newer than 0.3.4, which follows its redirects without asking a government site and keeps request limits (with an older one: your dev server, or `hosted: true`); needs Playwright's Chromium (`npx playwright install chromium`), or `hosted: true` for the genclass.dev page check (public pages only, the URL is sent there); the agent asks before either. `maxLoads` (1 to 20), `concurrency` (1 to 4) and `delay` (seconds, 0 to 60) are passed as the runtime's `--max-loads`, `--concurrency` and `--delay` only when given, and need a runtime with those flags (newer than 0.3.4) |
+| `genclass_scan` | `{url, phone?, hosted?, maxLoads?, concurrency?, delay?}`: audit a page (the dev server, your own site or one you have permission to check; never a government website: the server refuses one before it runs anything) with the measured visual checks in headless Chromium: a score and each problem with its element, selector and a suggested CSS fix, plus the JSON report. Runs `npx @genclass/runtime@1.0.0 scan --json --local` (or the project's own runtime when it is newer than 0.3.4), the address never through a shell; a site you do not run is scanned only with a runtime newer than 0.3.4, which follows its redirects without asking a government site and keeps request limits (with an older one: your dev server, or `hosted: true`); needs Playwright's Chromium (`npx playwright install chromium`), or `hosted: true` for the genclass.dev page check (public pages only, the URL is sent there); the agent asks before either. `maxLoads` (1 to 20), `concurrency` (1 to 4) and `delay` (seconds, 0 to 60) are passed as the runtime's `--max-loads`, `--concurrency` and `--delay` only when given, and need a runtime with those flags (newer than 0.3.4) |
 | `genclass_clear` | forget recorded runs and findings |
 
 ## New findings without asking

@@ -15,7 +15,7 @@
   - `genclass traces` (`--slow`: 1 s or longer, `--errors`) and `genclass trace <id>`, a trace as a waterfall with its
     measured checks.
   - `genclass speed`: Web Vitals per page with their causes, the slowest routes, what got slower with a release
-    (`--range 24h|7d|30d|90d|1y`, `--device phone|tablet|desktop`).
+    (`--range 24h|7d|30d|90d|180d|1y`, `--device phone|tablet|desktop`).
   - `genclass logs [words]`: log lines, newest first; words search them, `--level warn` keeps warn and above. A
     search or a level reads windows of the newest lines (up to 10,000 lines each, four at most); when none match and
     older lines remain, it says so and points to the browser.
@@ -84,6 +84,7 @@
     instead of uninstalling it under an import that stays.
   - `remove` no longer uninstalls `@genclass/runtime` while `@genclass/playwright` (or another GenClass package that
     lists it as a peer dependency) is in the project, and says which package needs it.
+- **`--range 180d`**, for the 180 days of history Solo Dev keeps. An app on a shorter history gets the longest it has, as before.
 
 ## 0.3.32
 

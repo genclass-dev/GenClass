@@ -133,7 +133,7 @@ export function usage(cols = width()) {
     }
   }
   lines.push("");
-  text("Options: --app <name>  --range 24h|7d|30d|90d|1y  --all  --json  --cwd <dir>  --yes  --no-browser  --help  --version", "  ");
+  text("Options: --app <name>  --range 24h|7d|30d|90d|180d|1y  --all  --json  --cwd <dir>  --yes  --no-browser  --help  --version", "  ");
   lines.push("");
   text('Run it in your web app\'s folder. Setup keeps the command in your project (package.json), so npx genclass runs it for everyone who installs it; "npm install -g genclass" makes it just "genclass". Every part GenClass sets up is listed by "npx genclass status --all". Docs: https://genclass.dev/docs/cli', "  ");
   return lines.join("\n");
@@ -150,7 +150,7 @@ export function usageOf(cmd, cols = width()) {
   const rows = HELP.flatMap(([, r]) => r).filter(([line]) => line.split(" ").slice(2)[0] === cmd);
   if (!cmd || !rows.length) return usage(cols);
   const w = Math.max(40, cols - 2);
-  return [...rows.flatMap(([line, what]) => [`  ${line}`, ...wrap(what, w - 6).map((l) => `      ${l}`)]), "", ...wrap("Options: --app <name>  --range 24h|7d|30d|90d|1y  --all  --json  --cwd <dir>. Every command: npx genclass help", w - 2).map((l) => `  ${l}`)].join("\n");
+  return [...rows.flatMap(([line, what]) => [`  ${line}`, ...wrap(what, w - 6).map((l) => `      ${l}`)]), "", ...wrap("Options: --app <name>  --range 24h|7d|30d|90d|180d|1y  --all  --json  --cwd <dir>. Every command: npx genclass help", w - 2).map((l) => `  ${l}`)].join("\n");
 }
 
 const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", "no-watch": "noWatch", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy", resolved: "resolved", ignored: "ignored", slow: "slow", errors: "errors", "dry-run": "dryRun" };
@@ -465,7 +465,7 @@ export async function run(argv, ctx = {}) {
   if (cmd === "trace" && (words.length > 1 || (words[0] && !/^[0-9a-f]{6,32}$/i.test(words[0])))) return usageErr(`name one trace by its id from ${c.cyan("npx genclass traces")}`);
   if (cmd === "logs" && o.level && !["fatal", "error", "warning", "warn", "info", "debug", "trace"].includes(String(o.level).toLowerCase())) return usageErr("--level is fatal, error, warn, info, debug or trace");
   if (cmd === "speed" && o.device && !["desktop", "phone", "mobile", "tablet"].includes(String(o.device).toLowerCase())) return usageErr("--device is desktop, phone or tablet");
-  if (["speed", "releases"].includes(cmd) && o.range && !["24h", "7d", "30d", "90d", ...(cmd === "speed" ? ["1y"] : [])].includes(o.range)) return usageErr(`--range is 24h, 7d, 30d${cmd === "speed" ? ", 90d or 1y" : " or 90d"}`);
+  if (["speed", "releases"].includes(cmd) && o.range && !["24h", "7d", "30d", "90d", ...(cmd === "speed" ? ["180d", "1y"] : [])].includes(o.range)) return usageErr(`--range is 24h, 7d, 30d${cmd === "speed" ? ", 90d, 180d or 1y" : " or 90d"}`);
   if (cmd === "monitors" && words.length) {
     if (words[0] === "add" && (words.length !== 2 || !/^https:\/\/\S+$/i.test(words[1]))) return usageErr(`give one https address on your site. Try ${c.cyan("npx genclass monitors add https://example.com/health")}`);
     if (words[0] === "remove" && (words.length !== 2 || !/^[a-z0-9_-]{1,64}$/.test(words[1]))) return usageErr(`name one monitor as ${c.cyan("npx genclass monitors")} lists it`);

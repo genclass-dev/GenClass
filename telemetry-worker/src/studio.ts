@@ -647,7 +647,7 @@ document.addEventListener("keydown", function(e){
   function mark(){ var v = vis(); items.forEach(function(a){ a.classList.remove("on"); }); if (v[cur]) v[cur].classList.add("on"); }
   function filter(){
     var s = (q.value || "").trim().toLowerCase();
-    items.forEach(function(a){ a.parentNode.classList.toggle("hidden", !!s && a.textContent.toLowerCase().indexOf(s) < 0); });
+    items.forEach(function(a){ a.parentNode.classList.toggle("hidden", !!s && (a.textContent + " " + (a.getAttribute("data-also") || "")).toLowerCase().indexOf(s) < 0); });
     [].slice.call(box.querySelectorAll("li.grp")).forEach(function(g){
       var n = g.nextElementSibling, any = false;
       while (n && !n.classList.contains("grp")) { if (!n.classList.contains("hidden")) any = true; n = n.nextElementSibling; }
@@ -1015,14 +1015,41 @@ function protectDialog(): string {
 </form></div></div>`;
 }
 
-/** The command menu: every rail link, the product menus, the projects and the page's own commands. */
+/**
+ * What people look for on any page, whatever the page's own menus hold: setting GenClass up, what it sends and records,
+ * the plans, help. `also`: the words they type that are not in the label (never shown).
+ */
+const EVERYWHERE: { group: string; label: string; href: string; icon: IconName; also: string; account?: boolean }[] = [
+  { group: "Set up", label: "Install GenClass in an app", href: "https://genclass.dev/docs#start", icon: "plug", also: "setup set up add connect start quickstart npx command script tag onboarding" },
+  { group: "Set up", label: "Try it on your own computer", href: "https://genclass.dev/docs#localhost", icon: "plug", also: "localhost local test development" },
+  { group: "Set up", label: "Plans and billing", href: "/account/billing", icon: "file", also: "price pricing cost upgrade cancel refund invoice card seats", account: true },
+  { group: "Privacy", label: "What GenClass sends", href: "https://genclass.dev/docs/telemetry", icon: "lock", also: "privacy data telemetry gdpr collected diagnostics opt out" },
+  { group: "Privacy", label: "What is recorded, and how to hide more", href: "https://genclass.dev/docs/session-replay", icon: "lock", also: "privacy mask masking hide sensitive recording replay gdpr consent" },
+  { group: "Privacy", label: "Privacy policy", href: "https://genclass.dev/privacy", icon: "lock", also: "gdpr legal delete data cookies terms" },
+  { group: "Help", label: "Help", href: HELP_URL, icon: "help", also: "support contact email problem stuck question" },
+  { group: "Help", label: "Docs", href: "https://genclass.dev/docs", icon: "book", also: "documentation guide manual api reference options" },
+  { group: "Help", label: "Ask on Discord", href: DISCORD_URL, icon: "message", also: "support community chat" },
+];
+
+/** The command menu: every rail link, the product menus, the projects, the page's own commands and what people look for anywhere. */
 function commandMenu(o: StudioOptions): string {
   const groups: Record<string, string[]> = {};
-  const add = (g: string, label: string, href: string, ic: IconName) => (groups[g] ??= []).push(`<li><a href="${esc(href)}">${icon(ic, 16)}${esc(label)}</a></li>`);
+  const add = (g: string, label: string, href: string, ic: IconName, also = "") => (groups[g] ??= []).push(`<li><a href="${esc(href)}"${also ? ` data-also="${esc(also)}"` : ""}>${icon(ic, 16)}${esc(label)}</a></li>`);
   for (const r of [...o.rail.flat(), ...(o.railEnd ?? [])]) if (!r.phoneOnly) add(o.project ? "Project" : "Organization", r.label, r.href, r.icon);
   for (const m of o.menus ?? []) for (const g of m.groups) for (const i of g.items) add(m.title, i.label, i.href, i.icon ?? "file");
   for (const c of o.commands ?? []) add(c.group, c.label, c.href, c.icon ?? "file");
   for (const p of o.projects ?? []) add("Apps", p.name, `/account/apps/${p.id}`, "box");
+  for (const e of EVERYWHERE) {
+    if (e.account && !o.org) continue;
+    // a page whose own menu has the link keeps that one entry, and takes the words people type for it
+    const link = `<li><a href="${esc(e.href)}"`;
+    const list = Object.values(groups).find((items) => items.some((i) => i.startsWith(link)));
+    if (!list) add(e.group, e.label, e.href, e.icon, e.also);
+    else {
+      const at = list.findIndex((i) => i.startsWith(link));
+      if (!list[at]!.startsWith(`${link} data-also=`)) list[at] = `${link} data-also="${esc(e.also)}"${list[at]!.slice(link.length)}`;
+    }
+  }
   const list = Object.entries(groups)
     .map(([g, items]) => `<li class="grp">${esc(g)}</li>${items.join("")}`)
     .join("");

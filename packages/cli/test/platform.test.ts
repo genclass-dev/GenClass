@@ -366,7 +366,7 @@ describe("genclass traces, trace, speed, logs, monitors and releases against the
     expect(early).toContain("Nothing measured today (UTC).");
     expect(early).not.toContain("24 hours");
     // and they are kept 90 days, whatever was asked for
-    expect(flat((await said(() => platform.speed({ ...w.o, range: "1y" }, w.deps))).text)).toContain("Page speed last 90 days");
+    for (const range of ["180d", "1y"]) expect(flat((await said(() => platform.speed({ ...w.o, range }, w.deps))).text)).toContain("Page speed last 90 days");
     expect(flat((await said(() => platform.releases({ ...w.o, range: "24h" }, w.deps))).text)).toContain("Releases today (UTC)");
     setNow(new Date(NOW));
     expect(asked.find((u) => u.includes("/platform/speed"))).toMatch(/[?&]days=30\b.*[?&]device=mobile\b|[?&]device=mobile\b.*[?&]days=30\b/);
@@ -1190,7 +1190,7 @@ describe("genclass: the platform's commands in the command line (src/cli.mjs, sr
     expect(said2).toContain("genclass traces: one of --slow and --errors");
     expect(said2).toContain("genclass trace: name one trace by its id from npx genclass traces");
     expect(said2).toContain("genclass logs: --level is fatal, error, warn, info, debug or trace");
-    expect(said2).toContain("genclass speed: --range is 24h, 7d, 30d, 90d or 1y");
+    expect(said2).toContain("genclass speed: --range is 24h, 7d, 30d, 90d, 180d or 1y");
     expect(said2).toContain("genclass monitors: give one https address on your site.");
     expect(said2).toContain("genclass monitors: --every is a number of minutes from 1 to 60, with monitors add");
     expect(said2).toContain("genclass monitors: there is no pause.");

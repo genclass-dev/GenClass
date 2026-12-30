@@ -16,11 +16,12 @@ failed" for a sink name in `GENCLASS_CONFIG.sinks`. Pin `0.3.0-beta.0` or later 
 ## Why use a sink?
 
 In production the `[GenClass]` console lines print in your users' browsers, not yours. Sinks send every detection,
-intervention, undo, breaker trip and runtime error to your own side as well: one JSON line per record on the console
-for a log shipper (`console-json`), batched POSTs to an endpoint you own (`webhook`), or a function or `{ send }`
-object of yours. The records go only where you point them. The console default does not change. Sinks are separate
-from GenClass's anonymous diagnostics ([TELEMETRY.md](../../packages/runtime/TELEMETRY.md)): turning those off does
-not turn a sink off, and a sink sends nothing to GenClass.
+intervention, undo and breaker trip to your own side as well, and uncaught errors when a sink's `kinds` lists
+`"error"`: one JSON line per record on the console for a log shipper (`console-json`), batched POSTs to an endpoint you
+own (`webhook`), or a function or `{ send }` object of yours. The records go only where you point them. The console
+default does not change. Sinks are separate from GenClass's anonymous diagnostics
+([TELEMETRY.md](../../packages/runtime/TELEMETRY.md)): turning those off does not turn a sink off, and a sink sends
+nothing to GenClass.
 
 ## How do I add a sink without code?
 
@@ -33,6 +34,7 @@ npx @genclass/runtime init --sink webhook:/genclass   # or console-json; repeat 
 ```html
 <meta name="genclass" content="sink=webhook:/genclass+console-json">     <!-- + joins names: commas separate the meta keys -->
 <script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0" data-sink="webhook:/genclass,console-json"></script>
+<!-- or, before the script tag or your bundle: -->
 <script>window.GENCLASS_CONFIG = { sinks: ["webhook:https://collector.example/genclass"] };</script>
 ```
 
@@ -43,6 +45,17 @@ tag only takes a same-origin webhook URL, checked as the browser resolves it (ag
 `data-sink` or `window.GENCLASS_CONFIG`. A webhook URL is made absolute once, at init, and only that endpoint (origin
 and path) is excluded from what GenClass observes. Add `:noevidence` to `console-json`
 (`--sink console-json:noevidence`) to print the structured fields without the evidence text.
+
+A name never sends uncaught errors, because it takes no `kinds`. With `/auto`, put the adapter itself in
+`genclass.config.ts` and list every kind you want:
+
+```ts
+import { webhook } from "@genclass/runtime/sinks";
+
+(globalThis as { GENCLASS_CONFIG?: object }).GENCLASS_CONFIG = {
+  sinks: [webhook({ url: "/genclass", kinds: ["detection", "intervention", "undo", "breaker", "summary", "error"] })],
+};
+```
 
 ## How do I add a sink in code?
 
@@ -62,19 +75,19 @@ GenClass.init({
 ```
 
 `@genclass/runtime/sinks` exports both. Neither adds a dependency or ever throws into your app. Both forward every
-record kind except the visual checks' `check` records (below), the per-session `summary` record included, with the
+record kind except `check` and `error` records (below), the per-session `summary` record included, with the
 redacted evidence unless you pass `evidence: false`; the webhook caps repeats of one bug at 10 per page load
 (`maxPerSignature`, `0` for no cap). Both take `kinds`, `sampleRate`, `possible` and `evidence`. A sink's
 `sampleRate` below 1 can drop detections.
 
 A sink of your own is a function or a `{ send }` object. A plain function gets likely detections and every other
-record kind except `check`, without evidence. A `{ send }` object takes `kinds`, `sampleRate`, `possible` and
+record kind except `check` and `error`, without evidence. A `{ send }` object takes `kinds`, `sampleRate`, `possible` and
 `evidence` (default false, unlike the adapters):
 
 ```ts
 GenClass.init({
   sinks: [
-    { send: (r) => navigator.sendBeacon("/genclass", JSON.stringify(r)),
+    { send: (r) => void navigator.sendBeacon("/genclass", JSON.stringify(r)),
       kinds: ["intervention", "undo", "breaker", "summary"] },
     { send: (r) => myLogger.info("genclass", r), sampleRate: 0.2 },
   ],
@@ -82,30 +95,57 @@ GenClass.init({
 ```
 
 Observe mode's *possible* detections reach a sink only with `possible: true`; the measured visual checks only when
-its `kinds` lists `"check"`.
+its `kinds` lists `"check"`, and uncaught errors (1.0.0) only when it lists `"error"`. A `kinds` list replaces the
+default one: for everything the default sends plus errors, write `kinds: ["detection", "intervention", "undo", "breaker",
+"summary", "expectation", "error"]`.
 
 ## What does a sink receive?
 
 The record the runtime built and nothing else: `kind`, `route` (the page path with id-like segments and segments
-holding an `@`, such as an e-mail address, as `:id`, as telemetry sends it from 0.3.0), `diagnosis` and its
-probability `p`, `action`, `tier`, `trigger`, `mode`, `label`, `reason`, `changed` (state paths), `sessionId` and your
-session `tags`, plus the evidence: the console line, the subject and the timeline, with URL query and fragment values
-replaced by `…`. Timeline lines can hold short fragments of app data, as the console does (a store value summary, an
-error message, text typed into an ordinary input; secret-named fields are `[redacted]`). `evidence: false` on an
-adapter sends the structured fields only. A sink never gets the full situation text the model read, request or
-response bodies, headers or cookies.
+holding an `@`, such as an e-mail address, as `:id`, as telemetry sends it from 0.3.0), `diagnosis`, `p` (the
+probability of the action the model chose, not of the diagnosis), `action`, `tier`, `trigger`, `mode`, `label`,
+`reason`, `changed` (state paths), `sessionId` and your session `tags`, plus the evidence: the console line, the
+subject and the timeline, with URL query and fragment values replaced by `…`. Timeline lines can hold short fragments
+of app data, as the console does (a store value summary, an error message, text typed into an ordinary input;
+secret-named fields are `[redacted]`). `evidence: false` on an adapter sends the structured fields only. A sink never
+gets the full situation text the model read, request or response bodies, headers or cookies.
+
+One POST with a detection and an error given to `rt.reportError()` (an uncaught one says `"how": "uncaught"`),
+shortened. `ts` is the page's own clock in milliseconds, not a date, so store the time your server got the record:
+
+```json
+{ "schema": "genclass-sink/1", "version": "1.0.0", "records": [
+  { "schema": 1, "kind": "detection", "id": "r1", "ts": 262.1, "sessionId": "aef1efc7-...", "tags": {},
+    "mode": "observe", "sampled": true, "route": "/cart/:id", "diagnosis": "overload", "p": 0.35,
+    "detection": "likely", "trigger": "failure", "reason": "observe mode never changes execution",
+    "evidence": { "message": "[GenClass] Flagged an overload request failure: ...", "trigger": "failure",
+      "subject": "GET /api/orders?token=… (#3) (HTTP 500)", "timeline": ["-0.17s start GET /api/orders?token=… (#1)"] } },
+  { "schema": 1, "kind": "error", "id": "r2", "ts": 570.5, "sessionId": "aef1efc7-...", "tags": {},
+    "mode": "observe", "sampled": true, "route": "/cart/:id",
+    "error": { "how": "reported", "name": "TypeError", "source": "cart.js:15:16", "count": 1 },
+    "evidence": { "message": "[GenClass] The app reported an error at cart.js:15:16: TypeError: ..." } }
+] }
+```
 
 ## What does the webhook send?
 
 The webhook POSTs exactly those records as `{ schema: "genclass-sink/1", version, records }`, by
 `navigator.sendBeacon` (which GenClass never wraps, and which survives page exit), else `fetch` with `keepalive`; the
-body is JSON sent as `text/plain` (no preflight), so parse it as JSON. One POST carries the records GenClass hands
-over in one idle-time round, at most 50 records and 32,000 bytes of them, and each round sends at most one: the
-browser allows 64 KiB of beacons in flight per page, shared with yours (your analytics on page exit, say), so GenClass
-never takes more than about half. What does not fit waits for the next round, and on page hide one last batch goes
-(the session summary first) and the rest is dropped. Pass a `clock` and `flushMs` to batch over a time window
-instead. `headers` switches it to `fetch`; then list the URL in `requests.ignore` (the zero-code forms do that for
-you).
+body is JSON sent as `text/plain` (no preflight), so parse it as JSON. In an Express server:
+
+```js
+app.post("/genclass", express.json({ type: "text/plain" }), (req, res) => {
+  for (const r of req.body.records) console.log(r.kind, r.route, r.diagnosis ?? r.error?.name);
+  res.sendStatus(204);
+});
+```
+
+One POST carries the records GenClass hands over in one idle-time round, at most 50 records
+and 32,000 bytes of them, and each round sends at most one: the browser allows 64 KiB of beacons in flight per page,
+shared with yours (your analytics on page exit, say), so GenClass never takes more than about half. What does not fit
+waits for the next round, and on page hide one last batch goes (the session summary first) and the rest is dropped.
+Pass a `clock` and `flushMs` to batch over a time window instead. `headers` switches it to `fetch`; then list the URL
+in `requests.ignore` (the zero-code forms do that for you).
 
 ## Can GenClass send findings to Sentry, PostHog or Datadog?
 

@@ -4,6 +4,14 @@ An Astro 7 site with [`@genclass/runtime`](https://www.npmjs.com/package/@gencla
 recommended way for Astro: the [`@genclass/astro`](https://www.npmjs.com/package/@genclass/astro) integration, one
 line in `astro.config.mjs`.
 
+**`@genclass/astro` is not on npm yet, so `npm install` stops here today.** Until it is: take the `@genclass/astro`
+line out of `package.json`, take its import and `integrations` out of `astro.config.mjs`, and add the line it would
+inject to the `<head>` of `src/pages/index.astro`:
+
+```astro
+<script>import "@genclass/runtime/auto";</script>
+```
+
 ```bash
 npm install
 npm run dev                  # http://localhost:4321
@@ -11,14 +19,16 @@ npm run build && npm start   # production build, served by the Node adapter
 ```
 
 Type a city quickly in the search box. The API route (`src/pages/api/search.ts`) answers in a random 50-900 ms, so an
-older answer can overwrite a newer one: the classic stale typeahead. Open the browser console to see what GenClass
-noticed: one plain-English `[GenClass]` line per finding.
+older answer can overwrite a newer one: the classic stale typeahead. Open the browser console:
+`[GenClass] Model ready` says that it is running, and every finding is one plain-English `[GenClass]` line. It does not
+name every stale answer: registering your app's state helps ("What it sees" below).
 
 ## The one line
 
 `astro.config.mjs`:
 
 ```js
+import { defineConfig } from "astro/config";
 import genclass from "@genclass/astro";
 
 export default defineConfig({ integrations: [genclass()] });
@@ -32,7 +42,8 @@ user input and timers; in React islands it also finds component state on its own
 in your layout's head); `npx astro add @genclass/astro` adds the integration.
 
 **What it sees here.** This starter has no framework island: the search box is a plain `<script>`, so GenClass works
-from the network and user input: stale typeahead responses, duplicate submits, failure storms, retries and stalls.
+from the network, user input and what the page shows: stale typeahead responses, duplicate submits, failure storms,
+retries and stalls.
 Decisions that compare a late response with newer data already in your state need that state registered
 (`genclass.atom(...)` / `genclass.guard(...)`, see
 [State it can protect](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#state-it-can-protect)),

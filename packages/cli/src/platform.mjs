@@ -57,7 +57,7 @@ const MAP_MAX = 32 * 1024 * 1024;
 const MAPS_MAX = 2000;
 const RATING = { good: ["Good", c.green], "needs-improvement": ["Needs work", c.yellow], poor: ["Poor", c.red] };
 /** `--range` as days; releases are counted 90 days at most. */
-const RANGE_DAYS = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365 };
+const RANGE_DAYS = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "180d": 180, "1y": 365 };
 /**
  * The period in words. Page speed and releases are counted per UTC day, today included (perf.ts, releases.ts), so one
  * day is today since 00:00 UTC and never the last 24 hours; page speed is kept 90 days, so a year is those.
@@ -1034,7 +1034,7 @@ function vitalRows(v, o) {
 
 /**
  * `genclass speed`: Web Vitals per page with their causes, the slowest server routes and browser requests, and what
- * got slower with a release (measured checks). --range 24h | 7d | 30d | 90d | 1y; --device phone | tablet | desktop.
+ * got slower with a release (measured checks). --range 24h | 7d | 30d | 90d | 180d | 1y; --device phone | tablet | desktop.
  * Exit code 0; 1 when it could not be read.
  */
 export async function speed(o = {}, deps = {}) {

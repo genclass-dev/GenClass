@@ -1785,7 +1785,7 @@ function watchClient(): void {
     else {
       if (!(j.recordings || []).length && !j.plan.used_here) {
         $("lw-emptyt").textContent = "No visits recorded yet";
-        $("lw-emptys").textContent = "Visitors appear here live once people open your site with recording on. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included.";
+        $("lw-emptys").textContent = "Visitors appear here live once people open your site with recording on. Visits from the EU, the EEA, the UK, Switzerland and Quebec are never recorded, yours included.";
         $("lw-setup").classList.remove("hidden");
       }
       await refreshLive();
@@ -1910,7 +1910,7 @@ function watchClient(): void {
       (P.token || "") +
       " (on a script tag: data-watch=\"on\"). It needs @genclass/runtime " +
       runtime +
-      " or later: npm install @genclass/runtime. GenClass records no visitor in the EU, the UK, Switzerland or Quebec. If the app asks visitors for consent anywhere else, leave watch off and call GenClass.runtime.watch.start() once they agree. Mark anything private with data-genclass-mask. Change nothing else."
+      " or later: npm install @genclass/runtime. GenClass records no visitor in the EU, the EEA, the UK, Switzerland or Quebec. If the app asks visitors for consent anywhere else, leave watch off and call GenClass.runtime.watch.start() once they agree. Mark anything private with data-genclass-mask. Change nothing else."
     );
   }
   function renderSetup(j: any): void {
@@ -1920,7 +1920,7 @@ function watchClient(): void {
     h.appendChild(mk("h2", "", "No visits recorded yet"));
     h.appendChild(mk("span", "aside", "One line in your app"));
     box.appendChild(h);
-    box.appendChild(mk("p", "", "Setup turns recording on, so visits show here once people open your live site (localhost is not recorded). Nothing after a visit? Add watch: true next to your project key. Typed text is hidden."));
+    box.appendChild(mk("p", "", "Setup turns recording on, so visits show here once people open your live site (localhost only with telemetry: true). Nothing after a visit? Add watch: true next to your project key. Typed text is hidden."));
     const acts = mk("div", "acts");
     // the prompt and the line carry the app's key: a box in a recording of this page (src/self.ts)
     acts.setAttribute("data-genclass-block", "");
@@ -1937,7 +1937,7 @@ function watchClient(): void {
     const line = mk("pre", "", code + "\n\n<!-- or on the script tag -->\ndata-watch=\"on\"");
     line.setAttribute("data-genclass-block", "");
     box.appendChild(line);
-    box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included."));
+    box.appendChild(mk("p", "fine", "Needs @genclass/runtime " + runtime + " or later. Visits from the EU, the EEA, the UK, Switzerland and Quebec are never recorded, yours included."));
     body.appendChild(box);
   }
   function renderSampleList(): void {

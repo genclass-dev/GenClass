@@ -1214,6 +1214,15 @@ describe("accounts: GitHub sign-in (OAuth web flow)", () => {
 // ------------------------------------------------------------------------------------------------- Google first
 
 describe("accounts: GitHub and Google first, an email and a password always; creating an account never needs a passkey", () => {
+  it("a sign-up that came from the website box names the site typed there; anything that is not a public site is left out", async () => {
+    const { env } = setup();
+    const page = async (next: string) => (await call(env, "GET", `/signup?next=${encodeURIComponent(next)}`, {})).text();
+    const html = await page("/account/new?site=shop.example.org");
+    expect(html).toContain("<h1>Let's look at shop.example.org</h1>");
+    expect(html).toContain("Then GenClass checks shop.example.org for you.");
+    for (const next of ["/account/new?site=localhost", "/account/new?site=%3Cimg%20src%3Dx%3E", "/account/new?name=shop", "/account?site=shop.example.org"]) expect(await page(next), next).toContain("<h1>Welcome to GenClass</h1>");
+  });
+
   it("/signup and /login are one page (owner, 2026-11-05): Sign in or Create account at the top, GitHub, Google, a passkey, then the email and password form", async () => {
     for (const over of [{}, GOOGLE, GITHUB, { ...GOOGLE, ...GITHUB }]) {
       const { env } = setup(over);

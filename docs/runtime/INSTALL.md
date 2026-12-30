@@ -29,10 +29,16 @@ default ([CHANGELOG](../../packages/runtime/CHANGELOG.md)).
 
 ## How do I install it with one command?
 
-`init` finds your framework and package manager, installs the package, adds one import as the first line of your
-entry file, and shows you the diff before writing anything. It draws nothing on your pages (the devtools overlay
+`init` finds your framework and package manager, installs the package, adds its import as the first line of your
+entry file (with options to set, such as an app token, also a small `genclass.config.ts` imported right before it), and
+shows you the diff before writing anything. It draws nothing on your pages (the devtools overlay
 only with `--devtools`). Running it again changes nothing; running it with another `--mode` switches the import it added. All of
 the ways below start the same runtime, in observe mode unless you choose otherwise.
+
+**On Vite 7 or earlier**, add `worker: { format: "es" }` and `optimizeDeps: { exclude: ["@genclass/runtime"] }` to your
+Vite config, also with SvelteKit and React Router. Astro and Nuxt take them under `vite: { ... }` in `astro.config` or
+`nuxt.config`. Without the first, the production build stops with `Invalid value "iife" for option "worker.format"`. In a
+plain Vite app `npx genclass` writes both for you; `init` does not. Vite 8 needs neither.
 
 ```bash
 npx @genclass/runtime init               # observe; shows the diff, asks, then writes
@@ -45,7 +51,9 @@ npx @genclass/runtime remove             # undo exactly what init added
 `init` also says that telemetry is on by default and how to turn it off, and when your app sets a
 Content-Security-Policy (`next.config` headers, a proxy or middleware, a `<meta http-equiv>`, helmet, `vercel.json`,
 `_headers`, ...) it prints the steps to self-host the text model (needed only if your app uses what loads it; from `1.0.0`
-the default engine comes with your own bundle and needs no CSP change)
+the default engine comes with your own bundle and needs no CSP change). The notice of `init` `1.0.0` still says that
+GenClass downloads its model by default: skip those steps unless you use the text model. It leaves out
+`https://genclass.dev`, which the diagnostics and Live Watch need in `connect-src`
 ([Content-Security-Policy and self-hosting](../../packages/runtime/README.md#content-security-policy-and-self-hosting)).
 
 ### Every `init` and `remove` flag
@@ -53,11 +61,11 @@ the default engine comes with your own bundle and needs no CSP change)
 | flag | command | what it does |
 |---|---|---|
 | `--mode observe\|guard\|heal` | init | the mode of the import init adds (default `observe`: reports only; never holds, delays or changes a request, response or state write) |
-| `--token <gc_...>` | init | use this app token; genclass.dev is not contacted |
+| `--token <gc_...>` | init | use this app token; no app is created. Once its changes are written, init tells genclass.dev that the app is installed (`--no-network`: it does not) |
 | `--no-token` | init | no token and no dashboard; genclass.dev is not contacted (the package manager still runs unless `--no-install`; add a token later at [genclass.dev/start](https://genclass.dev/start)) |
 | `--no-telemetry` | init | turn off GenClass's anonymous diagnostics; implies `--no-token` (a dashboard only gets data while telemetry is on) |
 | `--telemetry` | init | undo `--no-telemetry`: back to the default (on, but never from local hosts); init takes the opt-out out and writes no telemetry option of its own |
-| `--analytics` | init | turn on [interaction analytics](../../packages/runtime/TELEMETRY.md#interaction-analytics) for the app's dashboard (off by default; they need the app's token and telemetry on; from 0.3.0-beta.8). Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), leave them off and call `runtime.analytics.start()` once the visitor agrees |
+| `--analytics` | init | turn on [interaction analytics](../../packages/runtime/TELEMETRY.md#interaction-analytics) for the app's dashboard (off by default; they need the app's token and telemetry on; from 0.3.0-beta.8). Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), leave them off and call `GenClass.runtime?.analytics?.start()` once the visitor agrees (`GenClass` is exported by `@genclass/runtime`) |
 | `--no-analytics` | init | undo `--analytics`: init takes the option out again |
 | `--watch` | init | turn on [Live Watch](../../packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta) in an app that has a token (visits recorded for Live Watch, Recordings and the heatmap; what people type is dots). With an app's **first** token `init` does this by itself and says so first (from 0.3.2) |
 | `--no-watch` | init | leave Live Watch out, or take it out again |
@@ -71,6 +79,10 @@ the default engine comes with your own bundle and needs no CSP change)
 | `--from <spec>` | init | install `@genclass/runtime` from this spec (a version, tag or tarball path) |
 | `--cdn <url>` | init | plain HTML: the script URL (default: jsDelivr, this version, with an SRI hash; this version's unpkg URL gets one too; other URLs get no hash) |
 | `--no-sri` | init | plain HTML: no integrity attribute |
+| `--sync` | init | plain HTML: a blocking script tag (by default the tag has `defer`, so the page never waits for the CDN; GenClass then starts after classic scripts that have neither `defer` nor `async`) |
+| `--agent-link` | init | also add the lines that connect your running app to your coding agent's GenClass MCP server, in development builds only ([AGENT.md](AGENT.md)) |
+| `--no-network` | init | do not ask npm for newer releases, and do not tell genclass.dev that the app is installed |
+| `--in-account` | init | signed in: put the new app in your GenClass account without asking |
 | `--strategy instrumentation\|layout\|pages` | init | Next.js only: where the import goes. By default `instrumentation-client` on Next.js 15.3 and later, else `layout` (App Router) or `pages` (Pages Router) |
 | `--keep-package` | remove | leave `@genclass/runtime` installed (by default `remove` uninstalls it if nothing else imports it and no other GenClass package needs it) |
 
@@ -80,11 +92,14 @@ and `info` are under [Content-Security-Policy and self-hosting](../../packages/r
 
 ### What does `init` edit, and what does `remove` delete?
 
-- **What `init` edits.** It only edits browser apps. It stops and says why for a Node server, a library (a UI
-  framework as a peer dependency, or an `exports`, `module`, `types` or `bin` field), or an entry file that imports
-  Node-only modules.
+- **What `init` edits.** It is for browser apps. In a project built with webpack, Rspack, Rsbuild, Parcel, esbuild or
+  Rollup it stops and says why for a Node server, a library (a UI framework as a peer dependency, or an `exports`,
+  `module`, `types` or `bin` field), or an entry file that imports Node-only modules. In a Vite project it does not check
+  this, so do not run it in a library or a server built with Vite.
 - **What `remove` deletes.** Only what `init` wrote (the lines and blocks it marked), including lines a formatter
-  rewrapped. If you edited a marked line or block, it changes nothing and lists where.
+  rewrapped. If you edited a marked line or block, it changes nothing and lists where. Options you add to the object in
+  `genclass.config.ts` are fine; an `import` you add there counts as an edit, so delete that file and the marked
+  lines by hand. A file of yours that still imports `@genclass/runtime` keeps the package installed; `remove` names it.
 - **Read the diff.** Always read the diff `init` and `remove` show before you confirm.
 
 ### Options without editing code
@@ -92,7 +107,7 @@ and `info` are under [Content-Security-Policy and self-hosting](../../packages/r
 These also work on a project `init` already set up; `remove` takes them out too:
 
 ```bash
-npx @genclass/runtime init --no-telemetry                # anonymous diagnostics off (--telemetry: explicitly on)
+npx @genclass/runtime init --no-telemetry                # anonymous diagnostics off (--telemetry: back to the default, on)
 npx @genclass/runtime init --model-url /genclass-model/  # a self-hosted text model
 npx @genclass/runtime init --sink webhook:/genclass     # findings to your own endpoint too; also console-json
 ```
@@ -100,8 +115,8 @@ npx @genclass/runtime init --sink webhook:/genclass     # findings to your own e
 They go into a marked `genclass.config.ts` (or `.js`) next to your entry, which sets `window.GENCLASS_CONFIG` and is
 imported right before the `/auto` import (an ES module's imports run before its own code, so options cannot be set
 above the import in the same file). Any `GenClass.init()` option works in that file. Plain HTML gets
-`data-telemetry="off"` (and `data-model`, `data-ort`, `data-sink`) on the script tag, Astro a `<meta name="genclass">`
-line.
+`data-telemetry="off"` (and `data-token`, `data-analytics`, `data-watch`, `data-model`, `data-ort`, `data-sink`) on the
+script tag, Astro a `<meta name="genclass">` line.
 
 **`"sideEffects"` in your `package.json`.** With `"sideEffects": false`, or a list that does not name the file, a
 production build leaves `genclass.config.ts` out, and your app's key with it: GenClass runs, but your dashboard stays
@@ -125,15 +140,7 @@ New in `0.3.0`; `init` in `0.2.x` creates no token. On a new setup, once you app
   Saved in .genclass.local (added to .gitignore).
 ```
 
-From `0.3.0-beta.1`, `init` also says after the second line that the dashboard is free; from `0.3.0-beta.2` until
-`billing/plans.json` version 10 (2026-12-04) that read:
-
-```
-  Free for every app: what GenClass found, on which pages, and what it did, for the last 7 days. How visitors
-  use each page (analytics: true) shows on the Team plan. Print this link again any time: npx @genclass/runtime dashboard
-```
-
-Since version 10 every plan, Free included, shows every problem with its fix prompt and visitor analytics; what each
+Every plan, Free included, shows every problem with its fix prompt and visitor analytics; what each
 plan includes is on [genclass.dev/pricing](https://genclass.dev/pricing).
 
 The link is saved in `.genclass.local` (with the token) before init writes anything else, so a failed write cannot
@@ -146,7 +153,7 @@ a project as a side effect: pass `--token`, or sign in and run `connect`. Signed
 of getting a private link ([DASHBOARD.md](DASHBOARD.md)).
 
 ```bash
-npx @genclass/runtime init --token gc_...   # use a token you already have (genclass.dev is not contacted)
+npx @genclass/runtime init --token gc_...   # use a token you already have (no app is created)
 npx @genclass/runtime init --no-token       # no token; genclass.dev is not contacted
 ```
 
@@ -154,6 +161,10 @@ npx @genclass/runtime init --no-token       # no token; genclass.dev is not cont
 reached, `init` says so, sets GenClass up without a token, and points you to
 [genclass.dev/start](https://genclass.dev/start); run `init --token gc_...` later. `--dry-run` sends nothing and
 installs nothing.
+
+Once its changes are written into an app with a token, `init` also tells genclass.dev that the app is installed: the
+token, the framework it found, its own version and the mode, nothing of your code. Your dashboard then says so instead
+of waiting. `--no-network` leaves this out ([TELEMETRY.md](../../packages/runtime/TELEMETRY.md)).
 
 ## How do I install it by hand?
 
@@ -175,7 +186,8 @@ Next.js 15.3 or later: put it in `instrumentation-client.ts`; on earlier version
 configuration, read once:
 `<meta name="genclass" content="mode=guard, devtools=local">` inside `<head>` or
 `window.GENCLASS_CONFIG = { mode: "guard", devtools: true }` (any `InitOptions`; since `0.3.0` also `token=gc_...` /
-`token: "gc_..."`; every key: [below](#which-attributes-does-the-script-tag-take)), set before the import runs.
+`token: "gc_..."`; every key: [below](#which-attributes-does-the-script-tag-take)), set before the import runs: in an
+inline script in `<head>` or in a file of its own imported first, because imports run before a file's own code.
 During SSR or in Node, `/auto` installs nothing and returns an inert runtime.
 
 **One script tag** (no build step), first in `<head>`:
@@ -224,7 +236,9 @@ responses. The lines, what they cost (measured) and what they do not see:
 The script tag reads these `data-*` attributes; `<meta name="genclass" content="key=value, ...">` in `<head>` takes
 the same keys (with `/auto` too). Later sources win: the meta tag, then the script tag, then
 `window.GENCLASS_CONFIG`, then options passed to a manual `GenClass.init()`; the URL switch (`?genclass=...`) and
-`localStorage.genclass` still beat all of them. Unknown keys and values are ignored.
+`localStorage.genclass` can still turn GenClass off or lower its mode (they raise it only on a development host). Unknown
+keys are ignored, and so are unknown values, except for `devtools`, `visual`, `analytics`, `watch`, `debug` and `worker`,
+where anything but `off`, `false`, `0`, `no` or `none` counts as on.
 
 | attribute | meta key | what it sets |
 |---|---|---|
@@ -238,6 +252,7 @@ the same keys (with `/auto` too). Later sources win: the meta tag, then the scri
 | `data-autostate="off"` | `autostate=off` | no automatic state discovery (an opt-out only) |
 | `data-visual` | `visual` | measured visual checks: `on`, `off`, `local`, or `fix` (on, with runtime fixes in guard or heal mode) (`0.3.0`) |
 | `data-analytics` | `analytics` | interaction analytics `on` (off by default; they need telemetry and the app's token; `0.3.0-beta.1`) |
+| `data-watch` | `watch` | [Live Watch](../../packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta) `on` (off by default; it needs telemetry and the app's token; `0.3.0-beta.8`) |
 | `data-model` | `model` | a self-hosted directory URL for the text model, or `off` for no model at all (GenClass 1 neither) |
 | `data-ort` | `ort` | the directory of ONNX Runtime Web's wasm files (text model) |
 | `data-device` | `device` | `auto`, `webgpu` or `wasm` (text model) |

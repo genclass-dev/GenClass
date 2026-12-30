@@ -122,7 +122,7 @@ export function nextSlot(now: Date, every: Every): string | null {
 
 /** The period a report on this schedule covers, before the plan's own limit (pickRange). */
 export const RANGE_OF: Record<Exclude<Every, "off">, Range> = { hourly: "24h", daily: "24h", weekly: "7d", monthly: "30d" };
-const PERIOD_WORDS: Record<Range, string> = { "24h": "the last 24 hours", "7d": "the last 7 days", "30d": "the last 30 days", "90d": "the last 90 days", "1y": "the last year" };
+const PERIOD_WORDS: Record<Range, string> = { "24h": "the last 24 hours", "7d": "the last 7 days", "30d": "the last 30 days", "90d": "the last 90 days", "180d": "the last 180 days", "1y": "the last year" };
 
 // --------------------------------------------------------------------------------------------- what kinds mean
 

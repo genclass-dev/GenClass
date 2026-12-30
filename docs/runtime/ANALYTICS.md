@@ -157,10 +157,12 @@ without it.
 ## 2. How it is built in the runtime
 
 - **Opt-in, lazy chunk.** `InitOptions.analytics` (section 4). Off means nothing: no listener, no import. On, a small
-  stub in `src/telemetry/` imports `src/analytics/` (a separate chunk, like the visual checks) once telemetry has
-  started. CI fails a first-load growth of 0.5 KB (`test/first-load-size.mjs`); the stub is the only first-load cost.
+  stub, `src/analytics/start.ts`, imports `src/analytics/index.ts` (a separate chunk, like the visual checks) once
+  telemetry has started. CI fails a first-load growth of 0.6 KB (`test/first-load-size.mjs`); the stub is the only
+  first-load cost.
 - **Own listeners, outside the trace.** The chunk adds passive capture listeners (`click`, `pointerdown`, `pointermove`,
-  `keydown`, `wheel`, `touchstart`, `scroll`, `visibilitychange`, `pagehide`, `popstate`, `hashchange`). It reads
+  `keydown`, `focusin`, `wheel`, `touchstart`, `scroll`, `visibilitychange`, `prerenderingchange`, `pagehide`,
+  `pageshow`, `popstate`). It reads
   route changes from `rt.on("event")` (`nav` events) and, when the nav observer is off, from `location.pathname` at
   each input. It never calls `rt.user`, `rt.emit` or `rt.op`, never writes to the event log, and nothing it computes
   reaches a situation, a fact, the gate or the model. `src/observe/dom-user.ts` and every model-visible string stay
@@ -252,6 +254,8 @@ from your pages, no IP addresses and no user agents are stored."
 ## 4. How an app turns it on
 
 ```ts
+import { GenClass } from "@genclass/runtime";
+
 GenClass.init({ token: "gc_…", analytics: true });
 ```
 

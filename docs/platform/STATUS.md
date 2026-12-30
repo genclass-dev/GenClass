@@ -134,6 +134,10 @@ already use those, is decision 11 below.
   agents it can start, as `genclass fix` does on `main`.
 - A fourth merge the same evening (`27dd9f40`), one conflict, in the comment at the top of `src/report.ts`. The new layout
   of the setup reminder is for scheduled reports only: the platform's alerts keep theirs.
+- A fifth merge the same evening (`f833158c`), eight conflicts, all in documentation. `main` made the root README short and
+  moved the long text to `docs/runtime/OVERVIEW.md`, where this branch's two passages (the monitor, Sentry SDKs of apps
+  with no web page) are now. `genclass speed` takes `main`'s new period, `--range 180d`, and `main`'s new test of
+  the samples in the docs (`docs-samples.test.ts`) reads `@genclass/node`'s README too.
 
 ## Tested, and not tested (2026-12-29, on one Mac, Node 22.23.4)
 

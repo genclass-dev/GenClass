@@ -28,6 +28,8 @@
   example too). `cursorWebLink` now gives `https://cursor.com/install-mcp?name=genclass&config=...`, which showed
   "MCP server installation should be starting in Cursor" and the decoded entry the same day. Whether the app then
   installs it was not seen: no Cursor or Grok Build app is on the development machine.
+- `genclass_analytics` takes `range: "1y"` too, for a Shopify store whose own plan has a year of history. The private
+  link of any other app shows up to 30 days, whatever range is asked for.
 
 ## 0.2.8 (2026-12-27)
 

@@ -1,13 +1,13 @@
 # GenClass Runtime API reference (@genclass/runtime)
 
 This page describes every export, option, event, action and type of `@genclass/runtime` on `main`.
-`npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`). Items
+`npm i @genclass/runtime` installs the newest release, npm's `latest` (1.0.0 since 2026-12-27). Items
 marked 0.3.0 are not in 0.2.x; an item marked with a beta number (0.3.0-beta.1, say) is not in the betas before it.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
 inconsistent state and failure storms. A small model runs on the user's device,
-and each report comes with its evidence. Since 1.0.0 that is Reflex, a network inside the package that runs in plain
+and each report comes with its evidence. Since 1.0.0 that is GenClass 1 (Reflex in the code and in these documents), a network inside the package that runs in plain
 JavaScript and answers at once; the text model (a Web Worker on WebGPU or WASM) is loaded only for questions, actions and
 labels of your own ([Options](#options), `model.engine`). By default it only reports (`observe`): it never holds, delays
 or changes a
@@ -24,7 +24,7 @@ measured numbers are in [RESULTS.md](RESULTS.md).
 import { GenClass } from "@genclass/runtime";
 
 const rt = GenClass.init();                          // observe mode, local model, console reports
-const cart = rt.atom("cart", { items: [], total: 0 }); // state GenClass can protect
+const cart = rt.atom("cart", { count: 0, total: 0 }); // state GenClass can protect
 ```
 
 Contents: [init and modes](#init-and-modes) · [options](#options) · [state](#state) ·
@@ -35,7 +35,7 @@ Contents: [init and modes](#init-and-modes) · [options](#options) · [state](#s
 
 ## Init and modes
 
-```ts
+```ts reference
 GenClass.init(options?: InitOptions): Runtime   // idempotent: a second call returns the same runtime
 GenClass.runtime: Runtime | null
 GenClass.destroy(): void                        // uninstall observers, restore globals, terminate the text model's worker
@@ -73,12 +73,12 @@ analytics, Live Watch and the monitor. They stay off until the next page load, o
 
 **Telemetry (privacy-relevant).** In a browser on a public host, `GenClass.init()` sends anonymous diagnostics
 (decisions, action outcomes, detections, model status and counts; no page text unless
-`telemetry: { include: { situation: true } }`) to `DEFAULT_TELEMETRY_ENDPOINT` and prints one console notice per
-page. Off with `telemetry: false`, `?genclass=no-telemetry` (or `?genclass=off`),
-`localStorage["genclass.telemetry"] = "off"`, or Global Privacy Control; off by default on localhost and private
-hosts (`0.2.1` sends from them too, by mistake; fixed in `0.2.2`), outside a browser and in
-`createRuntime()`. An explicit `telemetry: true` also sends from local hosts. Schema and details:
-[packages/runtime/TELEMETRY.md](../../packages/runtime/TELEMETRY.md).
+`telemetry: { include: { situation: true } }`) to `DEFAULT_TELEMETRY_ENDPOINT` and prints one console notice per page
+(from 0.3.5 with a line under it that links to genclass.dev, while `report` is `"console"`). Off with
+`telemetry: false`, `?genclass=no-telemetry` (or `?genclass=off`), `localStorage["genclass.telemetry"] = "off"`, or
+Global Privacy Control; off by default on localhost and private hosts (`0.2.1` sends from them too, by mistake; fixed
+in `0.2.2`), outside a browser and in `createRuntime()`. An explicit `telemetry: true` also sends from local hosts.
+Schema and details: [packages/runtime/TELEMETRY.md](../../packages/runtime/TELEMETRY.md).
 
 **App token and dashboard** (0.3.0: `0.2.x` ignores `token`). `token: "gc_..."` (from
 `npx @genclass/runtime init` or https://genclass.dev/start) is sent with each telemetry batch so the app's diagnostics
@@ -109,25 +109,29 @@ tag, `window.GENCLASS_CONFIG.analytics`; `init --analytics` writes the option an
 With the script tag, a chunk that does not load warns once per load (`[GenClass] analytics: <url> (@genclass/runtime
 <version>) did not load; nothing is recorded. ...`, `reason: "error"`), and a chunk of another release than the tag
 warns once with both versions. `0.2.x`
-and `0.3.0-beta.0` have no analytics and ignore the option silently: install `@genclass/runtime` 0.3.0
+and `0.3.0-beta.0` have no analytics and ignore the option silently: install `@genclass/runtime` 0.3.0 or later
 ([ANALYTICS.md](ANALYTICS.md) section 4.1).
 
 **Live Watch and recordings** (beta, from 0.3.0-beta.8; [LIVE-WATCH.md](LIVE-WATCH.md)). Off by default here;
 `init` writes `watch: true` with an app's first token (from 0.3.2; `--no-watch` leaves it out).
 `watch: true` with a `token` (or a custom `telemetry.endpoint`) records what the visitor's screen shows, as structure,
 not video, for the app's dashboard: Recordings plays a visit back, Live Watch streams every screen on the site while
-someone watches (every plan). **It sends page text**: the page's elements, attributes, text and styles (with the text of each
-linked stylesheet the page can read, once per recording, since 0.3.0-beta.9), then its changes, the pointer, clicks, scrolling and page changes (TELEMETRY.md "Live Watch and recordings"). Typed text is
-dots, in a field, in an editor (`contenteditable`, `role="textbox"`) and where the app shows it again on the same page; a password, card or one-time-code field is never read, scripts and handlers are never recorded;
-links go without query and fragment, images without the parameters that look secret, `<meta>` contents and token-looking attribute values stay in the page, names and ids (`id`, `class`, `name`, `for`, `role`, `aria-controls`) are sent as they are (after 0.3.2; LIVE-WATCH.md section 1);
-`data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` (never a password's, a card's or a code's) and `watch: { maskText: true }` change what text is
-kept, `watch: { sample }` (0 to 1) records a share of visits, and crawlers and automated browsers are skipped
-(`runtime.watch.reason` "automation") unless `watch: { automation: true }`. From 0.3.0-beta.11 a recording also carries each page
-view's paint timings (FCP, LCP, the first byte, the largest element's tag and name) and where in its element a click
-landed, for the dashboard's Heatmap (LIVE-WATCH.md sections 10 and 12); no option, no new API. A lazy chunk (`dist/watch/index.js`, 16.3 KB gzip),
-outside the event log. `rt.watch` is `{ enabled, reason?, recording, start(), stop() }` (consent: `start()` once the
-visitor agrees, `stop()` stops and forgets the tab's recording). Also `data-watch="on"`, `watch=on` in the meta tag,
-`window.GENCLASS_CONFIG.watch`.
+someone watches (every plan). genclass.dev records no visit from the EU, the EEA, the UK, Switzerland or Quebec. **It
+sends page text**: the page's elements, attributes, text and styles (with the text of each linked stylesheet the page
+can read, once per recording, since 0.3.0-beta.9), then its changes, the pointer, clicks, scrolling and page changes
+(TELEMETRY.md "Live Watch and recordings"). Typed text is dots, in a field, in an editor (`contenteditable`,
+`role="textbox"`) and where the app shows it again on the same page; a password, card or one-time-code field is never
+read, scripts and handlers are never recorded; links go without query and fragment, images without the parameters that
+look secret, `<meta>` contents and token-looking attribute values stay in the page, names and ids (`id`, `class`,
+`name`, `for`, `role`, `aria-controls`) are sent as they are (after 0.3.2; LIVE-WATCH.md section 1);
+`data-genclass-mask`, `data-genclass-block`, `data-genclass-unmask` (never a password's, a card's or a code's) and
+`watch: { maskText: true }` change what text is kept, `watch: { sample }` (0 to 1) records a share of visits, and
+crawlers and automated browsers are skipped (`runtime.watch.reason` "automation") unless `watch: { automation: true }`.
+From 0.3.0-beta.11 a recording also carries each page view's paint timings (FCP, LCP, the first byte, the largest
+element's tag and name) and where in its element a click landed, for the dashboard's Heatmap (LIVE-WATCH.md sections 10
+and 12); no option, no new API. A lazy chunk (`dist/watch/index.js`, 16.3 KB gzip), outside the event log. `rt.watch`
+is `{ enabled, reason?, recording, start(), stop() }` (consent: `start()` once the visitor agrees, `stop()` stops and
+forgets the tab's recording). Also `data-watch="on"`, `watch=on` in the meta tag, `window.GENCLASS_CONFIG.watch`.
 
 **Monitor** (unreleased; TELEMETRY.md "Monitor", [docs/platform/PROTOCOL.md](../platform/PROTOCOL.md)). Off unless
 set: `monitor: true` (or an object) turns it on while telemetry is on with the app's `token` (or a custom
@@ -149,7 +153,7 @@ delays or changes nothing, and nothing it reads reaches the event log, a situati
 
 ## Options
 
-```ts
+```ts reference
 interface InitOptions {
   mode?: "observe" | "guard" | "heal";                 // default "observe"; "guard" is opt-in, "heal" experimental; any other value runs as observe, with a warning
   model?: {                                             // or false: no model at all, Reflex neither (observe only)
@@ -157,12 +161,14 @@ interface InitOptions {
     preload?: "eager" | "idle" | "lazy";                // default "idle": Reflex loads right after init, the text model (engine "text") at idle;
                                                         // "lazy": at the first salient situation, Reflex too
     baseUrl?: string;                                   // text model: directory with model.json (default: jsDelivr CDN)
+    ortWasmPaths?: string;                              // text model: directory with the ONNX Runtime files (default: jsDelivr CDN)
     device?: "auto" | "webgpu" | "wasm";                // text model: default "auto"
     worker?: boolean;                                   // text model: default true
   } | false;
   decider?: DecisionProvider | null;                   // bring your own decision provider instead of the model; it is asked once
                                                         // `await rt.ready` resolves (1.0.0: a small file is loaded first)
-  report?: "console" | "silent" | ((r: Report) => void); // default "console"
+  report?: "console" | "interventions" | "silent" | ((r: Report) => void); // default "console"; "interventions": the console prints
+                                                        // interventions, undos, breaker trips and uncaught errors only
   observe?: Partial<Record<"fetch"|"xhr"|"user"|"errors"|"nav"|"storage"|"perf"|"websocket"|"eventsource"|"timers"|"untrustedEvents", boolean>>;
                                                         // untrustedEvents (default false): record synthetic DOM events (isTrusted false) as user actions (test harnesses)
   triage?: "salient" | "always";                        // default "salient"
@@ -170,11 +176,13 @@ interface InitOptions {
                                                         // without policy.thresholds.report, else "likely" (see "Reports, explain and undo");
                                                         // set explicitly, "possible" also sends them to rt.on("detect"/"report") and report: fn
   policy?: PolicyOptions;                               // see Policy
-  redact?: (path: string, value: unknown) => unknown;   // default: values whose leaf field names a secret (password, token, card number, cvv, ssn, iban, ...); never a whole store by its name
+  redact?: (path: string, value: unknown, kind?: "state" | "url" | "header" | "input") => unknown;
+                                                        // yours runs after the built-in redaction; a throw → "[redacted]". Built in: values whose
+                                                        // leaf field names a secret (password, token, card number, cvv, ssn, iban, ...);
+                                                        // never a whole store by its name
   plugins?: Plugin[];
   historySize?: number;                                 // events kept, default 500
   debug?: boolean;                                      // console.debug every decision; logging only (never lets a URL raise anything)
-  learn?: LearnOptions;                                 // learned state and flow expectations; see "Learned flows and expectations"
   aggressiveness?: "cautious" | "balanced" | "eager" | number; // how eagerly to act (default "balanced"; see Policy)
   vocabulary?: { diagnoses?: Record<string, string>; actions?: Record<string, string> }; // your own words for them: the text model then decides everything
   settleMs?: number;                                    // quiet time that makes a settled point, default 60
@@ -191,7 +199,7 @@ interface InitOptions {
   };
   visual?: boolean | "local" | VisualOptions;           // measured visual checks (see Measured visual checks); default "local" in GenClass.init
                                                         // in a browser (on for development hosts and with the devtools overlay), off in createRuntime
-  autoState?: boolean | { react?: boolean; redux?: boolean; zustand?: boolean; pinia?: boolean };
+  autoState?: boolean | { react?: boolean; redux?: boolean; zustand?: boolean; pinia?: boolean }; // pinia: not built yet, ignored
                                                         // automatic state discovery: default on in @genclass/runtime/auto* and the script tag,
                                                         // off in GenClass.init / createRuntime (there it needs import "@genclass/runtime/discover" first)
   token?: string;                                       // (0.3.0) app token, gc_ + 22 letters/digits: groups telemetry under your private dashboard
@@ -203,10 +211,13 @@ interface InitOptions {
                                                         // (unreleased) [off] true or an object turns it on while telemetry is on with the token (or a custom endpoint); a custom telemetry.transport carries its batches
                                                         // errors, page speed, traces and sessions for the app's dashboard (TELEMETRY.md "Monitor"); traces [0.1]
   release?: string;                                     // (unreleased) the build's name for the monitor's batches, at most 64 characters
+  watch?: boolean | { maskText?: boolean; sample?: number; automation?: boolean };
+                                                        // (0.3.0-beta.8) [false] Live Watch and recordings for the app's dashboard; sends page text
+                                                        // (see Live Watch and recordings); needs telemetry and the token
   scope?: "app" | "functions";                          // (0.3.0) ["app"]; "functions": decisions and standing questions only for activity inside protect()ed functions (rt.ask() still answered)
 
   // batch 12 (docs/runtime/OPTIONS-SPEC.md); defaults in brackets
-  enabled?: boolean | (() => boolean | Promise<boolean>) | { get(): boolean | Promise<boolean>; subscribe?(cb: () => void): () => void };
+  enabled?: boolean | (() => boolean | Promise<boolean>) | { get(): boolean; subscribe(cb: (on: boolean) => void): () => void };
                                                         // [true]; false: nothing installed, model never downloaded; a predicate/source forces preload "lazy"
   sample?: number;                                      // [1] fraction of sessions that act (stable per session); the rest observe
   routes?: { match: string | RegExp | ((route: string) => boolean); mode?: Mode | "off"; aggressiveness?: Aggressiveness }[];
@@ -236,8 +247,7 @@ interface InitOptions {
                                                         // adapters: @genclass/runtime/sinks ("See it where you already look" below)
   session?: { id?: string; tags?: Record<string, string | number | boolean> }; // never shown to the model
   audit?: { size?: number; sink?: (e: AuditEntry) => void }; // [1000 kept in memory] the audit trail (rt.audit()); sink: your own logging
-  redact?: (path: string, value: unknown, kind?: "state" | "url" | "header" | "input") => unknown; // runs after built-in redaction; a throw → "[redacted]"
-  report?: "console" | "interventions" | "silent" | ((r: Report) => void);    // "interventions": console prints interventions, undos, breaker trips and uncaught errors only
+  // learned state and flow expectations (LearnOptions); see "Learned flows and expectations"
   learn?: { persist?: boolean | "local" | "session"; key?: string; version?: string; maxBytes?: number; // persist [unset: profiles in memory; flows in localStorage when expectations are on; evidence about late answers in sessionStorage; true/"local"/"session": all; false: nothing]; key ["genclass:learn"]; version [session.tags.release]: mismatch discards; maxBytes [200000]
             expectations?: boolean; minSupport?: number; minShare?: number; minSessions?: number }; // [false: opt-in until its false-report rate is measured], [8 in one page load, 20 with stored counts], [0.95], [3 with localStorage, else 1] (docs/runtime/EXPECTATIONS.md)
   // model: engine ["reflex" (1.0.0): the built-in decisions in the page's own task, from two files of the package itself (about
@@ -246,7 +256,7 @@ interface InitOptions {
   //        cannot load: loadIf [0.3.0: { minDeviceMemoryGB: 4, saveData: "skip" }: no text model on devices reporting ≤ 2 GB or on Save-Data; () => true forces;
   //        0.2.x: { saveData: "lazy" }],
   //        inlineFallback [true; false (0.3.0): a failed worker means no model, never the main thread; 0.2.x ignored false],
-  //        threads ["auto"], timeoutMs [10000],
+  //        threads ["auto"], timeoutMs [10000], cacheName ["genclass-runtime-v1"]: the Cache Storage name of the download,
   //        maxDecisionsPerMinute [30], unloadAfterIdleMs [false]
 }
 ```
@@ -309,7 +319,8 @@ same-origin` and
 
 Reflex needs no hosting of its own: it is part of your bundle, or comes from where the script tag's file came from.
 Self-hosting the text model: `npx @genclass/runtime fetch-model public/genclass-model` then
-`GenClass.init({ model: { baseUrl: "/genclass-model/" } })`.
+`GenClass.init({ model: { baseUrl: "/genclass-model/", ortWasmPaths: "/genclass-model/ort/" } })`. Without
+`ortWasmPaths` ONNX Runtime still comes from jsDelivr.
 
 ## State
 
@@ -343,10 +354,12 @@ Opt out with `autoState: false` or
 `<meta name="genclass" content="autostate=off">`; `?genclass=off` installs nothing. With `GenClass.init`, import
 `@genclass/runtime/discover` before React / Redux / Zustand and pass `autoState: true`.
 
-```ts
+```ts reference
 rt.atom<T>(name: string, initial: T, opts?: StoreOptions<T>): Atom<T>
 rt.guard<T>(name: string, io: { get(): T; set(v: T): void; subscribe?(fn: () => void): () => void }, opts?): Guarded<T>
-rt.expect(name: string, predicate: () => boolean): () => void   // developer invariant, checked at settled points
+rt.expect(name: string, predicate: () => boolean): () => void   // developer invariant, checked at settled points.
+  // When it breaks, rt.on("decide") gets a decision with subjectRef.invariant = name, in every mode. A report or an
+  // action follows only when the model does not answer `expected`: run your own code from "decide".
 
 interface Atom<T> {
   readonly name: string;
@@ -364,10 +377,10 @@ interface StoreOptions<T> {
 
 ```ts
 const search = rt.atom("search", { query: "", results: [] as Item[] }, {
-  resync: async () => search.set({ ...search.get(), results: await api.search(search.get().query) }),
+  resync: async (): Promise<void> => search.set({ ...search.get(), results: await api.search(search.get().query) }),
 });
 input.oninput = () => search.set((s) => ({ ...s, query: input.value }));   // user write: applied at once
-const res = await fetch(`/api/search?q=${q}`);                          // a stale response may be held briefly
+const data = await (await fetch(`/api/search?q=${q}`)).json();          // a stale response may be held briefly
 search.set((s) => ({ ...s, results: data }));                           // applied at once (stale fields may be dropped)
 ```
 
@@ -452,7 +465,7 @@ not one per visit, and a flow's counts are halved at 64 observations, so what th
 long ago. The counts are illustrations of the format, not measurements. Design, false-positive controls and what v2
 may do with them: [EXPECTATIONS.md](EXPECTATIONS.md).
 
-```ts
+```ts reference
 rt.learned(): Learned                 // { route, expectations, session, flows: LearnedFlow[], deviations: Expectation[], relations }
 rt.on("expectation", (e: Expectation) => void)   // also a Report of kind "expectation" (report option, "report" event, sinks)
 GenClass.init({ learn: { expectations: true } })  // opt in (default false: learn and report nothing of this)
@@ -482,7 +495,7 @@ overlay shows what was learned under its **Expectations** tab.
 
 The DOM, fetch, XHR, WebSocket and timers are observed automatically. These entry points cover anything else:
 
-```ts
+```ts reference
 rt.op<T>(name: string, fn: () => Promise<T> | T, meta?: Record<string, unknown>): Promise<T>   // a named async task
 rt.user<T>(action: UserAction, handler?: () => T): T | undefined   // a user action (cause of what follows)
 rt.emit(name: string, data?: Record<string, unknown>): void        // a custom event in the timeline
@@ -531,7 +544,7 @@ operation ends when it returns. There is no per-function `mode` option yet.
 
 ## Asking the model
 
-```ts
+```ts reference
 rt.ask<Q extends Question>(q: Q, opts?: { about?: "now" | number /* op id */ | string /* store */; timeoutMs?: number }): Promise<AnswerOf<Q>>
 rt.decide<L extends string>(question: string, options: Record<L, string>, opts?): Promise<L>
 ```
@@ -556,7 +569,7 @@ you need its answer. `ask`/`decide` wait for the model to load (bounded by `time
 
 Question shapes (Jev wire format):
 
-```ts
+```ts reference
 type Question =
   | { type: "noul"; instructions: string; criteria?: { true?: string; false?: string } }
   | { type: "choice"; instructions: string; criteria: Record<string, string | null> }
@@ -566,7 +579,7 @@ type Question =
 
 ## Events
 
-```ts
+```ts reference
 rt.on("detect", (d: Detection) => void)      // the model diagnosed a problem: d.detection "likely" (diagnosis != expected, p >= the report gate);
                                              // "possible" ones (0.3.0: p >= gates().possible, below the report gate) only with detect: "possible"
                                              // set explicitly (every decision, with detection set, is on "decide")
@@ -583,13 +596,14 @@ rt.on("check", (f: CheckFinding) => void)    // a measured visual check was conf
 
 ## Introspection and control
 
-```ts
+```ts reference
 rt.status: ModelStatus             // { state: "off"|"loading"|"ready"|"error", progress?, device?, variant?, threads?, phase?, error?, ... }
 rt.ready: Promise<void>            // resolves when the model that decides is ready (immediately with no model); reading it starts a lazy load.
                                    // 1.0.0: also waits for the file that writes a situation down (below), and rejects when it cannot load
 rt.mode: "observe" | "guard" | "heal"
 rt.situation(trigger?): Situation  // what the text model would read: { trigger, subject, state, questions, actions, salient, facts };
-                                   // 1.0.0: until its code is there, a note in `state.trigger` and no facts (await rt.ready first)
+                                   // 1.0.0: until its code is there, a note in `state.trigger` and no facts (await rt.ready first;
+                                   // with `model: false` call it again a moment later)
 rt.explain(id): Explanation | null // a decision ("d3") or action ("a1") id -> { message, decision, situationText, facts, timeline, answers, action?, changed? }
 rt.holdBudgetMs(): number          // the current hold budget
 rt.situationBudget(): number       // the current situation size in characters
@@ -604,9 +618,10 @@ rt.learned(): Learned              // learned flows per user action and route, r
 rt.checks(n?): CheckFinding[]      // the last measured visual check findings (at most 200; empty while the checks are off or not loaded)
 rt.checkNow(): Promise<CheckFinding[]> // run a measured visual check pass now (loads the checks if needed) and resolve with what it confirmed
 rt.setMode(mode); rt.pause(); rt.resume(); rt.destroy()
-rt.telemetry?: { enabled; reason?; endpoint?; sessionId?; flush(): Promise<void> } // reason when off: option, headless, url, localStorage, gpc, sampled-out, kill-switch, disabled, ...
+rt.telemetry?: { enabled; reason?; endpoint?; sessionId?; flush(): Promise<void> } // reason when off: local, option, headless, url, localStorage, gpc, sampled-out, kill-switch, disabled, ...
 rt.analytics?: { enabled; reason?; start(): boolean; stop(): void } // interaction analytics (0.3.0-beta.1); reason when off: option, telemetry-off, no-token, stopped, error
 rt.monitor?: { enabled; reason? }  // the monitor (unreleased); reason when off: option, telemetry-off, no-token, unsupported, error, rejected
+rt.watch?: { enabled; reason?; recording; start(): boolean; stop(): void } // Live Watch and recordings (0.3.0-beta.8); see Init and modes
 ```
 
 `pause()` stops consulting the model (everything proceeds unchanged, tracing continues); `destroy()` uninstalls
@@ -780,8 +795,8 @@ were in vain. What is known about writes stays in memory.
 
 Two requests are "identical" when method, URL, headers (tracing ids such as `traceparent` or `x-request-id`
 excluded) and body content match, and for fetch also `credentials`, `cache`, `mode` and `redirect` (1.0.0). Bodies
-GenClass cannot read cheaply (streams, files, bodies over 64 KB) never
-match anything.
+GenClass cannot read cheaply never match anything: streams, forms with a file, text over 1 MB, and a `Blob`, a
+buffer or the body of a `Request` over 64 KB.
 
 A fetch that goes out after your call returned (held, retried, hedged, asked again) is sent as it was at the call: GenClass
 copies the options, headers and body then, so an app may reuse its `URLSearchParams` or `FormData` at once (1.0.0). What
@@ -791,7 +806,7 @@ your own runs out only because GenClass held an answer that was there in time, y
 
 ## Policy
 
-```ts
+```ts reference
 interface PolicyOptions {
   thresholds?: { report?: number; guard?: number; heal?: number };  // overrides, read in the model's gate kind (mass: probabilities;
                                     // gain: margins); else the model's own gate, else 0.6 / 0.9 / 0.8 (gain: 0.6 / 2 / 2)
@@ -819,7 +834,9 @@ gain gate with three profiles (the text model's margins and report values are in
 - `kind: "gain"` (`{ kind: "gain", tauGain, guard: { default, byTrigger? }, heal: {...}, report?, reportBy? }`): for the
   most
   probable permitted action a, ĝ(a) = tauGain · ln(p(a) / p(passive)) estimates its gain over the passive action in
-  cost units; a runs when ĝ(a) is above its tier's margin (defaults 2 / 2; tauGain default 1). Probabilities are
+  cost units; a runs when ĝ(a) is above its tier's margin (defaults 2 / 2; tauGain default 1). A model's gate may raise
+  that margin (1.0.0, Reflex does): by `price` times p(`expected`), and to `own` for a single action; your own
+  `policy.thresholds` value is used as it is. Probabilities are
   clamped to ≥ 1e-6; when the model gives no probability for the passive action, the mass it left over is used.
 `report` is the probability from which a named problem is reported. `reportBy: { [trigger]: p }` (1.0.0) replaces it
 for a kind of moment: a failed request is never healthy, a write that is about to be applied nearly always is, so one
@@ -828,22 +845,22 @@ number for both names too little of the first or too much of the second. `report
 wrong as often as right. Reflex sets `reportBy` to 1 for the kinds of moments that may be healthy, so that there only the
 names with a limit of their own are told. `policy.thresholds.report` overrides all of them.
 `guardInHeal: { default, byTrigger? }` (1.0.0) is the value the guard-tier actions (`discard`, `defer`, `coalesce`,
-`delay`) need while the effective mode is heal: an app that chose heal accepts more risk, so it can be lower than `guard`
-and never raises it. Your own `policy.thresholds.guard` still wins. `runtime.gates(trigger)` shows the value in force for
-the mode you are in. A margin may be set so high that no answer reaches it: that action does not run in that tier on that
-trigger, unless you override it with `policy.thresholds`.
-Aggressiveness (`InitOptions.aggressiveness`: "cautious" | "balanced" | "eager" | 0–1, default "balanced";
-`runtime.setAggressiveness(x)`; URL `?genclass-aggr=…`, which may only lower it) selects the gate: when meta.json has `gate.profiles: {
-cautious, balanced, eager }` (each a gate of either kind, report included), a named level uses its profile and a
-number interpolates thresholds/margins, report and tauGain linearly between the neighbouring profiles (the nearer
-profile's kind when they differ). Without profiles the single gate (or the defaults) is shifted: cautious +0.05 on
-thresholds / +1 on margins, eager −0.05 / −1 (linear in between, clamped). `runtime.aggressiveness`,
-`runtime.status.aggressiveness` and `runtime.gates()` (`aggressiveness`, `level`, `levelSource`) show the level.
-For each trigger kind the effective value is your `policy.thresholds` value when set, read in the active kind
+`delay`, `skip`) need while the effective mode is heal: an app that chose heal accepts more risk, so it can be lower
+than `guard` and never raises it. Your own `policy.thresholds.guard` still wins. `runtime.gates(trigger)` shows the
+value in force for the mode you are in. A margin may be set so high that no answer reaches it: that action does not run
+in that tier on that trigger, unless you override it with `policy.thresholds`. Aggressiveness
+(`InitOptions.aggressiveness`: "cautious" | "balanced" | "eager" | 0–1, default "balanced";
+`runtime.setAggressiveness(x)`; URL `?genclass-aggr=…`, which may only lower it) selects the gate: when meta.json has
+`gate.profiles: { cautious, balanced, eager }` (each a gate of either kind, report included), a named level uses its
+profile and a number interpolates thresholds/margins, report and tauGain linearly between the neighbouring profiles
+(the nearer profile's kind when they differ). Without profiles the single gate (or the defaults) is shifted: cautious
++0.05 on thresholds / +1 on margins, eager −0.05 / −1 (linear in between, clamped). `runtime.aggressiveness`,
+`runtime.status.aggressiveness` and `runtime.gates()` (`aggressiveness`, `level`, `levelSource`) show the level. For
+each trigger kind the effective value is your `policy.thresholds` value when set, read in the active kind
 (probabilities for "mass", margins for "gain"; `report` is always a probability), else the model's value for that
 trigger kind, else its tier default, else the defaults. `runtime.gates(trigger?)` returns the kind, values and where
-each comes from (`policy`, `model`, `default`); every decision records `gateKind`, and `threshold` (mass) or `gain`
-and `margin` (gain), with `thresholdSource`; `explain(id).gates` has the full set.
+each comes from (`policy`, `model`, `default`); every decision records `gateKind`, and `threshold` (mass) or `gain` and
+`margin` (gain), with `thresholdSource`; `explain(id).gates` has the full set.
 
 The permitted actions are the applicable non-passive actions the mode allows (observe: none; guard: guard tier;
 heal: both), minus denied ones (only allowed ones when `allow` is set); a protected or cross-origin subject, or one
@@ -929,7 +946,7 @@ every mode but off, also while the model loads or where there is none:
 [GenClass] Uncaught error at cart.js:12:7: TypeError: Cannot read properties of undefined (reading 'items'). It came 0.07s after GET /api/cart ended (200) (#2), 0.10s after user clicked button "Remove" (#1).
 ```
 
-```ts
+```ts reference
 interface ErrorReport {
   how: "uncaught" | "rejection" | "reported";
   name: string; message: string;                        // ≤ 200 characters, without what looks like a secret (below), then through your `redact` as "error.message"
@@ -995,10 +1012,14 @@ get possible ones):
 ```ts
 import { consoleJson, webhook } from "@genclass/runtime/sinks"; // or @genclass/runtime/sinks/<name>
 
-consoleJson({ method: "log", kinds });
-// console.log('{"source":"genclass","schema":1,"kind":"detection",...}'), one line per record, every kind (summary too).
+consoleJson({ method: "log", kinds: ["detection", "intervention", "error"] });
+// console.log('{"source":"genclass","schema":1,"kind":"detection",...}'), one line per record.
+// Without `kinds`: every kind (summary too) but "check" and "error".
 
-webhook({ url: "/genclass", maxBatch: 50, maxPerSignature: 10, headers, kinds, sampleRate, clock, flushMs: 5000 });
+webhook({
+  url: "/genclass", kinds: ["detection", "error"], sampleRate: 1, headers: { "x-app": "shop" },
+  maxBatch: 50, maxPerSignature: 10, clock, flushMs: 5000,
+});
 // POST { schema: "genclass-sink/1", version, records: SinkRecord[] } by navigator.sendBeacon, else fetch keepalive, as JSON
 // in a text/plain body; at most one POST per idle-time delivery round (a microtask after it; with a clock: flushMs after
 // the first record, or at once at maxBatch), holding at most maxBatch records and 32,000 UTF-8 bytes of them (about half
@@ -1009,8 +1030,8 @@ webhook({ url: "/genclass", maxBatch: 50, maxPerSignature: 10, headers, kinds, s
 // cookies. With headers (fetch only) or no sendBeacon, list the URL in requests.ignore.
 ```
 
-Both forward every kind (the summary included) except `check` (the measured visual checks), which a sink gets only
-when its `kinds` lists `"check"`. `webhook` caps repeats of one bug (same kind, trigger, diagnosis,
+Both forward every kind (the summary included) except `check` (the measured visual checks) and `error` (1.0.0), which a
+sink gets only when its `kinds` lists them. `webhook` caps repeats of one bug (same kind, trigger, diagnosis,
 action and subject shape, with op ids, numbers and id-like path segments such as UUIDs, hex, tokens, slug ids and
 emails as one; for a `check` record, the same check kind and selector) at `maxPerSignature` 10 per page load, and
 never caps its `summary` record.
@@ -1059,7 +1080,9 @@ GenClass.init({ visual: true });                                       // on eve
 GenClass.init({ mode: "guard", visual: { on: true, fix: true } });     // with the three runtime fixes
 rt.on("check", (f) => console.log(f.kind, f.selector, f.measured, f.suggestion));
 await rt.checkNow();                                                   // a pass now, with its persistence re-checks
+```
 
+```ts reference
 interface VisualOptions {
   on?: boolean | "local";            // ["local" in GenClass.init in a browser; false in createRuntime] "local": development hosts and the devtools overlay only
   checks?: Partial<Record<CheckKind, boolean>> & { stallMs?: number }; // [every kind on; stallMs 15000]
@@ -1077,7 +1100,11 @@ type CheckKind = "image-broken" | "image-css-broken" | "media-failed" | "stylesh
   | "icon-font-failed" | "csp-blocked" | "text-invisible" | "text-template-leak" | "text-placeholder" | "text-encoding"
   | "css-var-undefined" | "image-distorted" | "page-overflow-x" | "viewport-meta-missing" | "layout-shift"
   | "page-blank" | "click-blocked" | "pointer-events-leak" | "scroll-lock-stuck" | "control-unreachable"
-  | "focus-obscured" | "dialog-covered" | "request-stalled" | "ad-heavy" | "text-warped";  // ad-heavy, text-warped: VISUAL.md 3.25, 3.26 (report only)
+  | "focus-obscured" | "dialog-covered" | "request-stalled" | "ad-heavy" | "text-warped"  // ad-heavy, text-warped: VISUAL.md 3.25, 3.26 (report only)
+  // the checks of a visit (1.0.0; VISUAL.md 3a and 20; report only):
+  | "form-refused" | "press-covered" | "enter-removes" | "write-twice" | "retry-new-key" | "undo-ignored"
+  | "focus-lost" | "typing-undone" | "value-changed" | "fields-linked" | "old-choice-sent" | "choice-ignored"
+  | "request-malformed";
 
 interface CheckFinding {
   id: string;                        // "c1", "c2", ...
@@ -1100,7 +1127,10 @@ interface CheckFinding {
 
 - **Defaults.** `GenClass.init()`, `/auto` and the script tag use `"local"`: on for development hosts (http(s) on
   `localhost`, `127.0.0.1`, `[::1]` or a `*.localhost` name with a port, and `*.test` names) and when the devtools
-  overlay mounts, off everywhere else (Capacitor, Tauri, Electron and intranet hosts included).
+  overlay mounts, off everywhere else (Capacitor, Tauri, Electron and intranet hosts included). The checks of a visit
+  (1.0.0, `form-refused` to `request-malformed`; [VISUAL.md section 3a](VISUAL.md#3a-checks-of-a-visit-100)) are the
+  exception: they load with Reflex and run wherever `visual` is not off, also on the live site. `visual: false` turns
+  them off, `visual: { checks: { "press-covered": false } }` one of them.
   `visual: true` turns report-only checks on everywhere. `?genclass-visual=off` turns them off; `?genclass-visual=on`
   turns on report-only checks on any host for that page load (an app's explicit `visual: false` wins). A URL never
   turns fixes on. Zero-code: `<meta name="genclass" content="visual=on">` (`off`, `local`, `fix`), `data-visual` on
@@ -1162,7 +1192,7 @@ so it is present once that chunk has loaded: wherever `visual` is on (developmen
 elsewhere), when the devtools overlay mounts, or after `rt.checkNow()`. On load it counts the requests the runtime
 still holds (its op store keeps the last 2,000 operations of every kind), then follows its event stream.
 
-```ts
+```ts reference
 interface RequestHealth {
   requests: number;            // fetch and XHR requests started (GenClass's own retries and hedges excluded)
   "2xx": number; "3xx": number; "4xx": number; "5xx": number; // answers by status class
@@ -1192,13 +1222,14 @@ interface RequestSummary extends RequestHealth {
 
 `rt.audit(n?)` returns the last `n` entries (all kept by default) of a structured, JSON-serialisable record of
 everything the runtime decided and did; `JSON.stringify(rt.audit())` exports it, and it keeps working after
-`destroy()`. One entry per decision (acted on or not), action, undo, breaker trip or reset, and control change:
+`destroy()`. One entry per decision (acted on or not), action, undo, breaker trip or reset, control change, and visual
+fix applied, undone or dropped:
 
-```ts
+```ts reference
 interface AuditEntry {
   schema: 1; seq: number;              // 1, 2, 3, ... without gaps
   at: number;                          // runtime clock (ms)
-  kind: "decision" | "action" | "undo" | "breaker" | "control";
+  kind: "decision" | "action" | "undo" | "breaker" | "control" | "fix";
   sessionId: string;
   mode: "off" | "observe" | "guard" | "heal";  // effective mode for the subject (or the session)
   requestedMode: "observe" | "guard" | "heal";
@@ -1218,8 +1249,11 @@ interface AuditEntry {
   byRuntime?: boolean;
   breaker?: { tripped: boolean; reason: "undos" | "errors" | "reset"; decisionIds: string[]; counts: { undos: number; errors: number } };
   control?: { what: "setMode" | "setAggressiveness" | "pause" | "resume" | "enabled" | "disable"; from?: string | number; to?: string | number };
+  fix?: { what: "apply" | "undo" | "drop"; checkId: string; kind: CheckKind; css: string; reason?: string };
 }
+```
 
+```ts
 GenClass.init({
   requests: { ignore: ["/my-log"] },
   audit: { size: 5000, sink: (e) => navigator.sendBeacon("/my-log", JSON.stringify(e)) },
@@ -1242,7 +1276,7 @@ situation without your names. What only adds text for the model (`facts()`, a st
 `requests.labelsToModel`) reaches the text model and `rt.explain()`; Reflex does not read it. An app that relies on such
 text for its decisions sets `model: { engine: "text" }`.
 
-```ts
+```ts reference
 rt.use(plugin: Plugin): () => void
 rt.action(def: ActionDef): () => void
 rt.question(def: StandingQuestion): () => void
@@ -1301,7 +1335,9 @@ const rt = createRuntime({
   app: () => ({ title: "Shop", route: "/cart" }),   // default: global.document.title and global.location.pathname
   hooks: { opCreated(op) {}, mutationProposed(m) {} },
 });
+```
 
+```ts reference
 interface DecisionProvider {
   readonly status: ModelStatus;
   ready(): Promise<void>;
@@ -1339,17 +1375,18 @@ Subpath exports: `@genclass/runtime/react` (`useGenClassState(name, initial, opt
 `@genclass/runtime/sinks/{console-json,webhook}` (each also its default export; see "See it where you already
 look"; there is no Sentry, PostHog or Datadog adapter in the free runtime), `@genclass/runtime/visual`
 (`checkPage(options?)`, the measured visual checks without a runtime; 0.3.0). They are documented with their source.
-From 0.3.0-beta.1 (npm dist-tag `beta`) the devtools overlay is in genclass.dev's black design whatever the page's theme
+From 0.3.0-beta.1 the devtools overlay is in genclass.dev's black design whatever the page's theme
 (`theme: "dark"`, the new default; `"light"` is the same design on white, `"auto"` follows `prefers-color-scheme`).
 0.3.0-beta.0 and 0.2.x use their earlier design and default to `"auto"`.
 Nothing GenClass sets up mounts the overlay: you add it yourself (`mountDevtools`, `devtools` in the page
 configuration, `data-devtools` on the script tag). `init` adds it only with `--devtools`, `@genclass/nuxt` and
-`@genclass/astro` only with `devtools: "dev"` or `"always"` (default `"never"`), and the Svelte CLI add-on, the
-`genclass` command and the starter templates never; `init` of 0.3.0-beta.6 and earlier added it by default.
+`@genclass/astro` (like the Svelte CLI add-on, not on npm yet) only with `devtools: "dev"` or `"always"` (default
+`"never"`), and the Svelte CLI add-on, the `genclass` command and the starter templates never; `init` of 0.3.0-beta.6
+and earlier added it by default.
 
 To integrate another state library use:
 
-```ts
+```ts reference
 rt.adapter<T>(name: string, io: { get(): T; set?(v: T): void; subscribe?(fn: () => void): () => void }, opts?): {
   propose(w: { fn?: (prev: T) => T; value?: T; commit: (next: T) => void }): void;   // commit runs when (and if) the write applies
   dispose(): void;
@@ -1362,8 +1399,13 @@ Design: [AGENT.md](AGENT.md). Development builds only; one file with no imports 
 the first load. Pairs with the `@genclass/mcp` server.
 
 ```ts
+import { GenClass } from "@genclass/runtime";
 import { connectAgent } from "@genclass/runtime/agent";
 
+if (GenClass.runtime) connectAgent(GenClass.runtime);
+```
+
+```ts reference
 connectAgent(runtime, opts?: {
   url?: string;              // the bridge, loopback only (default __GENCLASS_AGENT_URL__, else http://127.0.0.1:47357)
   schedule?: ScheduleSpec | string;  // this page load's schedule; default __GENCLASS_SCHEDULE__, then ?genclass-schedule=,
@@ -1417,7 +1459,7 @@ generated regression tests read.
 
 ## Types
 
-```ts
+```ts reference
 interface Decision {
   id: string; trigger: TriggerKind; subject: string; at: number; latencyMs: number; model: string;
   diagnosis: string; diagnosisConfidence: number; diagnosisProbabilities: Record<string, number>;
@@ -1429,15 +1471,17 @@ interface Decision {
   gain?: number; margin?: number /* gain gate: ĝ of the candidate and its tier margin */; thresholdSource?: "policy" | "model" | "default";
   detection?: "likely" | "possible" /* 0.3.0: set on detections (see "Reports, explain and undo") */;
   wroteNothing?: true /* 1.0.0, observe: the page wrote no state from the delivered response, nor was seen to show it; "possible" at most */;
+  loading?: true /* 1.0.0: it happened while the model loaded, reported only */; effectiveMode?: ModeOrOff /* for this subject */;
+  shadow?: { action: string; tier: Tier; wouldPass: boolean; reason?: string }; fn?: string /* the protect()ed function it ran in */;
 }
 type Detection = Decision;
 interface ActionRecord { id: string; decisionId: string; action: string; tier; trigger; subject: string; at: number; ok: boolean; error?: string; changed: string; undo?: () => void; late?: boolean; dropped?: string[] /* delivery discard: fields dropped */ }
-type SubjectRef = { kind: "delivery"; op: number; paths?: string[]; store?: string } | { kind: "mutation"; ... } | ...
+interface SubjectRef { kind: TriggerKind; op?: number; first?: number /* press: the press before it */; mutation?: number; store?: string; paths?: string[]; cause?: number; error?: unknown; invariant?: string }
 interface Explanation { message: string; decision: Decision; situationText: string; facts: string[]; timeline: string[]; answers: Record<string, Answer>; action?: ActionRecord; changed?: string; gates?: EffectiveGates }
 interface Expectation { kind: "request" | "response" | "write" | "follow-up" | "navigation"; route: string; action: string; op: number; signature?: string; field?: string; after?: string; to?: string; seen: number; of: number; sessions: number; waitedMs: number; usualMs?: number; at: number; message: string }
 interface LearnedFlow { route: string; action: string; n: number; repeats: number; sessions: number; settleMs?: { p50; p95 }; children: { signature; n; share; onRepeat; expected; expectedOnRepeat; protected?; missed?; delayMs? }[]; writes: { signature; field; n; of; share; expected; missed? }[]; followUps: { after; then; n; of; share; expected; missed?; delayMs? }[]; nav: { to; n; share; expected; missed? }[] } // missed: reported missing, not expected until seen again
-interface Learned { route: string; session: number; flows: LearnedFlow[]; deviations: Expectation[]; relations: { text: string; held: number }[] }
-interface EffectiveGates { kind: "mass" | "gain"; tauGain?: number; trigger?: TriggerKind; report: number; possible?: number /* 0.3.0: observe's possible tier */; guard: number; heal: number; source: { report: "policy" | "model" | "default"; guard: …; heal: … } }
+interface Learned { route: string; expectations: boolean /* learn.expectations is on */; session: number; flows: LearnedFlow[]; deviations: Expectation[]; relations: { text: string; held: number }[] }
+interface EffectiveGates { kind: "mass" | "gain"; mode?: ModeOrOff; aggressiveness: number; level?: "cautious" | "balanced" | "eager"; levelSource: "profiles" | "scaled"; price?: number; own?: Record<string, number>; reportOwn?: Record<string, number>; possibleOwn?: Record<string, number>; reportFlip?: number; tauGain?: number; trigger?: TriggerKind; report: number; possible?: number /* 0.3.0: observe's possible tier */; guard: number; heal: number; source: { report: "policy" | "model" | "default"; guard: …; heal: … } }
 interface RtEvent { seq: number; t: number; kind: "user"|"op.start"|"op.end"|"state"|"error"|"nav"|"perf"|"storage"|"custom"|"decision"|"action"; name: string; op?: number; cause?: number; data?: Record<string, unknown> }
 interface Op { id: number; kind: "user"|"fetch"|"xhr"|"ws"|"task"|"timer"|"genclass"; name: string /* e.g. "GET /api/x", "WS message /live", "SSE update /stream" */; detail?: string; start: number; end?: number; status?: "ok"|"error"|"aborted"|"blocked"; code?: number | string; cause?: number; root?: number; attempt: number; reads: Map<string, number>; identity?: string }
 ```
