@@ -305,7 +305,7 @@ describe("an app past what the plan covers waits on its plan page, on version 9'
     expect(one).toContain('<button class="btn ghost" type="submit" id="whygo" disabled><span>Continue with Free (limited)</span></button>');
     expect(one).toContain("<span>Start Solo Dev instead</span>");
     // the Checkout is bought for the account, from this page (it comes back here)
-    expect(one).toContain('gcPost("/api/billing/checkout", { plan: b.getAttribute("data-plan"), project_id: cfg.project, interval: gcInterval(b) })');
+    expect(one).toContain('gcPost("/api/billing/checkout", { plan: b.getAttribute("data-plan"), project_id: cfg.project, interval: every })');
     // it never sends anyone back to a terminal: the choice is made here (Pro's card lists the command as a feature)
     expect(one).toContain("<li>The genclass command in your terminal</li>");
     expect(one.replace("<li>The genclass command in your terminal</li>", "").toLowerCase()).not.toContain("terminal");

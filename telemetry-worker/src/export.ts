@@ -11,8 +11,9 @@
 //   day's objects. Batches received before that have a row each, with their key; an export reads both.
 // - A page is at most PAGE_MAX batches, streamed one object at a time; the next page's cursor is in the
 //   x-genclass-next-cursor header (and a Link rel="next" header).
-// - Every line is checked against the app's token before it is written, so a wrong index row can never put another
-//   app's events into an export.
+// - Every line is checked against the app's token (or one of its extra keys, migration 0022: a batch sent with one is
+//   stored for export under the app's own key, its lines keep the key the page sent) before it is written, so a wrong
+//   index row can never put another app's events into an export.
 // - The sweep deletes index rows and what is under export/ past the plan's history (src/plans.ts), names included.
 
 import type { BucketLike } from "./collector.js";
@@ -122,7 +123,13 @@ async function gunzipText(buf: ArrayBuffer): Promise<string> {
 }
 
 export interface ExportQuery {
+  /** The app's own key: its batches are indexed under it. */
   token: string;
+  /**
+   * The app's extra keys (migration 0022, appExtraKeys): a batch sent with one is indexed under the app's own key, but
+   * its stored lines carry the key the page sent, so those lines are the app's too.
+   */
+  keys?: readonly string[];
   from: Date;
   to: Date;
   cursor: Cursor | null;
@@ -132,6 +139,22 @@ export interface ExportQuery {
   filename: string;
   /** This request's URL without the cursor, for the Link header. */
   url: URL;
+}
+
+/**
+ * An app's extra keys (migration 0022) that count as its own, as canonicalToken (src/dashboard.ts) decides at ingest:
+ * those that are not another app's own key. A database from before 0022 has none.
+ */
+export async function appExtraKeys(db: D1Like, token: string): Promise<string[]> {
+  const r = await db
+    .prepare("SELECT k.token AS token FROM app_keys k WHERE k.project_token = ? AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.token = k.token)")
+    .bind(token)
+    .all<{ token: string }>()
+    .catch((e: unknown) => {
+      if (/no such table/i.test(String((e as { message?: unknown } | null)?.message ?? e))) return { results: [] as { token: string }[] };
+      throw e;
+    });
+  return (r.results ?? []).map((x) => x.token);
 }
 
 /** The next `most` listed batches of an app in the period, after the cursor. */
@@ -167,6 +190,7 @@ export async function exportResponse(db: D1Like, bucket: BucketLike, q: ExportQu
     after = " AND (received > ? OR (received = ? AND key > ?))";
     params.push(q.cursor.received, q.cursor.received, q.cursor.key);
   }
+  const own = new Set([q.token, ...(q.keys ?? [])]);
   // the rows of batches from before they were listed (a day's own row, whose key is no object, is not one)
   const r = await db
     .prepare(`SELECT received, key FROM event_batches WHERE token = ? AND received >= ? AND received < ?${after} AND key LIKE '%.gz' ORDER BY received, key LIMIT ?`)
@@ -204,7 +228,7 @@ export async function exportResponse(db: D1Like, bucket: BucketLike, q: ExportQu
           } catch {
             continue;
           }
-          if (line.token !== q.token) continue; // never another app's events
+          if (typeof line.token !== "string" || !own.has(line.token)) continue; // never another app's events
           out += q.format === "csv" ? csvRow(line) : `${JSON.stringify(line)}\n`;
         }
         if (out) {

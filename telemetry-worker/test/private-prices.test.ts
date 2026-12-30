@@ -144,7 +144,7 @@ describe("private prices (PLANS_PRIVATE)", () => {
     const token = await cliToken(t.env, me.cookie);
     // the command is Free's too since plans.json version 10 (entitlement cli): what it offers is Solo Dev, at the
     // visitor's price (test/private-prices-v9.test.ts: the price of the command itself, on a Free without it)
-    for (const [country, want] of [["ZZ", "$20 / month"], ["FR", "$250 / year or $25 / month"]] as const) {
+    for (const [country, want] of [["ZZ", "$20 / month"], ["FR", "$250/year or $25/month"]] as const) {
       const res = await call(t.env, "GET", "/api/cli/account", { bearer: token, origin: null, country });
       const cli = (await res.json()) as any;
       expect(res.status, JSON.stringify(cli)).toBe(200);
