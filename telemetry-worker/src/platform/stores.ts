@@ -32,7 +32,7 @@ export interface StoreResult {
   changes?: PlatformChange[];
 }
 
-/** Grouped errors: issues, with counts, samples and the regression rule (issues.ts, migration 0052). */
+/** Grouped errors: issues, with counts, samples and the regression rule (issues.ts, migration 0053). */
 export const issuesStore: Store = {
   name: "issues",
   kind: "errors",
@@ -45,7 +45,7 @@ export const issuesStore: Store = {
   },
 };
 
-/** Traces: spans by trace, with the keep rule and the hourly budget (traces.ts, migration 0053). */
+/** Traces: spans by trace, with the keep rule and the hourly budget (traces.ts, migration 0054). */
 export const tracesStore: Store = {
   name: "traces",
   kind: "spans",
@@ -56,7 +56,7 @@ export const tracesStore: Store = {
   },
 };
 
-/** Page speed and request timings: histograms with causes (perf.ts, migration 0057). */
+/** Page speed and request timings: histograms with causes (perf.ts, migration 0058). */
 export const perfStore: Store = {
   name: "perf",
   kind: "vitals",
@@ -71,7 +71,7 @@ export const perfStore: Store = {
   },
 };
 
-/** Log lines, with the daily quota (logs.ts, migration 0054). */
+/** Log lines, with the daily quota (logs.ts, migration 0055). */
 export const logsStore: Store = {
   name: "logs",
   kind: "logs",
@@ -82,7 +82,7 @@ export const logsStore: Store = {
   },
 };
 
-/** Metrics, with the series cap (metrics.ts, migration 0054). */
+/** Metrics, with the series cap (metrics.ts, migration 0055). */
 export const metricsStore: Store = {
   name: "metrics",
   kind: "metrics",
@@ -93,7 +93,7 @@ export const metricsStore: Store = {
   },
 };
 
-/** Job check-ins (monitors.ts, migration 0055); uptime checks run from the minute cron, not from ingest. */
+/** Job check-ins (monitors.ts, migration 0056); uptime checks run from the minute cron, not from ingest. */
 export const monitorsStore: Store = {
   name: "monitors",
   kind: "checkins",
@@ -104,7 +104,7 @@ export const monitorsStore: Store = {
   },
 };
 
-/** Releases and how their sessions ended (releases.ts, migration 0055). */
+/** Releases and how their sessions ended (releases.ts, migration 0056). */
 export const releasesStore: Store = {
   name: "releases",
   kind: "sessions",

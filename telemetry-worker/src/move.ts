@@ -269,7 +269,7 @@ async function answerMove(c: C, what: "accept" | "decline"): Promise<Response> {
     c.db.prepare("DELETE FROM integrations WHERE project_id = ?").bind(p.id),
   ]).catch(() => undefined);
   await unlinkProject(c.db, p.id).catch(() => undefined);
-  // the old owner's sealed Sentry DSN (platform_settings, migration 0058) is not kept for the new owner; on its own,
+  // the old owner's sealed Sentry DSN (platform_settings, migration 0059) is not kept for the new owner; on its own,
   // so that a database without the table still moves the project
   await removeUpstream(c.db, p.token).catch(() => undefined);
   forgetOwner(p.token);

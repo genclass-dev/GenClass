@@ -1,4 +1,4 @@
-// The rows of platform_alerts (migration 0059) as they go: past their days, with their app, with their monitor.
+// The rows of platform_alerts (migration 0060) as they go: past their days, with their app, with their monitor.
 // Apart from alerts.ts, which writes them and sends the emails: auth.ts deletes an account's apps through lifecycle.ts,
 // and report.ts reads auth.ts, so an import of the email code from here would close a circle in which
 // report-email.ts runs before report.ts has its exports (test/platform-lifecycle.test.ts holds this).

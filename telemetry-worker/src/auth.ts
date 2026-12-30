@@ -98,7 +98,7 @@ import { forgetAccount as forgetAccountGithub, unlinkProject } from "./github/st
 import { json, mediaType, readCapped } from "./http.js";
 import { dashboardPage, ownEndpoint, securityHeaders, setupCommand } from "./pages.js";
 import { DEVICE_FAILURES, DEVICE_MS, DUMMY_HASH, FAILURE_WINDOW_MS, FREE_FAILURES, MAX_DELAY_MS, PASSWORD_MAX, delayAfter, hashPassword, needsRehash, passwordProblem, verifyPassword, waitText } from "./password.js";
-import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planById, planParam, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, keepDays, PAID_PLANS, pickRange, pitchLines, PLANS_FILE, priceText, problemsLock, projectAccess, viewRanges } from "./plans.js";
+import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planById, planParam, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, keepDays, PAID_PLANS, pickRange, pitchLines, PLANS_FILE, offerText, problemsLock, projectAccess, viewRanges } from "./plans.js";
 import { trialFor } from "./billing.js";
 import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
@@ -2049,7 +2049,7 @@ async function deleteAccount(c: C): Promise<Response> {
     c.db.prepare("DELETE FROM accounts WHERE id = ?").bind(id),
   ]);
   for (const p of gone.results ?? []) forgetToken(p.token);
-  // the Sentry DSN this account saved for an app that leaves is not kept (platform_settings, migration 0058; as a
+  // the Sentry DSN this account saved for an app that leaves is not kept (platform_settings, migration 0059; as a
   // move does, src/move.ts): each on its own, so a database without the table still deletes the account
   for (const p of leaving.results ?? []) await removeUpstream(c.db, p.token).catch(() => undefined);
   // nor its uptime checks: only an app's owner can add or remove one, and nobody owns this app now
@@ -2190,14 +2190,14 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   const { repo, reviewed } = ghRead;
   const first = own.find((p) => p.id === (own.length ? oldest?.id : undefined)) ?? own[0] ?? mine[0] ?? null;
   // the checkout on genclass.dev itself (src/billing.ts checkoutStart), or the plan page that opens Stripe's own
-  const start = plan ? checkoutHref(c.env, plan) : null;
+  const start = plan ? checkoutHref(c.env, plan, countryOf(c.req)) : null;
   // Free counts as having the plan when its file gives what Pro gave (entitlement `cli`: plans.json version 10)
   const paid = access.source !== null || !!team || hasCli(access);
   // the runtime is in an app once it sends pages, or once the command (signed in from a terminal) put an app in the account
   const runtime = live || (cli && mine.length > 0);
   // "Add GenClass" on the Get started page: ticked there once init reported the install (setupRail), so counted the same
   const added = live || (!!first && installs.has(first.token));
-  const sold = plan && start && canBuy(env, a.account) ? { name: plan.name, price: priceText(plan, countryOf(c.req)), days, start } : null;
+  const sold = plan && start && canBuy(env, a.account) ? { name: plan.name, price: offerText(plan, countryOf(c.req)), days, start } : null;
   const setup: SetupStep[] = [
     { key: "account", title: "Account", state: "done", detail: cli ? "signed in, here and in your terminal" : "signed in", link: null },
     {

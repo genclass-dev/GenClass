@@ -7,7 +7,7 @@ genclass-dev/GenClass#348) and in genclass-site (genclass-dev/genclass-site#169)
 `feat/platform-parity-refresh` brought this repository's half up to date with `main` (runtime 1.0.0, GenClass 1; last
 merged at `6ed28a1a`) and was pushed to the pull request.
 
-Nothing here is merged, deployed or published, and none of its migrations (0052 to 0061) has been applied anywhere.
+Nothing here is merged, deployed or published, and none of its migrations (0053 to 0062) has been applied anywhere.
 
 ## In short (2026-12-29)
 
@@ -53,7 +53,7 @@ Last updated 2026-12-29. What is left, in order:
 1. The owner reads this file, the diff of both branches and the decisions below, and decides each one.
 2. Run what this Mac could not (see "Tested, and not tested"): the pull request's CI does most of it once the branch is
    pushed.
-3. Then, in this order, nothing before the step above it: merge this branch; apply migrations 0052 to 0061; deploy the
+3. Then, in this order, nothing before the step above it: merge this branch; apply migrations 0053 to 0062; deploy the
    collector (step by step, with checks and the way back: `ROLLOUT.md`), then set `CLI_PLATFORM_FROM` in
    `telemetry-worker/wrangler.toml` and deploy again; release `@genclass/runtime` (the monitor), `@genclass/node` (first release, needs its npm trusted
    publishing set up like `@genclass/mcp`'s), the Python package (under a name that is free on PyPI), and only then the
@@ -110,9 +110,9 @@ already use those, is decision 11 below.
 
 - 250 commits of `main`, 27 files in conflict. Where both sides changed the same thing, `main`'s behaviour was kept, the
   dashboard's menu included.
-- Nine migrations became 0052 to 0060 (0061 came later). They were 0032 to 0040, and `main` had since used 0032 to 0034 (0035 to 0040
-  stay unused) and gone on to 0051. None was ever applied, so nothing else changes. Check `main`'s last number again
-  right before merging.
+- The ten migrations are 0053 to 0062. Nine of them were 0032 to 0040 first, and `main` had since used 0032 to 0034 (0035
+  to 0040 stay unused) and gone on to 0051; they were then 0052 to 0061 until `main` took 0052 for its yearly prices, the
+  same day. None was ever applied, so nothing else changes. Check `main`'s last number again right before merging.
 - Found while merging, each fixed with a test:
   - The collector could have failed on start: a circle of imports (reports, sign-in, the platform's alerts, reports)
     left a function undefined. The alert rows' clean-up is now in its own file, `src/platform/alert-rows.ts`.
@@ -138,6 +138,9 @@ already use those, is decision 11 below.
   moved the long text to `docs/runtime/OVERVIEW.md`, where this branch's two passages (the monitor, Sentry SDKs of apps
   with no web page) are now. `genclass speed` takes `main`'s new period, `--range 180d`, and `main`'s new test of
   the samples in the docs (`docs-samples.test.ts`) reads `@genclass/node`'s README too.
+- A sixth merge the same evening (`b1fa2f04`, yearly prices), one conflict in the billing page's script (both kept). `main`
+  had taken migration number 0052, so this branch's ten moved up by one, and `ROLLOUT.md` says what the yearly prices need
+  before a deploy.
 
 ## Tested, and not tested (2026-12-29, on one Mac, Node 22.23.4)
 
@@ -184,19 +187,19 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 |---|---|---|
 | Record model and cleaners, the one place that decides what is kept | `telemetry-worker/src/platform/model.ts` | `test/platform-model.test.ts` |
 | Ingest protocol `genclass-ingest/1`, Sentry and OTLP mappings, retention | `docs/platform/PROTOCOL.md` | |
-| Issues: grouping (fingerprints, frames, messages), states, regressions, samples, trends | `src/platform/issues.ts`, migration 0052 | `test/platform-issues.test.ts` |
-| Traces: spans by trace, keep rule, hourly budget, links between traces, slow and repeated-query checks | `traces.ts`, 0053 | `test/platform-traces.test.ts` |
-| Logs and metrics with quotas and caps | `logs.ts`, `metrics.ts`, 0054 | `test/platform-logs.test.ts`, `test/platform-metrics.test.ts` |
-| Monitors: job check-ins (crontab, interval, margins, max runtime, time zones), missed and late runs, uptime checks | `monitors.ts`, 0055 | `test/platform-monitors.test.ts` |
-| Releases and sessions; Sentry sessions counted once each by id (one-way digest, 3 days) | `releases.ts`, 0055, 0060 | `test/platform-releases.test.ts` |
-| Source maps: upload, R2 storage, symbolication, unused for 90 days deleted | `sourcemaps.ts`, `stack.ts`, 0056 | `test/platform-sourcemaps.test.ts`, `test/platform-stack.test.ts` |
-| Page speed: vitals and route latency histograms with causes, ratings, regressions by release | `perf.ts`, 0057 | `test/platform-perf.test.ts` |
+| Issues: grouping (fingerprints, frames, messages), states, regressions, samples, trends | `src/platform/issues.ts`, migration 0053 | `test/platform-issues.test.ts` |
+| Traces: spans by trace, keep rule, hourly budget, links between traces, slow and repeated-query checks | `traces.ts`, 0054 | `test/platform-traces.test.ts` |
+| Logs and metrics with quotas and caps | `logs.ts`, `metrics.ts`, 0055 | `test/platform-logs.test.ts`, `test/platform-metrics.test.ts` |
+| Monitors: job check-ins (crontab, interval, margins, max runtime, time zones), missed and late runs, uptime checks | `monitors.ts`, 0056 | `test/platform-monitors.test.ts` |
+| Releases and sessions; Sentry sessions counted once each by id (one-way digest, 3 days) | `releases.ts`, 0056, 0061 | `test/platform-releases.test.ts` |
+| Source maps: upload, R2 storage, symbolication, unused for 90 days deleted | `sourcemaps.ts`, `stack.ts`, 0057 | `test/platform-sourcemaps.test.ts`, `test/platform-stack.test.ts` |
+| Page speed: vitals and route latency histograms with causes, ratings, regressions by release | `perf.ts`, 0058 | `test/platform-perf.test.ts` |
 | OTLP over HTTP, JSON and protobuf (traces, logs, metrics) | `otlp.ts`, `protobuf.ts` | `test/platform-otlp.test.ts`; `bench/otel/e2e.mjs` with the published OpenTelemetry Node SDK, both encodings |
 | Sentry envelopes: event, transaction, span (v1 and v2), log, metrics, session(s), check-in; Sentry 11's streamed vitals | `sentry-items.ts` | `test/platform-sentry-items.test.ts`; `bench/sentry/e2e*.mjs` with the published SDKs |
-| Copy of each accepted Sentry envelope, unchanged, to the app's own Sentry project (owner's setting, sealed DSN, bound to the account that saved it) | `sentry-tee.ts`, `upstream.ts`, 0058 | `test/platform-sentry-tee.test.ts`, `test/platform-api.test.ts` |
+| Copy of each accepted Sentry envelope, unchanged, to the app's own Sentry project (owner's setting, sealed DSN, bound to the account that saved it) | `sentry-tee.ts`, `upstream.ts`, 0059 | `test/platform-sentry-tee.test.ts`, `test/platform-api.test.ts` |
 | Ingest routes, the stores together, the minute and daily crons, deletion with the app (settings and alerts included), a move clears the old owner's DSN | `ingest.ts`, `stores.ts`, `lifecycle.ts`, `collector.ts`, `move.ts` | `test/platform-ingest.test.ts`, `test/move.test.ts` |
 | The account's reads of the platform: overview (what is happening, breaking, what caused it, what was resolved, what needs attention), issues, traces, page speed, logs, metrics, monitors, releases, source maps, the Sentry copy; through the browser, the private link (read only), the CLI (`CLI_PLATFORM_FROM`) and CI writes (deploy marks, source maps) | `src/platform/api.ts`, `docs/platform/API.md` | `test/platform-api.test.ts` |
-| Alerts: a new, returning or spiking error (fatal and error levels), a job failed, missed or timed out and its recovery, an uptime check down and up, a page-speed or request-time regression after a release; to Slack and webhooks, and problems by e-mail once a day per app and rule | `src/platform/alerts.ts`, 0059, `forward.ts`, `report.ts` | `test/platform-alerts.test.ts` |
+| Alerts: a new, returning or spiking error (fatal and error levels), a job failed, missed or timed out and its recovery, an uptime check down and up, a page-speed or request-time regression after a release; to Slack and webhooks, and problems by e-mail once a day per app and rule | `src/platform/alerts.ts`, 0060, `forward.ts`, `report.ts` | `test/platform-alerts.test.ts` |
 | Dashboard views: Inbox, Issues (stack with source context, breadcrumbs, fix prompt), Traces (waterfall, checks), Performance, Logs, Metrics, Jobs and uptime, Releases, Source maps, Sentry; in no menu until their design is approved; recorded masked when GenClass records its own pages | `src/platform/ui.ts`, `pages.ts` | `test/platform-ui.test.ts` (happy-dom), `test/pages.test.ts` |
 | `genclass` CLI: `issues`, `issue`, `resolve`/`ignore`/`reopen`, `traces`, `trace`, `speed`, `logs`, `monitors`, `releases`, `sourcemaps`, `migrate sentry` (and `remove` undoes it) | `packages/cli/src/platform.mjs`, `migrate.mjs` | `packages/cli/test/platform.test.ts`, `remove.test.ts` (against the collector in process) |
 | `@genclass/mcp`: `genclass_issues`, `genclass_issue`, `genclass_trace`, `genclass_performance`, read only through the private link | `packages/mcp/src/platform.ts` | `packages/mcp/test/platform.test.ts` |

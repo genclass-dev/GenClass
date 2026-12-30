@@ -5,7 +5,7 @@ import SEATS_JSON from "./fixtures/plans-v3-seats.json";
 import { featureRows, LIMIT_LINE } from "../src/billing-pages.js";
 import { resetTokenCache, sha256Hex } from "../src/dashboard.js";
 import { resetOwnerCache } from "../src/paid.js";
-import { accessOf, accountProjectsAccess, PLANS_FILE, byAgreement, cleanSeats, firstPaidWith, minSeats, seatsToBuy, yearlyText, firstPlanWith, FREE, GRANT_PLAN, hasAsk, hasCli, hasProblems, ownedPrice, PAID_PLANS, PLANS, planByLookupKey, planForPrice, priceText, problemsLock, RETIRED_PLAN_IDS, seatsOf, viewRanges, type Plan } from "../src/plans.js";
+import { offerText, billedText, shownInterval, intervalOf, accessOf, accountProjectsAccess, PLANS_FILE, byAgreement, cleanSeats, firstPaidWith, minSeats, seatsToBuy, yearlyText, firstPlanWith, FREE, GRANT_PLAN, hasAsk, hasCli, hasProblems, ownedPrice, PAID_PLANS, PLANS, planByLookupKey, planForPrice, priceText, problemsLock, RETIRED_PLAN_IDS, seatsOf, viewRanges, type Plan } from "../src/plans.js";
 import { isGenClassSubscription, resetStripeCache, retiredSubscription, subscriptionState } from "../src/stripe.js";
 import {
   call,
@@ -56,7 +56,7 @@ const text = async (r: Promise<Response> | Response) => (await r).text();
 const visible = (html: string) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<!doctype html>/gi, "");
 
 describe("billing/plans.json: the one source of plans", () => {
-  it("has Free, Solo Dev (id team), Startup (id business) and Enterprise with the owner's prices, limits and entitlements (version 10, 2026-12-04: every plan one tier up; Solo Dev flat, one developer and 10 apps; Startup per seat, 5 to 200 seats, monthly or yearly, no trial)", () => {
+  it("has Free, Solo Dev (id team), Startup (id business) and Enterprise with the owner's prices, limits and entitlements (version 10, 2026-12-04: every plan one tier up; Solo Dev flat, monthly or yearly since version 11, one developer and 10 apps; Startup per seat, 5 to 200 seats, monthly or yearly, no trial)", () => {
     expect(PLANS.map((p) => p.id)).toEqual(["free", "team", "business", "enterprise"]);
     // the first paid plan keeps its id (Stripe's lookup key, the rows in D1) and is called Solo Dev since 2026-11-29
     expect(PLANS.map((p) => p.name)).toEqual(["Free", "Solo Dev", "Startup", "Enterprise"]);
@@ -64,8 +64,9 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(free!.price_usd_cents).toEqual({ monthly: 0, yearly: null });
     // US$25 a month for Solo Dev, flat for the account (version 7; Pro was US$50 a developer); Startup US$79 a seat a
     // month or US$790 a seat a year (version 8, the owner's "seat pricing that goes to 4 figures": 13 seats pass
-    // US$1,000); version 10 kept every price
-    expect(team!.price_usd_cents).toEqual({ monthly: 2500, yearly: null });
+    // US$1,000); version 10 kept every price, and version 11 added Solo Dev's year, US$250 (two months free, as Startup's)
+    expect(team!.price_usd_cents).toEqual({ monthly: 2500, yearly: 25000 });
+    for (const p of [team!, business!]) expect(p.price_usd_cents.yearly, p.id).toBe(10 * p.price_usd_cents.monthly!);
     expect(business!.price_usd_cents).toEqual({ monthly: 7900, yearly: 79000 });
     expect(13 * business!.price_usd_cents.monthly!).toBeGreaterThanOrEqual(100000);
     expect((PLANS_JSON as any).yearly_saving_percent).toBe(17);
@@ -74,7 +75,7 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(enterprise!.price_usd_cents).toEqual({ monthly: null, yearly: null });
     expect(PLANS.map((p) => p.stripe_lookup_keys)).toEqual([
       { monthly: null, yearly: null },
-      { monthly: "genclass_team_monthly", yearly: null },
+      { monthly: "genclass_team_monthly", yearly: "genclass_team_yearly" },
       { monthly: "genclass_business_monthly", yearly: "genclass_business_yearly" },
       { monthly: null, yearly: null },
     ]);
@@ -140,9 +141,17 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(priceText(team!)).toBe("$25 / month");
     expect(priceText(business!)).toBe("$79 / seat / month");
     expect(yearlyText(business!)).toBe("$790 / seat / year");
-    expect(yearlyText(team!)).toBeNull();
+    expect(yearlyText(team!)).toBe("$250 / year");
+    expect([offerText(team!), offerText(business!), offerText(free!), offerText(enterprise!)]).toEqual(["$250 / year or $25 / month", "$790 / seat / year or $79 / seat / month", "$0", "By agreement"]);
+    // the genclass command cuts a price it is sent at 40 characters
+    for (const p of PLANS) expect(offerText(p).length, p.id).toBeLessThanOrEqual(40);
+    expect([billedText(team!, "yearly"), billedText(team!, "monthly"), billedText(team!, null)]).toEqual(["$250 / year", "$25 / month", "$25 / month"]);
+    // every screen opens on the year; a Checkout request that names no interval buys a month
+    expect([shownInterval(team!, null), shownInterval(team!, "monthly"), shownInterval(team!, "weekly"), shownInterval(enterprise!, null)]).toEqual(["yearly", "monthly", "yearly", "monthly"]);
+    expect([intervalOf(team!, undefined), intervalOf(team!, "yearly"), intervalOf(enterprise!, "yearly")]).toEqual(["monthly", "yearly", "monthly"]);
     expect(priceText(enterprise!)).toBe("By agreement");
     expect(planByLookupKey("genclass_team_monthly")?.id).toBe("team");
+    expect(planByLookupKey("genclass_team_yearly")?.id).toBe("team");
     expect(planByLookupKey("genclass_business_monthly")?.id).toBe("business");
     expect(planByLookupKey("genclass_business_yearly")?.id).toBe("business");
     // Individual (until 2026-10-22) and the plans before it name no plan any more
@@ -152,7 +161,7 @@ describe("billing/plans.json: the one source of plans", () => {
     expect(viewRanges(team!)).toEqual(["24h", "7d", "30d", "90d", "180d"]);
     expect(viewRanges(business!)).toEqual(["24h", "7d", "30d", "90d", "180d", "1y"]);
     expect(viewRanges(enterprise!)).toEqual(["24h", "7d", "30d", "90d", "180d", "1y"]);
-    expect((PLANS_JSON as any).version).toBe(10);
+    expect((PLANS_JSON as any).version).toBe(11);
     expect((PLANS_JSON as any).footer).toBe("Questions about a plan, Enterprise, a custom model, self-hosting or invoices? Contact sales.");
     expect((PLANS_JSON as any).grant_plan).toBe("enterprise");
     expect(PLANS_JSON).not.toHaveProperty("trial_days");
@@ -180,7 +189,7 @@ describe("billing/plans.json: the one source of plans", () => {
     // the plan an upgrade names: the first one on sale with it
     expect(firstPaidWith("problems")?.id).toBe("team");
     expect(firstPaidWith("ask")?.id).toBe("team");
-    expect(problemsLock("https://genclass.dev/account/billing?project=p1")).toEqual({ plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing?project=p1", trial_days: 7, price: "$25 / month" });
+    expect(problemsLock("https://genclass.dev/account/billing?project=p1")).toEqual({ plan: "Solo Dev", upgrade_url: "https://genclass.dev/account/billing?project=p1", trial_days: 7, price: "$250 / year or $25 / month" });
     // the per-seat plans of version 3 (test/fixtures/plans-v3-seats.json) say nothing of them: every plan gives them
     const v3 = (SEATS_JSON as any).plans as Plan[];
     expect(v3.every((p) => !("problems" in p.entitlements) && !("ask" in p.entitlements))).toBe(true);
@@ -403,7 +412,7 @@ describe("the old trial stays gone; Pro's 7 days free are offered on the plan pa
     expect(covered).toContain('<button class="btn" type="button" data-continue><span>Continue with Free</span></button>');
     expect(covered).toContain('<p class="price">US$0, no card</p>');
     expect(covered.indexOf("Continue with Free")).toBeLessThan(covered.indexOf('data-plan="team" data-pick'));
-    expect(covered).toContain('<button class="btn ghost" type="button" data-plan="team" data-pick><span>Start your 7-day free trial</span></button>');
+    expect(covered).toContain('<button class="btn ghost" type="button" data-yearly data-plan="team" data-pick><span>Start your 7-day free trial</span></button>');
     expect(covered).not.toContain('id="free"');
     expect(visible(covered)).not.toMatch(/—|!/);
     // an app past the 3 Free covers waits on its plan page: the trial, and what follows it, for an account that has
@@ -413,7 +422,7 @@ describe("the old trial stays gone; Pro's 7 days free are offered on the plan pa
     const planPage = () => text(call(env, "GET", `/account/billing?project=${d.id}`, { cookie }));
     const eligible = await planPage();
     expect(eligible).toContain('data-plan="team" data-pick><span>Start your 7-day free trial</span>');
-    expect(eligible).toContain('<p class="trialnote">7 days free, then $25 / month. Cancel before the trial ends and you pay nothing.</p>');
+    expect(eligible).toContain('<p class="trialnote">7 days free, then <span class="pm">$25 / month</span><span class="py">$250 / year</span>. Cancel before the trial ends and you pay nothing.</p>');
     expect(visible(eligible)).not.toMatch(/—|!/);
     const noTrial = (html: string, why: string) => {
       expect(html, why).toContain('data-plan="team" data-pick><span>Start Solo Dev</span>');
@@ -501,7 +510,7 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
     expect(biz.has("metadata[genclass_project]")).toBe(false);
     // fewer than 5 seats, more than 200, or a billing Business does not sell: refused, and Stripe is not called
     const before = s.calls.length;
-    for (const body of [{ plan: "business", seats: 4 }, { plan: "business", seats: 201 }, { plan: "business", seats: 1 }, { plan: "business", interval: "weekly" }, { plan: "team", interval: "yearly" }]) {
+    for (const body of [{ plan: "business", seats: 4 }, { plan: "business", seats: 201 }, { plan: "business", seats: 1 }, { plan: "business", interval: "weekly" }, { plan: "team", interval: "weekly" }]) {
       const r = await call(env, "POST", "/api/billing/checkout", { body, cookie: other, fetch: s.fetch });
       expect(r.status, JSON.stringify(body)).toBe(400);
     }
@@ -582,13 +591,18 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
       // nothing is priced per developer; only Business asks how many seats (5 at least) and how it is billed
       expect(visible(page)).not.toMatch(/per developer|\/ developer|a developer/);
       expect(page).not.toContain('id="seats-team"');
-      expect(page).not.toContain('data-interval="team"');
+      // one switch for every plan, on Yearly, and both prices of each in the page
+      expect(page).toContain('<section class="blk" id="plans" data-bill="yearly">');
+      expect(page).toContain('<button type="button" data-bill-set="monthly" aria-pressed="false">Monthly</button><button type="button" data-bill-set="yearly" aria-pressed="true">Yearly <em>Save 17%</em></button>');
+      expect(page.match(/data-bill-set="yearly"/g)).toHaveLength(1);
+      expect(page).toContain('<div class="cmp-pr"><span class="pm">$25<small> a month</small></span><span class="py">$20.83<small> a month<br>billed yearly</small></span></div>');
+      expect(page).toContain('<span class="py">$65.83<small> a seat a month<br>billed yearly</small></span>');
       if (live) {
         expect(page).toContain('<input id="seats-business" type="number" inputmode="numeric" min="5" max="200" step="1" value="5" data-seats="business" data-min="5">');
-        // Monthly or Yearly, the seats with - and +, the total, then the button, one under the other (the owner, 2026-11-29)
-        expect(page).toContain('<div class="seatbuy"><div class="seatbox" data-seatbox="business" data-m="7900" data-y="79000"><div class="seg" role="group" aria-label="Billed" data-interval="business" data-value="monthly"><button type="button" data-set="monthly" aria-pressed="true">Monthly</button><button type="button" data-set="yearly" aria-pressed="false">Yearly <em>&minus;17%</em></button></div>');
+        // the seats with - and +, the total, then the button, one under the other (the owner, 2026-11-29)
+        expect(page).toContain('<div class="seatbuy"><div class="seatbox" data-seatbox="business" data-m="7900" data-y="79000"><div class="seatrow">');
         expect(page).toContain('<button type="button" data-step="-1" aria-label="One seat fewer">-</button>');
-        expect(page).toContain('<p class="seattotal" aria-live="polite">$395 a month</p></div><button class="btn ghost" type="button" data-plan="business"><span>Upgrade to Startup</span></button></div>');
+        expect(page).toContain('<p class="seattotal" aria-live="polite"><span class="pm">$395 a month</span><span class="py">$3,950 a year</span></p></div><button class="btn ghost" type="button" data-yearly data-plan="business"><span>Upgrade to Startup</span></button></div>');
       }
       // bought for the account here (no project to choose first)
       if (live) {
@@ -596,8 +610,8 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
         expect(page).toContain('data-plan="team" aria-label="Start Solo Dev with 7 days free"><span>Start 7 days free</span>');
         expect(page).toContain('data-plan="business"><span>Upgrade to Startup</span>');
         expect(page).not.toContain("Start Startup with 7 days free");
-        expect(page).toContain("Then $25 a month. Cancel any time before and you pay nothing.");
-        expect(page).toContain("US dollars, billed monthly (Startup also yearly)");
+        expect(page).toContain('Then <span class="pm">$25 a month</span><span class="py">$250 a year</span>. Cancel any time before and you pay nothing.');
+        expect(page).toContain("Solo Dev starts with 7 days free. US dollars</span>");
       } else {
         expect(page).not.toContain("data-plan=");
       }
@@ -717,18 +731,22 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
     const out = (q: string) => call(t.env, "GET", `/account/billing?${q}`).then((r) => decodeURIComponent(r.headers.get("location") ?? ""));
     expect(await out("plan=business&seats=13&interval=yearly&start=1")).toBe("/login?next=/account/billing?plan=startup&seats=13&interval=yearly&start=1");
     expect(await out("plan=business&seats=3&interval=weekly")).toBe("/login?next=/account/billing?plan=startup");
-    expect(await out("plan=pro&seats=13&interval=yearly")).toBe("/login?next=/account/billing?plan=solo-dev");
+    expect(await out("plan=pro&seats=13&interval=yearly")).toBe("/login?next=/account/billing?plan=solo-dev&interval=yearly");
+    // monthly asked for is kept too, or the page would open on the year; and a link that starts Checkout by itself only
+    // does when it says how the plan is billed: one from before the yearly price quoted the month's
+    expect(await out("plan=solo-dev&interval=monthly&start=1")).toBe("/login?next=/account/billing?plan=solo-dev&interval=monthly&start=1");
+    expect(await out("plan=solo-dev&start=1")).toBe("/login?next=/account/billing?plan=solo-dev");
     const a = await signedIn(t.env);
     const page = await text(call(t.env, "GET", "/account/billing?plan=business&seats=13&interval=yearly", { cookie: a.cookie }));
     expect(page).toContain('<input id="seats-business" type="number" inputmode="numeric" min="5" max="200" step="1" value="13" data-seats="business" data-min="5">');
-    expect(page).toContain('data-interval="business" data-value="yearly"><button type="button" data-set="monthly" aria-pressed="false">Monthly</button><button type="button" data-set="yearly" aria-pressed="true">');
+    expect(page).toContain('id="plans" data-bill="yearly"');
     // 13 seats, yearly: US$10,270 a year
-    expect(page).toContain('<p class="seattotal" aria-live="polite">$10,270 a year</p>');
-    // too few seats: the picker starts at Business's 5, monthly
-    const few = await text(call(t.env, "GET", "/account/billing?plan=business&seats=2", { cookie: a.cookie }));
+    expect(page).toContain('<p class="seattotal" aria-live="polite"><span class="pm">$1,027 a month</span><span class="py">$10,270 a year</span></p>');
+    // too few seats: the picker starts at Business's 5
+    const few = await text(call(t.env, "GET", "/account/billing?plan=business&seats=2&interval=monthly", { cookie: a.cookie }));
     expect(few).toContain('value="5" data-seats="business"');
-    expect(few).toContain('data-interval="business" data-value="monthly"');
-    expect(few).toContain('<p class="seattotal" aria-live="polite">$395 a month</p>');
+    expect(few).toContain('id="plans" data-bill="monthly"');
+    expect(few).toContain('<p class="seattotal" aria-live="polite"><span class="pm">$395 a month</span>');
   });
 
   it("a paid Pro or Business account: the status line says the price; Pro moves to Business; a server with PLAN_GATES open says it sells nothing", async () => {

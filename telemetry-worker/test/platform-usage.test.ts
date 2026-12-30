@@ -1,5 +1,5 @@
 // The day's budget of one app, the database's size, and the limiter asked before a body is read (src/platform/usage.ts,
-// ingest.ts admit; migration 0061): what a flood with a public key can make the shared database hold, write or parse.
+// ingest.ts admit; migration 0062): what a flood with a public key can make the shared database hold, write or parse.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handle, type Env } from "../src/collector.js";
 import { createProject, resetTokenCache, type D1Like } from "../src/dashboard.js";
@@ -198,7 +198,7 @@ describe("takeRoom: one app's budget of the day", () => {
     for (const t of FREE) expect((await takeRoom(sql.api, t, [all()], LATER)).room, t).toBe("all");
   });
 
-  it("lets everything through when the counter cannot be used (before migration 0061)", async () => {
+  it("lets everything through when the counter cannot be used (before migration 0062)", async () => {
     const sql = d1();
     sql.db.exec("DROP TABLE platform_usage");
     expect(await takeRoom(sql.api, TOK, [all()], NOW)).toMatchObject({ room: "all", dropped: {} });

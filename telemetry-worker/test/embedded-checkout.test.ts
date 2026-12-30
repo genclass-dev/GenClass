@@ -471,7 +471,7 @@ describe("GET /account/billing/start: the checkout on genclass.dev (heading from
           }
           if (given !== "team") continue;
           // Solo Dev given, Startup wanted: its checkout opens at once, as it did
-          const up = await call(env, "GET", "/account/billing?plan=startup&start=1", { cookie: ada.cookie });
+          const up = await call(env, "GET", "/account/billing?plan=startup&start=1&interval=monthly", { cookie: ada.cookie });
           if (keys === LIVE) expect(await up.text()).toMatch(/<button[^>]*data-plan="business" data-pick/);
           else expect(up.headers.get("location")).toBe("/account/billing/start?plan=startup");
           const s = fakeStripe();
@@ -502,8 +502,34 @@ describe("GET /account/billing/start: the checkout on genclass.dev (heading from
     const r = await call(env, "GET", "/account/billing?plan=startup&start=1&seats=12&interval=yearly", { cookie: ada.cookie });
     expect(r.status).toBe(302);
     expect(r.headers.get("location")).toBe("/account/billing/start?plan=startup&seats=12&interval=yearly");
+    expect((await call(env, "GET", "/account/billing?plan=solo-dev&start=1&interval=monthly", { cookie: ada.cookie })).headers.get("location")).toBe("/account/billing/start?plan=solo-dev");
+    // a link that does not say how it is billed (one from before the yearly price) opens the choice, on yearly
+    const old = await call(env, "GET", "/account/billing?plan=solo-dev&start=1", { cookie: ada.cookie });
+    expect(old.status).toBe(200);
+    expect(await old.text()).toMatch(/data-bill="yearly"/);
     // and a plain visit starts nothing
     expect((await call(env, "GET", "/account/billing?plan=startup", { cookie: ada.cookie })).status).toBe(200);
+  });
+
+  it("billed yearly: the year's price in the terms and in what the form asks for, and the same checkout by the month one click away (and back)", async () => {
+    const { env } = setup(EMBEDDED);
+    const ada = await signedIn(env);
+    const shop = await createApp(env, ada.cookie, "Shop");
+    const year = await text(call(env, "GET", "/account/billing/start?plan=solo-dev&interval=yearly", { cookie: ada.cookie }));
+    expect(year).toContain("</time>. Then $250 a year, first charged that day. Cancel anytime in your dashboard.</p>");
+    expect(year).toContain('<p class="lead other"><a href="/account/billing/start?plan=solo-dev">Or $25 a month</a></p>');
+    expect(cfgOf(year)).toEqual({ key: PK, body: { plan: "team", interval: "yearly" }, alt: { h: "Start Solo Dev", p: "$250 a year. Cancel anytime in your dashboard." } });
+    const month = await text(call(env, "GET", "/account/billing/start?plan=solo-dev", { cookie: ada.cookie }));
+    expect(month).toContain('<p class="lead other"><a href="/account/billing/start?plan=solo-dev&#38;interval=yearly">Or $250 a year</a></p>');
+    // the seats and the app it was started from stay
+    const team = await text(call(env, "GET", `/account/billing/start?plan=startup&seats=8&interval=yearly&project=${shop.id}`, { cookie: ada.cookie }));
+    expect(team).toContain(`<p class="lead other"><a href="/account/billing/start?plan=startup&#38;seats=8&#38;project=${shop.id}">Or $632 a month for 8 seats</a></p>`);
+    expect(team).toContain("$6,320 a year for 8 seats.");
+    // what the page sends makes a checkout at the year's price, with the trial
+    const s = fakeStripe();
+    const r: any = await (await call(env, "POST", "/api/billing/checkout", { body: cfgOf(year).body, cookie: ada.cookie, fetch: s.fetch })).json();
+    expect(r.trial_days).toBe(solo.trial_days);
+    expect([...s.sessions.values()].at(-1)!.metadata).toMatchObject({ genclass_plan: "team", genclass_price: solo.stripe_lookup_keys.yearly });
   });
 
   it("every link and button that starts a checkout follows the key: with it, this page; without it, what they did before (the plan page opens Stripe's own page)", async () => {
@@ -521,7 +547,7 @@ describe("GET /account/billing/start: the checkout on genclass.dev (heading from
         expect(html).toContain('location.href = start; return; }');
         expect(html).toContain('.then(function(j){ location.href = j.url || start; }');
       }
-      const start = await call(env, "GET", "/account/billing?plan=solo-dev&start=1", { cookie: ada.cookie });
+      const start = await call(env, "GET", "/account/billing?plan=solo-dev&start=1&interval=yearly", { cookie: ada.cookie });
       return {
         glance: glance.action.href,
         cli: /"checkout_url":"([^"]*)"/.exec(cli)?.[1] ?? null,
@@ -530,7 +556,8 @@ describe("GET /account/billing/start: the checkout on genclass.dev (heading from
         app: cfgOf(pages[1]!).embedded ?? null,
       };
     };
-    const page = "/account/billing/start?plan=solo-dev";
+    // yearly, the default wherever a plan has a yearly price; the page itself has the monthly price one click away
+    const page = "/account/billing/start?plan=solo-dev&interval=yearly";
     const with_ = await at(EMBEDDED);
     expect(with_).toEqual({ glance: page, cli: `https://genclass.dev${page}`, start: page, plans: ["team", "business"], app: ["team", "business"] });
     const without = await at(LIVE);

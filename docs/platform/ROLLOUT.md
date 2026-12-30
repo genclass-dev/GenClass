@@ -9,8 +9,9 @@ Three things to know first:
 - **Go back by deploying the old commit, never with `wrangler rollback`.** A rollback changes the code but keeps the
   new every-minute cron, and the old code answers a cron it does not know with its whole daily clean-up, every minute.
   If it was used by mistake: check out the old commit and run `npx --yes wrangler@4 triggers deploy` at once.
-- **The migrations only make new tables and indexes.** The code that is live today ignores them, each file can be run
-  again, and none depends on another. So they can stay when the code goes back.
+- **The platform's migrations only make new tables and indexes.** The code that is live today ignores them, each file
+  can be run again, and none depends on another. So they can stay when the code goes back. (`0052` is `main`'s: it adds
+  one column to `accounts`, can stay too, and cannot be run a second time by hand.)
 - **D1 holds 10 GB and no more**, and the same database holds accounts and billing. The platform stops itself at 7 GB
   (`src/platform/usage.ts`), so look at the size before starting.
 
@@ -24,13 +25,17 @@ Three things to know first:
 3. The Cloudflare account is on Workers Paid: Free allows five crons an account and far fewer database queries a
    request.
 4. All checks on the pull request are green.
+5. `main`'s yearly prices (2026-12-29) go live with this deploy when they are not live already. They have two steps of
+   their own before it: migration `0052_billing_interval.sql`, which step 3 below applies with the others, and the yearly
+   price in Stripe (`telemetry-worker/README.md`, "Version 11"). Without that price, Checkout for a year of Solo Dev
+   answers 503.
 
 ## The steps
 
 | | do | then check | to go back |
 |---|---|---|---|
 | 1 | `npx --yes wrangler@4 d1 time-travel info genclass-dashboard` | write the bookmark down | nothing changed |
-| 2 | `npx --yes wrangler@4 d1 migrations list genclass-dashboard --remote` | exactly `0052` to `0061` are listed; stop if there is any other | nothing changed |
+| 2 | `npx --yes wrangler@4 d1 migrations list genclass-dashboard --remote` | `0053` to `0062` are listed, and `0052_billing_interval.sql` too when `main`'s yearly prices are not live yet (see above); stop if there is any other | nothing changed |
 | 3 | `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote` | the first query below gives 29; a dashboard still opens; an app's events still count | leave the tables |
 | 4 | `npx --yes wrangler@4 deploy --dry-run` | it builds; note the size | nothing changed |
 | 5 | `npx --yes wrangler@4 deploy`, and in the same hour genclass-site's `/privacy` alone, saying what `PRIVACY.md` says since the merge | "After the deploy" below, all of it, within ten minutes; `/privacy` names errors, traces and logs | check out the old commit, `npx --yes wrangler@4 deploy`, and see that three crons are left |

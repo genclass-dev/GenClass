@@ -1,5 +1,5 @@
 // Release health: the releases an app's records name, when each was first and last seen and deployed, and how its
-// sessions ended (docs/platform/PROTOCOL.md 2.6; migrations/0055_monitors_releases.sql). From these come a release's
+// sessions ended (docs/platform/PROTOCOL.md 2.6; migrations/0056_monitors_releases.sql). From these come a release's
 // crash-free share, its errored share and its adoption (its share of the app's sessions in the last 24 hours).
 //
 // Invariants:
@@ -18,7 +18,7 @@
 // - Bounded work. recordRelease: 1 batch of 5 statements; markDeploy: 1 of 4. recordSessions: with session ids, 2
 //   reads at once first (their state, the ids kept today); then 1 batch of at most 12 (the release's 5, 1 for the
 //   days, 1 for the hours and 5 for the sessions with an id). A database without platform_usage (before migration
-//   0061) answers the batch with an error once, and it is sent again without the counters.
+//   0062) answers the batch with an error once, and it is sent again without the counters.
 //   listReleases: 1 batch of 3 reads. releaseOrder: 1 read. sweepReleases: 1 batch of 5. sweepSessionState: 1 batch of
 //   2, at most SESSION_SWEEP_MAX rows. forgetReleases: 1 batch of 3 and 1 statement. Every statement binds at most 96
 //   values (recordSessions passes its rows as one JSON value).
@@ -31,10 +31,10 @@
 // at most the overlap too high. A window that holds the update but not the start counts that session's crash alone.
 //
 // Sessions with an id (a Sentry SDK's single sessions; model.ts PSession.sid). The first record of an id counts one
-// session at its outcome and keeps that outcome in session_state (migrations/0060) for SESSION_STATE_DAYS; a later
+// session at its outcome and keeps that outcome in session_state (migrations/0061) for SESSION_STATE_DAYS; a later
 // record moves it only to a worse outcome (ok, then errored, then crashed or abnormal), on the release and the day it
 // was counted on, so each session is counted once at its worst outcome, whatever its first record said. A record whose
-// id is no longer kept counts as a new session. Without the table (a database before migration 0060) these records
+// id is no longer kept counts as a new session. Without the table (a database before migration 0061) these records
 // count as the Updates rule above says, and so do sessions whose id is new once an app has SESSION_IDS_DAY (20,000)
 // new ids kept that UTC day: they are counted, only their ids are not kept.
 //
@@ -166,7 +166,7 @@ function releaseStmts(db: D1Like, token: string, release: string, now: Date, env
 }
 
 /**
- * Send a batch that counts in platform_usage. A database without that table (before migration 0061) refuses the whole
+ * Send a batch that counts in platform_usage. A database without that table (before migration 0062) refuses the whole
  * batch, so nothing of it was stored: it is sent again without the counters, and no record is lost.
  */
 async function sendCounted(db: D1Like, make: (counted: boolean) => D1Stmt[]): Promise<unknown[]> {
@@ -460,7 +460,7 @@ export async function sweepReleases(db: D1Like, now: Date, keepDays: number): Pr
 /**
  * The retention of session ids: those first counted more than SESSION_STATE_DAYS days before `now` are deleted, at
  * most `max` of them per call (SESSION_SWEEP_MAX by default), the oldest first; `more` says that old ones are left and
- * the sweep should be called again. One batch of 2 statements. A database without the table (before migration 0060)
+ * the sweep should be called again. One batch of 2 statements. A database without the table (before migration 0061)
  * has nothing to delete.
  */
 export async function sweepSessionState(db: D1Like, now: Date, max: number = SESSION_SWEEP_MAX): Promise<{ more: boolean }> {

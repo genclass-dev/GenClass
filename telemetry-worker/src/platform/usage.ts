@@ -1,4 +1,4 @@
-// What each app used of the platform today (platform_usage, migrations/0061): the limits that hold for an app as a
+// What each app used of the platform today (platform_usage, migrations/0062): the limits that hold for an app as a
 // whole, and for the database every customer shares. A project key is public and a flood can come from many addresses,
 // so the limiter per address (ingest.ts) does not bound what one app can make D1 hold or write; this does.
 //
@@ -20,7 +20,7 @@
 //   limit (the limit is in the statement's own WHERE); no text of a record is kept here.
 // - Only what is kept is counted: past the day's budget a request adds its errors' and check-ins' share, not the spans
 //   that are dropped, so that a flood of one kind does not use up the room kept for the other.
-// - A counter that cannot be read or written (a database before migration 0061, a D1 error) refuses nothing: the
+// - A counter that cannot be read or written (a database before migration 0062, a D1 error) refuses nothing: the
 //   stores' own limits still hold, and a counter must never lose an app's records.
 // - What an isolate knows to be past a limit costs no D1 query for AGAIN_MS; then it asks again (an app may have been
 //   given an account meanwhile, or the database room).

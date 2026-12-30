@@ -1922,7 +1922,7 @@ describe("accounts: deleting an account", () => {
     expect(sql.rows("SELECT slug FROM monitors WHERE token = ?", anon.token)).toEqual([{ slug: "nightly" }]);
   });
 
-  it("a database without the platform's settings table (migration 0058 not applied) still deletes the account", async () => {
+  it("a database without the platform's settings table (migration 0059 not applied) still deletes the account", async () => {
     const { env, sql } = setup();
     const { cookie, account } = await signedIn(env);
     const anon = (await (await call(env, "POST", "/api/projects", { body: { name: "Old app" }, origin: null })).json()) as any;

@@ -23,7 +23,7 @@
 //   release with at least REGRESSION_MIN_SAMPLES (100) samples in REGRESSION_DAYS (30), and by more than 4 standard
 //   errors (perf.ts regressions).
 //
-// Quiet periods (platform_alerts, migration 0059), claimed in one statement per alert, so two requests at once send
+// Quiet periods (platform_alerts, migration 0060), claimed in one statement per alert, so two requests at once send
 // one alert: an issue rule at most once per (app, rule, issue) per QUIET_MS (an hour); a job's problem once per change
 // of the job's own state, as monitors.ts read it in the statement that changed it (MonitorChange.was; failed and
 // timed-out are both "failing", missed its own): monitors.ts reports those once per run, so a run in the state the
