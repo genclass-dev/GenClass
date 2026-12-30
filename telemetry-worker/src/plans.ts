@@ -338,6 +338,21 @@ export function pitchLines(plan: Plan): string[] {
  * with the plan's id (`?plan=team`, the links sent before 2026-11-13) still works (planFromParam).
  */
 export const planParam = (plan: Plan): string => plan.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+/**
+ * The checkout page on genclass.dev for a plan (src/billing.ts checkoutStart): ?plan= as links name it, and as given,
+ * the seats, yearly billing, an offer link's code, the app's plan page it was started from and the page check to go
+ * back to. The page itself checks each of them again.
+ */
+export function checkoutPath(plan: Plan, o: { seats?: number | null; yearly?: boolean; offer?: string | null; project?: string | null; next?: string | null } = {}): string {
+  const q = new URLSearchParams({ plan: planParam(plan) });
+  if (o.seats) q.set("seats", String(o.seats));
+  if (o.yearly) q.set("interval", "yearly");
+  if (o.offer) q.set("offer", o.offer);
+  if (o.project) q.set("project", o.project);
+  if (o.next) q.set("next", o.next);
+  return `/account/billing/start?${q}`;
+}
 /**
  * The names plans had before, as links name them (planParam): Pro is Solo Dev and Business is Startup since 2026-11-29
  * (the owner), so `?plan=pro` and `?plan=business` in links already sent still reach the same plan.
@@ -589,6 +604,13 @@ export function better(a: Access, b: Access): Access {
   if (a.source !== b.source) return a.source === "paid" || b.source !== "paid" ? a : b;
   return a.seats === null || (b.seats !== null && a.seats >= b.seats) ? a : b;
 }
+
+/**
+ * GenClass gave the account `plan` or one that includes more (a grant by hand or an event code's; a server with its
+ * plans open): nothing of `plan` is left to sell to it, so no page offers it and no checkout opens for it. A plan listed
+ * after the grant's is still for sale.
+ */
+export const givenPlan = (a: Access, plan: Plan): boolean => (a.source === "comp" || a.source === "open") && rank(a.plan) >= rank(plan);
 
 /** The columns a project's own plan is read from (migration 0016). */
 export const PROJECT_PLAN_COLUMNS = "id, token, created, plan, stripe_mode, subscription_status, comp_until, comp_plan";

@@ -99,7 +99,7 @@ import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planBy
 import { trialFor } from "./billing.js";
 import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
-import { cancelForDeletion } from "./stripe.js";
+import { cancelForDeletion, checkoutHref } from "./stripe.js";
 import { forgetInstall, installOf, installsOf, installsOfAccount } from "./installs.js";
 import { forgetMilestones, lookAround } from "./milestones.js";
 import { putWins } from "./wins.js";
@@ -2154,7 +2154,8 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   const cli = !!cliRow;
   const { repo, reviewed } = ghRead;
   const first = own.find((p) => p.id === (own.length ? oldest?.id : undefined)) ?? own[0] ?? mine[0] ?? null;
-  const start = plan ? `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1` : null;
+  // the checkout on genclass.dev itself (src/billing.ts checkoutStart), or the plan page that opens Stripe's own
+  const start = plan ? checkoutHref(c.env, plan) : null;
   // Free counts as having the plan when its file gives what Pro gave (entitlement `cli`: plans.json version 10)
   const paid = access.source !== null || !!team || hasCli(access);
   // the runtime is in an app once it sends pages, or once the command (signed in from a terminal) put an app in the account
