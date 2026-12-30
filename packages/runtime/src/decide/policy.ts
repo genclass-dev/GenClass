@@ -320,8 +320,10 @@ export class RateLimiter {
     this.ts = this.ts.filter((x) => x > t - 60_000);
     if (this.ts.length >= L.perMinute) return "perMinute";
     if (subject !== undefined) {
-      const s = (this.bySubject.get(subject) ?? []).filter((x) => x > t - 60_000);
-      this.bySubject.set(subject, s);
+      // a subject with no action is not added: checks before holding run for every held subject
+      const prev = this.bySubject.get(subject);
+      const s = (prev ?? []).filter((x) => x > t - 60_000);
+      if (prev) this.bySubject.set(subject, s);
       if (s.length >= L.perSubject) return "perSubject";
     }
     if (this.session >= L.perSession) return "perSession";

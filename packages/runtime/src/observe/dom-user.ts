@@ -23,6 +23,8 @@ interface UserSink {
   ambientKind?(): string | null;
   /** Kind of the op whose code is running synchronously right now, or null. */
   runningKind?(): string | null;
+  /** A trusted input event began a new task: drop the op the last task left ambient (CONTRACT §3). */
+  newTask(): void;
 }
 
 const INTERACTIVE = "button,a,input,select,textarea,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=option],[role=switch],[contenteditable=''],[contenteditable=true]";
@@ -416,6 +418,12 @@ export function installDomUser(g: Record<string, unknown>, sink: UserSink): (() 
       /* a root that cannot be listened on is not observed */
     }
   };
+  // The visitor's input is a new task, which the browser may run before the clock's afterTask flush: the op a response
+  // left ambient for its own task is not its cause (CONTRACT §3). Only trusted events (an app's dispatchEvent runs in
+  // its own task's chain), only types a page never fires synchronously (not focus), and ahead of the recording
+  // listeners (a recorded key or click makes its own op ambient).
+  const tick = (e: Event) => void (e.isTrusted && sink.newTask());
+  for (const t of ["keydown", "keyup", "pointerdown", "pointermove", "pointerup", "wheel", "scroll"]) guarded.unshift([t, tick]);
   const ADOPT_ON = ["focusin", "pointerdown", "mousedown", "click", "input", "keydown"];
   for (const t of ADOPT_ON) root.addEventListener(t, adopt, opts);
   for (const [t, fn] of guarded) root.addEventListener(t, fn, optsOf(t));

@@ -25,14 +25,14 @@ export function startAnalytics(rt: RuntimeImpl, on: unknown): AnalyticsStatus {
     enabled: false,
     reason: "option" as string | undefined,
     start(): boolean {
-      const t = rt.telemetry;
+      const t = rt.telemetry as TelemetryClient | undefined;
       if (!s.enabled) {
-        s.reason = !t?.enabled ? "telemetry-off" : t.token || t.endpoint != DEFAULT_TELEMETRY_ENDPOINT ? undefined : "no-token";
+        s.reason = !t?.enabled || t.stopped ? "telemetry-off" : t.token || t.endpoint != DEFAULT_TELEMETRY_ENDPOINT ? undefined : "no-token";
         if (!s.reason) {
           s.enabled = true;
           const n = ++gen;
           (analyticsRegistry.loader ?? (() => import("./index.js") as Promise<AnalyticsChunk>))().then(
-            (m) => void (n == gen && (c = m.startAnalytics(rt, t as TelemetryClient, ignoredEvent, DATA_LIKE))),
+            (m) => void (n == gen && (c = m.startAnalytics(rt, t!, ignoredEvent, DATA_LIKE))),
             () => {
               s.enabled = false;
               s.reason = "error";
@@ -46,6 +46,8 @@ export function startAnalytics(rt: RuntimeImpl, on: unknown): AnalyticsStatus {
       gen++;
       c?.stop();
       c = null;
+      // the visit entry, also one an earlier page load left (ANALYTICS.md section 1.2)
+      rt.unstore("local", "genclass.analytics.");
       if (s.enabled) {
         s.enabled = false;
         s.reason = "stopped";

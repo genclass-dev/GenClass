@@ -36,6 +36,11 @@ export interface Controller {
   proceeded?(action?: string | null): boolean;
   /** A queued decision about this subject is no longer worth computing (delivered, superseded, aborted). */
   stale?(): boolean;
+  /**
+   * Gate steps 1–3 checked again when the answer arrives (a subject decided in the background can change meanwhile):
+   * a block found then counts like TriggerOpts.block.
+   */
+  block?(): TriggerOpts["block"];
 }
 
 export interface TriggerOpts {
@@ -47,6 +52,11 @@ export interface TriggerOpts {
    * waited for its body to be read): holdBudgetMs is a ceiling on its total added latency.
    */
   heldSince?: number;
+  /**
+   * Gate steps 1–3 for a trigger with no subject op (an inconsistency): set when an op that is protected,
+   * cross-origin or under an off/observe route scope wrote what its actions would change. Nothing non-passive runs.
+   */
+  block?: "protected" | "cross-origin" | "scope" | null;
 }
 
 export interface EndOpts {
@@ -76,6 +86,8 @@ export interface NetHost {
    * waits for anything, so it is sent at once (also before its body is read for its identity).
    */
   mayHold?(op: OpRec): boolean;
+  /** The hold budget in ms (policy.holdBudgetMs): a wait before a held subject is decided never exceeds it. */
+  holdBudgetMs?(): number;
   /** A request's scope (protect, labels, correlation), or "ignore": pass-through, no op (OPTIONS-SPEC §4.4). */
   scopeOf?(r: { url: string; method: string; channel: "fetch" | "xhr" | "ws" | "sse"; headers?: Record<string, string> }): OpScope | "ignore";
   trigger(spec: SubjectSpec, ctl: Controller, opts: TriggerOpts): void;

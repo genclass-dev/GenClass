@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { setup } from "./helpers.js";
 
 describe("context propagation (CONTRACT §3)", () => {
@@ -131,5 +131,38 @@ describe("context propagation (CONTRACT §3)", () => {
     await s.clock.advance(100);
     expect(ran).toBe(5);
     expect([...s.rt.ops.byId.values()].filter((o) => o.kind === "timer").length).toBe(0);
+  });
+});
+
+describe("browserClock.afterTask: the ambient op ends before the page's queued tasks run (CONTRACT §3)", () => {
+  it("flushes through scheduler.postTask at user-blocking priority where the browser has it, the message as the fallback", async () => {
+    vi.resetModules();
+    const posted: { fn: () => void; o: unknown }[] = [];
+    vi.stubGlobal("window", globalThis); // the browser path (MessageChannel), not Node's setImmediate
+    vi.stubGlobal("scheduler", {
+      postTask(fn: () => void, o: unknown) {
+        posted.push({ fn, o });
+        return new Promise(() => {});
+      },
+    });
+    try {
+      const { browserClock } = await import("../src/clock.js");
+      const ran: string[] = [];
+      browserClock.afterTask(() => ran.push("a"));
+      browserClock.afterTask(() => ran.push("b"));
+      expect(posted).toHaveLength(1);
+      expect(posted[0]!.o).toEqual({ priority: "user-blocking" });
+      expect(ran).toEqual([]);
+      posted[0]!.fn(); // the browser runs it ahead of normal-priority tasks (a React scheduler slice, a worker message)
+      expect(ran).toEqual(["a", "b"]);
+      // the message posted with it finds nothing left to run; the next task's callbacks run once too
+      await new Promise((r) => setTimeout(r, 5));
+      browserClock.afterTask(() => ran.push("c"));
+      await new Promise((r) => setTimeout(r, 5));
+      expect(ran).toEqual(["a", "b", "c"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });

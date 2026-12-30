@@ -1,5 +1,7 @@
+import { getEventListeners } from "node:events";
 import { describe, expect, it } from "vitest";
-import { FakeClock, ManualDecider, defaultScript, setup } from "./helpers.js";
+import { FakeClock, FakeServer, ManualDecider, ScriptedDecider, defaultScript, makeGlobal, setup } from "./helpers.js";
+import { createRuntime } from "../src/index.js";
 
 /** A small XMLHttpRequest stand-in driven by the fake clock. */
 function makeFakeXHR(clock: FakeClock, handler: (method: string, url: string) => { status: number; body: string; latency: number }) {
@@ -131,7 +133,7 @@ describe("XMLHttpRequest observer (basics)", () => {
  * An XHR stand-in closer to the spec: open() during a request ends it silently (no abort, no loadend), and a
  * re-open inside a readystatechange listener at DONE skips that response's load and loadend (as Chromium does).
  */
-function makeSpecXHR(clock: () => FakeClock, handler: (method: string, url: string) => { status: number; body: string; latency: number }) {
+function makeSpecXHR(clock: () => FakeClock, handler: (method: string, url: string) => { status: number; body: string; latency: number; error?: true }) {
   return class SpecXHR extends EventTarget {
     static sent: string[] = [];
     readyState = 0;
@@ -160,13 +162,13 @@ function makeSpecXHR(clock: () => FakeClock, handler: (method: string, url: stri
       this.timer = clock().setTimeout(() => {
         this.timer = null;
         this.readyState = 4;
-        this.status = r.status;
-        this.responseText = r.body;
+        this.status = r.error ? 0 : r.status;
+        this.responseText = r.error ? "" : r.body;
         this.response = this.responseText;
         this.dispatchEvent(new Event("readystatechange"));
         if (this.gen !== gen) return;
-        // the spec checks the state only after readystatechange: a re-open inside load still gets loadend
-        this.dispatchEvent(new Event("load"));
+        // the spec checks the state only after readystatechange: a re-open inside load or error still gets loadend
+        this.dispatchEvent(new Event(r.error ? "error" : "load"));
         this.dispatchEvent(new Event("loadend"));
       }, r.latency);
     }
@@ -220,6 +222,60 @@ describe("XMLHttpRequest observer: open() on an XHR whose request is still in fl
     const ops = [...s.rt.ops.byId.values()].filter((o) => o.kind === "xhr");
     expect(ops.map((o) => [o.status, o.code])).toEqual([
       ["error", 500],
+      ["ok", 200],
+    ]);
+    expect(s.rt.ops.inFlight.size).toBe(0);
+    expect(s.decider.calls.map((c) => c.trigger).filter((t) => t === "failure" || t === "stall")).toEqual(["failure"]);
+  });
+
+  it("observe: a retry that re-opens in a load listener after a 500: the old request's loadend does not end the retry", async () => {
+    const holder: { clock?: FakeClock } = {};
+    let n = 0;
+    const XHR = makeSpecXHR(() => holder.clock!, () => ({ status: n++ === 0 ? 500 : 200, body: "{}", latency: 50 }));
+    const s = setup({ mode: undefined, observe: { fetch: false, xhr: true }, extraGlobal: { XMLHttpRequest: XHR } });
+    holder.clock = s.clock;
+    const x = new (s.g.XMLHttpRequest as typeof XHR)();
+    const seen: number[] = [];
+    x.addEventListener("load", () => {
+      seen.push(x.status);
+      if (x.status === 500) {
+        x.open("POST", "/api/save");
+        x.send("{}");
+      }
+    });
+    x.open("POST", "/api/save");
+    x.send("{}");
+    await s.clock.advance(60_000);
+    expect(seen).toEqual([500, 200]);
+    const ops = [...s.rt.ops.byId.values()].filter((o) => o.kind === "xhr");
+    expect(ops.map((o) => [o.status, o.code])).toEqual([
+      ["error", 500],
+      ["ok", 200],
+    ]);
+    expect(s.rt.ops.inFlight.size).toBe(0);
+    expect(s.decider.calls.map((c) => c.trigger).filter((t) => t === "failure" || t === "stall")).toEqual(["failure"]);
+  });
+
+  it("observe: a retry that re-opens in an error listener (added before open): the retry is not ended as a network failure", async () => {
+    const holder: { clock?: FakeClock } = {};
+    let n = 0;
+    const XHR = makeSpecXHR(() => holder.clock!, () => (n++ === 0 ? { status: 0, body: "", latency: 50, error: true } : { status: 200, body: "{}", latency: 50 }));
+    const s = setup({ mode: undefined, observe: { fetch: false, xhr: true }, extraGlobal: { XMLHttpRequest: XHR } });
+    holder.clock = s.clock;
+    const x = new (s.g.XMLHttpRequest as typeof XHR)();
+    let loads = 0;
+    x.addEventListener("load", () => loads++);
+    x.addEventListener("error", () => {
+      x.open("GET", "/api/items");
+      x.send();
+    });
+    x.open("GET", "/api/items");
+    x.send();
+    await s.clock.advance(60_000);
+    expect(loads).toBe(1);
+    const ops = [...s.rt.ops.byId.values()].filter((o) => o.kind === "xhr");
+    expect(ops.map((o) => [o.status, o.code])).toEqual([
+      ["error", "network"],
       ["ok", 200],
     ]);
     expect(s.rt.ops.inFlight.size).toBe(0);
@@ -490,6 +546,172 @@ describe("XMLHttpRequest observer: abort() of a request GenClass holds is the ab
   });
 });
 
+describe("XMLHttpRequest observer: Blob bodies are not read (CONTRACT §3 op identity; INTERCEPTION.md)", () => {
+  it("xhr.send(file) never reads the file: an unreadable File causes no unhandled rejection from GenClass", async () => {
+    const holder: { clock?: FakeClock } = {};
+    const XHR = makeFakeXHR({ setTimeout: (fn: () => void, ms: number) => holder.clock!.setTimeout(fn, ms) } as unknown as FakeClock, () => ({ status: 200, body: "{}", latency: 10 }));
+    let reads = 0;
+    // a picked file that was changed on disk since: reading it rejects
+    class StaleFile extends Blob {
+      arrayBuffer(): Promise<ArrayBuffer> {
+        reads++;
+        return Promise.reject(new DOMException("The requested file could not be read", "NotReadableError"));
+      }
+    }
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const s = setup({ mode: undefined, observe: { fetch: false, xhr: true }, extraGlobal: { XMLHttpRequest: XHR } });
+      holder.clock = s.clock;
+      const x = new (s.g.XMLHttpRequest as typeof XHR)();
+      x.open("PUT", "/upload/avatar.png");
+      x.send(new StaleFile(["x".repeat(1000)]));
+      await s.clock.advance(100);
+      await new Promise((r) => setTimeout(r, 0));
+      expect({ reads, unhandled: unhandled.length }).toEqual({ reads: 0, unhandled: 0 });
+      const op = [...s.rt.ops.byId.values()].find((o) => o.kind === "xhr")!;
+      expect([op.status, op.detail]).toEqual(["ok", " 1000 bytes"]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+});
+
+describe("XMLHttpRequest observer: a completion listener that is no longer registered is not kept alive (CONTRACT §3)", () => {
+  const hasGc = typeof (globalThis as { gc?: unknown }).gc === "function";
+  const gcTwice = async () => {
+    const gc = (globalThis as { gc?: () => void }).gc!;
+    for (let i = 0; i < 3; i++) {
+      await new Promise((r) => setImmediate(r));
+      gc();
+    }
+  };
+  class PlainXHR extends EventTarget {
+    readyState = 0;
+    status = 0;
+    responseType = "";
+    responseText = "";
+    response = "";
+    open() {
+      this.readyState = 1;
+    }
+    send() {}
+    abort() {}
+    setRequestHeader() {}
+    getResponseHeader() {
+      return null;
+    }
+    getAllResponseHeaders() {
+      return "";
+    }
+  }
+
+  it.skipIf(!hasGc)("observe: listeners removed, run once, or whose signal aborted, on one reused XHR, are collected", async () => {
+    const s = setup({ mode: undefined, observe: { fetch: false, xhr: true }, extraGlobal: { XMLHttpRequest: PlainXHR } });
+    const x = new (s.g.XMLHttpRequest as typeof PlainXHR)();
+    x.open();
+    // in a plain function, so no closure stays in the async test's own frame
+    const round = (t: EventTarget, refs: Record<string, WeakRef<object>[]>, i: number) => {
+      const big = new Array(10_000).fill(i);
+      const removed = () => big.length;
+      const once = () => big.length + 1;
+      const onSignal = () => big.length + 2;
+      refs.removed.push(new WeakRef(removed));
+      refs.once.push(new WeakRef(once));
+      refs.signal.push(new WeakRef(onSignal));
+      t.addEventListener("load", removed);
+      t.removeEventListener("load", removed);
+      t.addEventListener("progress", once, { once: true });
+      t.dispatchEvent(new Event("progress"));
+      const ac = new AbortController();
+      t.addEventListener("loadend", onSignal, { signal: ac.signal });
+      ac.abort();
+    };
+    const wrapped = { removed: [], once: [], signal: [] };
+    const plain = { removed: [], once: [], signal: [] };
+    const control = new EventTarget();
+    for (let i = 0; i < 20; i++) round(x, wrapped, i);
+    for (let i = 0; i < 20; i++) round(control, plain, i);
+    await gcTwice();
+    const alive = (refs: Record<string, WeakRef<object>[]>) => Object.fromEntries(Object.entries(refs).map(([k, r]) => [k, r.filter((w) => w.deref()).length]));
+    // the same as on a plain EventTarget (Node itself keeps the last listener registered with a signal)
+    expect(alive(wrapped)).toEqual(alive(plain));
+    expect(alive(plain).removed + alive(plain).once).toBe(0);
+  });
+
+  it("observe: nothing of GenClass's listens on the app's AbortSignal, which may live as long as the page", async () => {
+    const s = setup({ mode: undefined, observe: { fetch: false, xhr: true }, extraGlobal: { XMLHttpRequest: PlainXHR } });
+    const page = new AbortController();
+    let ran = 0;
+    const refs: WeakRef<object>[] = [];
+    const round = (X: typeof PlainXHR) => {
+      const x = new X();
+      refs.push(new WeakRef(x));
+      x.open();
+      x.addEventListener("load", () => ran++, { signal: page.signal, once: true });
+      x.addEventListener("loadend", () => ran++, { signal: page.signal });
+      for (const t of ["load", "loadend"]) x.dispatchEvent(new Event(t));
+    };
+    // (Node's own EventTarget listens on the signal, weakly)
+    for (let i = 0; i < 20; i++) round(class extends PlainXHR {});
+    const native = getEventListeners(page.signal, "abort").length;
+    for (let i = 0; i < 20; i++) round(s.g.XMLHttpRequest as typeof PlainXHR);
+    expect([ran, getEventListeners(page.signal, "abort").length]).toEqual([80, 2 * native]);
+    if (hasGc) {
+      await gcTwice();
+      expect(refs.filter((r) => r.deref()).length).toBeLessThanOrEqual(1);
+    }
+    page.abort();
+  });
+
+  it("the same listener added again, with other options, runs as often as without GenClass", async () => {
+    type L = () => void;
+    const cases: Record<string, (x: EventTarget, l: L, go: () => void) => void> = {
+      "added, added with once, run, removed, run": (x, l, go) => (x.addEventListener("load", l), x.addEventListener("load", l, { once: true }), go(), x.removeEventListener("load", l), go()),
+      "added, added with once, run, added, run": (x, l, go) => (x.addEventListener("load", l), x.addEventListener("load", l, { once: true }), go(), x.addEventListener("load", l), go()),
+      "added with once, added, run, run": (x, l, go) => (x.addEventListener("load", l, { once: true }), x.addEventListener("load", l), go(), go()),
+      "once, run, once again, run, run": (x, l, go) => (x.addEventListener("load", l, { once: true }), go(), x.addEventListener("load", l, { once: true }), go(), go()),
+      "added, added with a signal that aborts, run": (x, l, go) => {
+        const c = new AbortController();
+        x.addEventListener("load", l);
+        x.addEventListener("load", l, { signal: c.signal });
+        c.abort();
+        go();
+      },
+      "added with a signal, added, aborted, run, added, run": (x, l, go) => {
+        const c = new AbortController();
+        x.addEventListener("load", l, { signal: c.signal });
+        x.addEventListener("load", l);
+        c.abort();
+        go();
+        x.addEventListener("load", l);
+        go();
+      },
+      "added with a signal, aborted, added, run, removed, run": (x, l, go) => {
+        const c = new AbortController();
+        x.addEventListener("load", l, { signal: c.signal });
+        c.abort();
+        x.addEventListener("load", l);
+        go();
+        x.removeEventListener("load", l);
+        go();
+      },
+    };
+    for (const mode of [undefined, "guard"] as const) {
+      const s = setup({ mode, observe: { fetch: false, xhr: true }, extraGlobal: { XMLHttpRequest: PlainXHR } });
+      for (const [name, f] of Object.entries(cases)) {
+        const runs = (x: EventTarget): number => {
+          let n = 0;
+          f(x, () => void n++, () => x.dispatchEvent(new Event("load")));
+          return n;
+        };
+        expect([mode, name, runs(new (s.g.XMLHttpRequest as typeof PlainXHR)())]).toEqual([mode, name, runs(new EventTarget())]);
+      }
+    }
+  });
+});
+
 /**
  * An XHR stand-in with browser-like on* handlers: accessors on the prototype, called by a listener the object
  * registers itself (as the platform does), so a handler runs only if it is the one stored there.
@@ -564,7 +786,9 @@ function makeHandlerXHR(clock: () => FakeClock) {
   return HXHR;
 }
 
-describe("XMLHttpRequest observer: after disable(), listeners behave as without GenClass (CONTRACT §13)", () => {
+describe("XMLHttpRequest observer: after disable() or a new runtime, listeners and ops behave as without GenClass (CONTRACT §13)", () => {
+  const observe = { fetch: false, xhr: true, user: false, errors: false, nav: false, storage: false, perf: false, websocket: false, timers: false };
+
   it("observe: after disable(), re-adding the same load listener on a reused XHR runs it once per response, and removing it runs it no more", async () => {
     const holder: { clock?: FakeClock } = {};
     const XHR = makeHandlerXHR(() => holder.clock!);
@@ -595,6 +819,44 @@ describe("XMLHttpRequest observer: after disable(), listeners behave as without 
     await s.clock.advance(20);
     runs.push(n);
     expect(runs).toEqual([1, 1, 0]);
+  });
+
+  it("observe: destroy() then a new runtime: an XHR object used under both ends every op of the new one, and its listeners and on* handlers run once", async () => {
+    const clock = new FakeClock();
+    const XHR = makeHandlerXHR(() => clock);
+    const g = makeGlobal(new FakeServer(clock), { XMLHttpRequest: XHR });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mk = () => createRuntime({ clock, global: g, decider: new ScriptedDecider(), report: "silent", observe }) as any;
+    const a = mk();
+    const x = new XHR();
+    const log: string[] = [];
+    const onLoad = () => log.push("listener");
+    x.addEventListener("load", onLoad);
+    x.onload = () => log.push("old handler");
+    x.open();
+    x.send();
+    await clock.advance(20);
+    a.destroy();
+    const b = mk();
+    log.length = 0;
+    for (let i = 0; i < 3; i++) {
+      x.addEventListener("load", onLoad);
+      x.open();
+      x.send();
+      await clock.advance(20);
+    }
+    // the handler's own listener was registered first, by the object itself
+    expect(log).toEqual(["old handler", "listener", "old handler", "listener", "old handler", "listener"]);
+    log.length = 0;
+    x.onload = () => log.push("new handler");
+    x.open();
+    x.send();
+    await clock.advance(20);
+    expect(log).toEqual(["new handler", "listener"]);
+    const ops = [...b.ops.byId.values()].filter((o: { kind: string }) => o.kind === "xhr");
+    expect(ops.map((o: { status: string }) => o.status)).toEqual(["ok", "ok", "ok", "ok"]);
+    expect(b.ops.inFlight.size).toBe(0);
+    b.destroy();
   });
 });
 

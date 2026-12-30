@@ -287,3 +287,60 @@ describe("atoms and the mutation pipeline (CONTRACT §4)", () => {
     expect(rt.hub.field("cart.items")!.hist[0].delta).toMatch(/^a:\+/);
   });
 });
+
+describe("in-place updaters where writes cannot be held (CONTRACT §4, §0.5: never make a correct app worse)", () => {
+  // With policy.holdWrites, a functional update that may be held must not change live state before its decision, so
+  // an updater that mutates the stored object in place is detached into a copy and the live object restored. Where
+  // the write's effective mode is observe (a sampled-out session, an observe route, a tripped breaker) or its writer
+  // is protected, nothing can hold it: the app's own object must keep the update, as without GenClass.
+  async function inPlace(o: Parameters<typeof setup>[0], protect = false) {
+    const s = setup({ triage: "always", ...o, ...(protect ? { requests: { protect: ["/api/cart"] } } : {}) });
+    s.server.on("POST", "/api/cart", { body: { ok: true }, latency: 10 });
+    const cart = s.rt.atom("cart", { items: [1] });
+    await s.rt.op("load", async () => {
+      await Promise.resolve();
+    });
+    await s.clock.flush();
+    let seen: { items: number[] } | undefined;
+    const write = () => {
+      seen = cart.get();
+      cart.update((c) => {
+        c.items.push(2);
+        return c;
+      });
+    };
+    if (protect) void s.fetch("/api/cart", { method: "POST" }).then(write);
+    else
+      void s.rt.op("resp", async () => {
+        await Promise.resolve();
+        write();
+      });
+    await s.clock.advance(2000);
+    return { seen: seen!, cart, rt: s.rt };
+  }
+
+  it("a sampled-out session (sample: 0): the app's object keeps the update", async () => {
+    const { seen, cart } = await inPlace({ sample: 0 });
+    expect(seen.items).toEqual([1, 2]);
+    expect(cart.get()).toBe(seen);
+  });
+
+  it("an observe route: the app's object keeps the update", async () => {
+    const { seen, cart } = await inPlace({ routes: [{ match: "/search", mode: "observe" }] });
+    expect(seen.items).toEqual([1, 2]);
+    expect(cart.get()).toBe(seen);
+  });
+
+  it("a write by a protected request's chain: the app's object keeps the update", async () => {
+    const { seen, cart } = await inPlace({}, true);
+    expect(seen.items).toEqual([1, 2]);
+    expect(cart.get()).toBe(seen);
+  });
+
+  it("control: in guard the same write may be held, so it is detached (the store gets the update, the live object is restored)", async () => {
+    const { seen, cart } = await inPlace({});
+    expect(seen.items).toEqual([1]);
+    expect(cart.get().items).toEqual([1, 2]);
+    expect(cart.get()).not.toBe(seen);
+  });
+});

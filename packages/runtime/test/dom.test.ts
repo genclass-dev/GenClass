@@ -312,6 +312,45 @@ describe("DOM user-action observer", () => {
   });
 });
 
+describe("context propagation ends where a new input task begins (CONTRACT §3)", () => {
+  let rt: RuntimeImpl | null = null;
+  afterEach(() => {
+    rt?.destroy();
+    rt = null;
+  });
+  const fire = (type: string, init: Record<string, unknown>, trusted: boolean) => {
+    const ev = type.startsWith("key") ? new KeyboardEvent(type, { bubbles: true, ...init }) : type === "scroll" ? new Event(type) : new MouseEvent(type, { bubbles: true, ...init });
+    Object.defineProperty(ev, "isTrusted", { value: trusted });
+    document.body.dispatchEvent(ev);
+  };
+
+  it("a trusted input event the observer does not record drops the op the last task left ambient; app-dispatched ones keep it", async () => {
+    page(`<input id="q">`);
+    const clock = new FakeClock();
+    rt = createRuntime({ clock, global: window, decider: new ScriptedDecider(), report: "silent", observe: { ...OFF, user: true } }) as RuntimeImpl;
+    const ui = rt.atom("ui", 0);
+    let n = 0;
+    const types = ["pointerdown", "pointermove", "pointerup", "wheel", "scroll", "keydown", "keyup"];
+    for (const t of types) document.body.addEventListener(t, () => ui.set(++n), { capture: false });
+    const writer = () => rt!.history().filter((e) => e.kind === "state" && e.name === "ui").at(-1)!.op;
+    for (const t of types) {
+      // a response settled (here: runtime.op): its op stays ambient until the clock's afterTask flush, which in a
+      // browser is a later task, so input tasks can come first
+      await rt.op("load", () => undefined);
+      fire(t, { key: "a" }, false); // dispatched by the app's continuation: same task, same chain
+      expect(rt.ops.get(writer()!)?.name, t).toBe("load");
+      fire(t, { key: "a" }, true); // the visitor's input: a new task, no cause
+      expect(writer(), t).toBeUndefined();
+      await clock.flush();
+    }
+    // a recorded key still makes its own user op the cause
+    await rt.op("load", () => undefined);
+    fire("keydown", { key: "Enter" }, true);
+    expect(rt.ops.get(writer()!)?.kind).toBe("user");
+    await clock.flush();
+  });
+});
+
 describe("browser globals are restored by destroy()", () => {
   it("fetch, XMLHttpRequest, history, Storage, WebSocket, timers", () => {
     const w = window as unknown as Record<string, unknown>;

@@ -440,6 +440,17 @@ export function connectAgent(runtime: Runtime | null | undefined, opts: AgentOpt
     rec.sent(op);
     if ((op.attempt ?? 1) === 1) reqCount.set(op.name, (reqCount.get(op.name) ?? 0) + 1);
   };
+  // the app aborted a request whose response was held (an XHR's event, a fetch's onAbandon): dropped, never delivered
+  const dropped = (op: OpRec): void => {
+    if (!live) return;
+    try {
+      sched.ended(op.id, true);
+      rec.endedWithout(op, true);
+    } catch {
+      /* recording never breaks the page */
+    }
+    unsettle();
+  };
   const onEvent = (e: RtEvent, backfill = false): void => {
     if (!live) return;
     const touched = seen.has(e.seq);
@@ -456,12 +467,8 @@ export function connectAgent(runtime: Runtime | null | undefined, opts: AgentOpt
         if (op && NET.has(op.kind) && !op.genclass) sent(op);
       } else if (e.kind === "state") rec.wrote(e, backfill);
       else if (e.kind === "custom" && e.name === "xhr.aborted-while-held") {
-        // the app aborted an XHR whose response the schedule held: it is dropped, never delivered
         const op = ops.get(e.op);
-        if (op) {
-          sched.ended(op.id);
-          rec.endedWithout(op);
-        }
+        if (op) dropped(op);
       } else if (e.kind === "error") {
         if (backfill) rec.error(e);
         else {
@@ -603,6 +610,8 @@ export function connectAgent(runtime: Runtime | null | undefined, opts: AgentOpt
         landed();
       });
     };
+    const op = o.op;
+    op.onAbandon = () => dropped(op);
     // protected requests and routes in mode "off" are never held by the runtime; the schedule leaves them alone too
     if (!holdProtected && (o.op.scope?.protected || o.op.scope?.mode === "off")) sched.pass(o.op, deliver);
     else sched.gate(o.op, deliver);

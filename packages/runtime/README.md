@@ -529,13 +529,14 @@ observing with no download and no worker.
   stores.
 - **The discard mark lasts 10 s.** After a `discard`, writes by operations chained from the discarded one (a
   `setTimeout`-driven poll, a saga) to the protected fields are also dropped for 10 s, even when they carry fresh
-  data. The marks also outlive `rt.pause()` and `setMode("observe")`.
+  data. While GenClass may not act (`rt.pause()`, `setMode("observe")`,
+  `rt.disable()`), those writes apply.
 - **`defer` waits.** A delivery may be deferred twice, each time until the related operations finish, at most the hold
-  budget in all. A deferred WebSocket/EventSource message holds back the messages queued behind it, and is still
-  dispatched if
-  the app closed the socket meanwhile. EventSource `open` events are not kept in order behind held messages. XHR
+  budget in all. A deferred WebSocket/EventSource message holds back the messages queued behind it; if the app calls
+  `close()` meanwhile, they reach it first, inside that call. EventSource `open` events are not kept in order behind held messages. XHR
   listeners of a held response or failure run after the original dispatch: `e.currentTarget` is the `xhr` object, but
-  `e.eventPhase` is 0.
+  `e.eventPhase` is 0. A listener GenClass did not wrap (added before it loaded, or with
+  `EventTarget.prototype.addEventListener`) hears a held response at once, before the held ones.
 - **`retry` (heal) with the text model trusts HTTP semantics.** It is offered for idempotent methods, and for POST / PATCH
   only with an idempotency key (`policy.idempotencyHeaders`). An endpoint that is not idempotent despite its method (a `PUT`
   that appends) can still be retried. With GenClass 1 (`1.0.0`) a write without a key is sent again only when the server said when
@@ -1051,7 +1052,7 @@ import { configureStore } from "@reduxjs/toolkit";
 import { genclassEnhancer } from "@genclass/runtime/redux";
 const store = configureStore({ reducer, enhancers: (e) => e().concat(genclassEnhancer(rt, { name: "app" })) });
 
-// Zustand
+// Zustand (with immer, put genclass outside it: genclass(rt, "board")(immer(creator)))
 import { create } from "zustand";
 import { genclass } from "@genclass/runtime/zustand";
 type Board = { cards: string[]; add(card: string): void };

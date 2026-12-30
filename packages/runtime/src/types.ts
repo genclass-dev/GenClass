@@ -425,6 +425,11 @@ export interface AdapterHandle<T> {
    * (called synchronously when the write is not held, later when it is, never when it is discarded).
    */
   propose(w: { fn?: (prev: T) => T; value?: T; commit: (next: T) => void }): void;
+  /**
+   * Apply the store's held or queued writes now, in order (policy.holdWrites), before the adapter writes the library
+   * store itself without propose(): a hold never reorders the app's writes. Optional: absent on older runtimes.
+   */
+  flush?(): void;
   dispose(): void;
 }
 
@@ -1512,18 +1517,20 @@ export interface AnalyticsStatus {
   readonly enabled: boolean;
   /**
    * Off: "option" (not turned on), "telemetry-off" (telemetry is off: an opt-out, Global Privacy Control, a local
-   * host), "no-token" (no app token and the default endpoint), "stopped" (`stop()`), "error" (the analytics code did
-   * not load).
+   * host, or the runtime was disabled or destroyed), "no-token" (no app token and the default endpoint), "stopped"
+   * (`stop()`), "error" (the analytics code did not load).
    */
   readonly reason?: string;
   /**
    * Start recording now (after the visitor consented, or to turn analytics on without the init option). Returns
-   * whether they are on; does nothing while telemetry is off or without a token.
+   * whether they are on; does nothing while telemetry is off, without a token, or once the runtime was disabled or
+   * destroyed.
    */
   start(): boolean;
   /**
    * Stop recording, drop the counts not sent yet and remove the visit entry from `localStorage` (the visitor withdrew
-   * consent). `start()` turns it on again.
+   * consent), also one an earlier page load left while analytics are not running in this one. `start()` turns it on
+   * again.
    */
   stop(): void;
 }
@@ -1532,18 +1539,24 @@ export interface AnalyticsStatus {
 export interface WatchStatus {
   readonly enabled: boolean;
   /**
-   * Off: "option" (not turned on), "telemetry-off", "no-token", "stopped" (`stop()`), "error" (the code did not load
-   * or 3 sends failed in a row), "plan" (the app's plan records no more this month, or the collector has no Live
-   * Watch), "unavailable" (the collector did not answer), "sampled-out" (`sample`), "too-big" (a page over 25,000
-   * nodes), "limit" (an hour or 8 MB in one recording), "automation" (a crawler or an automated browser),
-   * "unsupported", "no-crypto".
+   * Off: "option" (not turned on), "telemetry-off" (also once the runtime was disabled or destroyed), "no-token",
+   * "stopped" (`stop()`), "error" (the code did not load or 3 sends failed in a row), "plan" (the app's plan records
+   * no more this month, or the collector has no Live Watch), "unavailable" (the collector did not answer),
+   * "sampled-out" (`sample`), "too-big" (a page over 25,000 nodes), "limit" (an hour or 8 MB in one recording),
+   * "automation" (a crawler or an automated browser), "unsupported", "no-crypto".
    */
   readonly reason?: string;
   /** The tab's recording id while one runs (the dashboard's Recordings list shows it). */
   readonly recording: string | null;
-  /** Start recording (after the visitor consented). Returns whether it is on; nothing while telemetry is off. */
+  /**
+   * Start recording (after the visitor consented). Returns whether it is on; nothing while telemetry is off or once the
+   * runtime was disabled or destroyed.
+   */
   start(): boolean;
-  /** Stop recording and remove the tab's recording entry (the visitor withdrew consent). `start()` turns it on again. */
+  /**
+   * Stop recording and remove the tab's recording entry (the visitor withdrew consent), also when nothing recorded in
+   * this page load. `start()` turns it on again, as a new recording.
+   */
   stop(): void;
 }
 

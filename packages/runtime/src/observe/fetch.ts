@@ -245,7 +245,8 @@ export function graphql(s: string): { said: number; name: string; asks: boolean 
   return name ? { said, name, asks } : undefined;
 }
 
-export function bodyInfo(body: unknown, host: Pick<NetHost, "redact" | "uniqueId">): BodyInfo {
+/** `readBlob` false: a Blob is not read, for a caller that would not use the identity its bytes give. */
+export function bodyInfo(body: unknown, host: Pick<NetHost, "redact" | "uniqueId">, readBlob = true): BodyInfo {
   if (body === undefined || body === null) return { key: "", bytes: 0, replayable: true, summary: "" };
   if (typeof body === "string") {
     const key = body.length <= 256 ? "s:" + body : body.length <= STRING_BODY_MAX ? `S:${fnv1a(body)}:${body.length}` : host.uniqueId();
@@ -272,7 +273,7 @@ export function bodyInfo(body: unknown, host: Pick<NetHost, "redact" | "uniqueId
   }
   if (typeof Blob !== "undefined" && body instanceof Blob) {
     const info: BodyInfo = { bytes: body.size, replayable: true, summary: `${body.size} bytes` };
-    if (body.size > IDENTITY_BODY_MAX) info.key = host.uniqueId();
+    if (!readBlob || body.size > IDENTITY_BODY_MAX) info.key = host.uniqueId();
     else info.pending = body.arrayBuffer().then((b) => bytesKey(new Uint8Array(b)));
     return info;
   }
@@ -481,7 +482,7 @@ export function installFetch(host: NetHost): (() => void) | null {
         method = input.method;
         rawUrl = input.url;
         keepalive = !!(input as { keepalive?: boolean }).keepalive;
-        if (!(init && "body" in init) && method !== "GET" && method !== "HEAD" && input.body) bodyKnown = false;
+        if (!(init && "body" in init) && method !== "GET" && method !== "HEAD" && input.body !== null) bodyKnown = false; // (undefined: Firefox, which has no Request.body)
       } else rawUrl = typeof input === "string" ? input : String(input);
       if (init?.method) method = String(init.method);
       if (init && "body" in init) {
@@ -521,6 +522,7 @@ export function installFetch(host: NetHost): (() => void) | null {
       scope = sc;
     }
     let parsed: ParsedRequest;
+    let fresh = false;
     const replay: ReplaySource = { bytes: null, meta: null };
     try {
       let b: BodyInfo;
@@ -559,11 +561,13 @@ export function installFetch(host: NetHost): (() => void) | null {
       const names = headerNames(input, init);
       if (names.length) parsed.meta.headers = names;
       if (init?.signal) parsed.meta.signal = true;
+      fresh = /^(no-|reload)/.test(String(init?.cache ?? (input as Request).cache));
     } catch {
       return nativeFetch(input, init);
     }
     const req = parsed.meta;
     const op = host.startOp("fetch", req.signature, { detail: parsed.detail, method: req.method, url: req.url, part: req.part, pass: req.pass, asks: req.asks, ...(req.identity ? { identity: req.identity } : {}), ...(scope ? { scope } : {}) });
+    op.fresh = fresh;
     return runRequest(op, parsed, input, init, replay, !keepalive);
   }
 
@@ -585,7 +589,8 @@ export function installFetch(host: NetHost): (() => void) | null {
   function runRequest(op: OpRec, parsed: ParsedRequest, input: unknown, init: Record<string, unknown> | undefined, replay: ReplaySource, gateRequest: boolean): Promise<Response> {
     const req = parsed.meta;
     return new Promise<Response>((resolve, reject) => {
-      const signal = (init?.signal ?? (isRequestLike(input) ? input.signal : undefined)) as AbortSignal | undefined;
+      // (`signal: null` takes the Request's own signal off the call)
+      const signal = (init?.signal !== undefined ? init.signal : isRequestLike(input) ? input.signal : undefined) as AbortSignal | null | undefined;
       let answered = false;
       let sent = false;
       let cancelStall: () => void = () => undefined;
@@ -692,7 +697,11 @@ export function installFetch(host: NetHost): (() => void) | null {
                 // held: an app that gives the request up meanwhile hears it at once, as from the native fetch
                 // (a timeout that only the hold let run out does not turn an answer that was there in time into an error)
                 if (!answered) {
-                  heard = () => (R && buf?.kind === "body" && (signal!.reason as { name?: string } | undefined)?.name === "TimeoutError" ? answer(makeResponse(R, buf, "held")) : onAbort());
+                  heard = () => {
+                    if (R && buf?.kind === "body" && (signal!.reason as { name?: string } | undefined)?.name === "TimeoutError") return answer(makeResponse(R, buf, "held"));
+                    onAbort();
+                    sendOp.onAbandon?.();
+                  };
                   signal?.addEventListener?.("abort", heard, { once: true } as AddEventListenerOptions);
                 }
               } else answer(res);
@@ -830,7 +839,7 @@ export function installFetch(host: NetHost): (() => void) | null {
               });
             }
             if (action === "serve_cached") {
-              const b = host.cache.get(req.identity);
+              const b = host.cache.get(req.identity, op);
               if (!b || !R) throw new Error("no cached response");
               const out = makeResponse(R, b, "cached");
               handled = true;
@@ -849,7 +858,7 @@ export function installFetch(host: NetHost): (() => void) | null {
         run: (action): ActionEffect | Promise<ActionEffect> => {
           if (answered) throw new Error("already delivered");
           if (action === "serve_cached") {
-            const b = host.cache.get(req.identity);
+            const b = host.cache.get(req.identity, op);
             if (!b || !R) throw new Error("no cached response");
             const out = makeResponse(R, b, "cached");
             inOrder(() => host.emit("stall.answered", {}, op), () => answer(out));
@@ -904,7 +913,7 @@ export function installFetch(host: NetHost): (() => void) | null {
             return { changed: `Did not send ${opLabel(op)}; answered 503 (x-genclass: blocked).` };
           }
           if (action === "serve_cached") {
-            const b = host.cache.get(req.identity);
+            const b = host.cache.get(req.identity, op);
             if (!b || !R) throw new Error("no cached response");
             const out = makeResponse(R, b, "cached");
             inOrder(() => host.endOp(op, "ok", { code: b.status, synthetic: true }), () => answer(out));
@@ -961,8 +970,8 @@ export function installFetch(host: NetHost): (() => void) | null {
         else ask();
       };
       if (parsed.pendingIdentity && gateRequest && may && own) {
-        // the identity needs the body: read it first (bounded), then decide
-        within(host, parsed.pendingIdentity, IDENTITY_READ_MS, "").then((id) => {
+        // the identity needs the body: read it first (bounded, also by the hold budget), then decide
+        within(host, parsed.pendingIdentity, Math.min(IDENTITY_READ_MS, host.holdBudgetMs?.() ?? IDENTITY_READ_MS), "").then((id) => {
           host.setIdentity(op, req, id || host.uniqueId());
           gate(true);
         });

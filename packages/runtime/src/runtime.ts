@@ -72,10 +72,10 @@ import { compileMatchers, compileValued, hash32, normalizeRoute, routeMatches, s
 import { browserClock } from "./clock.js";
 import { GenClassUnavailableError } from "./errors.js";
 import { EventLog } from "./trace/events.js";
-import { isRead, OpRegistry, type OpRec, type StartOpts } from "./trace/ops.js";
+import { blockOf, isRead, OpRegistry, type OpRec, type StartOpts } from "./trace/ops.js";
 import { Acts } from "./trace/acts.js";
 import { Context, LazyOp } from "./trace/context.js";
-import { changeKey, StoreHub, toChanges, type MutationRec, type StoreRec, type Verdict } from "./state/hub.js";
+import { changeKey, StoreHub, toChanges, type FieldState, type MutationRec, type StoreRec, type Verdict } from "./state/hub.js";
 import { cloneValue, flatten, normalizeLeafKind, type FieldChange, type Leaf } from "./state/fields.js";
 import { InvariantMiner } from "./state/invariants.js";
 import { Baselines } from "./learn/baselines.js";
@@ -100,13 +100,13 @@ import type { Second } from "./reflex/second.js";
 import type { SenseHost } from "./reflex/sense.js";
 import type { Senses } from "./reflex/senses.js";
 import type { Visit } from "./visit/index.js";
-import type { MessageGate } from "./observe/messages.js";
+import type { MessageDelivery, MessageGate } from "./observe/messages.js";
 import type { Writes } from "./reflex/writes.js";
 import { BUILTIN_ACTIONS, PASSIVE, TRIGGER_ACTIONS } from "./situation/questions.js";
 import { STATE_CHAR_BUDGET } from "./situation/serialize.js";
 import { DeciderQueue, typicalLatency, type DecideResult } from "./decide/decider.js";
-import { aggressivenessLevel, detectionTier, effectiveGates, gate, HOLD_MAX_MS, holdBudget, parseGate, permittedActions, policyConfig, possibleGate, profileGate, reportAt, RateLimiter, restriction, type PolicyConfig } from "./decide/policy.js";
-import { decisionLine, detectionLine, interventionLine, Reporter } from "./decide/report.js";
+import { aggressivenessLevel, detectionTier, effectiveGates, HOLD_MAX_MS, holdBudget, parseGate, permittedActions, policyConfig, possibleGate, profileGate, reportAt, RateLimiter, restriction, type PolicyConfig } from "./decide/policy.js";
+import { Reporter } from "./decide/report.js";
 import type { ActionEffect, Controller, EndOpts, NetHost, TriggerOpts } from "./decide/exec.js";
 import { ResponseCache } from "./observe/cache.js";
 import { COALESCE_MAX_WAIT_MS, installFetch } from "./observe/fetch.js";
@@ -267,6 +267,15 @@ function evalRequest(built: BuiltSituation, priority: number): EvaluateRequest {
   return { trigger: built.spec.trigger, state: sit.state, questions: sit.questions, priority, subject: built.subjectRef, ...(sit.notOffered ? { notOffered: { ...sit.notOffered } } : {}) };
 }
 
+/**
+ * Gate steps 1–3 for whole-store and chain actions: the `why` of the first of `fields` whose last write by an op that
+ * is never acted on (FieldState.blocked) came after `since`, or null.
+ */
+function blockedSince(fields: Iterable<FieldState | undefined>, since: number): TriggerOpts["block"] {
+  for (const f of fields) if (f?.blocked && f.blocked.seq > since) return f.blocked.why;
+  return null;
+}
+
 /** The op a decision's subject is about (its trigger op, a write's cause, an error's ambient op). */
 function subjectOpOf(spec: SubjectSpec): OpRec | null {
   switch (spec.trigger) {
@@ -424,8 +433,10 @@ export class RuntimeImpl implements Runtime {
   private sum!: SummaryTracker;
   private sessionId = "";
   private sessionTags: Record<string, string | number | boolean> = {};
-  /** Held subjects' passive callbacks: released unchanged on disable, breaker trip, hidden tab. */
+  /** Held subjects' passive callbacks, a deferred delivery's release too: released unchanged on disable, breaker trip, hidden tab. */
   private heldPassives = new Set<() => void>();
+  /** The ones released because the tab was hidden: their decisions only report (no late revert). */
+  private hiddenReleased = new WeakSet<() => void>();
   /** Pauses of actions under way (a retry, a delay): over at once when GenClass is turned off. */
   private pauses = new Set<() => void>();
   private learnStore: "local" | "session" | null = null;
@@ -658,7 +669,7 @@ export class RuntimeImpl implements Runtime {
     this.env = this.makeEnv();
     this.hub.hooks = {
       gate: (m) => this.gateMutation(m),
-      mayHold: () => this.hub.holdWrites && this._mode !== "observe" && this.consultable() && this.decider!.status.state !== "loading",
+      mayHold: (op) => this.hub.holdWrites && this.requestHoldable(op),
       observeWrite: (m) => this.observeWrite(m),
       filter: (m) => this.dropFilter(m),
       dropped: (m, dropped, applied) => this.onDropped(m, dropped, applied),
@@ -760,6 +771,10 @@ export class RuntimeImpl implements Runtime {
     const vis = () => {
       // visible again: observe situations deferred while hidden are decided now (a model unloaded meanwhile reloads)
       if (!this.hidden()) return this.wake();
+      // hidden (OPTIONS-SPEC §5.1): what is held goes its way unchanged at once, so nothing waits behind throttled
+      // timers or a throttled worker; the answers can only report (onDecision)
+      for (const p of this.heldPassives) this.hiddenReleased.add(p);
+      this.releaseHeld();
       this.flow((f) => f.onHidden());
       end();
     };
@@ -806,6 +821,22 @@ export class RuntimeImpl implements Runtime {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Consent withdrawn (analytics and Live Watch `stop()`): remove every entry under `prefix`, whatever token wrote it
+   * and whether or not that feature ran in this page load. The runtime's own write: the storage observer skips it.
+   * Internal.
+   */
+  unstore(kind: "local" | "session", prefix: string): void {
+    const st = this.storage(kind);
+    this.selfStorage = true;
+    try {
+      for (const k of Object.keys(st!)) if (k.startsWith(prefix)) st!.removeItem(k);
+    } catch {
+      /* no storage */
+    }
+    this.selfStorage = false;
   }
 
   private newSessionId(): string {
@@ -990,7 +1021,14 @@ export class RuntimeImpl implements Runtime {
   private releaseHolds(): void {
     this.writes?.release();
     this.press?.release();
-    for (const p of [...this.pauses, ...this.heldPassives]) {
+    this.releaseHeld(this.pauses);
+    this.second?.release();
+    this.tellPresses();
+  }
+
+  /** Release what waits for a decision unchanged, after `more`. */
+  private releaseHeld(more: Iterable<() => void> = []): void {
+    for (const p of [...more, ...this.heldPassives]) {
       try {
         p();
       } catch {
@@ -999,8 +1037,6 @@ export class RuntimeImpl implements Runtime {
     }
     this.heldPassives.clear();
     this.late?.release();
-    this.second?.release();
-    this.tellPresses();
     for (const s of this.hub.stores.values()) if (s.queue.length) this.hub.flushQueue(s);
   }
 
@@ -1343,6 +1379,7 @@ export class RuntimeImpl implements Runtime {
             if (!c) return null;
             return c instanceof LazyOp ? "timer" : c.kind;
           },
+          newTask: () => this.ctx.running || this.ctx.clear(),
         }),
       );
     if (on("errors")) tryAdd("errors", () => installErrors(g, this));
@@ -1521,6 +1558,7 @@ export class RuntimeImpl implements Runtime {
       endOp: (op, status, o) => this.endOp(op, status, o),
       gated: (op) => !this.paused && !this.destroyed && !op.genclass && this.enabledState === "on" && op.scope?.mode !== "off",
       mayHold: (op) => this.requestHoldable(op),
+      holdBudgetMs: () => this.holdBudgetMs(),
       scopeOf: (r) => this.scopeOf(r),
       trigger: (spec, ctl, opts) => this.trigger(spec, ctl, opts),
       watchStall: (op, req, ctl) => this.watchStall(op, req, ctl),
@@ -1580,9 +1618,9 @@ export class RuntimeImpl implements Runtime {
       endOp: (op: OpRec, status: OpStatus, eo?: EndOpts) => this.endOp(op, status, eo),
       event: (name: string, data: Record<string, unknown>, op?: OpRec) => this.events.push(this.clock.now(), "custom", name, { op: op?.id, data }),
       deliverMessage: (
-        o: { op: OpRec; channel: "websocket" | "eventsource"; message: { path: string; summary: string }; queuedAhead: number; body?: () => Promise<unknown>; bodyNow?: () => unknown },
+        o: MessageDelivery,
         release: () => void,
-      ) => this.runDelivery(o, release),
+      ) => this.runDelivery(o, release, 0, o.op.start), // held since it arrived: the wait behind a held message counts
       channel: (state: "down" | "up", channel: "websocket" | "eventsource", path: string, code?: number | string) => this.onChannel(state, channel, path, code),
     };
   }
@@ -1894,7 +1932,7 @@ export class RuntimeImpl implements Runtime {
         passive,
         opts,
         subjectOp,
-        block: this.blockOf(subjectOp),
+        block: opts.block || blockOf(subjectOp),
         fn,
         ...(seen !== undefined ? { seen } : {}),
         delivery: spec.trigger === "delivery" && !writesAct() ? spec.op : null,
@@ -1934,7 +1972,7 @@ export class RuntimeImpl implements Runtime {
     // tab (hidden time is idle, OPTIONS-SPEC §4.18): the tab becoming visible asks for the model then (wake)
     if (notReady && !hidden) void this.ready;
     // gate steps 1–3: protected, cross-origin or off/observe-scoped subjects are never acted on (nor held)
-    const block = this.blockOf(subjectOp);
+    const block = opts.block || blockOf(subjectOp);
     this.notOffered(built, block);
     const request = evalRequest(built, opts.priority);
     if (notReady || hidden) {
@@ -1971,13 +2009,16 @@ export class RuntimeImpl implements Runtime {
       this.sum.inc(this.sum.s.denied, "limit:hold");
       return passive();
     }
-    // Never hold when nothing could be done, or when the model is not expected to answer within the hold budget
-    // (decide in the background instead: detection, late revert)
-    const waits = opts.hold && permitted.length > 0 && !this.paused && (quick !== undefined || this.expectedLatency() <= budget);
+    // Never hold when nothing could be done (policy.actionLimits used up: the gate refuses every action), or when the
+    // model is not expected to answer within the hold budget (decide in the background instead: detection, late revert)
+    const could = opts.hold && permitted.length > 0;
+    const limited = could && this.rate.check(t0, this.subjectKeys(spec)[0]) !== null;
+    const waits = could && !limited && !this.paused && (quick !== undefined || this.expectedLatency() <= budget);
     // A delivery that does not wait while its chain's writes can still be discarded or late-reverted by their own
     // decisions (guard, heal: it was not held only because the model would not answer in time): those writes are
     // decided on their own, as before, and the delivery itself only when a question forces it (covering nothing).
-    const apart = !waits && writesAct();
+    // Not when the limits stopped the hold: the delivery is decided in the background then, as below.
+    const apart = !waits && !limited && writesAct();
     if (apart && !built.forced && !overlapped && this.triage !== "always") return passive();
     // Otherwise (observe, no permitted action) it is decided in the background: while that decision is pending, its
     // chain's predicted writes are covered by it (no second, mutation decision about the same writes). Registered
@@ -2323,6 +2364,8 @@ export class RuntimeImpl implements Runtime {
     const apart = st.told === false;
     const offered = built.actions.map((a) => ({ name: a.name, tier: a.tier }));
     const gates = this.withPossible(this.gatesAt(trigger, this.effectiveAggr(subjectOp), effMode), st.detectOnly && !st.loading ? "observe" : effMode);
+    // gate steps 1–3: the block at the trigger, or one the subject gained while the decision was made in the background
+    const block = st.block || ctl.block?.();
     const gin = {
       actions: offered,
       probabilities,
@@ -2335,15 +2378,16 @@ export class RuntimeImpl implements Runtime {
       expected: diagnosisProbabilities.expected,
       kind: gates.kind,
       ...(gates.tauGain !== undefined ? { tauGain: gates.tauGain } : {}),
-      ...(st.block ? { block: st.block } : {}),
+      ...(block ? { block } : {}),
       ...(subjectKey !== undefined ? { subject: subjectKey } : {}),
     };
-    const g = gate(this.policy, this.rate, gin);
+    const sit = this.sit!; // (it built the situation)
+    const g = sit.gate(this.policy, this.rate, gin);
     // shadow (OPTIONS-SPEC §4.6): the same answer through gate steps 1–6 at a higher mode, dry run
     let shadow: Decision["shadow"];
     if (!apart && this.shadowMode && MODE_RANK[this.shadowMode] > MODE_RANK[effMode]) {
-      const scopeBlock = subjectOp?.scope && (subjectOp.scope.mode === "off" || subjectOp.scope.mode === "observe") ? "scope" : null;
-      const sg = gate(this.policy, this.rate, { ...gin, mode: this.shadowMode, ...(st.block ?? scopeBlock ? { block: (st.block ?? scopeBlock)! } : {}) });
+      // gin carries the block (trigger() adds an off/observe-scoped subject's "scope" to it)
+      const sg = sit.gate(this.policy, this.rate, { ...gin, mode: this.shadowMode });
       const sa = sg.candidate ?? top;
       const stier = built.actions.find((a) => a.name === sa)?.tier ?? "passive";
       if (stier !== "passive" || sg.run) {
@@ -2353,7 +2397,7 @@ export class RuntimeImpl implements Runtime {
     }
     if (g.limitKind) this.onLimit(g.limitKind, subjectKey ?? built.situation.subject);
     let reason: string | null = g.reason;
-    if (reason && st.loading && effMode !== "observe" && !st.block) reason = "the model was still loading";
+    if (reason && st.loading && effMode !== "observe" && !block) reason = "the model was still loading";
     let run: string | null = g.run;
     let late = false;
     // the subject already went its way (write applied, response delivered, request sent): an action now is late
@@ -2368,7 +2412,8 @@ export class RuntimeImpl implements Runtime {
     const custom = run ? built.actions.find((a) => a.name === run)?.custom : undefined;
     // a delivery that was already released can only take the passive action (custom actions included)
     if (run && proceeded && (!custom || trigger === "delivery")) {
-      if (run === "discard" && ctl.revert && ctl.revertable) {
+      const hiddenRelease = this.hiddenReleased.has(passive);
+      if (run === "discard" && ctl.revert && ctl.revertable && !hiddenRelease) {
         // late revert: the write already applied; revert exactly that write when nothing depends on it
         const why = ctl.revertable();
         if (why) {
@@ -2376,7 +2421,7 @@ export class RuntimeImpl implements Runtime {
           run = null;
         } else late = true;
       } else {
-        reason = st.waits ? "the decision arrived after the hold budget expired" : "the subject was not held (decided in the background)";
+        reason = hiddenRelease ? "the tab was hidden" : st.waits ? "the decision arrived after the hold budget expired" : "the subject was not held (decided in the background)";
         run = null;
       }
     }
@@ -2386,6 +2431,7 @@ export class RuntimeImpl implements Runtime {
     }
     const decisionId = `d${++this.nextDecision}`;
     // onBeforeAction (OPTIONS-SPEC §4.7): the app's synchronous last veto; its time counts against the hold budget
+    let hookMs = 0;
     if (run && this.onBeforeAction) {
       const rtier = (built.actions.find((a) => a.name === run)?.tier ?? "guard") as "guard" | "heal";
       const req: ActionRequest = { action: run, tier: rtier, trigger, subject: built.situation.subject, diagnosis, p: probabilities[run] ?? 0, decisionId };
@@ -2401,7 +2447,7 @@ export class RuntimeImpl implements Runtime {
         veto = true;
         this.warn(`onBeforeAction threw (${(e as Error)?.message ?? e}); the action is vetoed.`);
       }
-      const hookMs = this.clock.now() - h0;
+      hookMs = this.clock.now() - h0;
       if (hookMs > 5 && this.clock.now() - this.hookWarnedAt > 60_000) {
         this.hookWarnedAt = this.clock.now();
         this.warn(`onBeforeAction took ${hookMs} ms (keep it under 5 ms: it adds latency to held requests).`);
@@ -2410,10 +2456,13 @@ export class RuntimeImpl implements Runtime {
         run = null;
         reason = "vetoed";
       } else if (veto) reason = "would-veto";
-      if (run && st.waits && !late && st.budget !== undefined && latencyMs + hookMs > st.budget) {
-        run = null;
-        reason = "limit:hold";
-      }
+    }
+    // the hold budget is a hard ceiling (OPTIONS-SPEC §4.9): a held subject whose answer (plus the hook) came past it
+    // is released unchanged, also when the budget timer that releases it has not run yet (a long task, a hidden tab's
+    // throttled timers)
+    if (run && st.waits && !late && st.budget !== undefined && latencyMs + hookMs > st.budget) {
+      run = null;
+      reason = "limit:hold";
     }
     if (trigger === "press" && st.told === undefined) this.sum.decision(latencyMs); // (one that is not waited for, and so not counted there)
     if (!run && reason && !apart) this.sum.inc(this.sum.s.denied, reason.startsWith("the model") ? "expected" : reason.split(" ")[0]);
@@ -2541,7 +2590,7 @@ export class RuntimeImpl implements Runtime {
     while (this.explainMap.size > DECISIONS_KEPT * 2) this.explainMap.delete(this.explainMap.keys().next().value!);
     this.events.push(now, "decision", trigger, { data: { id: decision.id, diagnosis, action, executed: decision.executed } });
     if (this.debug) this.log(`decision ${decision.id}`, decision);
-    const report = () => this.emitReport({ kind: "detect", message: detectionLine(decision), decision });
+    const report = () => this.emitReport({ kind: "detect", message: sit.detectionLine(decision), decision });
     const shadowed = () => {
       if (!shadow) return;
       this.fire("shadow", { decisionId: decision.id, ...shadow });
@@ -2663,7 +2712,7 @@ export class RuntimeImpl implements Runtime {
       this.events.push(record.at, "action", action, { data: { text: record.changed, id: record.id, decision: decision.id, ok: record.ok } });
       const tell = () => {
         this.fire("act", record);
-        this.emitReport({ kind: "intervene", message: interventionLine(decision, record), decision, action: record });
+        this.emitReport({ kind: "intervene", message: sit.interventionLine(decision, record), decision, action: record });
       };
       if (cut) this.whenStaying(cut, (stays) => stays && tell());
       else tell();
@@ -2780,7 +2829,7 @@ export class RuntimeImpl implements Runtime {
         // have proceeded already (a write that applied cannot be discarded by a custom action)
         const sop = subjectOpOf(built.spec);
         const em = this.effectiveMode(sop);
-        if (this.paused || em === "off" || this.blockOf(sop) || restriction(this.policy, em as Mode, { name, tier: b.tier }) !== null) return false;
+        if (this.paused || em === "off" || blockOf(sop) || restriction(this.policy, em as Mode, { name, tier: b.tier }) !== null) return false;
         if (ctl.proceeded?.()) return false;
         const t = this.clock.now();
         const key = this.subjectKeys(built.spec)[0];
@@ -3075,6 +3124,8 @@ export class RuntimeImpl implements Runtime {
       /** The same body, synchronously, when it is already in memory. */
       bodyNow?: () => unknown;
       h?: LateHandle;
+      /** Set here (a push message): release it now, unchanged (MessageDelivery). */
+      letGo?: () => void;
     },
     release: () => void,
     defers = 0,
@@ -3191,10 +3242,10 @@ export class RuntimeImpl implements Runtime {
           // the wait is part of the hold: it never exceeds what is left of the hold budget
           const remaining = Math.max(0, this.holdBudgetMs() - (t0 - since));
           const wait = this.waitOps(related, remaining);
-          // (turned off meanwhile, it goes at once; `late` knows of an answer)
+          // (turned off or the tab hidden meanwhile, it goes at once; `late` knows of an answer)
           if (!o.h || !this.late) {
-            this.pauses.add(rel);
-            void wait.then(() => this.pauses.delete(rel));
+            this.heldPassives.add(rel);
+            void wait.then(() => this.heldPassives.delete(rel));
           }
           const left = () => Math.max(0, this.holdBudgetMs() - (this.clock.now() - since));
           return (late ? wait.then(() => this.late!.handled(related, Math.min(60, left()))) : wait).then(() => {
@@ -3209,13 +3260,16 @@ export class RuntimeImpl implements Runtime {
         throw new Error(`unsupported action ${action}`);
       },
     };
+    o.letGo = ctl.passive;
     // text fields the user typed into after this op started: salient only if the body would replace that text (F2)
     const typed = matched.filter((p) => typeof this.hub.valueAt(p) === "string" && this.hub.writesSince(p, op.startSeq).some((h) => h.user && !this.inChainOf(op, h.writer) && holdsTyped(this.ops.get(h.root), h.after)));
     const always = this.triage === "always" || this.standing.some((q) => q.always && q.on.includes("delivery"));
+    /** While held, a wait for the body is bounded by what is left of the hold budget too. */
+    const bodyWait = () => Math.min(BODY_WAIT_MS, Math.max(0, this.holdBudgetMs() - (this.clock.now() - since)));
     if (!conflicts.length && !typed.length && !always) {
       if (!late) return rel();
       // nothing GenClass can see of the state conflicts, but requests of the same resource overlap (src/reflex/late.ts)
-      return this.late!.run(late, rel, this.deliveryHoldable(op, matched, defers, since, late), BODY_WAIT_MS, o.body, (hold) =>
+      return this.late!.run(late, rel, this.deliveryHoldable(op, matched, defers, since, late), bodyWait(), o.body, (hold) =>
         this.trigger(spec, ctl, { hold, priority: 2, heldSince: since }),
       );
     }
@@ -3298,6 +3352,7 @@ export class RuntimeImpl implements Runtime {
       return;
     }
     // read the body first (a clone, bounded in time)
+    const wait = background ? BODY_WAIT_MS : bodyWait();
     timer = this.clock.setTimeout(() => {
       timer = null;
       // Only a pending local change or typed text (no newer data): only the body can tell whether the delivery
@@ -3313,7 +3368,7 @@ export class RuntimeImpl implements Runtime {
         return;
       }
       finish(undefined);
-    }, BODY_WAIT_MS);
+    }, wait);
     // the delivery's chain is about to write: decide now, without the body (see finalizeDeliveries). Without newer
     // data, only the body could tell whether it puts back what a pending local change replaced or replaces typed
     // text (F1/F2): the delivery is not decided then, and its chain's writes are decided on their own (mutation
@@ -3342,7 +3397,7 @@ export class RuntimeImpl implements Runtime {
    */
   private deliveryHoldable(op: OpRec, matched: string[], defers: number, since: number, late: LateInfo | null): boolean {
     const mode = this.effectiveMode(op);
-    if (mode === "off" || mode === "observe" || this.paused || this.decider?.status.state !== "ready" || this.blockOf(op) || this.hidden()) return false;
+    if (mode === "off" || mode === "observe" || this.paused || this.decider?.status.state !== "ready" || blockOf(op) || this.hidden()) return false;
     const permitted = (name: string, tier: Tier) => tier !== "passive" && restriction(this.policy, mode, { name, tier }) === null;
     let any = false;
     for (const name of TRIGGER_ACTIONS.delivery) {
@@ -3358,20 +3413,22 @@ export class RuntimeImpl implements Runtime {
     }
     // custom actions: their applicable() needs the situation, so a permitted one counts as possible
     if (!any) any = this.customActions.some((d) => d.on.includes("delivery") && permitted(d.name, d.tier ?? "heal"));
-    // the hold budget is a ceiling on the delivery's total added latency, deferred re-decisions included
-    const budget = this.holdBudgetMs() - (defers > 0 ? this.clock.now() - since : 0);
+    // the hold budget is a ceiling on the delivery's total added latency, deferred re-decisions and the wait of a
+    // push message queued behind a held one included (since = when it arrived; now for a fresh delivery)
+    const budget = this.holdBudgetMs() - (this.clock.now() - since);
     return any && budget > 0 && (!!this.decider.now || this.expectedLatency() <= budget);
   }
 
   /**
-   * Whether a request could wait for its decision at all (fetch reads a Request body for its identity only then):
-   * never in observe mode or while paused, hidden or the model is not ready, nor for a protected, cross-origin or
-   * off/observe-scoped op. Conservative: trigger() may still decide not to hold it.
+   * Whether a request or a store write could wait for its decision at all (fetch reads a Request body for its identity
+   * only then; an in-place updater is detached only then): never where the op's effective mode is observe or off
+   * (route scope, sample, breaker) or while paused, hidden or the model is not ready, nor for a protected,
+   * cross-origin or off/observe-scoped op. Conservative: trigger() may still decide not to hold it.
    */
-  private requestHoldable(op: OpRec): boolean {
+  private requestHoldable(op: OpRec | null): boolean {
     if (!this.consultable() || this.hidden() || this.decider?.status.state !== "ready") return false;
     const mode = this.effectiveMode(op);
-    return mode !== "off" && mode !== "observe" && !this.blockOf(op);
+    return mode !== "off" && mode !== "observe" && !blockOf(op);
   }
 
   /** Whether a write's own decision could still change it (discard while held, late revert once applied). */
@@ -3493,6 +3550,10 @@ export class RuntimeImpl implements Runtime {
       x = this.ops.get(x.cause);
     }
     if (!x || !x.discardMark || x.discardMark.until < now) return null;
+    // the mark continues an action: once interventions are off for it (pause(), observe, `enabled` false, the
+    // breaker's cap, rt.disable()) its chain's later writes apply unchanged
+    const em = this.effectiveMode(x);
+    if (em === "off" || !this.writesCanAct(em)) return null;
     const mark = x.discardMark;
     const drop = new Set<string>();
     for (const c of m.changes) if ((mark.protect.has(c.path) || this.writtenOver(x, c.path)) && !bookkeeping(this.env, x, c, mark.body)) drop.add(c.path);
@@ -3767,6 +3828,13 @@ export class RuntimeImpl implements Runtime {
 
   private raiseInconsistency(vs: Violation[]): void {
     const stores = [...new Set(vs.flatMap((v) => v.fields.map((f) => f.split(".")[0])))];
+    // rollback and resync replace whole stores: when any write to them since the last consistent snapshot was made by
+    // an op that is never acted on (a protected request's response handler, OPTIONS-SPEC §4.4), neither is offered.
+    // The decision is made in the background, so it is checked again when the answer arrives (such a chain can write
+    // meanwhile); the hub keeps each field's last such write, so an earlier one overwritten since, or one whose op
+    // left the registry, still counts. A newer snapshot only has a higher seq: checking since this one covers it.
+    const since = this.lastConsistentSnap?.seq ?? 0;
+    const blocked = () => blockedSince(stores.flatMap((n) => [...(this.hub.get(n)?.fields.values() ?? [])]), since);
     const ctl: Controller = {
       passive: () => undefined,
       run: (action) => {
@@ -3774,8 +3842,9 @@ export class RuntimeImpl implements Runtime {
         if (action === "resync") return this.resync(stores);
         throw new Error(`unsupported action ${action}`);
       },
+      block: blocked,
     };
-    this.trigger({ trigger: "inconsistency", violations: vs }, ctl, { hold: false, priority: 1 });
+    this.trigger({ trigger: "inconsistency", violations: vs }, ctl, { hold: false, priority: 1, block: blocked() });
   }
 
   private raiseTransition(op: OpRec, unusual: ReturnType<Profiles["check"]>, shape: ReturnType<typeof shapeOf>): void {
@@ -3787,6 +3856,7 @@ export class RuntimeImpl implements Runtime {
         if (action === "resync") return this.resync(stores);
         throw new Error(`unsupported action ${action}`);
       },
+      block: () => this.chainBlock(op),
     };
     this.trigger({ trigger: "transition", op, unusual, shape }, ctl, { hold: false, priority: 0 });
   }
@@ -3796,13 +3866,29 @@ export class RuntimeImpl implements Runtime {
     return this.hub.chainOf(this.ops.rootOf(op));
   }
 
+  /** The fields revertChain would restore: written last by the op's root chain, with a known earlier value. */
+  private revertTargets(op: OpRec): ChainWriteInfo[] {
+    return this.chainWrites(op).filter((w) => w.lastIsChain && w.before !== undefined && this.hub.get(w.path.split(".")[0])?.writable);
+  }
+
+  /**
+   * Gate steps 1–3 for revertChain (the error and transition controllers' `block`): a request that is never acted on
+   * (protected, cross-origin, off/observe-scoped; OPTIONS-SPEC §4.4) started by the same user action shares the
+   * chain's root, so restoring the root chain's writes would undo its response handler's writes. The hub keeps each
+   * field's last such write (seq), so one overwritten since by the chain still counts.
+   */
+  private chainBlock(op: OpRec): TriggerOpts["block"] {
+    return blockedSince(this.revertTargets(op).map((w) => this.hub.field(w.path)), this.ops.rootOf(op).startSeq);
+  }
+
   /**
    * Rollback for error/transition triggers: restore exactly the fields the op's own causal chain wrote (and that
    * nobody overwrote since) to their values before the chain's first write. Other chains' writes (user input in
-   * another field, other requests) are never touched. Undo restores the values replaced.
+   * another field, other requests) are never touched, nor are writes by a protected request of the same chain
+   * (the controllers' gate block: chainBlock). Undo restores the values replaced.
    */
   revertChain(op: OpRec, why: string): ActionEffect {
-    const targets = this.chainWrites(op).filter((w) => w.lastIsChain && w.before !== undefined && this.hub.get(w.path.split(".")[0])?.writable);
+    const targets = this.revertTargets(op);
     if (!targets.length) throw new Error("the chain wrote nothing that can be restored");
     const values = new Map<string, { value: unknown; removed: boolean }>();
     const current = new Map<string, { value: unknown; removed: boolean }>();
@@ -4131,16 +4217,6 @@ export class RuntimeImpl implements Runtime {
     return (this.detectOpt ?? (mode === "observe" && this.policy.overrides.report === undefined ? "possible" : "likely")) === "possible";
   }
 
-  /** Gate steps 1–3 for a subject op: protected, cross-origin, or created under an off/observe route scope. */
-  private blockOf(op: OpRec | null | undefined): "protected" | "cross-origin" | "scope" | null {
-    const sc = op?.scope;
-    if (!sc) return null;
-    if (sc.protected) return "protected";
-    if (sc.crossOrigin) return "cross-origin";
-    if (sc.mode === "off" || sc.mode === "observe") return "scope";
-    return null;
-  }
-
   private onLimit(kind: "perMinute" | "perSubject" | "perSession", subject: string): void {
     this.fire("limit", { kind, subject });
     const now = this.clock.now();
@@ -4247,6 +4323,9 @@ export class RuntimeImpl implements Runtime {
         if (w.fn) pw.fn = w.fn as (p: unknown) => unknown;
         else pw.value = w.value;
         hub.propose(s, pw);
+      },
+      flush() {
+        if (hub.holdWrites && s.queue.length) hub.flushQueue(s);
       },
       dispose() {
         if (hub.get(name) === s) hub.unregister(name);
@@ -4594,6 +4673,7 @@ export class RuntimeImpl implements Runtime {
         if (action === "rollback" && op) return this.revertChain(op, "error");
         throw new Error(`unsupported action ${action}`);
       },
+      block: () => (op ? this.chainBlock(op) : null),
     };
     if (op) this.breakerImpl?.error([op, ...this.ops.ancestors(op, 8)].map((x) => x.name));
     this.trigger({ trigger: "error", error: e, op: op ?? null }, ctl, { hold: false, priority: 0 });
@@ -4720,7 +4800,8 @@ export class RuntimeImpl implements Runtime {
     if (!r) return null;
     const d = r.decision;
     // the tier recorded at decision time (the gates it was decided with): the same as the "detect" event and the console
-    const message = r.action ? interventionLine(d, r.action) : d.detection ? detectionLine(d) : decisionLine(d);
+    const sit = this.sit!; // (a decision was made)
+    const message = r.action ? sit.interventionLine(d, r.action) : d.detection ? sit.detectionLine(d) : sit.decisionLine(d);
     const e: Explanation = { message, decision: d, situationText: r.situationText, facts: r.facts, timeline: r.timeline, answers: r.answers, gates: r.gates };
     if (r.action) {
       e.action = r.action;

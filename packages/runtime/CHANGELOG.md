@@ -34,6 +34,50 @@
 - **Text under a dialog is checked once the dialog is gone**, removed or closed, about a second later. It used to wait
   for the next full pass, or was never checked. A repair also stays in place while a dialog or a sticky header is on
   top of it.
+
+What GenClass may change on a page:
+
+- A tab that goes hidden lets go of every request, response and message GenClass holds for a decision at once, unchanged,
+  and of an answer that waits for related requests (`defer`). The late answer is reported and never acts. A retry, a delay
+  or a shared request that was already decided on goes on.
+- `policy.holdBudgetMs` holds in every case: an answer that comes after it no longer delays or drops anything
+  (`limit:hold`), the waits for a body stay inside a budget under 100 ms, and messages queued behind a held one share its budget.
+- Once `policy.actionLimits` are used up, nothing waits for a decision any more.
+- `pause()`, observe and `disable()` also stop an earlier `discard` from dropping later writes.
+- Heal: `rollback` and `resync` never undo what the answer of a protected request wrote, also when the same click sent both.
+- `rollback` restores the right values in stores with more than 32 top-level keys or a dot in a name or a key.
+- `rollback` and deferred writes keep class instances in the app's state. What the app changed inside one, or inside a typed
+  array, without replacing it is not undone.
+- `policy.holdWrites`: an updater that changes the stored object in place keeps that object where nothing can be held.
+- A store whose entries point at each other is copied once for a snapshot, not once per changed entry, and what they share
+  stays shared after a `rollback`.
+- WebSocket and EventSource: when the app calls `close()`, messages GenClass still holds reach the app first, unchanged and
+  in order. Nothing arrives after `close()`, unless the browser refuses the call (a code such as 1001) and the socket stays open.
+- fetch: a read with `cache: "no-store"`, `"reload"` or `"no-cache"` is always sent and never gets a stored or shared answer.
+  Heal no longer offers `serve_cached` for it.
+- fetch: `fetch(request, { signal: null })` is sent even when the Request's own signal is aborted.
+- fetch: in browsers without `Request.body` (Firefox), two Requests with different bodies no longer count as the same.
+- XHR: a Blob or a File is no longer read, which could end in an uncaught `NotReadableError`.
+- XHR: a listener added before GenClass started, or under an earlier runtime that was destroyed, runs once.
+- XHR: a request sent again from a `load` or `error` listener is no longer counted as ended together with the old one.
+- XHR: listeners that were removed or have run as `once` are no longer kept in memory.
+- WebSocket and EventSource: the trace no longer keeps the parsed content of a short message in memory, only its summary.
+- What a response started no longer counts as the cause of the visitor's next input or of React's next work.
+- Zustand: `genclass` inside `immer` keeps immer's draft recipes. Such updates are recorded, never held. Put `genclass`
+  outside for full support.
+- A write to a long list costs less: the rows the old and the new list start and end with are skipped when the two are
+  compared. For 5,000 rows with one replaced, added or removed that comparison went from about 0.4 ms to 0.01 ms (Node 22).
+  Hashing the rows costs the same as before.
+
+Turning things off:
+
+- `runtime.watch.stop()` and `runtime.analytics.stop()` remove what an earlier page load stored in the browser.
+- After `disable()` or `destroy()`, `runtime.watch.start()` and `runtime.analytics.start()` do nothing.
+
+The coding-agent link:
+
+- A fetch the app aborts while its response is held rejects at once and no longer blocks the requests behind it.
+
 The command line:
 
 - `init` puts the script tag after a `<head>` tag that is wrapped over several lines, not above the doctype.

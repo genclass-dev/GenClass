@@ -322,6 +322,9 @@ function steps(env: SitEnv, m: MutationRec): boolean {
   return !!mine && same.length > 0 && same.every((r) => answerOf(env, env.ops.get(r.writer)) !== mine);
 }
 
+/** Whether it can be answered from GenClass's cache: not a fetch that asked past every cache (`cache: "no-store"`, ...). */
+const kept = (env: SitEnv, s: { op: OpRec; req: ReqMeta }): boolean => !s.op.fresh && !!env.cached(s.req.identity);
+
 /** Why a built-in action is not offered for this subject (null when it is). */
 export function builtinUnavailable(env: SitEnv, s: SubjectSpec, name: string): string | null {
   const why = (ok: boolean, reason: string): string | null => (ok ? null : reason);
@@ -351,7 +354,7 @@ export function builtinUnavailable(env: SitEnv, s: SubjectSpec, name: string): s
       }
       if (name === "serve_cached") {
         if (s.req.method !== "GET") return `${s.req.method} responses are never served from cache`;
-        if (!env.cached(s.req.identity)) return "no cached response exists for this request";
+        if (!kept(env, s)) return "no cached response exists for this request";
         // the same request is on its way: the app would get two answers for one question (`coalesce` gives it that one)
         if (env.identical(s.req.identity).some((o) => o.id !== s.op.id && o.end === undefined)) return "the same request is in flight";
         // before the request is even sent, an old answer is better than none only where none is likely
@@ -374,7 +377,7 @@ export function builtinUnavailable(env: SitEnv, s: SubjectSpec, name: string): s
       if (name === "serve_cached") {
         if (s.req.transport !== "fetch") return "not for XMLHttpRequest";
         if (s.req.method !== "GET") return `${s.req.method} responses are never served from cache`;
-        return why(!!env.cached(s.req.identity), "no cached response exists for this request");
+        return why(kept(env, s), "no cached response exists for this request");
       }
       return null;
     case "stall":
@@ -387,7 +390,7 @@ export function builtinUnavailable(env: SitEnv, s: SubjectSpec, name: string): s
       if (name === "serve_cached") {
         if (s.req.transport !== "fetch") return "serving from cache is only available for fetch";
         if (s.req.method !== "GET") return `${s.req.method} responses are never served from cache`;
-        return why(!!env.cached(s.req.identity), "no cached response exists for this request");
+        return why(kept(env, s), "no cached response exists for this request");
       }
       return null;
     default:

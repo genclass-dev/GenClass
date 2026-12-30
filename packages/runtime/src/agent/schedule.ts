@@ -249,7 +249,7 @@ export class Scheduler {
   /** The app received a response the schedule released. */
   landed(id: number): void {
     const s = this.slots.get(id);
-    if (!s || s.delivered !== undefined) return;
+    if (!s || s.delivered !== undefined || s.done) return;
     const now = this.clock.now();
     s.delivered = now;
     this.deliveredKeys.add(s.key);
@@ -262,17 +262,18 @@ export class Scheduler {
   }
 
   /**
-   * A request ended without a delivery to schedule (failed, aborted, answered elsewhere), or its held response was
-   * dropped by the app (an XHR aborted while held): it stops blocking others and is never recorded as delivered.
+   * A request ended without a delivery to schedule (failed, aborted, answered elsewhere), or (`dropped`) its held
+   * response was dropped by the app (a fetch or XHR aborted while held, here or in the runtime's own delivery path): it
+   * stops blocking others and is never recorded as delivered.
    */
-  ended(id: number): void {
+  ended(id: number, dropped = false): void {
     const s = this.slots.get(id);
     if (!s || s.delivered !== undefined || s.done) return;
-    if (s.released !== undefined) return; // in the runtime's delivery path: it lands or not on its own
+    if (s.released !== undefined && !dropped) return; // in the runtime's delivery path: it lands or not on its own
     s.done = true;
     this.doneKeys.add(s.key);
     const go = s.go;
-    if (go) {
+    if (go && s.released === undefined) {
       // let the runtime finish its own bookkeeping for the dropped response (its release is a no-op by then)
       s.go = undefined;
       s.released = this.clock.now();

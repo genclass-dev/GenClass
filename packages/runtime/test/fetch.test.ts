@@ -260,6 +260,36 @@ describe("fetch observer", () => {
     expect(op.status).toBe("aborted");
   });
 
+  it("aborting while the delivery gate holds the response rejects at once; the later release delivers nothing", async () => {
+    const { rt, clock, server, fetch } = setup();
+    server.on("GET", "/api/x", { body: 1, latency: 20 });
+    // a delivery gate that holds every response until told (as a guard decision or the agent's schedule does)
+    const releases: (() => void)[] = [];
+    const ops: { id: number }[] = [];
+    const seam = rt as unknown as { runDelivery: (o: { op: { id: number; onAbandon?: () => void } }, release: () => void) => void };
+    seam.runDelivery = (o, release) => {
+      ops.push(o.op);
+      releases.push(release);
+    };
+    const ac = new AbortController();
+    let out = "pending";
+    void fetch("/api/x", { signal: ac.signal }).then(
+      (r) => (out = `resolved ${r.status}`),
+      (e: Error) => (out = `rejected ${e.name}`),
+    );
+    await clock.advance(50);
+    expect(releases).toHaveLength(1);
+    let abandoned = 0;
+    (ops[0] as { onAbandon?: () => void }).onAbandon = () => abandoned++;
+    ac.abort();
+    await clock.advance(1);
+    expect(out).toBe("rejected AbortError");
+    expect(abandoned).toBe(1);
+    releases[0]();
+    await clock.advance(100);
+    expect(out).toBe("rejected AbortError");
+  });
+
   it("TimeoutError aborts are failures (timeout)", async () => {
     const { rt, clock, server, fetch, decider } = setup();
     server.on("GET", "/api/slow", { body: 1, latency: 5000 });
@@ -548,7 +578,67 @@ describe("fetch observer: Request objects with bodies (one clone; replays come f
   });
 });
 
+describe("fetch observer: Request objects in engines without Request.body (CONTRACT §3 op identity, §7 coalesce/retry)", () => {
+  // Firefox has no Request.prototype.body: reading it gives undefined, not a stream; the body is still there
+  class NoBodyRequest extends Request {
+    get body(): null {
+      return undefined as unknown as null;
+    }
+    clone(): Request {
+      return Object.setPrototypeOf(super.clone(), NoBodyRequest.prototype) as Request;
+    }
+  }
+
+  it("two different POST bodies are not 'identical': both orders reach the server, none is coalesced", async () => {
+    const { rt, clock, server, fetch, decider } = setup({ script: defaultScript({ request: { diagnosis: "duplicate", action: "coalesce" } }) });
+    server.on("POST", "/api/orders", ({ n }) => ({ status: 201, body: { order: n }, latency: 200 }));
+    const got: unknown[] = [];
+    const order = (sku: string) =>
+      rt.user({ kind: "click", target: `button "Buy ${sku}"` }, () => {
+        const req = new NoBodyRequest("http://app.test/api/orders", { method: "POST", body: JSON.stringify({ sku }), headers: { "content-type": "application/json" } });
+        void fetch(req as unknown as string).then(async (r) => got.push({ sku, body: await r.json(), mark: r.headers.get("x-genclass") }));
+      });
+    order("A");
+    await clock.advance(50);
+    order("B");
+    await clock.advance(1000);
+    const facts = decider.calls.filter((c) => c.trigger === "request").flatMap((c) => c.state.facts as string[]);
+    expect({ identicalFact: facts.some((f) => /identical POST \/api\/orders/.test(f)), hits: server.hits.get("POST /api/orders"), got }).toEqual({
+      identicalFact: false,
+      hits: 2,
+      got: [
+        { sku: "A", body: { order: 1 }, mark: null },
+        { sku: "B", body: { order: 2 }, mark: null },
+      ],
+    });
+  });
+
+  it("a PUT whose body could not be read is not replayable: a 5xx is not offered retry (the app's Request is consumed)", async () => {
+    const { clock, server, fetch, decider } = setup({ mode: "heal", triage: "always", script: defaultScript({ failure: { diagnosis: "transient", action: "retry" } }) });
+    server.on("PUT", "/api/items/7", { status: 500, body: {}, latency: 10 });
+    const p = fetch(new NoBodyRequest("http://app.test/api/items/7", { method: "PUT", body: '{"name":"x"}' }) as unknown as string);
+    await clock.advance(2000);
+    expect((await p).status).toBe(500);
+    expect(server.hits.get("PUT /api/items/7")).toBe(1); // no retry of a consumed Request
+    const f = decider.calls.find((c) => c.trigger === "failure")!;
+    const q = f.questions.action as { criteria: Record<string, string> } | undefined;
+    expect(q ? Object.keys(q.criteria) : []).not.toContain("retry");
+  });
+});
+
 describe("fetch observer: init.signal replaces a Request's signal, as in the Fetch spec (CONTRACT §0.5: observe changes nothing)", () => {
+  it("fetch(request, { signal: null }) is sent although the Request's own signal is aborted (observe)", async () => {
+    const { clock, server, g } = setup({ mode: undefined });
+    server.on("GET", "/api/x", { status: 200, body: { ok: 1 }, latency: 10 });
+    const ac = new AbortController();
+    const req = new Request("http://app.test/api/x", { signal: ac.signal });
+    ac.abort();
+    const p = (g.fetch as (i: unknown, o?: Record<string, unknown>) => Promise<Response>)(req, { signal: null });
+    await clock.advance(100);
+    const r = await p;
+    expect([r.status, await r.json(), server.hits.get("GET /api/x")]).toEqual([200, { ok: 1 }, 1]);
+  });
+
   it("{ signal: undefined } is no signal given: the Request's aborted signal still aborts it", async () => {
     const { clock, server, g } = setup({ mode: undefined });
     server.on("GET", "/api/x", { status: 200, body: { ok: 1 }, latency: 10 });
@@ -708,6 +798,38 @@ describe("fetch observer: coalesce and the response cache only share between req
     expect(offered(decider.calls, 1)).not.toContain("coalesce");
   });
 
+  it("guard: two GETs that both bypass the cache are both sent", async () => {
+    const { clock, server, fetch, decider } = setup({ script: defaultScript({ request: { diagnosis: "duplicate", action: "coalesce" } }) });
+    server.on("GET", "/api/cart", ({ n }) => ({ status: 200, body: { version: n }, latency: 100 }));
+    const seen: unknown[] = [];
+    for (const cache of ["no-store", "reload", "no-cache"] as const) {
+      const a = fetch("/api/cart", { cache });
+      await clock.advance(10);
+      const b = fetch("/api/cart", { cache });
+      await clock.advance(300);
+      for (const r of [await a, await b]) seen.push([r.headers.get("x-genclass"), ((await r.json()) as { version: number }).version]);
+    }
+    expect(seen).toEqual([1, 2, 3, 4, 5, 6].map((n) => [null, n]));
+    expect(offered(decider.calls, 1)).not.toContain("coalesce");
+  });
+
+  // (credentials "include" counts as another request than the default since 1.0.0: it is sent)
+  it("guard control: two GETs with the same non-default options are coalesced", async () => {
+    const { clock, server, fetch } = setup({ script: defaultScript({ request: { diagnosis: "duplicate", action: "coalesce" } }) });
+    server.on("GET", "/api/me", ({ n }) => ({ status: 200, body: { n }, latency: 100 }));
+    void fetch("/api/me", { credentials: "omit", cache: "force-cache" });
+    await clock.advance(10);
+    const b = fetch("/api/me", { credentials: "omit", cache: "force-cache" });
+    void fetch("/api/x");
+    await clock.advance(10);
+    const c = fetch("/api/me", { credentials: "include" });
+    await clock.advance(10);
+    const d = fetch("/api/me");
+    await clock.advance(300);
+    expect([(await b).headers.get("x-genclass"), (await d).headers.get("x-genclass"), server.hits.get("GET /api/me")]).toEqual(["coalesced", null, 3]);
+    void c;
+  });
+
   it("heal: serve_cached never answers a GET that asked to bypass caches (no-store, reload, no-cache)", async () => {
     const { clock, server, fetch, decider } = setup({ mode: "heal", triage: "always" });
     server.on("GET", "/api/cfg", ({ n }) => ({ body: { v: n }, latency: 20 }));
@@ -725,7 +847,33 @@ describe("fetch observer: coalesce and the response cache only share between req
     }
     expect(out).toEqual([2, 3, 4, 5, 6, 7].map((v) => [null, { v }]));
     expect(server.hits.get("GET /api/cfg")).toBe(7);
+    expect(decider.calls.length).toBeGreaterThan(6);
+    for (let i = 1; i < 7; i++) expect(offered(decider.calls, i)).not.toContain("serve_cached");
   });
+
+  // an action that cannot run is not offered: it was chosen, failed ("no cached response") and told as a recovery,
+  // and a retry was never tried
+  for (const cache of [undefined, "no-store", "reload", "no-cache"] as const) {
+    it(`heal: a failed or stalled GET ${cache ? `with cache "${cache}" is not offered` : "in the default cache mode (control) is still offered"} serve_cached`, async () => {
+      const init = cache ? { cache } : undefined;
+      const script = defaultScript({ failure: { diagnosis: "failing", action: "serve_cached" }, stall: { diagnosis: "slow", action: "serve_cached" } });
+      const { rt, clock, server, fetch, decider } = setup({ mode: "heal", script });
+      server.on("GET", "/api/orders", ({ n }) => (n === 7 ? { status: 503, body: {}, latency: 50 } : { body: { n }, latency: n === 6 ? 20_000 : 50 }));
+      const ask = async (ms: number) => {
+        const p = fetch("/api/orders", init);
+        await clock.advance(ms);
+        const r = await p;
+        return [r.status, r.headers.get("x-genclass")];
+      };
+      for (let i = 0; i < 5; i++) await ask(100);
+      const slow = await ask(25_000);
+      const failed = await ask(1000);
+      expect([slow, failed]).toEqual(cache ? [[200, null], [503, null]] : [[200, "cached"], [200, "cached"]]);
+      const choices = (trigger: string) => decider.calls.filter((c) => c.trigger === trigger).map((c) => "serve_cached" in (c.questions.action as { criteria: object }).criteria);
+      expect([choices("stall"), choices("failure")]).toEqual([[!cache], [!cache]]);
+      expect(rt.interventions().map((a) => [a.action, a.ok])).toEqual(cache ? [] : [["serve_cached", true], ["serve_cached", true]]);
+    });
+  }
 });
 
 describe("fetch observer: headers given as an iterator (CONTRACT §0.5: observe changes nothing; §3 op identity)", () => {

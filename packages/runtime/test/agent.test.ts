@@ -159,6 +159,42 @@ describe("agent: schedules (AGENT.md §3)", () => {
     expect(bAt).toBeLessThan(400);
   });
 
+  it("a fetch the app aborts while its response is held is rejected at once, stops blocking and is never recorded as delivered", async () => {
+    const s = setup({ mode: undefined });
+    bridge(s);
+    s.server.on("GET", "/api/x", { body: { v: "x" }, latency: 300 });
+    s.server.on("GET", "/api/a", { body: { v: "a" }, latency: 20 });
+    s.server.on("GET", "/api/b", { body: { v: "b" }, latency: 30 });
+    const c = connectAgent(s.rt, { schedule: "fifo" });
+    const t0 = s.clock.now();
+    const ctl = new AbortController();
+    let a = "pending";
+    let bAt = -1;
+    void s.fetch("/api/x");
+    await s.clock.advance(1);
+    void s.fetch("/api/a", { signal: ctl.signal }).then(
+      (r) => (a = `resolved ${r.status}`),
+      (e: { name?: string }) => (a = `rejected ${e?.name} at ${s.clock.now() - t0}`),
+    );
+    await s.clock.advance(1);
+    void s.fetch("/api/b").then(() => (bAt = s.clock.now() - t0));
+    await s.clock.advance(98);
+    // a's response arrived at 21 ms and waits behind x: the app gives up on it
+    ctl.abort();
+    await s.clock.advance(1);
+    expect(a).toBe("rejected AbortError at 100");
+    await s.clock.advance(2000);
+    expect(a).toBe("rejected AbortError at 100");
+    // b waited only for x (delivered at 300), then one gap: not for a
+    expect(bAt).toBeGreaterThanOrEqual(300);
+    expect(bAt).toBeLessThanOrEqual(331);
+    const r = c.recorded();
+    expect(r.order).toEqual(["GET /api/x#1", "GET /api/b#1"]);
+    expect(r.forced).toBe(0);
+    expect(r.steps.filter((x) => x.k === "recv").map((x) => (x as { key: string }).key)).not.toContain("GET /api/a#1");
+    expect(r.steps.find((x) => x.k === "end")).toMatchObject({ key: "GET /api/a#1", status: "aborted" });
+  });
+
   it("a delay emulates a slow network deterministically (seeded per key)", async () => {
     const at: number[] = [];
     for (let k = 0; k < 2; k++) {
