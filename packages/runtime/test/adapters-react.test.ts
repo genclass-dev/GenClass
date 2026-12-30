@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // React bindings with react-dom: shared named state, held writes applied later (or never), StrictMode, live
 // decision feeds; first against a scripted runtime, then against the real runtime with a hand-released decider.
-import { act, createElement, memo, StrictMode, type ReactNode } from "react";
+import { act, createElement, memo, StrictMode, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -342,7 +342,10 @@ describe("useGenClassState when the runtime goes away or arrives after mount (CO
     render(withRt(rt, two()));
     act(() => api.set!(["c"]));
     expect(text("#v")).toBe("c");
-    act(() => root!.render(withRt(null, two()))); // the runtime is gone (destroy(), or an explicit null)
+    act(() => {
+      rt.destroy();
+      root!.render(withRt(null, two()));
+    });
     expect(text("#v")).toBe("c");
     act(() => api.set!(["d"]));
     expect(text("#v")).toBe("d");
@@ -420,6 +423,16 @@ describe("useGenClassState when the runtime goes away or arrives after mount (CO
         draw(createElement(Draft));
         empty(rt);
       });
+      onNewPage((init) => {
+        // to another account's name and back before the first init()
+        for (const name of ["draft:alice", "draft:bob", "draft:alice"]) {
+          draw(createElement(Draft, { name }));
+          if (name === "draft:bob") act(() => set!("bob"));
+        }
+        const rt = init();
+        draw(createElement(Draft, { name: "draft:alice" }));
+        empty(rt, "draft:alice");
+      });
       page.ended = false;
       const bob = new MockRuntime() as Runtime;
       draw(withRt(null, createElement(Draft)));
@@ -427,6 +440,30 @@ describe("useGenClassState when the runtime goes away or arrives after mount (CO
       draw(withRt(bob, createElement(Draft)));
       empty(bob);
     }
+  });
+
+  it("under a null provider, with the runtime alive: plain React state from `initial`, which never reaches the runtime", () => {
+    const rt = new MockRuntime();
+    const { List, api } = make("notes", []);
+    const seen: unknown[] = [];
+    const Watch = () => {
+      const [v] = useGenClassState<string[]>("notes", []);
+      useEffect(() => void seen.push(v), [v]);
+      return null;
+    };
+    const page = (r: Runtime | null) => withRt(r, createElement("div", null, createElement(List), createElement(Watch)));
+    render(page(rt));
+    act(() => api.set!(["alice's"]));
+    act(() => root!.render(page(null)));
+    expect(text("#v")).toBe("");
+    seen.length = 0;
+    act(() => root!.render(page(null)));
+    expect(seen).toEqual([]); // one value from render to render, as useState's
+    act(() => api.set!((v: string[]) => [...v, "someone else's"]));
+    expect(text("#v")).toBe("someone else's");
+    act(() => root!.render(page(rt)));
+    expect(text("#v")).toBe("alice's");
+    expect(getGenClassAtom<string[]>(rt, "notes")?.get()).toEqual(["alice's"]);
   });
 
   it("while one runtime runs, a value belongs to its name: another account's name starts fresh, a new key alone does not", () => {

@@ -36,8 +36,9 @@
   top of it.
 - React: `useGenClassState` keeps its value after `GenClass.destroy()`, and when the page's first `init()` runs after the
   component is on the page. An `init()` after a `destroy()`, and a runtime given to `<GenClassProvider>`, start from the
-  initial value, as before. While one GenClass runs, a value belongs to its name: put the account in the name
-  (`` `draft:${account}` ``), a new `key` alone keeps the old one.
+  initial value, as before; under `<GenClassProvider runtime={null}>` it is plain React state, from the initial value (it
+  was `undefined` when the runtime went away). A value belongs to its name: put the account in the name
+  (`` `draft:${account}` ``) to start fresh for another account.
 - Text model: with `ortWasmPaths` on your own server and one thread, on a cross-origin isolated page, ONNX Runtime's
   loader file comes from there too. It was asked of jsDelivr, and the model failed where jsDelivr is blocked. Keep the
   `.mjs` file next to the `.wasm` one.
