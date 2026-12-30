@@ -92,6 +92,8 @@ describe("GenClass for Shopify (src/shopify/billing.ts): choosing a plan", () =>
     for (const n of ["Free", "Grow", "Scale"]) expect(html).toContain(`data-name="${n}"`);
     expect(html).toContain('data-m="$25" data-y="$250"');
     expect(html).toContain('data-m="$79" data-y="$790"');
+    // a store that pays nothing yet sees the year's price first (the owner, 2026-12-29)
+    expect(html).toContain('data-m="$25" data-y="$250">$250</span>');
     expect(html).toContain("Shopify bills paid plans on your Shopify invoice");
     expect(html).not.toContain("/account/billing");
   });

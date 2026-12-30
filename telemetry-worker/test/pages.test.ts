@@ -524,11 +524,11 @@ function glanceOf(over: Partial<Glance> = {}): Glance {
       { key: "workflow", title: "Test workflow", state: "auto", detail: "the command adds it when your app has Playwright tests", link: null },
       { key: "github", title: "GitHub App", state: "auto", detail: "comments on a pull request when a page ends up wrong", link: null },
       { key: "agent", title: "Coding agent", state: "auto", detail: "the command adds GenClass's tools to Claude Code, Cursor and others in your project", link: null },
-      { key: "plan", title: "Solo Dev", state: "later", detail: "$25 / month, 7 days free, after the setup", link: { label: "Start 7-day free trial", href: "/account/billing?plan=pro&start=1" } },
+      { key: "plan", title: "Solo Dev", state: "later", detail: "$250 / year or $25 / month, 7 days free, after the setup", link: { label: "Start 7-day free trial", href: "/account/billing?plan=pro&start=1" } },
       { key: "suggestions", title: "Suggestions", state: "later", detail: "npx genclass suggest: what your app is missing, most important first", link: null },
     ],
     first: null,
-    sold: { name: "Solo Dev", price: "$25 / month", days: 3, start: "/account/billing?plan=pro&start=1" },
+    sold: { name: "Solo Dev", price: "$250 / year or $25 / month", days: 3, start: "/account/billing?plan=pro&start=1" },
     ...over,
   };
 }
@@ -876,7 +876,7 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     const { doc, text, hidden, close } = await render(st);
     expect(hidden("prolock")).toBe(false);
     expect(text("#prolock b")).toBe("Free shows the totals");
-    expect(text("#prolockmsg")).toBe("Every problem, the pages it happens on, what GenClass did about it and a fix prompt for your coding agent come with Solo Dev. 7 days free, then $25 / month. Cancel any time.");
+    expect(text("#prolockmsg")).toBe("Every problem, the pages it happens on, what GenClass did about it and a fix prompt for your coding agent come with Solo Dev. 7 days free, then $250 / year or $25 / month. Cancel any time.");
     expect(doc.getElementById("prolocka")!.getAttribute("href")).toBe("https://genclass.dev/account/billing?project=p1");
     expect(text("#prolocka")).toBe("Start your 7-day free trial");
     // the lists give way to the banner, so an empty list never reads as "no problems"
@@ -1638,7 +1638,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     // the banner says what Free has, and the trial
     expect(r.hidden("prolock")).toBe(false);
     expect(r.text("#prolockt")).toBe("Free shows the problems. Solo Dev shows how to fix them");
-    expect(r.text("#prolockmsg")).toBe("How to fix each one, with a prompt for your coding agent, comes with Solo Dev. 7 days free, then $25 / month. Cancel any time.");
+    expect(r.text("#prolockmsg")).toBe("How to fix each one, with a prompt for your coding agent, comes with Solo Dev. 7 days free, then $250 / year or $25 / month. Cancel any time.");
     expect(r.doc.getElementById("advisor")!.getAttribute("data-tour")).toBe("60|To fix|The problems to look at first: what stops visitors comes before what only looks wrong.");
     // Copy as Markdown: the problems, their meaning and pages, no Fix: line
     (r.doc.getElementById("mdcopy") as unknown as HTMLElement).click();
