@@ -31,7 +31,7 @@ import { gitInfo, renamedRepo } from "./git.mjs";
 import { mayKeep, repoCommand } from "./repo.mjs";
 import { readNotes } from "./store.mjs";
 import { ago, clean } from "./tui.mjs";
-import { planViteSettings } from "./vite.mjs";
+import { planViteSettings } from "../../runtime/bin/lib/vite.mjs";
 
 /** Where the one workflow file goes (docs/github-app/workflows/genclass.yml). */
 export const WORKFLOW_PATH = ".github/workflows/genclass.yml";

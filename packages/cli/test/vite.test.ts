@@ -1,4 +1,4 @@
-// The two build settings an app on Vite 7 or earlier needs with GenClass (src/vite.mjs): written only where it is
+// The two build settings an app on Vite 7 or earlier needs with GenClass (runtime/bin/lib/vite.mjs): written only where it is
 // safe, shown first, and taken out again.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { detectProject } from "../../runtime/bin/lib/detect.mjs";
 import { addViteSettings } from "../src/actions.mjs";
 import { planLeftovers, remove } from "../src/remove.mjs";
-import { planViteRemoval, planViteSettings, VITE_FILE, VITE_MARK } from "../src/vite.mjs";
+import { planViteRemoval, planViteSettings, VITE_FILE, VITE_MARK } from "../../runtime/bin/lib/vite.mjs";
 import { isolate, printed, tempDir, viteApp, write } from "./helpers.js";
 
 isolate();
@@ -21,7 +21,7 @@ const plan = (dir: string) => planViteSettings(dir, detectProject(dir));
 const MULTI = 'import { defineConfig } from "vite";\nimport react from "@vitejs/plugin-react";\n\nexport default defineConfig({\n  plugins: [react()],\n  server: { port: 3000 },\n});\n';
 const noGit = () => null;
 
-describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => {
+describe("genclass: Vite 7 and earlier need two settings (runtime/bin/lib/vite.mjs)", () => {
   it("Vite 8 needs nothing; neither does another kind of project, or a config that already has the build setting", () => {
     expect(plan(app("^8.3.4", { "vite.config.js": MULTI }))).toBeNull();
     expect(plan(app("^7.0.0", { "vite.config.js": MULTI.replace("plugins: [react()],", 'plugins: [react()],\n  worker: { format: "es" },') }))).toBeNull();
@@ -106,5 +106,13 @@ describe("genclass: Vite 7 and earlier need two settings (src/vite.mjs)", () => 
     expect(readFileSync(join(bare, "vite.config.js"), "utf8")).toBe(VITE_FILE);
     await printed(async () => expect(await remove(["--cwd", bare, "--yes"], { runtime: async () => 0, runGit: noGit })).toBe(0));
     expect(existsSync(join(bare, "vite.config.js"))).toBe(false);
+  });
+
+  it("remove leaves the settings while the app still imports GenClass, and says why", () => {
+    const dir = app("^7.0.0", { "src/store.js": 'import { GenClass } from "@genclass/runtime";\nGenClass.init();\n' });
+    writeFileSync(join(dir, "vite.config.js"), VITE_FILE);
+    const kept = planLeftovers(dir, { runGit: noGit });
+    expect(kept.changes).toEqual([]);
+    expect(kept.kept.map((k) => `${k.file}: ${k.why}`)).toEqual(['vite.config.js: src/store.js still imports GenClass, and "vite build" fails without its two settings']);
   });
 });

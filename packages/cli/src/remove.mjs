@@ -14,13 +14,14 @@
 
 import { readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { importsLeft } from "../../runtime/bin/lib/init.mjs";
 import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
+import { planViteRemoval } from "../../runtime/bin/lib/vite.mjs";
 import { SKILL_MARK, SKILL_PATH, workflowFor } from "./actions.mjs";
 import { gitInfo } from "./git.mjs";
 import { asTyped, changePackages, planRemoval } from "./repo.mjs";
 import { WORKFLOW_PATH } from "./state.mjs";
 import { agree, bad, clean, good, note, spinner } from "./tui.mjs";
-import { planViteRemoval } from "./vite.mjs";
 
 const read = (file) => {
   try {
@@ -65,7 +66,10 @@ export function planLeftovers(cwd, deps = {}) {
   }
   // the two Vite settings this command wrote (vite.mjs), or the config file when it created it
   const vite = planViteRemoval(cwd);
-  if (vite) changes.push({ ...vite, what: vite.kind === "delete" ? "the Vite config this command created" : "the two Vite settings GenClass needed; the rest of the file stays" });
+  // they stay while the app still imports GenClass: its build fails without them
+  const users = vite ? importsLeft(cwd) : [];
+  if (users.length) kept.push({ file: vite.file, why: `${users[0]} still imports GenClass, and "vite build" fails without its two settings` });
+  else if (vite) changes.push({ ...vite, what: vite.kind === "delete" ? "the Vite config this command created" : "the two Vite settings GenClass needed; the rest of the file stays" });
   // 2. the skill, while it is the file this command wrote
   const skill = read(join(cwd, SKILL_PATH));
   if (skill !== null) {

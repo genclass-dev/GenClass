@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`init` in a plain Vite app on Vite 7 or earlier adds the two settings the build needs.** Without
+  `worker: { format: "es" }` in the Vite config, `vite build` stopped with `Invalid value "iife" for option "worker.format"`
+  as soon as GenClass was in the app. `init` now adds that line and `optimizeDeps: { exclude: ["@genclass/runtime"] }` (for
+  the dev server) and shows them in its diff. A config it cannot edit safely is left alone and the lines are printed. Run
+  `init` again to repair an app that was set up before. `remove` takes them out again, but not while something in the app
+  still imports GenClass. Vite 8 needs neither. `npx genclass` already did this.
+
 ## 1.0.0 (2026-12-27)
 
 This is a new model: **GenClass 1**, a small network inside the package, now decides instead of the text model. In the code, the
