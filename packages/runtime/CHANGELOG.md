@@ -34,6 +34,11 @@
 - **Text under a dialog is checked once the dialog is gone**, removed or closed, about a second later. It used to wait
   for the next full pass, or was never checked. A repair also stays in place while a dialog or a sticky header is on
   top of it.
+The command line:
+
+- `init` puts the script tag after a `<head>` tag that is wrapped over several lines, not above the doctype.
+- `init` does not edit an entry file outside the project, or behind a link that leads out of it. It asks you to add the line.
+- `remove` keeps the package while another GenClass package, such as `@genclass/playwright`, needs it.
 
 ## 1.0.0 (2026-12-27)
 

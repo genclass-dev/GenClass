@@ -94,9 +94,9 @@ npx @genclass/runtime remove
 ```
 
 It deletes the marked lines and the hooks file if the add-on created it, gives `src/app.html` back as it was, and
-uninstalls `@genclass/runtime` if nothing else imports it. It changes nothing if you edited a marked line, and says
-where. By hand: delete the two marked lines in `src/hooks.client.ts` (or the file), the marked meta line in
-`src/app.html`, and run `npm uninstall @genclass/runtime`.
+uninstalls `@genclass/runtime` if nothing else imports or needs it (`@genclass/playwright` does). It changes nothing
+if you edited a marked line, and says where. By hand: delete the two marked lines in `src/hooks.client.ts` (or the
+file), the marked meta line in `src/app.html`, and run `npm uninstall @genclass/runtime`.
 
 ## Development
 
