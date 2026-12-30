@@ -595,14 +595,21 @@ function outOfReach(ch, dir, sources) {
   return `${rel} is ${statSync(ch.file).size > maxSource(ch.file) ? "too large to edit" : "in a folder of generated files"}`;
 }
 
+/** Where a file is, or would be made, once every link on the way is followed. */
+function realPlace(file) {
+  let at = file;
+  while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
+  return join(realpathSync(at), relative(at, file));
+}
+
 /**
- * Whether `./genclass.config` in `importer` finds `file`: bundlers look from a linked file's real place, not from the
- * link's. A folder linked together with the file (src -> web/src) is fine.
+ * The change whose imports would miss a file init makes, or undefined. Bundlers follow a link before they look up
+ * `./genclass.config`, so the files init touches must lie to each other as their names say (src -> web/src is fine:
+ * they move together; one linked file or a linked pages/ beside a file that stays is not).
  */
-function findsConfig(importer, file) {
-  const from = existsSync(importer) ? realpathSync(importer) : importer;
-  const at = join(dirname(from), relative(dirname(importer), dirname(file)));
-  return existsSync(at) && realpathSync(at) === realpathSync(dirname(file));
+function movedApart(changes) {
+  const made = changes.filter((ch) => ch.kind === "create");
+  return changes.find((ch) => made.some((m) => relative(dirname(realPlace(ch.file)), realPlace(m.file)) !== relative(dirname(ch.file), m.file)));
 }
 
 /** The planner's answer, or the by-hand one when a file has no safe place for the line. */
@@ -647,8 +654,6 @@ export function planInit(project, opts, ctx) {
       if (isFile(file)) return { changes: [], manual: `${posix(relative(project.dir, file))} already exists (init writes its options there)` };
       r = planned(project, { ...opts, configFile: file }, ctx);
       if (r.manual) return r;
-      const astray = r.changes.find((ch) => /genclass\.config\b/.test(ch.after ?? "") && !findsConfig(ch.file, file));
-      if (astray) return { changes: [], manual: `${posix(relative(project.dir, astray.file))} is a link, and its imports are looked up where it leads`, place: "page" };
       r.changes.push(configFileChange(file, cfg));
       // "sideEffects": false would drop that file, and the key in it, from the production build
       const keep = keepChange(file, project.dir);
@@ -658,6 +663,8 @@ export function planInit(project, opts, ctx) {
       }
     }
   }
+  const apart = movedApart(r.changes);
+  if (apart) return { changes: [], manual: `${posix(relative(project.dir, apart.file))} and a file GenClass adds would not find each other, because of a link`, place: "page" };
   for (const ch of r.changes) ch.rel = posix(relative(project.dir, ch.file));
   return r;
 }

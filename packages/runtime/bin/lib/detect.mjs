@@ -3,7 +3,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { blank, exportedObject, keysOf } from "./js-config.mjs";
+import { blank, closing, exportedObject, keysOf } from "./js-config.mjs";
 import { htmlFiles, serverKind, sitePages } from "./pages.mjs";
 import { maxSource, readText } from "./text.mjs";
 
@@ -379,16 +379,24 @@ function rootSetting(text) {
   if (!obj) return { set: false, path: configPath(text, "root") };
   const v = keysOf(text, code, obj).get("root");
   if (!v) return { set: false, path: null };
-  const value = text.slice(v.at, v.end).trim();
-  const named = /^[A-Za-z_$][\w$]*$/.test(value) ? new RegExp(`\\bconst\\s+${value.replace(/\$/g, "\\$&")}\\s*=\\s*([^\\n]*)`).exec(text)?.[1] : value;
-  return { set: true, path: configPath(`root: ${named ?? ""}`, "root") };
+  let value = text.slice(v.at, v.end).trim();
+  const named = /^[A-Za-z_$][\w$]*$/.test(value) && new RegExp(`\\b(?:const|let|var)\\s+${value.replace(/\$/g, "\\$&")}\\s*(?::[^=;\\n]*)?=\\s*`).exec(code);
+  if (named) {
+    // to the end of the statement, over the lines its brackets take
+    const from = named.index + named[0].length;
+    let k = from;
+    while (k < code.length && !/[;,\n]/.test(code[k])) k = "([{".includes(code[k]) && closing(code, k) > k ? closing(code, k) : k + 1;
+    value = text.slice(from, k);
+  }
+  return { set: true, path: configPath(`root: ${value.replace(/\s+/g, " ")}`, "root") };
 }
 
 /**
  * Where a Vite app's index.html is: Vite's `root` (vite.config, or the folder named in a package.json script, `vite
  * build client`), else this folder, else the only folder below it with an index.html that starts a module of the
  * project. `{ root, others }`: `others` are the other such folders when there is no telling which one is meant. `lost`:
- * vite.config sets a root that is not a folder of this project, or cannot be read: then nothing is guessed.
+ * vite.config sets a root that is not a folder of this project, or cannot be read while there are pages further down:
+ * then nothing is guessed.
  */
 function viteRoot(dir, pkg) {
   const conf = firstFile(dir, VITE_CONFIGS);
@@ -399,8 +407,10 @@ function viteRoot(dir, pkg) {
   if (own.set && lost.startsWith("..")) return { root: dir, others: [], lost };
   if (isFile(join(dir, "index.html"))) return { root: dir, others: [] };
   // a folder without a page: a server writes the page (Django, Flask), and the entry is looked for there and here
-  if (own.set) return own.path && isDir(join(dir, own.path)) ? { root: join(dir, own.path), others: [] } : { root: dir, others: [], lost };
+  if (own.path && isDir(join(dir, own.path)) && own.set) return { root: join(dir, own.path), others: [] };
   const below = pageRoots(dir);
+  // (`root: __dirname` names no folder either: only a page further down would be a guess)
+  if (own.set) return { root: dir, others: [], ...(own.path || below.length ? { lost } : {}) };
   return below.length === 1 ? { root: below[0], others: [] } : { root: dir, others: below };
 }
 

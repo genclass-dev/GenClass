@@ -33,7 +33,7 @@ npx @genclass/runtime init
 
 It finds your framework, shows the diff, then adds one import. Once you approve the diff, `init` also creates your
 app's free dashboard at genclass.dev and sends it the app's name (`package.json`'s, or the repository's or the folder's
-when a starter chose that one); `--no-token`, `--no-telemetry` and
+when a starter chose that one or it only names a part, like `web`); `--no-token`, `--no-telemetry` and
 `--dry-run` create no dashboard and never contact genclass.dev, and `--token` uses the app you name ([Your
 dashboard](#your-dashboard)). Once its changes are written into an app with a token, `init` tells genclass.dev it is
 installed (the token, the framework it found, its version and the mode; `--no-network` sends nothing), so that app's

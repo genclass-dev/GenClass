@@ -299,9 +299,23 @@ describe("only the person's own app is edited, and only what remove finds again 
     const before = bytes(join(dir, "shared"));
     const r = init(dir);
     expect(r.code, r.out).toBe(1);
-    expect(r.out).toContain("src/main.js is a link");
+    expect(r.out).toContain("would not find each other, because of a link");
     expect(bytes(join(dir, "shared"))).toEqual(before);
     expect(readdirSync(join(dir, "src")).sort()).toEqual(["main.js", "x.js"]);
+  });
+
+  it.each<[string, Files, string, string, string[]]>([
+    ["Next's layout, also without options", { ...NEXT14, "shared/layout.jsx": "export default ({ children }) => <html><body>{children}</body></html>;\n", "app/page.jsx": "" }, "../shared/layout.jsx", "app/layout.jsx", ["--no-token"]],
+    ["Next's pages folder without _app", { ...NEXT14, "web/pages/index.jsx": "export default () => null;\n", "src/x.js": "" }, "../web/pages", "src/pages", ["--token", TOKEN]],
+    ["Nuxt's plugins folder", { "package.json": pkg({ nuxt: "^4.0.0" }), "nuxt.config.ts": "export default defineNuxtConfig({});\n", "app/app.vue": "<template><div /></template>\n", "shared/plugins/a.ts": "export default defineNuxtPlugin(() => {});\n" }, "../shared/plugins", "app/plugins", ["--token", TOKEN]],
+  ])("a link that parts the files init touches is refused: %s", (_name, files, target, link, args) => {
+    const dir = project(files);
+    symlinkSync(target, join(dir, link));
+    const before = readdirSync(dir).map((n) => [n, statSync(join(dir, n)).isDirectory() ? readdirSync(join(dir, n)) : ""]);
+    const r = cli(dir, "init", "--yes", "--no-install", ...args);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("would not find each other, because of a link");
+    expect(readdirSync(dir).map((n) => [n, statSync(join(dir, n)).isDirectory() ? readdirSync(join(dir, n)) : ""])).toEqual(before);
   });
 
   it.each<[string, Files, string]>([
@@ -309,6 +323,8 @@ describe("only the person's own app is edited, and only what remove finds again 
     ["the tests' root", { "vite.config.js": 'export default { test: { root: ".." } };\n', "index.html": HTML("/src/main.js"), "src/main.js": "x();\n" }, "src/main.js"],
     ["a root in a comment", { "vite.config.js": 'export default {\n  // root: "../web",\n};\n', "index.html": HTML("/src/main.js"), "src/main.js": "x();\n" }, "src/main.js"],
     ["a root through a const", { "vite.config.js": 'const rootDir = path.resolve(__dirname, "client");\nexport default { root: rootDir };\n', "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n" }, "client/src/main.js"],
+    ["a typed const over several lines", { "vite.config.ts": 'const root: string = resolve(\n  __dirname,\n  "client",\n);\nexport default defineConfig({ root });\n', "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n" }, "client/src/main.js"],
+    ["this folder, with the page from a server", { "vite.config.js": "export default { root: __dirname };\n", "src/main.js": "x();\n" }, "src/main.js"],
     ["a root with no page (Django, Flask)", { "vite.config.js": 'export default { root: "src" };\n', "src/main.js": "x();\n" }, "src/main.js"],
   ])("Vite's own root and nothing else: %s", (_name, files, entry) => {
     const dir = project({ "package.json": pkg({ vite: "^8.0.0" }), ...files });
