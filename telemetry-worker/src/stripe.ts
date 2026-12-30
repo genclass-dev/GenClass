@@ -40,7 +40,7 @@
 //   has never had a subscription (billing.ts checkoutProject), never on a switch or a later one. Every Checkout still
 //   collects a payment method up front (payment_method_collection "always"), and a subscription in Stripe's trialing
 //   status that the account has not been granted yet counts only with a saved payment method (cardOnFile); Stripe
-//   charges the first month when the trial ends unless it is cancelled before. A cancel during the trial ends it at
+//   charges the first month (or year) when the trial ends unless it is cancelled before. A cancel during the trial ends it at
 //   once: Stripe's portal schedules it for the trial's end, and the webhook then cancels the subscription now
 //   (trialCancelled). A paid subscription set to end later in Stripe itself (the dashboard) still runs to that day.
 // - Cancelling is on GenClass's own pages (the owner, 2026-11-18; src/billing.ts cancel routes), not in Stripe's portal,
@@ -48,7 +48,8 @@
 //   (RETENTION_COUPON: at most RETENTION_MAX, 15% off for 6 months, once per customer, never on top of another
 //   discount), then a last confirmation. A cancel ends the plan that day (the owner, 2026-11-18: "it should end on
 //   the same day as they cancel it"), a trial and a paid plan alike (cancelNow), and a discount or a promotion code's
-//   free months end with it. A cancel within CANCEL_REFUND_DAYS (3) days of a renewal gives that payment back to the
+//   free months end with it. A yearly plan that is paid for runs to the end of its year instead (the owner, 2026-12-29:
+//   runsOut, endAtPeriodEnd), unless its renewal is refunded. A cancel within CANCEL_REFUND_DAYS (3) days of a renewal gives that payment back to the
 //   card in full (the owner, 2026-11-18; refundableOnCancel); any later, nothing is refunded for the days left. A plan set to end later some other way (by
 //   hand in the Stripe dashboard, the portal before it lost cancelling) can be resumed until then. Each write is
 //   followed by the same database write the webhook makes (refreshSubscription).
@@ -86,7 +87,7 @@
 import type { Env } from "./collector.js";
 import { randomBase62, sha256Hex, type D1Like } from "./dashboard.js";
 import { json } from "./http.js";
-import { byQuantity, checkoutPath, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, minSeats, ownedPrice, seatsToBuy, pastDueLapsed, planById, planParam, PLANS, PLANS_FILE, planForPrice, priceFor, stripeMode, type Billing, type Interval, type Plan, type PlanId } from "./plans.js";
+import { byQuantity, checkoutPath, cleanSeats, entitled, LIVE_STATUSES, LOOKUP_PREFIX, MAX_SEATS, minSeats, ownedPrice, seatsToBuy, pastDueLapsed, planById, planParam, PLANS, PLANS_FILE, planForPrice, priceFor, shownInterval, stripeMode, type Billing, type Interval, type Plan, type PlanId } from "./plans.js";
 import { equalStrings } from "./webauthn.js";
 import { mailOf, mailOfTyped, mayNotify } from "./report-confirm.js";
 import { amountText, FROM, trialEndingEmail } from "./trial-email.js";
@@ -287,7 +288,7 @@ export async function ensureCustomer(env: Env, f: Fetch, db: D1Like, a: BillingA
     await db
       .prepare(
         "UPDATE accounts SET stripe_customer_id = ?, stripe_mode = ?, plan = 'free', subscription_id = NULL, subscription_status = NULL, " +
-          "current_period_end = NULL, cancel_at_period_end = 0 WHERE id = ? AND stripe_customer_id = ?",
+          "current_period_end = NULL, cancel_at_period_end = 0, billing_interval = NULL WHERE id = ? AND stripe_customer_id = ?",
       )
       .bind(c.id, mode, a.id, stored)
       .run();
@@ -424,9 +425,10 @@ export const embeddedCheckout = (env: Env, plan: Plan): boolean => publishableKe
 /**
  * The link that starts `plan`'s checkout at once (Get started, the sidebar, the genclass command's checkout_url): the
  * checkout page on genclass.dev when Checkout is embedded, else the plan page, which opens Stripe's own page itself
- * (?start=1). Without a publishable key every way into a checkout is what it was before there was one.
+ * (?start=1). Billed yearly where the plan has a yearly price for that country, with the monthly price one click away
+ * on the page. Without a publishable key every way into a checkout is what it was before there was one.
  */
-export const checkoutHref = (env: Env, plan: Plan): string => (embeddedCheckout(env, plan) ? checkoutPath(plan) : `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1`);
+export const checkoutHref = (env: Env, plan: Plan, country: string | null): string => (embeddedCheckout(env, plan) ? checkoutPath(plan, { yearly: shownInterval(plan, null, country) === "yearly" }) : `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1`);
 
 /** A Checkout to open: Stripe's own page (`url`), or the client secret genclass.dev's page mounts it with. */
 export type CheckoutPage = { url: string; clientSecret: null } | { url: null; clientSecret: string };
@@ -606,6 +608,20 @@ export async function cancelNow(env: Env, f: Fetch, subscriptionId: string): Pro
 
 // --------------------------------------------------------------------------------------------- cancel, offer, resume
 
+/**
+ * A cancel lets this subscription run to the end of what is paid (the owner, 2026-12-29): a yearly one that is paid for.
+ * A monthly one, a trial and one whose payment is overdue end the day they are cancelled.
+ */
+export const runsOut = (sub: Obj): boolean => sub?.status === "active" && subscriptionState(sub).interval === "yearly";
+
+/**
+ * Set a subscription to end when its paid period does: it does not renew, and it can be resumed until then
+ * (resumeSubscription). In flexible billing mode Stripe answers with a cancel_at date; subscriptionState reads both.
+ */
+export async function endAtPeriodEnd(env: Env, f: Fetch, subscriptionId: string): Promise<void> {
+  await stripe(env, f, "POST", `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, { cancel_at_period_end: true });
+}
+
 /** The coupon offered once to someone about to cancel, by its id in each Stripe mode (scripts/stripe-setup.mjs makes it). */
 export const RETENTION_COUPON = "genclass_stay_15";
 /** The most an offer to stay may take off and for how long (the owner, 2026-11-18): a coupon beyond it is never offered. */
@@ -622,11 +638,14 @@ export interface RetentionOffer {
  * The offer to stay for this subscription, as Stripe's coupon has it now, or null: only for a subscription that bills
  * or is in its trial and is not set to end, that carries no discount (a promotion code's months free are not topped
  * up), on a customer none of whose subscriptions (`subs`, any status) took the offer before, and only while the coupon
- * is GenClass's (metadata genclass=1), valid, a percentage within RETENTION_MAX and for a set number of months.
+ * is GenClass's (metadata genclass=1), valid, a percentage within RETENTION_MAX and for a set number of months. Never
+ * for a yearly plan: its next payment is up to a year away, after the coupon's months have run out, so the person would
+ * stay for a discount that never comes (and in a trial it would take 15% off a whole year, more than RETENTION_MAX).
  */
 export async function retentionOffer(env: Env, f: Fetch, sub: Obj, subs: Obj[]): Promise<RetentionOffer | null> {
   if (sub?.status !== "active" && sub?.status !== "trialing") return null;
-  if (subscriptionState(sub).cancelAtPeriodEnd) return null;
+  const state = subscriptionState(sub);
+  if (state.cancelAtPeriodEnd || state.interval === "yearly") return null;
   if ((Array.isArray(sub?.discounts) && sub.discounts.length > 0) || sub?.discount) return null;
   if (subs.some((s) => typeof s?.metadata?.[RETENTION_MARK] === "string" && s.metadata[RETENTION_MARK] !== "")) return null;
   let c: Obj;
@@ -795,6 +814,8 @@ export interface SubscriptionState {
    * plans.json version 7): the quantity of its subscription item (1 to MAX_SEATS; a larger one reads as MAX_SEATS). Else null.
    */
   seats: number | null;
+  /** How its GenClass price is billed; null without one. */
+  interval: Interval | null;
 }
 
 const isoOf = (s: unknown): string | null => (typeof s === "number" && Number.isFinite(s) && s > 0 ? new Date(s * 1000).toISOString() : null);
@@ -809,6 +830,7 @@ export function subscriptionState(sub: Obj, o: { pastDueSince?: string | null; n
   let priced: Plan | null = null;
   let lookupKey: string | null = null;
   let quantity: unknown = null;
+  let interval: Interval | null = null;
   for (const it of items) {
     const k = it?.price?.lookup_key;
     // a genclass_ lookup key and the product's genclass_plan metadata (a price the setup script replaced keeps its
@@ -818,6 +840,7 @@ export function subscriptionState(sub: Obj, o: { pastDueSince?: string | null; n
       priced = p;
       lookupKey = typeof k === "string" ? k : null;
       quantity = it?.quantity;
+      interval = it?.price?.recurring?.interval === "year" || (lookupKey !== null && lookupKey === p.stripe_lookup_keys.yearly) ? "yearly" : "monthly";
       break;
     }
     if (typeof k === "string" && !lookupKey) lookupKey = k;
@@ -836,6 +859,7 @@ export function subscriptionState(sub: Obj, o: { pastDueSince?: string | null; n
     periodEnd: isoOf(end),
     cancelAtPeriodEnd: status !== "canceled" && (sub?.cancel_at_period_end === true || typeof sub?.cancel_at === "number"),
     seats: priced && (byQuantity(priced) || (typeof quantity === "number" && quantity > 1)) ? (cleanSeats(quantity) ?? (typeof quantity === "number" && quantity > MAX_SEATS ? MAX_SEATS : 1)) : null,
+    interval,
   };
 }
 
@@ -978,8 +1002,8 @@ export function cardOnFile(sub: Obj): boolean {
  * cancel_at_period_end. GenClass ends such a trial at once instead of letting it run out (the owner, 2026-11-15). A
  * cancel set for a later date (after a paid month, by hand in the Stripe dashboard) is left to Stripe, and so is any
  * subscription past its trial: a paid plan set to end later in Stripe itself (the dashboard; the portal no longer
- * offers cancelling) still runs to that day. A cancel on GenClass's own page never comes through here: it ends the
- * plan that day (billing.ts cancelPlan). Exported for tests.
+ * offers cancelling) still runs to that day. A trial cancelled on GenClass's own page never comes through here: it
+ * ends that day (billing.ts cancelPlan). Exported for tests.
  */
 export function trialCancelled(sub: Obj): boolean {
   if (sub?.status !== "trialing") return false;
@@ -1381,11 +1405,11 @@ export async function applySubscription(x: EventContext, account: BillingAccount
       // apps_kept (migration 0021, what a subscription from before version 5 covered) ends with that subscription: when
       // it ends, or another one replaces it (SET reads the row as it was)
       "UPDATE accounts SET plan = ?, subscription_id = ?, subscription_status = ?, past_due_since = ?, current_period_end = ?, cancel_at_period_end = ?, " +
-        "stripe_mode = ?, seats = ?, apps_kept = CASE WHEN ? = 'free' OR subscription_id IS NOT ? THEN NULL ELSE apps_kept END WHERE id = ? AND stripe_customer_id = ?",
+        "stripe_mode = ?, billing_interval = ?, seats = ?, apps_kept = CASE WHEN ? = 'free' OR subscription_id IS NOT ? THEN NULL ELSE apps_kept END WHERE id = ? AND stripe_customer_id = ?",
     )
     // the seats follow the subscription like the plan: a plan that is not sold per seat (unless the subscription pays
     // for more than one: bought per seat before version 7), or that ended, has none
-    .bind(s.plan, subId, s.status, pastDueSince, s.periodEnd, s.cancelAtPeriodEnd ? 1 : 0, stripeMode(x.env), s.plan === "free" ? null : s.seats, s.plan, subId, account.id, customer)
+    .bind(s.plan, subId, s.status, pastDueSince, s.periodEnd, s.cancelAtPeriodEnd ? 1 : 0, stripeMode(x.env), s.interval, s.plan === "free" ? null : s.seats, s.plan, subId, account.id, customer)
     .run();
   return { status: "applied", ours: true, account: account.id, plan: s.plan };
 }

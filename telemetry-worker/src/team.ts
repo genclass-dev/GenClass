@@ -20,7 +20,7 @@
 
 import type { Env } from "./collector.js";
 import { randomBase62, sha256Hex, type D1Like } from "./dashboard.js";
-import { accountAccess, PAID_PLANS, priceText, type Access } from "./plans.js";
+import { accountAccess, PAID_PLANS, offerText, type Access } from "./plans.js";
 
 /** The plans on sale that hold more than one person (per seat, or with no limit on people), for the upgrade message. */
 const TEAM_PLANS = PAID_PLANS.filter((p) => p.per_seat === true || p.limits.seats === null)
@@ -143,7 +143,7 @@ const fullError = (t: Team): TeamError =>
   t.seats !== null && t.seats <= 1 && !perSeatPaid(t)
     ? { status: 403, upgrade: true, error: `the ${t.access.plan.name} plan is for one person; members come with ${TEAM_PLANS || "a paid plan"}` }
     : t.seats !== null && t.seats <= 1
-      ? { status: 409, error: `your ${t.access.plan.name} plan has one seat, yours: add a seat for each member in Manage billing (${priceText(t.access.plan)})` }
+      ? { status: 409, error: `your ${t.access.plan.name} plan has one seat, yours: add a seat for each member in Manage billing (${offerText(t.access.plan)})` }
       : { status: 409, error: `every seat is taken (${t.seats} of ${t.seats}): add a seat in Manage billing, remove a member or revoke an invite` };
 
 /**

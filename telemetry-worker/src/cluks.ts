@@ -38,7 +38,7 @@ import { PROJECT_ID_RE, sanitizeName, stats, stripProblems, type Project } from 
 import { json } from "./http.js";
 import { personShare, type ModelCaller } from "./model-budget.js";
 import { ACCOUNT_ID_RE, maskEmail } from "./move.js";
-import { accountBilling, countryOf, hasAnalytics, hasDashboard, hasProblems, PAID_PLANS, pitchLines, priceText, problemsLock, projectAccess, type Access } from "./plans.js";
+import { accountBilling, countryOf, hasAnalytics, hasDashboard, hasProblems, PAID_PLANS, pitchLines, offerText, problemsLock, projectAccess, type Access } from "./plans.js";
 import { EVERY, EVERY_WORDS, everyOf, type Every } from "./report.js";
 import { mailOf, type MailState } from "./report-confirm.js";
 import { claimRun, giveBackRun, hasModel, line, modelResponse, runKeys, usedToday, type ModelToolCall } from "./suggest.js";
@@ -403,7 +403,7 @@ export async function accountFacts(c: C, a: Auth, page: CluksQuestion["page"]): 
         : null,
       ...(g.sold ? { can_start: { plan: g.sold.name, price: g.sold.price, days_free: g.sold.days } } : {}),
     },
-    plans_on_sale: PAID_PLANS.map((p) => ({ name: p.name, price: priceText(p, country), includes: pitchLines(p).slice(0, 10) })),
+    plans_on_sale: PAID_PLANS.map((p) => ({ name: p.name, price: offerText(p, country), includes: pitchLines(p).slice(0, 10) })),
     apps: appFacts,
     ...(open ? { open_app: open } : {}),
     team,
