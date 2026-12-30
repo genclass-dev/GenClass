@@ -11,6 +11,18 @@ storms, retries and stalls.
 
 ## Install
 
+<!-- @genclass/sv on npm: delete from here to "end of the note" -->
+**`@genclass/sv` is not on npm yet**, so the `sv` commands below fail today. Until it is, GenClass's own command makes the
+same setup (observe mode, no diagnostics) and shows the change first:
+
+```sh
+npx @genclass/runtime init --no-telemetry     # add --mode guard for guard mode
+```
+
+It writes the telemetry opt-out to `src/genclass.config.ts` instead of `src/app.html`; everything else on this page
+holds, and [Remove it](#remove-it) works the same. Once the add-on is released:
+<!-- end of the note -->
+
 ```sh
 npx sv add @genclass
 ```
@@ -44,7 +56,7 @@ with other answers switches the mode or the telemetry line in place.
 
 | option | values | default |
 |---|---|---|
-| `mode` | `observe`: reports what it finds and never holds, drops or changes a request. `guard`: also prevents some failures with small, reversible actions (drop a stale response, reuse a duplicate's result) when its model is confident; every action is logged with its evidence | `observe` |
+| `mode` | `observe`: reports what it finds and never holds, drops or changes a request. `guard`: also prevents some failures with small, reversible actions (drop a stale response, reuse a duplicate's result, keep a double click from counting twice) when its model is confident; every action is logged with its evidence | `observe` |
 | `telemetry` | `yes`: GenClass's default, anonymous diagnostics from your deployed site. `no`: writes the opt-out | `no` |
 
 ```sh
@@ -84,7 +96,9 @@ your visitors' browsers without anyone having decided to. If you want to help im
 delete the meta line later.
 
 Other ways to turn it off: `?genclass=no-telemetry` in the URL (one page load),
-`localStorage.setItem("genclass.telemetry", "off")` (one browser), or `GenClass.init({ telemetry: false })`.
+`localStorage.setItem("genclass.telemetry", "off")` (one browser), or `window.GENCLASS_CONFIG = { telemetry: false }` in
+an inline script in `src/app.html`'s `<head>` (every visitor). `GenClass.init({ telemetry: false })` does nothing here:
+the import has already started GenClass.
 To turn GenClass off for a page load: `?genclass=off`.
 
 ## Remove it

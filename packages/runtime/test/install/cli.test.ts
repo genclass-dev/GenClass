@@ -1091,7 +1091,7 @@ describe("init options: --no-telemetry / --telemetry / --model-url (Troy trial, 
     const usage = cli(project({}), "init", "--help").out.replace(/\s+/g, " ");
     expect(usage).toMatch(/--telemetry undo --no-telemetry/);
     const repo = resolve(HERE, "..", "..", "..", "..");
-    const docs = ["packages/runtime/README.md", "README.md", "packages/runtime/TELEMETRY.md", "docs/runtime/API.md", "docs/runtime/OPTIONS-SPEC.md", "templates/nextjs/README.md"];
+    const docs = ["packages/runtime/README.md", "README.md", "docs/runtime/OVERVIEW.md", "packages/runtime/TELEMETRY.md", "docs/runtime/API.md", "docs/runtime/OPTIONS-SPEC.md", "templates/nextjs/README.md"];
     const mentions: { doc: string; text: string }[] = [];
     for (const doc of docs) {
       const path = join(repo, doc);

@@ -31,6 +31,7 @@ false-intervention rate next to each recall figure.
 
 | document | the question it answers | status | on genclass.dev |
 |---|---|---|---|
+| [OVERVIEW.md](OVERVIEW.md) | Everything in one page: install, what it finds, modes, measured results, privacy, the repository's folders | current (1.0.0) | |
 | [Package README](../../packages/runtime/README.md) | What does it do, and how do I install and use it? | current (0.3.0) | [/docs](https://genclass.dev/docs), [npm](https://www.npmjs.com/package/@genclass/runtime) |
 | [FAQ](../../FAQ.md) | Short answers to the common questions, with links to the details | current | |
 | [INSTALL.md](INSTALL.md) | Every `init` and `remove` flag, the app token, the tested project setups | reference (0.3.0) | |
@@ -58,8 +59,8 @@ false-intervention rate next to each recall figure.
 | [CONTRACT.md](CONTRACT.md) | The rules for people changing the runtime and its training pipeline | binding, for contributors | |
 | [CHANGELOG](../../packages/runtime/CHANGELOG.md) | What changed in each release | current | |
 
-The repository's [README](../../README.md) gives the overview, and [AGENTS.md](../../AGENTS.md) the repository map
-and the rules for coding agents working on GenClass itself.
+The repository's [README](../../README.md) is the short version of [OVERVIEW.md](OVERVIEW.md), and [AGENTS.md](../../AGENTS.md) has the
+repository map and the rules for coding agents working on GenClass itself.
 
 ## Glossary
 
@@ -80,8 +81,9 @@ and the rules for coding agents working on GenClass itself.
 - **trigger**: the kind of moment at which the runtime may ask the model: `delivery` (a response or pushed message
   is about to reach the app), `mutation` (a state write), `request` (a request is about to be sent), `failure`,
   `stall`, `inconsistency` (a learned relation between fields broke), `transition` (an operation changed state
-  unlike it usually does), `error`, and `ask` (a question the app asks itself with `rt.ask()` or `rt.decide()`,
-  which offers no actions). Each of the other eight has its own passive action and its own set of actions
+  unlike it usually does), `error`, `press` (1.0.0, only with GenClass 1: the same control pressed again within 0.3 s,
+  when the first press made the app send something), and `ask` (a question the app asks itself with `rt.ask()` or
+  `rt.decide()`, which offers no actions). Each of the other nine has its own passive action and its own set of actions
   ([API.md, Triggers and actions](API.md#triggers-and-actions)).
 - **situation**: what the runtime knows about one trigger, also written as a short text (sections `app`, `trigger`,
   `facts`, `in_flight`,
@@ -131,6 +133,7 @@ and the rules for coding agents working on GenClass itself.
   intranet or VPN-only production app is on one. Not the same as a **development host** (`src/devhost.ts`: http(s) on
   `localhost`, `127.0.0.1`, `[::1]` or `*.localhost` with an explicit port, or `*.test`), the narrower set where
   `?genclass=` or `localStorage.genclass` may raise the mode and where the measured visual checks are on by default
+  (the checks of a visit, 1.0.0, run on every host)
   ([THREAT-MODEL.md T8](THREAT-MODEL.md#t8-configuration-by-url-storage-and-meta-tags)).
 - **protected request**: a request matched by `requests.protect` (for example `protectPreset("payments", "auth")`).
   It is observed and reported but never acted on, nor is anything its response causes.

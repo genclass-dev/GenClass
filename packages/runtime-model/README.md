@@ -82,6 +82,8 @@ npx @genclass/runtime fetch-model public/genclass-model   # model + ONNX Runtime
 ```
 
 ```ts
+import { GenClass } from "@genclass/runtime";
+
 GenClass.init({ model: { baseUrl: "/genclass-model/", ortWasmPaths: "/genclass-model/ort/" } });
 ```
 
@@ -140,9 +142,10 @@ by default** on public hosts: GenClass's decisions and counts, no text from your
 GenClass maintainers to improve the model. They are off on `localhost` and other local hosts from `0.2.2`. Earlier
 versions differ: `0.1.0-beta.1` and `0.1.0-beta.2` have no diagnostics, `0.1.0-beta.3` to `0.2.1` send from local
 hosts too, and `0.1.0-beta.3` to `0.2.0` include the redacted situation text the model read by default. Opt out with
-`GenClass.init({ telemetry: false })`, `?genclass=no-telemetry`, `localStorage.setItem("genclass.telemetry", "off")`
-or `init --no-telemetry`; browsers sending Global Privacy Control are never collected.
-Details: [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md).
+`telemetry: false` in the options GenClass starts with, `?genclass=no-telemetry`,
+`localStorage.setItem("genclass.telemetry", "off")` or `init --no-telemetry`; browsers sending Global Privacy Control
+are never collected. Details:
+[TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md).
 
 ## License
 

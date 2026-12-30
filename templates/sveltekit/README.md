@@ -57,7 +57,7 @@ if (import.meta.env.DEV) import('@genclass/runtime/devtools').then((d) => d.moun
 
 - For one page load: add `?genclass=off` to the URL (nothing is installed).
 - For a browser: `localStorage.genclass = "off"`.
-- For good: delete `src/hooks.client.ts` (or run `npx @genclass/runtime remove`).
+- For good: delete `src/hooks.client.ts` and run `npm uninstall @genclass/runtime`.
 
 ## Privacy
 

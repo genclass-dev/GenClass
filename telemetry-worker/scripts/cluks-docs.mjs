@@ -30,7 +30,8 @@ export function sources() {
   const runtimeDocs = join(ROOT, "docs", "runtime");
   const docs = existsSync(runtimeDocs)
     ? readdirSync(runtimeDocs)
-        .filter((f) => f.endsWith(".md"))
+        // OVERVIEW.md is the long front page: it says again what the other files say, so it would only crowd them out
+        .filter((f) => f.endsWith(".md") && f !== "OVERVIEW.md")
         .sort()
         .map((f) => join(runtimeDocs, f))
     : [];

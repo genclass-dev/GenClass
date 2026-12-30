@@ -60,7 +60,7 @@ it("no text names an action that is not there, and the lists of the modes name e
   const cell = (path: string, line: RegExp) => names(text(path).split("\n").find((l) => line.test(l)) ?? "").filter((n) => all.some((a) => a.name === n) || /^(park|probe|check)$/.test(n)).sort();
   expect(cell("packages/runtime/INTERCEPTION.md", /^\| `guard` \(opt-in\)/)).toEqual(tier("guard"));
   expect(cell("packages/runtime/INTERCEPTION.md", /^\| `heal` \(experimental\)/)).toEqual(tier("heal"));
-  for (const path of ["README.md", "packages/runtime/README.md"]) {
+  for (const path of ["docs/runtime/OVERVIEW.md", "packages/runtime/README.md"]) {
     expect(cell(path, /^ *\| `guard` \(opt-in\)/), path).toEqual(tier("guard"));
     expect(cell(path, /^ *\| `heal` \(.*experimental/), path).toEqual(tier("heal"));
   }

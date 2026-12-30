@@ -58,7 +58,7 @@ order: off < observe < guard < heal
 | 11 | `sinks` + `rt.summary()` | telemetry | `[]` | new |
 | 12 | `session` + `rt.setSession()` | telemetry | random id, `{}` | new |
 | 13 | `report` | telemetry | `"console"` | extended (`"interventions"`) |
-| 14 | `learn` (+ `rt.learn.clear()`; `rt.learned()` and `expectations` 0.3.0) | persistence | `{persist:unset, expectations:false}`: nothing stored; with `expectations: true`, flows stored, profiles in memory (EXPECTATIONS.md §4) | extended |
+| 14 | `learn` (+ `rt.learn.clear()`; `rt.learned()` and `expectations` 0.3.0) | persistence | `{persist:unset, expectations:false}`: nothing learned is stored (one `sessionStorage` entry counts overlapping answers, INTERCEPTION.md); with `expectations: true`, flows stored, profiles in memory (EXPECTATIONS.md §4) | extended |
 | 14b | `model.engine` (1.0.0) | load | `"reflex"` | new (§4.14b); rows 15 to 18 are about the text model only |
 | 15 | `model.loadIf`, `model.inlineFallback` | load | `{minDeviceMemoryGB:4, saveData:"skip"}` (0.3.0; 0.2.x: `{saveData:"lazy"}`), `true` | new |
 | 16 | `model.threads`, `model.timeoutMs` | load | `"auto"`, `10000` | promoted from internal |
@@ -75,7 +75,7 @@ model loads and reports it afterwards (§5.3).
 
 ## 2. Types (add to `types.ts`)
 
-```ts
+```ts reference
 export type ModeOrOff = Mode | "off";
 
 export type RequestMatcher =
@@ -177,7 +177,7 @@ export interface RuntimeEvents {
 
 Additions to existing interfaces:
 
-```ts
+```ts reference
 export interface ModelOptions {
   // existing: baseUrl, device, worker, preload, ortWasmPaths, cacheName
   engine?: "reflex" | "text";         // default "reflex" (1.0.0): the built-in decisions; "text": the text model for everything
@@ -457,7 +457,7 @@ Only `rt.breaker.reset()` clears a trip. `setMode` does not.
   measured checks' chunk has loaded. In a sink's `summary` record `requests.hosts` is always empty (host names are
   request URLs in part). Telemetry does not send `requests` (§4.21 proposes it).
 - `rt.summary()` is always available. Two vendor-neutral adapters (0.3.0, with sinks by name) ship as entries of the package, outside the first-load bundle: `@genclass/runtime/sinks/{console-json,webhook}` (`src/sinks/`, each a function returning a `SinkObject` that never throws and sends only the record: one JSON line per record on the console, or batched POSTs to the URL the developer configures). The zero-code entries take them by name (`src/cdn/sinks.ts`: `window.GENCLASS_CONFIG.sinks: ["webhook:/genclass"]`, `<meta name="genclass" content="sink=console-json">`, `data-sink`, `init --sink`), as one proxy sink that queues records and loads the adapters on the first record, never before (`src/cdn/sinks-fanout.ts`, a lazy chunk of `/auto`; `dist/sinks/<name>.js` from the CDN for the script tag), so only the proxy is in the first load; a `webhook:<url>` is made absolute at init (against `document.baseURI`) and its endpoint (origin and path) joins `requests.ignore` as an exact match, and from a `<meta>` tag it must be same-origin as the browser resolves it (against the page and `document.baseURI`). Each adapter takes `evidence` (default true; false sends the structured fields only; `console-json:noevidence` in the no-code forms); the webhook caps repeats of one bug at `maxPerSignature` (10) per page load. A string in `GenClass.init({ sinks })` is ignored with one warning.
-- No Sentry, PostHog or Datadog adapter (owner decision, 2026-10-13): forwarding to those tools is not part of the runtime. The genclass.dev collector forwards likely detections to Sentry, PostHog, Datadog, Slack or a signed webhook on every plan (https://genclass.dev/pricing, `billing/plans.json`; on every plan until 2026-11-11, on paid plans only from then until version 10, 2026-12-04), once the app's owner turns it on for an app in their genclass.dev account that sends telemetry with its token: nothing is forwarded for an app without an account or with telemetry off (as it is by default on local hosts), and possible detections are not forwarded (`telemetry-worker/src/forward.ts`). A forwarded record carries the diagnosis, confidence, trigger, page route, runtime and model versions, the time and a dashboard link, never page text. It is sent from the collector, so nothing changes in the app. A page config that names `sentry`, `posthog` or `datadog` (any case, with or without an option) gets one console warning for them all (`Ignored sink <names>: Sentry, PostHog and Datadog forwarding is not in the free runtime: https://genclass.dev/pricing`), and nothing is loaded or sent for those names (`applySinks`); `init --sink sentry` is a usage error that says the same.
+- No Sentry, PostHog or Datadog adapter (owner decision, 2026-10-13): forwarding to those tools is not part of the runtime. The genclass.dev collector forwards likely detections to Sentry, PostHog, Datadog, Slack, Discord or a signed webhook on every plan (https://genclass.dev/pricing, `billing/plans.json`; on every plan until 2026-11-11, on paid plans only from then until version 10, 2026-12-04), once the app's owner turns it on for an app in their genclass.dev account that sends telemetry with its token: nothing is forwarded for an app without an account or with telemetry off (as it is by default on local hosts), and possible detections are not forwarded (`telemetry-worker/src/forward.ts`). A forwarded record carries the diagnosis, confidence, trigger, page route, runtime and model versions, the time and a dashboard link, never page text. It is sent from the collector, so nothing changes in the app. A page config that names `sentry`, `posthog` or `datadog` (any case, with or without an option) gets one console warning for them all (`Ignored sink <names>: Sentry, PostHog and Datadog forwarding is not in the free runtime: https://genclass.dev/pricing`), and nothing is loaded or sent for those names (`applySinks`); `init --sink sentry` is a usage error that says the same.
 
 **Hooks.** `report.ts` (`toSinkRecord`, `SinkDispatcher`), the new `decide/summary.ts`, and a pagehide listener in `runtime.ts`.
 
@@ -495,7 +495,7 @@ Only `rt.breaker.reset()` clears a trip. `setMode` does not.
 - An intervention is printed.
 
 ### 4.14 `learn` (extended) and `rt.learn.clear()`
-**Type** `{ persist?: boolean|"local"|"session"; key?; version?; maxBytes?; expectations?; minSupport?; minShare?; minSessions? }`. **Defaults** `expectations: false` (opt-in in 0.3.0 until its false-report rate is measured; off, src/learn/flows.ts is never loaded and nothing is stored); `persist` unset: with `expectations: true` the learned flows (reporting only) are stored in localStorage, and transition profiles stay in memory either way; what was seen of overlapping answers is kept in sessionStorage under `<key>:late`, and what was seen of writes under `<key>:late:writes` (`true`/`"local"`: localStorage; `false` or a DOM test environment: not at all) (see `docs/runtime/EXPECTATIONS.md` §4); `key:"genclass:learn"`, `version` equal to `session.tags.release` **as read once at init**, `maxBytes:200000`.
+**Type** `{ persist?: boolean|"local"|"session"; key?; version?; maxBytes?; expectations?; minSupport?; minShare?; minSessions? }`. **Defaults** `expectations: false` (opt-in in 0.3.0 until its false-report rate is measured; off, src/learn/flows.ts is never loaded and nothing is stored); `persist` unset: with `expectations: true` the learned flows (reporting only) are stored in localStorage, and transition profiles stay in memory either way; what was seen of overlapping answers is kept in sessionStorage under `<key>:late` (`true`/`"local"`: localStorage; `false` or a DOM test environment: not at all) (see `docs/runtime/EXPECTATIONS.md` §4); `key:"genclass:learn"`, `version` equal to `session.tags.release` **as read once at init**, `maxBytes:200000`.
 
 **Semantics.**
 - `true` means `"local"`, which matches the 0.2.2 behaviour for transition profiles, and stores the flows too. `false` stores nothing.
@@ -505,7 +505,7 @@ Only `rt.breaker.reset()` clears a trip. `setMode` does not.
 - `rt.learn.clear()` clears both storage and memory.
 - All storage access is wrapped in try/catch.
 
-**Hooks.** A new `learn/store.ts`, used by profiles, baselines and cadence.
+**Hooks.** `runtime.ts` stores what profiles, baselines and cadence learned (`saveProfilesSoon`).
 
 **Tests.**
 - A version mismatch → baselines empty.
@@ -619,7 +619,8 @@ Design, every check and threshold: [VISUAL.md](VISUAL.md). Types: `VisualOptions
 - `"local"`: on for development hosts (`devHost` in `src/devhost.ts`: http(s) on `localhost`, `127.0.0.1`,
   `[::1]` or a `*.localhost` name with an explicit port, or a `*.test` name; narrower than telemetry's `isLocalHost`,
   so Capacitor, Tauri, Electron and intranet hosts are off) and when the devtools overlay mounts or `rt.checkNow()`
-  is called; off otherwise. `?genclass-visual=on` turns it on for that page load, report-only.
+  is called; off otherwise, except the checks of a visit (1.0.0, VISUAL.md section 3a), which run on every host.
+  `?genclass-visual=on` turns it on for that page load, report-only.
 - `true` / `{ on: true }`: on everywhere, report-only unless `fix` is set.
 - `fix: true` (or a list of `"text-invisible"`, `"pointer-events-leak"`, `"scroll-lock-stuck"`) needs `on: true` and an
   effective mode of guard or heal; a sampled-out session never fixes. A URL can never turn fixes on.
@@ -776,7 +777,7 @@ status.mode = requested; status.effectiveMode / Report.mode / SinkRecord.mode = 
 >   policy: { actionLimits: { perMinute: 30, perSubject: 3, perSession: 100 }, holdBudgetMs: "auto" },
 >   report: import.meta.env.PROD ? "interventions" : "console",
 >   sinks: [
->     { send: (r) => navigator.sendBeacon("/genclass", JSON.stringify(r)),
+>     { send: (r) => void navigator.sendBeacon("/genclass", JSON.stringify(r)),
 >       kinds: ["intervention", "undo", "breaker", "summary"] },
 >     { send: (r) => myLogger.info("genclass", r), sampleRate: 0.2 },
 >   ],
@@ -833,7 +834,7 @@ status.mode = requested; status.effectiveMode / Report.mode / SinkRecord.mode = 
 - **CONTRACT.md:** §2 gets the options, §7 the gate order from §0.4, and §8 the SinkRecord schema 1 and `RuntimeEvents`.
 - **Files:**
   - **Hook points:** `types.ts`, `runtime.ts`, `auto.ts`, `decide/{policy,exec,report,decider}.ts`, `observe/{fetch,xhr,websocket,eventsource,nav,errors,dom-user}.ts`, `model/{host,backend}.ts`, `learn/*`.
-  - **New files:** `util/match.ts`, `decide/breaker.ts`, `decide/summary.ts`, `learn/store.ts`.
+  - **New files:** `util/match.ts`, `decide/breaker.ts`, `decide/summary.ts`.
 
 This spec was written before the options were built, from `packages/runtime/src/types.ts`, `docs/runtime/API.md`, the README and the CONTRACT sections. What was built, and how it differs, is in `packages/runtime/CHANGELOG.md` (0.1.0-beta.1 and later) and the JSDoc in `types.ts`. `types.ts` gives `"balanced"` as the default aggressiveness, so the README text says "balanced". `API.md` already had `rt.on`, and the new events extend it.
 

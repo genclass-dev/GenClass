@@ -257,14 +257,15 @@ console text later moved into the lazy chunk). The script-tag build carries the 
   never throw (unreadable text, broken images, a stuck scroll lock, and others) with documented thresholds,
   reported as kind `"check"`, never as a model finding. Report-only by default, and on by default only on local
   development URLs (http(s) on `localhost`, `127.0.0.1`, `[::1]` or `*.localhost` with a port, and `*.test` names;
-  `devHost` in `src/visual/start.ts`) and wherever the devtools overlay mounts (`visual: "local"`). Their three
-  runtime fixes are opt-in, run only in guard or heal, are re-measured and undone if they do not clear the
-  threshold. One indirect path remains: a page read that makes the browser lay out a very heavy page can take 50 ms
-  or more, and the runtime records such a long task as a `perf` event the model can read (VISUAL.md section 1).
+  `devHost` in `src/visual/start.ts`) and wherever the devtools overlay mounts (`visual: "local"`). The checks of a
+  visit (`src/visit/`, 1.0.0) run on every host unless `visual` is off. The three runtime fixes are opt-in, run only in
+  guard or heal, are re-measured and undone if they do not clear the threshold. One indirect path remains: a page read
+  that makes the browser lay out a very heavy page can take 50 ms or more, and the runtime records such a long task as
+  a `perf` event the model can read (VISUAL.md section 1).
 - **Flow expectations** (opt-in, `learn: { expectations: true }`, [EXPECTATIONS.md](EXPECTATIONS.md)): learned
   counts of what each user action usually causes (a request, a write, a navigation), and a report when a step did
   not happen. The model is not consulted, and nothing is held, retried or changed in any mode.
-- **Interaction analytics** (opt-in, `analytics: true` with the app's token, from 0.3.0-beta.1, npm dist-tag `beta`;
+- **Interaction analytics** (opt-in, `analytics: true` with the app's token, from 0.3.0-beta.1;
   [ANALYTICS.md](ANALYTICS.md)): page views, engaged time, scroll depth and clicks per element key, counted for the
   app's dashboard with their own passive listeners, outside the event log.
 
