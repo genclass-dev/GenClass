@@ -547,3 +547,220 @@ describe("fetch observer: Request objects with bodies (one clone; replays come f
     expect(await r2.text()).toBe("abc");
   });
 });
+
+describe("fetch observer: init.signal replaces a Request's signal, as in the Fetch spec (CONTRACT §0.5: observe changes nothing)", () => {
+  it("{ signal: undefined } is no signal given: the Request's aborted signal still aborts it", async () => {
+    const { clock, server, g } = setup({ mode: undefined });
+    server.on("GET", "/api/x", { status: 200, body: { ok: 1 }, latency: 10 });
+    const ac = new AbortController();
+    const req = new Request("http://app.test/api/x", { signal: ac.signal });
+    ac.abort();
+    const p = (g.fetch as (i: unknown, o?: Record<string, unknown>) => Promise<Response>)(req, { signal: undefined });
+    const out = p.then(() => "resolved", (e: { name?: string }) => e?.name);
+    await clock.advance(100);
+    expect(await out).toBe("AbortError");
+    expect(server.hits.get("GET /api/x")).toBeUndefined();
+  });
+});
+
+describe("fetch observer: a request that may wait is sent as the app passed it at the call (CONTRACT §0.5: holding is only latency)", () => {
+  /** A native fetch that takes what it sends at the moment it is called, as the browser does. */
+  function recorder() {
+    const sent: { url: string; body: Promise<string>; headers: string[] }[] = [];
+    const fetch = (input: unknown, init?: Record<string, unknown>) => {
+      sent.push({
+        url: String(input),
+        body: new Response((init?.body ?? null) as BodyInit | null).text(),
+        headers: [...new Headers((init?.headers ?? undefined) as HeadersInit | undefined)].map(([k, v]) => `${k}=${v}`),
+      });
+      return Promise.resolve(new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
+    };
+    return { sent, fetch };
+  }
+  const ok = (): Response => new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  /** Answer every pending decision (send / deliver) until none is left. */
+  async function answerAll(s: { clock: FakeClock }, manual: ManualDecider): Promise<void> {
+    for (let i = 0; i < 50; i++) {
+      while (manual.pending.length) manual.answer(defaultScript());
+      await s.clock.advance(50);
+      if (!manual.pending.length) return;
+    }
+  }
+
+  it("guard, nothing salient: small Blob uploads in a loop that reuses one options object each send their own file", async () => {
+    const rec = recorder();
+    const s = setup({ extraGlobal: { fetch: rec.fetch } });
+    const opts: Record<string, unknown> = { method: "PUT" };
+    const ps: Promise<Response>[] = [];
+    for (const n of ["alpha", "beta", "gamma"]) {
+      opts.body = new Blob([`content of ${n}`]);
+      ps.push((s.g.fetch as typeof fetch)(`/upload/${n}`, opts as RequestInit));
+    }
+    await s.clock.advance(200);
+    await Promise.all(ps);
+    const got = await Promise.all(rec.sent.map(async (x) => `${x.url} <- ${await x.body}`));
+    expect(got.sort()).toEqual(["/upload/alpha <- content of alpha", "/upload/beta <- content of beta", "/upload/gamma <- content of gamma"]);
+  });
+
+  it("guard, held requests: a loop that reuses one options object and one Headers object sends each item once, with its own header", async () => {
+    const rec = recorder();
+    const manual = new ManualDecider();
+    const s = setup({ decider: manual, triage: "always", extraGlobal: { fetch: rec.fetch } });
+    const headers = new Headers({ "content-type": "application/json" });
+    const opts: Record<string, unknown> = { method: "POST", headers };
+    const ps: Promise<Response>[] = [];
+    for (const item of ["a", "b", "c"]) {
+      opts.body = JSON.stringify({ item });
+      headers.set("x-item", item);
+      ps.push((s.g.fetch as typeof fetch)("/api/items", opts as RequestInit));
+    }
+    expect(rec.sent).toHaveLength(0); // held
+    await answerAll(s, manual);
+    await Promise.all(ps);
+    expect(await Promise.all(rec.sent.map((x) => x.body))).toEqual(['{"item":"a"}', '{"item":"b"}', '{"item":"c"}']);
+    expect(rec.sent.map((x) => x.headers.find((h) => h.startsWith("x-item")))).toEqual(["x-item=a", "x-item=b", "x-item=c"]);
+  });
+
+  it("guard: delay sends the body given at the call, not the one the app put in its options object afterwards", async () => {
+    const rec = recorder();
+    const s = setup({ triage: "always", extraGlobal: { fetch: rec.fetch }, script: defaultScript({ request: { diagnosis: "overload", action: "delay" } }) });
+    const opts: Record<string, unknown> = { method: "POST", body: JSON.stringify({ item: "first" }) };
+    const p = (s.g.fetch as typeof fetch)("/api/items", opts as RequestInit);
+    await s.clock.flush();
+    opts.body = JSON.stringify({ item: "second" });
+    await s.clock.advance(2000);
+    await p;
+    expect(s.rt.interventions().map((i) => i.action)).toContain("delay");
+    expect(await Promise.all(rec.sent.map((x) => x.body))).toEqual(['{"item":"first"}']);
+  });
+
+  it("guard, held requests: a URL object the app changes after the call (a page loop) is sent as it was", async () => {
+    const rec = recorder();
+    const manual = new ManualDecider();
+    const s = setup({ decider: manual, triage: "always", extraGlobal: { fetch: rec.fetch } });
+    const url = new URL("http://app.test/api/items");
+    const ps: Promise<Response>[] = [];
+    for (const page of ["1", "2", "3"]) {
+      url.searchParams.set("page", page);
+      ps.push((s.g.fetch as typeof fetch)(url));
+    }
+    await answerAll(s, manual);
+    await Promise.all(ps);
+    expect(rec.sent.map((x) => x.url)).toEqual(["http://app.test/api/items?page=1", "http://app.test/api/items?page=2", "http://app.test/api/items?page=3"]);
+  });
+
+  it("guard, held requests: URLSearchParams, FormData and typed-array bodies the app changes after the call are sent as they were", async () => {
+    const rec = recorder();
+    const manual = new ManualDecider();
+    const s = setup({ decider: manual, triage: "always", extraGlobal: { fetch: rec.fetch } });
+    const q = new URLSearchParams({ item: "a" });
+    const form = new FormData();
+    form.set("item", "a");
+    const bytes = new Uint8Array([97, 98]);
+    const ps = [q, form, bytes].map((body) => (s.g.fetch as typeof fetch)("/api/items", { method: "POST", body }));
+    q.set("item", "changed");
+    form.set("item", "changed");
+    bytes[0] = 122;
+    await answerAll(s, manual);
+    await Promise.all(ps);
+    const [a, b, c] = await Promise.all(rec.sent.map((x) => x.body));
+    expect([a, b.includes("changed"), b.includes('name="item"\r\n\r\na\r\n'), c]).toEqual(["item=a", false, true, "ab"]);
+  });
+
+  it("observe: the native fetch gets the app's own input and init objects (nothing is copied)", async () => {
+    const seen: unknown[][] = [];
+    const s = setup({ mode: undefined, extraGlobal: { fetch: (input: unknown, init?: unknown) => (seen.push([input, init]), Promise.resolve(ok())) } });
+    const url = new URL("http://app.test/api/items?page=1");
+    const init = { method: "POST", body: new URLSearchParams({ a: "1" }), headers: new Headers({ "x-a": "1" }) };
+    await (s.g.fetch as (i: unknown, o?: unknown) => Promise<Response>)(url, init);
+    expect(seen[0][0]).toBe(url);
+    expect(seen[0][1]).toBe(init);
+  });
+});
+
+describe("fetch observer: coalesce and the response cache only share between requests with the same fetch options (CONTRACT §7)", () => {
+  const offered = (calls: { trigger: string; questions: Record<string, unknown> }[], i: number): string[] =>
+    Object.keys((calls.filter((c) => c.trigger === "request")[i]?.questions.action as { criteria: object } | undefined)?.criteria ?? {});
+
+  it("guard: a cache 'no-store' GET while an identical default GET is in flight is sent, never coalesced", async () => {
+    const { clock, server, fetch, decider } = setup({ script: defaultScript({ request: { diagnosis: "duplicate", action: "coalesce" } }) });
+    server.on("GET", "/api/cart", ({ n }) => ({ status: 200, body: { version: n }, latency: 100 }));
+    const a = fetch("/api/cart");
+    await clock.advance(10);
+    const b = fetch("/api/cart", { cache: "no-store" });
+    await clock.advance(300);
+    const rb = await b;
+    expect([rb.headers.get("x-genclass"), await rb.json(), server.hits.get("GET /api/cart")]).toEqual([null, { version: 2 }, 2]);
+    expect((await (await a).json()) as unknown).toEqual({ version: 1 });
+    expect(offered(decider.calls, 1)).not.toContain("coalesce");
+  });
+
+  it("guard: a GET without credentials is not answered with an identical credentialed GET's response (nor redirect 'manual' with 'follow')", async () => {
+    const { clock, server, fetch, decider } = setup({ script: defaultScript({ request: { diagnosis: "duplicate", action: "coalesce" } }) });
+    server.on("GET", "/api/me", ({ n }) => ({ status: 200, body: { n }, latency: 100 }));
+    void fetch("/api/me");
+    await clock.advance(10);
+    const b = fetch("/api/me", { credentials: "omit" });
+    await clock.advance(10);
+    const c = fetch("/api/me", { redirect: "manual" });
+    await clock.advance(300);
+    expect([(await b).headers.get("x-genclass"), (await c).headers.get("x-genclass"), server.hits.get("GET /api/me")]).toEqual([null, null, 3]);
+    expect(offered(decider.calls, 1)).not.toContain("coalesce");
+  });
+
+  it("heal: serve_cached never answers a GET that asked to bypass caches (no-store, reload, no-cache)", async () => {
+    const { clock, server, fetch, decider } = setup({ mode: "heal", triage: "always" });
+    server.on("GET", "/api/cfg", ({ n }) => ({ body: { v: n }, latency: 20 }));
+    const first = fetch("/api/cfg");
+    await clock.advance(100);
+    expect(await (await first).json()).toEqual({ v: 1 });
+    decider.script = defaultScript({ request: { diagnosis: "failing", action: "serve_cached" } });
+    const out: unknown[] = [];
+    // twice each: nor with the answer of one that bypassed them too
+    for (const cache of ["no-store", "no-store", "reload", "reload", "no-cache", "no-cache"] as const) {
+      const p = fetch("/api/cfg", { cache });
+      await clock.advance(100);
+      const r = await p;
+      out.push([r.headers.get("x-genclass"), await r.json()]);
+    }
+    expect(out).toEqual([2, 3, 4, 5, 6, 7].map((v) => [null, { v }]));
+    expect(server.hits.get("GET /api/cfg")).toBe(7);
+  });
+});
+
+describe("fetch observer: headers given as an iterator (CONTRACT §0.5: observe changes nothing; §3 op identity)", () => {
+  const seen = (sent: string[][]) => (input: unknown, init?: Record<string, unknown>) => {
+    sent.push([...new Headers((init?.headers ?? undefined) as HeadersInit | undefined)].map(([k, v]) => `${k}=${v}`));
+    return Promise.resolve(new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
+  };
+  const entries = () =>
+    new Map([
+      ["authorization", "Bearer abc"],
+      ["x-a", "1"],
+      ["x-b", "2"],
+      ["x-c", "3"],
+    ]).entries();
+
+  it("observe: Map#entries() and a generator as headers reach the native fetch with every header", async () => {
+    const sent: string[][] = [];
+    const s = setup({ mode: undefined, extraGlobal: { fetch: seen(sent) } });
+    await (s.g.fetch as (i: unknown, o?: unknown) => Promise<Response>)("/api/x", { headers: entries() });
+    function* gen() {
+      yield ["authorization", "Bearer abc"];
+      yield ["x-a", "1"];
+    }
+    await (s.g.fetch as (i: unknown, o?: unknown) => Promise<Response>)("/api/x", { headers: gen() });
+    expect(sent).toEqual([["authorization=Bearer abc", "x-a=1", "x-b=2", "x-c=3"], ["authorization=Bearer abc", "x-a=1"]]);
+  });
+
+  it("guard: two GETs whose iterator headers differ (another Authorization) are not identical, so never coalesced", async () => {
+    const { clock, server, fetch } = setup({ script: defaultScript({ request: { diagnosis: "duplicate", action: "coalesce" } }) });
+    server.on("GET", "/api/me", ({ n }) => ({ status: 200, body: { n }, latency: 100 }));
+    const call = (token: string) => (fetch as (u: string, i?: unknown) => Promise<Response>)("/api/me", { headers: new Map([["authorization", token]]).entries() });
+    void call("Bearer alice");
+    await clock.advance(10);
+    const b = call("Bearer bob");
+    await clock.advance(300);
+    expect([(await b).headers.get("x-genclass"), server.hits.get("GET /api/me")]).toEqual([null, 2]);
+  });
+});
