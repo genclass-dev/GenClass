@@ -559,7 +559,7 @@ describe("github app: what the default branch has too (src/github/review.ts head
     expect(second.state.base).toBe(BASE1);
     const body = renderSummary(second.m)!;
     expect(rows(body)[1]).toContain("| 1 | Already on the default branch |");
-    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands, and a finding first flagged since then is listed like any other.");
+    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands. A finding first flagged since then, or now flagged in a test it was not in then, is listed like any other.");
     expect(body).not.toContain("race files of the default branch at");
     // A later commit of the default branch no longer flags it. It is this pull request's own now, and it was never
     // listed as that: it is new, as a finding first flagged at this commit would be
@@ -661,20 +661,58 @@ describe("github app: what the default branch has too (src/github/review.ts head
     const wider = await review([...seeds(A, 2, [DUPLICATE]), ...seeds(B, 2, [DUPLICATE])], { prev: first.state, sha: SHA_B, view: unread });
     expect(wider.state.findings.map((f) => [f.status, f.base])).toEqual([["new", false]]);
     expect(rows(renderSummary(wider.m)!)[0]).toContain("| 1 | New |");
-    // of a finding in more tests than it keeps names of, one more test than were counted is such a test too
-    const seven = Array.from({ length: 7 }, (_, i) => `t${i}.spec.ts > test ${i}`);
-    const inTests = (n: number) => seven.slice(0, n).flatMap((t) => seeds(t, 2, [DUPLICATE]));
-    const six = await review(inTests(6), { base: { sha: BASE1, inputs: inTests(6) }, settings: failing("reproducible") });
-    expect(six.state.findings.map((f) => [f.base, f.nt, f.tests.length])).toEqual([[true, 6, 5]]);
-    const sixAgain = await review(inTests(6), { prev: six.state, sha: SHA_B, view: unread, settings: failing("reproducible") });
-    expect(sixAgain.state.findings.map((f) => [f.base, f.nt])).toEqual([[true, 6]]);
-    expect(renderCheck(sixAgain.m).conclusion).toBe("neutral");
-    const oneMore = await review(inTests(7), { prev: six.state, sha: SHA_B, view: unread, settings: failing("reproducible") });
-    expect(oneMore.state.findings.map((f) => [f.status, f.base, f.nt])).toEqual([["new", false, 7]]);
-    expect(renderCheck(oneMore.m).conclusion).toBe("failure");
     // the same when the comparison is made and shows the test clean on the default branch: new at the commit that brought it there
     const later = await review([...seeds(A, 2, [DUPLICATE]), ...seeds(B, 2, [DUPLICATE])], { prev: first.state, sha: SHA_B, base });
     expect(later.state.findings.map((f) => [f.status, f.base])).toEqual([["new", false]]);
+  });
+
+  it("a mark that stands without a comparison covers the tests that comparison did, however many", async () => {
+    const unread: BaselineView = { state: "unread", sha: BASE1, files: 0, incomplete: false };
+    const T = Array.from({ length: 60 }, (_, i) => `t${String(i).padStart(2, "0")}.spec.ts > test ${i}`);
+    const on = (from: number, to: number, sigs = [DUPLICATE]) => T.slice(from, to).flatMap((t) => seeds(t, 2, sigs));
+    const settings = failing("reproducible");
+    const compare = (inputs: ReturnType<typeof on>, there = inputs) => review(inputs, { base: { sha: BASE1, inputs: there }, settings });
+    const later = (inputs: ReturnType<typeof on>, prev: PrState, sha = SHA_B) => review(inputs, { prev, sha, view: unread, settings });
+    const said = (r: Awaited<ReturnType<typeof review>>) => [r.state.findings.map((f) => f.base), renderCheck(r.m).conclusion];
+    const KNOWN = [[true], "neutral"];
+    const NEW = [[false], "failure"];
+
+    // more tests than the row keeps names of: the same ones stand, one more is the pull request's, also in place of another
+    const six = await compare(on(0, 6));
+    expect(six.state.findings.map((f) => [f.nt, f.tests.length, f.made!.length])).toEqual([[6, 5, 6]]);
+    expect(said(await later(on(0, 6), six.state))).toEqual(KNOWN);
+    expect(said(await later(on(0, 7), six.state))).toEqual(NEW);
+    expect(said(await later([...on(0, 5), ...on(5, 6, []), ...on(6, 7)], six.state))).toEqual(NEW);
+    // one more test by chance, in one seed of two, is not
+    expect(said(await later([...on(0, 6), race(T[6]!, 1, [DUPLICATE]), race(T[6]!, 2, [])], six.state))).toEqual(KNOWN);
+    // two operations that are one once cut, and two tests whose names are: the same files again say the same again
+    const long = (x: string) => ({ ...DUPLICATE, op: `GET /${"p".repeat(170)}/${x}` });
+    const cut = [...on(0, 5, [long("a")]), ...on(5, 6, [long("a"), long("b")])];
+    const names = [...on(0, 5), ...seeds(`${"t".repeat(245)} x`, 2, [DUPLICATE]), ...seeds(`${"t".repeat(245)} y`, 2, [DUPLICATE])];
+    for (const files of [cut, names]) {
+      const first = await compare(files);
+      expect(said(first)).toEqual(KNOWN);
+      expect(said(await later(files, first.state))).toEqual(KNOWN);
+      expect(said(await later(files, first.state, SHA_A))).toEqual(KNOWN);
+    }
+    // fewer tests for a while, then the ones compared again
+    for (const [all, few] of [[8, 6], [5, 3]] as const) {
+      const first = await compare(on(0, all));
+      const fewer = await later([...on(0, few), ...on(few, all, [])], first.state);
+      expect(said(fewer)).toEqual(KNOWN);
+      expect(said(await later(on(0, all), fewer.state, "c".repeat(40)))).toEqual(KNOWN);
+    }
+    // the first review saw fewer tests than the default branch has it in
+    expect(said(await later(on(0, 8), (await compare(on(0, 6), on(0, 8))).state))).toEqual(KNOWN);
+    // by chance in a test that was clean on the default branch, then reproducible there: a comparison would say new, too
+    const chance = await compare([...on(0, 1), race(T[1]!, 1, [DUPLICATE]), race(T[1]!, 2, [])], [...on(0, 1), ...on(1, 2, [])]);
+    expect(said(chance)).toEqual(KNOWN);
+    expect(said(await later(on(0, 2), chance.state))).toEqual(NEW);
+    // what is stored is read back; in more tests than a mark remembers, it stands
+    expect(said(await later(on(0, 7), parseState(JSON.stringify(six.state))))).toEqual(NEW);
+    const many = await compare(on(0, 51));
+    expect(many.state.findings[0]!.made).toBeUndefined();
+    expect(said(await later(on(0, 52), many.state))).toEqual(KNOWN);
   });
 
   it("no baseline: the review is what it was before, and says that none was read", async () => {
@@ -1304,7 +1342,7 @@ describe("github app: reviews against the default branch's race files (src/githu
     const body = s.gh.summary(12)!;
     expect(body).toContain("No race files for `2222222`.");
     expect(rows(body).map((l) => l.split(" | ")[1])).toEqual(["Already on the default branch", "Already on the default branch"]);
-    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands, and a finding first flagged since then is listed like any other.");
+    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands. A finding first flagged since then, or now flagged in a test it was not in then, is listed like any other.");
   });
 
   it("a pause set while the default branch's race files are read holds: that pass writes nothing more", async () => {
@@ -1419,7 +1457,7 @@ describe("github app: reviews against the default branch's race files (src/githu
     expect(await pushed(s, 12, SHA2, WITH_CART(), "synchronize")).toBe("findings");
     const body = s.gh.summary(12)!;
     expect(rows(body).map((l) => l.split(" | ").slice(0, 2).join(" | "))).toEqual(["| 3 | New", "| 1 | Already on the default branch", "| 2 | Already on the default branch"]);
-    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands, and a finding first flagged since then is listed like any other.");
+    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands. A finding first flagged since then, or now flagged in a test it was not in then, is listed like any other.");
     expect(body).not.toContain("race files of the default branch at");
     expect(stateOf(s).base).toBe(BASE1);
   });

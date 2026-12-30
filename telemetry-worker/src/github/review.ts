@@ -117,6 +117,8 @@ export const MAX_TABLE_ROWS = 25;
 export const MAX_INLINE = 5;
 /** Names of tests kept for one finding (the test it was flagged in most comes first); the rest are counted (`nt`). */
 export const MAX_FINDING_TESTS = 5;
+/** Tests a mark remembers it was made for (StoredFinding.made), as hashes. Of more than that it remembers none. */
+const MAX_MARK_TESTS = 50;
 /** Tests named in a finding's row of the table; the rest are counted. */
 export const MAX_ROW_TESTS = 3;
 /** The longest kind and the longest operation a finding keeps and shows: its identity is those two, cut to these. */
@@ -158,6 +160,11 @@ export interface StoredFinding {
   status: FindingStatus;
   /** The default branch's race files flag it too, by the last comparison with them (PrState.base names the commit). */
   base: boolean;
+  /**
+   * With `base`: the tests that comparison covers, each a hash of its name (testHash): those the default branch flags
+   * it in, and those it was flagged in here that were not checked there without it. Absent for more than MAX_MARK_TESTS.
+   */
+  made?: string[];
 }
 
 export interface PrState {
@@ -256,6 +263,7 @@ export function parseState(raw: string | null | undefined): PrState {
         last: str(f.last, /^[0-9a-f]{7}$/) ?? "",
         status: f.status as FindingStatus,
         base: v === 2 && f.base === true,
+        ...(v === 2 && f.base === true && Array.isArray(f.made) && f.made.length && f.made.length <= MAX_MARK_TESTS && f.made.every((x) => typeof x === "string" && /^[0-9a-f]{8}$/.test(x)) ? { made: f.made as string[] } : {}),
       });
     }
   }
@@ -284,6 +292,9 @@ export async function sha256Hex(s: string): Promise<string> {
 export async function fingerprint(kind: string, op: string): Promise<string> {
   return (await sha256Hex(`${kind}\n${op}`)).slice(0, 16);
 }
+
+/** A test's name as a mark remembers it (StoredFinding.made). Two names that share a hash count as one test. */
+const testHash = async (name: string): Promise<string> => (await sha256Hex(name)).slice(0, 8);
 
 /**
  * The fingerprint findings had before they were grouped: a hash of one test and the signature. Rows stored as v1
@@ -527,8 +538,8 @@ const lookedAgain = (seeds: readonly number[], t: TestSummary | undefined, parti
  * seeds to be reproducible that was checked there without it: a known race that a pull request brings into a test that was
  * clean on the default branch is the pull request's own (`now.beyond` names that test). Without a baseline the marks
  * stay as they were, a finding that is new to the state has none, and a mark is dropped when the finding is now
- * reproducible in a test it was not flagged in when it was compared: that cannot be checked against files that were
- * not read. With "off" (the settings turn the comparison off) no finding keeps a mark. A flagged finding that had a
+ * reproducible in a test that comparison does not cover (StoredFinding.made): that cannot be checked against files
+ * that were not read. A mark that remembers no tests, for they were too many, stays. With "off" (the settings turn the comparison off) no finding keeps a mark. A flagged finding that had a
  * mark and has none now is "new" at this commit: it was never listed as the pull request's own.
  * At most MAX_FINDINGS are kept. A finding that is flagged is never dropped: room for a new one is made only by the
  * oldest that are no longer flagged, and when the flagged ones alone are more than fit, the rest are not taken in
@@ -538,13 +549,14 @@ const lookedAgain = (seeds: readonly number[], t: TestSummary | undefined, parti
  */
 export async function mergeFindings(prev: PrState, summary: RaceSummary | null, headSha: string, o: MergeOptions = {}): Promise<Merged> {
   const from = await regroup(prev);
-  const state: PrState = { ...from, findings: from.findings.map((f) => ({ ...f, ...(f.also ? { also: [...f.also] } : {}), tests: [...f.tests], seeds: [...f.seeds] })), inline: [...from.inline] };
+  const state: PrState = { ...from, findings: from.findings.map((f) => ({ ...f, ...(f.also ? { also: [...f.also] } : {}), ...(f.made ? { made: [...f.made] } : {}), tests: [...f.tests], seeds: [...f.seeds] })), inline: [...from.inline] };
   const unlisted: Unlisted = { n: 0, rep: 0 };
   /** The comparison is turned off: no finding keeps a mark, and one that had one is the pull request's own from here on. */
   const forget = (): void => {
     for (const f of state.findings) {
       if (f.base && open(f)) f.status = "new";
       f.base = false;
+      delete f.made;
     }
     state.base = null;
   };
@@ -584,6 +596,12 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
     if (!compared || !there || !g) return null;
     return g.hits.find((h) => h.sig.reproducible && compared.checked.has(h.name) && !there.has(h.name))?.name ?? null;
   };
+  const hashes = new Map<string, string>();
+  const hashOf = async (name: string): Promise<string> => {
+    const known = hashes.get(name) ?? (await testHash(name));
+    hashes.set(name, known);
+    return known;
+  };
   /** Whether the default branch has it too, by the files read for this review. */
   const there = (fp: string, g: Live | undefined): boolean => !!compared && compared.flagged.has(fp) && beyond(fp, g) === null;
 
@@ -602,11 +620,12 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
     const g = live.get(f.fp);
     if (g) {
       if (!(sameCommit && f.status === "new")) f.status = f.status === "gone" || f.status === "not-run" ? "new" : "still";
-      // Nothing is compared now. A mark stands for the tests it was made for: reproducible in a test the finding was
-      // not flagged in then, it may be new there, and that cannot be checked against files that were not read. Of a
-      // finding in more tests than are named here, a test without a name may be one of those only counted: it is
-      // another one for certain once more tests flag it than were counted.
-      if (!compared && f.base && (f.nt <= f.tests.length || g.hits.length > f.nt) && g.hits.some((h) => h.sig.reproducible && !f.tests.includes(h.name))) f.base = false;
+      // Nothing is compared now. A mark stands for the tests it was made for: reproducible in another one, the finding
+      // may be new there, and that cannot be checked against files that were not read.
+      if (!compared && f.base && f.made) {
+        for (const h of g.hits) if (h.sig.reproducible && !f.made.includes(await hashOf(h.name))) f.base = false;
+        if (!f.base) delete f.made;
+      }
       const hits = g.hits.map((h) => ({ test: h.name, rep: h.sig.reproducible, seeds: h.sig.seeds, of: h.test.seeds.length }));
       let names = hits.map((h) => h.test);
       if (unreadCount) {
@@ -681,7 +700,15 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
   if (compared) {
     // A mark is of this comparison or of none: a finding that is not flagged now has none. (One that stays flagged
     // because its files went unread this time is compared by its kind and operation alone.)
-    for (const f of state.findings) f.base = open(f) && (live.has(f.fp) ? there(f.fp, live.get(f.fp)) : compared.flagged.has(f.fp));
+    for (const f of state.findings) {
+      f.base = open(f) && (live.has(f.fp) ? there(f.fp, live.get(f.fp)) : compared.flagged.has(f.fp));
+      delete f.made;
+      if (!f.base) continue;
+      const flagged = compared.flagged.get(f.fp)!;
+      const here = [...f.tests, ...(live.get(f.fp)?.hits ?? []).map((h) => h.name)].filter((t) => !compared.checked.has(t));
+      const names = unique([...flagged, ...here]);
+      if (names.length <= MAX_MARK_TESTS) f.made = await Promise.all(names.map(hashOf));
+    }
     state.base = compared.sha;
   } else if (o.baseline === "off") forget();
   // A finding that was the default branch's too and is the pull request's own now (it reached a test that was clean
@@ -928,7 +955,7 @@ function baselineLine(m: Pick<ReviewModel, "findings" | "unlisted" | "baseline" 
   }
   if (b.state === "unread") {
     return b.sha
-      ? `The default branch's race files were not read this time: what was compared with them at ${at} stands, and a finding first flagged since then is listed like any other.`
+      ? `The default branch's race files were not read this time: what was compared with them at ${at} stands. A finding first flagged since then, or now flagged in a test it was not in then, is listed like any other.`
       : `No baseline was read: the default branch's race files could not be read this time, so ${alike}.`;
   }
   const part = b.incomplete ? " Some of the default branch's race files may not have been read: a finding that is there may be listed as new, and one already fixed there as still there." : "";
