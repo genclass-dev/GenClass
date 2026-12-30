@@ -129,7 +129,7 @@ npx genclass fix shop.example.com
 
 The command under a report's score on [genclass.dev/scan](https://genclass.dev/scan). Run it in the app's folder: it
 reads that page's report (or checks the page, about a minute) and hands the findings to your coding agent: Claude
-Code, Codex, Cursor or Gemini CLI. No sign-in needed: signed out you get the three worst findings in full, as on the
+Code, Codex, Cursor, Gemini CLI or Grok Build. No sign-in needed: signed out you get the three worst findings in full, as on the
 website, and the screen says how many more there are; signed in to genclass.dev, on any plan, every finding.
 Enter starts the agent, `c` copies the prompt, `p` prints it; `--print` and `--json` print it for a script or an agent. Claude Code and Codex start with GenClass's MCP server attached for that session (nothing is installed), so they
 can also replay a problem and prove the fix.
@@ -197,7 +197,7 @@ Purchases, sign-ups and forms are counted once you say on the dashboard which pa
 side has nothing to show, one line says so. Problems only your recordings show are counted too; the dashboard lists
 them.
 
-`--range 24h`, `7d`, `30d` or `90d` (`1y` on a plan with a year of history) picks the period, `--all` shows every row,
+`--range 24h`, `7d` or `30d` (a plan with more history: `90d`, `180d`, `1y`) picks the period, `--all` shows every row,
 `--app <name>` another app of your account, `--open` the browser dashboard, `--json` the same as data. These are the
 numbers your dashboard on genclass.dev shows, cut by the same plan rules.
 
@@ -280,8 +280,8 @@ npx genclass fix
 
 It lists what GenClass found on your live site, you pick one (or Enter for all of them), and it starts your coding
 agent in the project with a prompt: what was found, where, how it is usually fixed, and the steps that reproduce it
-and prove the fix with GenClass's MCP server. Claude Code, Codex, Cursor's agent and Gemini CLI are started when
-their command is installed; otherwise the prompt is copied (`c`) or printed (`p`).
+and prove the fix with GenClass's MCP server. Claude Code, Codex, Cursor's agent, Gemini CLI and Grok Build
+(`grok`) are started when their command is installed; otherwise the prompt is copied (`c`) or printed (`p`).
 
 GenClass changes no code. The agent does, in your own session with it, where you see and approve what it does.
 Nothing starts without a key press. `npx genclass fix stale --print` prints the prompt for one kind and nothing
@@ -427,7 +427,7 @@ The first `npx genclass` or `npx genclass setup` on a terminal also installs it 
 | `npx genclass remove` | take GenClass out of the app again, this command with it |
 | `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
-Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
+Options: `--app <name>`, `--range 24h|7d|30d|90d|180d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
 
 Recordings are kept 30 days, so `sessions` and `brief` take a range of up to `30d`.
 

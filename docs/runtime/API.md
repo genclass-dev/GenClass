@@ -1,13 +1,13 @@
 # GenClass Runtime API reference (@genclass/runtime)
 
 This page describes every export, option, event, action and type of `@genclass/runtime` on `main`.
-`npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`). Items
+`npm i @genclass/runtime` installs the newest release, npm's `latest` (1.0.0 since 2026-12-27). Items
 marked 0.3.0 are not in 0.2.x; an item marked with a beta number (0.3.0-beta.1, say) is not in the betas before it.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
 inconsistent state and failure storms. A small model runs on the user's device,
-and each report comes with its evidence. Since 1.0.0 that is Reflex, a network inside the package that runs in plain
+and each report comes with its evidence. Since 1.0.0 that is GenClass 1 (Reflex in the code and in these documents), a network inside the package that runs in plain
 JavaScript and answers at once; the text model (a Web Worker on WebGPU or WASM) is loaded only for questions, actions and
 labels of your own ([Options](#options), `model.engine`). By default it only reports (`observe`): it never holds, delays
 or changes a
@@ -66,6 +66,10 @@ Kill switch, for "is my app broken or did GenClass change something?":
 
 Outside a browser (no `window`/`document`, e.g. SSR), `GenClass.init()` returns an inert runtime: no observers,
 no model. Use [`createRuntime`](#headless-use-tests-ssr-simulation) for headless work.
+
+A second `GenClass.init()` returns the runtime that is already running and ignores its options, with one exception from
+the release after `1.0.0`: `telemetry: false` turns the diagnostics off from then on, and with them interaction analytics
+and Live Watch. They stay off until the next page load, or a new `GenClass.init()` after `GenClass.destroy()`.
 
 **Telemetry (privacy-relevant).** In a browser on a public host, `GenClass.init()` sends anonymous diagnostics
 (decisions, action outcomes, detections, model status and counts; no page text unless
@@ -1141,8 +1145,10 @@ interface CheckFinding {
   routes), `fixes` (`applied`, `undone`), `passes`, `elements`, `ms`, `maxSliceMs`, `partial`, `abstained`,
   `unsupported` (kinds this browser cannot measure), `tier`, `stopped`.
 - **Fixes** (`visual: { on: true, fix: true }`, guard or heal only): a readable text colour through one rule in an
-  adopted stylesheet GenClass owns, and removing one leaked inline `pointer-events: none` or `overflow: hidden` on
-  `html` or `body`. Re-measured 50 ms later and undone if the threshold is not cleared; a colour fix is measured again
+  adopted stylesheet GenClass owns, on every element of the finding (at most 200; those further down once they were
+  measured in view), and removing one leaked inline `pointer-events: none` or `overflow: hidden` on `html` or `body`.
+  One finding has one fix, and `undo()` takes it off all its elements. Re-measured 50 ms later and undone if the
+  threshold is not cleared; a colour fix is measured again
   every 2 s, after class or style changes and on a colour-scheme change, and undone when its background changes; a
   scroll lock held since load with no dialog ever open is not removed; `finding.fix.undo()` (or the
   devtools Undo) undoes it and turns that kind off for the session (three undos turn all fixes off); undone
@@ -1396,7 +1402,7 @@ interface ScheduleSpec {
   focus?: string[];          // seeded: signatures delivered after every overlapping response
   delay?: { minMs: number; maxMs: number };   // extra latency per response, hashed from seed and key
   maxHoldMs?: number;        // default 1500, beyond the response's own delay: then delivered, and the run is marked forced
-  gapMs?: number;            // default 30: time between two releases
+  gapMs?: number;            // default 30: time between two releases (never past a response's maxHoldMs: then it goes, forced)
 }
 
 interface AgentConnection {

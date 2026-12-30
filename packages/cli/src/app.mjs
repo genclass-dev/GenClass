@@ -61,7 +61,7 @@ export const KINDS = {
   transient: "a one-off failure",
 };
 
-export const RANGE_WORDS = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", "1y": "last year" };
+export const RANGE_WORDS = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", "180d": "last 180 days", "1y": "last year" };
 const BARS = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 export const n = (v) => Number(v).toLocaleString("en-US");
 const plural = (v, one, many = `${one}s`) => `${n(v)} ${v === 1 ? one : many}`;
@@ -461,7 +461,7 @@ export async function pickApp(o = {}, deps = {}, name = "dashboard", guess = fal
  * @param {{ name: string, show: Function, json?: Function }} view
  */
 export async function appView(o = {}, deps = {}, view) {
-  const range = ["24h", "7d", "30d", "90d", "1y"].includes(o.range) ? o.range : "7d";
+  const range = ["24h", "7d", "30d", "90d", "180d", "1y"].includes(o.range) ? o.range : "7d";
   const picked = await pickApp(o, deps, view.name);
   if ("code" in picked) return picked.code;
   let { state } = picked;

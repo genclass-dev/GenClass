@@ -1,8 +1,8 @@
 # GenClass threat model
 
 What could go wrong, or be made to go wrong, when `@genclass/runtime` runs in a web app; what the code does about it;
-and what remains. It covers the runtime on `main` (the 0.3 line is npm's `latest`), its built-in decision engine
-(Reflex, 1.0.0), the text model package it loads on demand (`@genclass/runtime-model` 0.2.0), the telemetry collector
+and what remains. It covers the runtime on `main` (npm's `latest` is 1.0.0), its built-in decision engine
+(GenClass 1, called Reflex in the code and in this document; 1.0.0), the text model package it loads on demand (`@genclass/runtime-model` 0.2.0), the telemetry collector
 and the CLI's account commands. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x. Companion documents:
 [INTERCEPTION.md](../../packages/runtime/INTERCEPTION.md) (the full list of what GenClass wraps and what each action
@@ -80,7 +80,9 @@ more ([runtime.ts](../../packages/runtime/src/runtime.ts) constructor); in disco
 sensitive input holds, or held since the page loaded, is redacted, and so is from then on all that comes to the same
 place ([discover/react.ts](../../packages/runtime/src/discover/react.ts) `recordable`; best effort: not, among
 others, a longer text that contains it, a `Map` or a `Set`, a code with a leading zero kept as a number, or a field
-nothing marks as secret); a secret in a page's address is recorded where a router keeps the address in its state;
+nothing marks as secret), and so is such a value in the summary of a small JSON request body, under any key
+([observe/fetch.ts](../../packages/runtime/src/observe/fetch.ts) `summarizeText`; only with React discovery on, and not
+in form-encoded bodies, texts directly in a list, query strings or WebSocket messages); a secret in a page's address is recorded where a router keeps the address in its state;
 storage keys are recorded by name only, never values ([observe/storage.ts](../../packages/runtime/src/observe/storage.ts)).
 Everything stays in memory and is bounded (500 events, 200 decisions, 1,000 audit entries).
 
@@ -427,8 +429,9 @@ a heavy page, and findings could carry page text out of the page.
   when the devtools overlay mounts (`visual: "local"`), and report-only. Fixes need `visual: { on: true, fix: true }`
   and an effective mode of guard or heal; a URL never turns them on, and in `observe` the checks write nothing to the
   page (VISUAL.md section 1).
-- A fix is either one rule in an adopted stylesheet GenClass owns, keyed by a `data-genclass-fix` attribute, whose
-  values are colours the chunk generates, never page text, so the rule cannot inject CSS; or the removal of one
+- A fix is either a rule per colour in an adopted stylesheet GenClass owns, keyed by a `data-genclass-fix` attribute on
+  the elements of one finding (at most 200), whose values are colours the chunk generates, never page text, so the rule
+  cannot inject CSS; or the removal of one
   leaked inline `pointer-events: none` or `overflow: hidden` on `html` or `body`. Each fix is re-measured 50 ms later
   and undone if it does not clear its threshold; it is undone on `setMode("observe")`, the breaker, `pause()`,
   `disable()` and `destroy()`, dropped when the app changes the element, and capped at 50 per page. A `style-src`

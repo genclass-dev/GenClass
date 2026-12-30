@@ -4,9 +4,9 @@ GenClass Runtime (`@genclass/runtime`), an open-source browser library that repo
 sends anonymous diagnostics about its own decisions to its maintainers, by default on public websites; this page lists
 every event and field it sends, where they are stored and for how long, and every way to turn it off.
 
-> **Version.** Written for `@genclass/runtime` 0.3 as it is on GitHub `main`; the exact version is in `package.json`
+> **Version.** Written for `@genclass/runtime` 1.0 as it is on GitHub `main`; the exact version is in `package.json`
 > and in the `runtime` field of every batch. The copy in an npm package describes that package's version.
-> `npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`; 0.3.0 is from 2026-12-05, after 0.3.0-beta.0 to beta.11).
+> `npm i @genclass/runtime` installs the newest release (npm's `latest`, 1.0.0 since 2026-12-27; 0.3.0 is from 2026-12-05, after 0.3.0-beta.0 to beta.11).
 > Items
 > marked 0.3.0 are not in 0.2.x; interaction analytics are marked 0.3.0-beta.1, visits and navigation paths
 > 0.3.0-beta.2.
@@ -101,7 +101,8 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
   (the runtime never records them in the first place; where your app copies one into its own React state, the copy is
   redacted on a best effort: one inside a longer text, a `Map` or a `Set`, for example, can reach the situation text above), cookies, request or response headers, request or response
   bodies (with situation text on, the text can hold a short redacted summary of a small JSON request body or of a
-  WebSocket or EventSource message, at most 60 characters each; see the situation text above), storage contents, the sentences GenClass prints about what it changed, the measured visual checks'
+  WebSocket or EventSource message, at most 60 characters each, redacted by key name and, in JSON request bodies where
+  React state is discovered, also by what such inputs held; see the situation text above), storage contents, the sentences GenClass prints about what it changed, the measured visual checks'
   selectors, element text, colours, URLs, sizes and messages (only their counts, above), IP addresses or user agents
   (the collector does not store them).
 
@@ -734,7 +735,7 @@ Any one of these turns telemetry off for the page:
 
 | how | who |
 |---|---|
-| With `/auto`: `<meta name="genclass" content="telemetry=off">`, or `window.GENCLASS_CONFIG = { telemetry: false }` in an inline script in `<head>` or in a file of its own imported right before `/auto` (above the import in the same file it comes too late; so does the file when your build puts `node_modules` in a chunk of its own, see below). Script tag: `data-telemetry="off"`. Your own start: `GenClass.init({ telemetry: false })`, which does nothing once `/auto` or the script tag has started GenClass | the app developer |
+| With `/auto`: `<meta name="genclass" content="telemetry=off">`, or `window.GENCLASS_CONFIG = { telemetry: false }` in an inline script in `<head>` or in a file of its own imported right before `/auto` (above the import in the same file it comes too late; so does the file when your build puts `node_modules` in a chunk of its own, see below). Script tag: `data-telemetry="off"`. Your own start: `GenClass.init({ telemetry: false })`, which in `1.0.0` and earlier does nothing once `/auto` or the script tag has started GenClass (see below) | the app developer |
 | `npx @genclass/runtime init --no-telemetry`. It writes the opt-out into what `init` adds: `telemetry: false` in its option file, `telemetry=off` in its `<meta name="genclass">` line (Astro), or `data-telemetry="off"` on a plain HTML script tag; from 0.3.0 it implies `--no-token`. One exception: in an Astro layout whose `</head>` shares its line with other markup, `init` puts GenClass inline in `<head>`, cannot write the meta line there and prints a note instead; add `<meta name="genclass" content="telemetry=off">` yourself | the app developer |
 | `?genclass=no-telemetry` in the page URL (`?genclass=off` turns GenClass off entirely) | anyone, for one page load |
 | `localStorage.setItem("genclass.telemetry", "off")` (`localStorage.setItem("genclass", "off")` turns GenClass off entirely, unless the URL has its own `?genclass=` value, which takes precedence) | a user or tester, persistent per origin |
@@ -743,6 +744,15 @@ Any one of these turns telemetry off for the page:
 **When your build puts `node_modules` in a chunk of its own** (Vite's `manualChunks`, a "vendor" chunk), that chunk runs
 before your own files, so `/auto` starts before it can read `genclass.config` and the opt-out in that file is lost. Use
 the `<meta>` tag, or an inline script in `<head>`: both are read in every build.
+
+**After GenClass has started** (from the release after `1.0.0`): `GenClass.init({ telemetry: false })` also works later,
+for example in an app that starts GenClass with the one line (`/auto`) or the script tag. From then on nothing more is
+sent, what was waiting is dropped, and interaction analytics and Live Watch stop. The first batch leaves about 10 s after
+the start, or when the page is hidden or closed, so a call while the app starts means that no diagnostics are sent at all.
+Live Watch, where it is on, sends sooner: its first request and its copy of the page leave as soon as its code has loaded.
+The call lasts for this page load (or until `GenClass.destroy()` and a new `init()`), so make it on every one. When it comes
+before analytics or Live Watch have loaded, an entry that an earlier page left in the browser's storage stays there, unused.
+In `1.0.0` and earlier a later call changes nothing.
 
 **Global Privacy Control (GPC).** California law (CCPA as amended by the CPRA, and its regulations) requires
 businesses to treat a GPC signal as a valid request to opt out of the sale or sharing of personal information, and

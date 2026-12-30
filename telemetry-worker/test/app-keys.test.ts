@@ -59,4 +59,69 @@ describe("extra keys of an app (migration 0022)", () => {
     expect(sql.db.prepare("SELECT COUNT(*) AS n FROM app_keys").get()).toEqual({ n: 0 });
     expect(await canonicalToken(env.DB!, OLD, now().getTime())).toBeNull();
   });
+
+  it("a deleted app's own key does not count on another account's app, and still does on the same account's (a merge)", async () => {
+    for (const whole of [false, true]) {
+      resetTokenCache();
+      const { env, sql } = setup();
+      const ada = await signedIn(env);
+      const bob = await signedIn(env, "bob@example.com");
+      const old = await createApp(env, ada.cookie, "Old");
+      const merged = await createApp(env, ada.cookie, "Merged");
+      const kept = await createApp(env, ada.cookie, "Kept");
+      const bobs = await createApp(env, bob.cookie, "Bob's");
+      const add = sql.db.prepare("INSERT INTO app_keys (token, project_token, created) VALUES (?, ?, ?)");
+      add.run(old.token, bobs.token, now().toISOString());
+      add.run(merged.token, kept.token, now().toISOString());
+      add.run(OLD, bobs.token, now().toISOString());
+      const gone = whole ? ["/api/account"] : [`/api/account/projects/${old.id}`, `/api/account/projects/${merged.id}`];
+      for (const path of gone) expect((await call(env, "DELETE", path, { body: { confirm: "delete" }, cookie: ada.cookie })).status).toBe(204);
+      const at = now().getTime();
+      expect(await canonicalToken(env.DB!, old.token, at)).toBeNull();
+      expect(await canonicalToken(env.DB!, merged.token, at)).toBe(whole ? null : kept.token);
+      expect(await canonicalToken(env.DB!, OLD, at)).toBe(bobs.token);
+      const left = (sql.db.prepare("SELECT token FROM app_keys ORDER BY token").all() as { token: string }[]).map((x) => x.token);
+      expect(left).toEqual((whole ? [OLD] : [OLD, merged.token]).sort());
+    }
+  });
+
+  it("an app that stays behind with its private link keeps no key of the account's other apps", async () => {
+    const { env, sql } = setup();
+    const { cookie } = await signedIn(env);
+    const live = await createApp(env, cookie, "Live");
+    const kept = await createApp(env, cookie, "Kept");
+    sql.db.prepare("UPDATE projects SET private_link = 1 WHERE id = ?").run(kept.id);
+    const add = sql.db.prepare("INSERT INTO app_keys (token, project_token, created) VALUES (?, ?, ?)");
+    add.run(live.token, kept.token, now().toISOString());
+    add.run(OLD, kept.token, now().toISOString());
+    expect((await call(env, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie })).status).toBe(204);
+    expect(await canonicalToken(env.DB!, live.token, now().getTime())).toBeNull();
+    expect(await canonicalToken(env.DB!, OLD, now().getTime())).toBe(kept.token);
+  });
+
+  it("a delete that fails changes nothing: the app or the account stays, and so do the extra keys", async () => {
+    for (const whole of [false, true]) {
+      const { env, sql } = setup();
+      const { cookie } = await signedIn(env);
+      const app = await createApp(env, cookie, "Shop");
+      sql.db.prepare("INSERT INTO app_keys (token, project_token, created) VALUES (?, ?, ?)").run(OLD, app.token, now().toISOString());
+      sql.db.exec("CREATE TRIGGER busy BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'busy'); END");
+      const path = whole ? "/api/account" : `/api/account/projects/${app.id}`;
+      const res = await call(env, "DELETE", path, { body: { confirm: "delete" }, cookie }).then((r) => r.status, () => 500);
+      expect(res).toBeGreaterThanOrEqual(500);
+      expect(sql.db.prepare("SELECT token, project_token FROM app_keys").all()).toEqual([{ token: OLD, project_token: app.token }]);
+      expect(sql.db.prepare("SELECT COUNT(*) AS n FROM projects").get()).toEqual({ n: 1 });
+    }
+  });
+
+  it("a database from before the extra keys still deletes an app and an account", async () => {
+    for (const whole of [false, true]) {
+      const { env, sql } = setup();
+      const { cookie } = await signedIn(env);
+      const app = await createApp(env, cookie, "Shop");
+      sql.db.exec("DROP TABLE app_keys");
+      expect((await call(env, "DELETE", whole ? "/api/account" : `/api/account/projects/${app.id}`, { body: { confirm: "delete" }, cookie })).status).toBe(204);
+      expect(sql.db.prepare("SELECT COUNT(*) AS n FROM projects").get()).toEqual({ n: 0 });
+    }
+  });
 });

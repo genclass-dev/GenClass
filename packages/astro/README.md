@@ -4,7 +4,7 @@
 and GenClass watches your site in the browser for race conditions, stale responses, duplicate submits and inconsistent
 state, and reports them while they happen.
 
-GenClass is a browser library with a small local model (ONNX, in a Web Worker). It observes what your pages do at the
+GenClass is a browser library with a small model inside the package (GenClass 1). It observes what your pages do at the
 network boundary (fetch, XHR, WebSocket, EventSource), user actions, timers and errors, and asks the model about the
 situations that matter: a response that arrives after newer data, two identical requests in flight, a request storm.
 In the default `observe` mode it reports (one console line per finding; nothing is drawn on the page) and changes nothing;
@@ -58,9 +58,8 @@ export default defineConfig({
 That is all the setup. The integration injects one script into every page, bundled by Vite with the page's other
 scripts, whose first line is the runtime's `import "@genclass/runtime/auto"`: GenClass is installed when the page's
 scripts run, before your islands hydrate and before their first request. On the server (SSR, endpoints, the build)
-nothing is imported and nothing runs. The peer range asks for `@genclass/runtime`
-0.3.0-beta.1 or later (the `token` option, the dashboard and interaction analytics need it): npm's `latest` satisfies it,
-the older `0.2.x` does not.
+nothing is imported and nothing runs. The peer range asks for `@genclass/runtime` 1.x, which is what
+`npm install @genclass/runtime` gets; a project on 0.x updates the runtime first.
 
 With options:
 
@@ -126,8 +125,9 @@ Visitors can also opt out with `?genclass=no-telemetry` or `localStorage["gencla
 
 ## Content-Security-Policy
 
-If your site sets a CSP, allow `https://cdn.jsdelivr.net` in `connect-src` (the model is downloaded from there once
-and cached) and `'wasm-unsafe-eval'` in `script-src`, or self-host the model
+GenClass's files are scripts on your own origin, so a CSP that allows your own scripts needs nothing more for them. With
+telemetry on, add `https://genclass.dev` to `connect-src`. The text model, which loads only when your code needs it
+(for example `rt.ask()`), needs more
 ([README](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#content-security-policy-and-self-hosting)).
 
 ## Development

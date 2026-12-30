@@ -84,7 +84,7 @@ GenClass downloads its model by default: skip those steps unless you use the tex
 | `--no-network` | init | do not ask npm for newer releases, and do not tell genclass.dev that the app is installed |
 | `--in-account` | init | signed in: put the new app in your GenClass account without asking |
 | `--strategy instrumentation\|layout\|pages` | init | Next.js only: where the import goes. By default `instrumentation-client` on Next.js 15.3 and later, else `layout` (App Router) or `pages` (Pages Router) |
-| `--keep-package` | remove | leave `@genclass/runtime` installed (by default `remove` uninstalls it if nothing else imports it) |
+| `--keep-package` | remove | leave `@genclass/runtime` installed (by default `remove` uninstalls it if nothing else imports it and no other GenClass package needs it) |
 
 `npx @genclass/runtime init --help` prints the same list except `--strategy` (Next.js only). The account
 commands (`login`, `connect`, `whoami`, `logout`, `dashboard`) and their flags are in [DASHBOARD.md](DASHBOARD.md); `fetch-model`

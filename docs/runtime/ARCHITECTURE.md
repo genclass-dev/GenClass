@@ -4,7 +4,7 @@ GenClass Runtime (`@genclass/runtime`) is a browser library. It watches what a w
 messages, user actions, timers, state writes, errors) and, for the few situations that look risky, asks a small
 on-device model whether something is going wrong and what to do. This page explains how the parts fit together and
 why they are built this way, for `@genclass/runtime` 0.4 with its
-built-in engine, Reflex (1.0.0), and the text model `@genclass/runtime-model` 0.2.0, which loads on demand. Items marked
+built-in engine, GenClass 1 (1.0.0; Reflex in the code and in this document), and the text model `@genclass/runtime-model` 0.2.0, which loads on demand. Items marked
 0.3.0 are in the 0.3.0 line (0.3.0-beta.0 and later) and not in
 0.2.x. How to use it: [API.md](API.md). Binding rules: [CONTRACT.md](CONTRACT.md). Every measured number:
 [RESULTS.md](RESULTS.md). Terms: the [glossary](README.md#glossary).

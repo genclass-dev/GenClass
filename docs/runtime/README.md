@@ -1,7 +1,7 @@
 # GenClass documentation
 
 This is the index of the GenClass Runtime documentation: which document answers which question, how current each one
-is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs the 0.3 line;
+is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs the newest release, 1.0.0 since 2026-12-27;
 its [CHANGELOG](../../packages/runtime/CHANGELOG.md) names the newest release) and the text model
 `@genclass/runtime-model` 0.2.0. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x; items marked 1.0.0 are new in the current release.

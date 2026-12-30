@@ -3,7 +3,7 @@
 This page is the design spec for the configuration options of `@genclass/runtime`: why each option exists and how
 the options combine. The reference for each option is [API.md](API.md) and the JSDoc in
 `packages/runtime/src/types.ts`; where they differ from this spec, they describe the code. `npm i @genclass/runtime`
-installs the newest 0.3 release (npm's `latest`). Items marked 0.3.0 are not in 0.2.x.
+installs the newest release, npm's `latest` (1.0.0 since 2026-12-27). Items marked 0.3.0 are not in 0.2.x.
 
 Status: built. Most options here shipped in 0.1.0-beta.1 (the CHANGELOG's "Batch 12, 19 options") and are in every
 later release. New in 0.3.0, not in 0.2.x: `detect` (§4.19), `visual` (§4.20), `learn.expectations` (§4.14),
@@ -70,7 +70,7 @@ order: off < observe < guard < heal
 | 22 | `requestTimeoutMs` | heal | off | **proposed only, not implemented** (§4.21) |
 
 Built in, with no option: hidden tabs (§5.1): guard and heal skip background situations; observe defers them until
-the tab is visible (with Reflex it decides them at once, also in a hidden tab). Every mode keeps what happens while the
+the tab is visible (with GenClass 1, called Reflex in the code and in these documents, it decides them at once, also in a hidden tab). Every mode keeps what happens while the
 model loads and reports it afterwards (§5.3).
 
 ## 2. Types (add to `types.ts`)

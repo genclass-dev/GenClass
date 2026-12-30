@@ -7,8 +7,8 @@ browser global, compares what changed with the inventory at the end of this page
 and counts the patch sites in `src/` (a new `addEventListener`, `defineProperty` or global assignment fails the test
 until this page is updated).
 
-> **Version.** Written for `@genclass/runtime` 0.3 as it is on GitHub `main`. The copy in an
-> npm package describes that package's version. `npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`;
+> **Version.** Written for `@genclass/runtime` 1.0 as it is on GitHub `main`. The copy in an
+> npm package describes that package's version. `npm i @genclass/runtime` installs the newest release (npm's `latest`, 1.0.0 since 2026-12-27;
 > 0.3.0 is from 2026-12-05, after 0.3.0-beta.0 to beta.11). The older 0.2.x has no measured visual checks, no `protect()`,
 > no webhook sink and no interaction analytics. Items marked 0.3.0 are not in 0.2.x; the interaction analytics rows
 > (`src/analytics/`) and the devtools overlay's `theme: "dark"` default are 0.3.0-beta.1, the `genclass.analytics.<token>`
@@ -49,7 +49,7 @@ an attacker could do with this surface),
 |---|---|---|---|
 | `?genclass=off`, `enabled: false` | nothing | never | never |
 | `observe` (default) | everything below | never | never |
-| `guard` (opt-in) | everything below | a salient request, response, failure or (with `policy.holdWrites`) store write, up to the hold budget (at most 800 ms by default; the default engine, Reflex, answers in the same task, so the time goes to the action, not to the decision) | only through guard-tier actions: `discard`, `defer`, `coalesce`, `delay` (not with Reflex), with Reflex `skip` |
+| `guard` (opt-in) | everything below | a salient request, response, failure or (with `policy.holdWrites`) store write, up to the hold budget (at most 800 ms by default; the default engine, GenClass 1 (Reflex in the code and on this page), answers in the same task, so the time goes to the action, not to the decision) | only through guard-tier actions: `discard`, `defer`, `coalesce`, `delay` (not with Reflex), with Reflex `skip` |
 | `heal` (experimental) | everything below | as guard | guard-tier plus `block`, `serve_cached`, `retry`, `hedge`, `rollback`, `resync`, with Reflex `again`, custom actions |
 | any mode + `connectAgent` (`@genclass/runtime/agent`, development hosts, imported by the app's dev build) | also the delivery gate and the request ignore list ([below](#the-coding-agent-link-development-only)) | only with a schedule the developer or their agent set: a response waits for others, at most `maxHoldMs` (1.5 s) | never what a response contains; only when it reaches the app |
 
@@ -89,7 +89,7 @@ stays in that chain as a pure pass-through (a `disabled` flag), so neither libra
 | `CSSStyleSheet.prototype.insertRule`, `deleteRule` (Live Watch only, `InitOptions.watch`) | replaced on the prototype; the original runs first with the same arguments, and its result or error reaches the page unchanged | [src/watch/index.ts](src/watch/index.ts) `record` | the rule's text and index, for a `<style>` the recording copied (CSS-in-JS writes rules there, not into the DOM) | nothing | restored (left as a pass-through if another script wrapped it after) |
 | `MutationObserver` (an instance; Live Watch only) | child list, attributes and text under the document | [src/watch/index.ts](src/watch/index.ts) `record` | what changed on the page, for the recording (LIVE-WATCH.md section 3) | nothing | disconnected on `stop()`, `destroy()` and when a recording ends |
 | `MutationObserver` (an instance; only once the same chunk has loaded) | child list, attributes and text under `body`: for at most 0.5 s after the visitor clicks, types, chooses or submits (0.05 s after the read request that follows), and for a moment after an answer that came before an older one | [src/reflex/asked.ts](src/reflex/asked.ts) `Asked.watch` | whether the page waits for an answer (a spinner, a count), and whether an answer took the place of another: in memory only, at most 1,000 changes at a time, forgotten with the action | nothing | disconnected when nothing is watched, and on `destroy()` |
-| `document.adoptedStyleSheets` (measured visual checks, guard or heal with `visual: { on: true, fix: true }` only) | one constructed stylesheet appended, one rule per fix (`[data-genclass-fix~="f3"] { color: ... !important }`) and that token in a `data-genclass-fix` attribute on the element | [src/visual/fix.ts](src/visual/fix.ts) `Fixer.apply` | nothing | a readable text colour for text measured below 1.5:1 | rules and attributes removed |
+| `document.adoptedStyleSheets` (measured visual checks, guard or heal with `visual: { on: true, fix: true }` only) | one constructed stylesheet appended, one rule per fix and colour (`[data-genclass-fix~="f3"] { color: ... !important }`) and that token in a `data-genclass-fix` attribute on each element of the finding (at most 200) | [src/visual/fix.ts](src/visual/fix.ts) `Fixer.apply` | nothing | a readable text colour for text measured below 1.5:1 | rules and attributes removed |
 
 Not wrapped or observed: `requestAnimationFrame`, `queueMicrotask`, `MessageChannel`, `postMessage`,
 `BroadcastChannel`, IndexedDB, Cache Storage reads by the app, `navigator.sendBeacon`, `Worker`, Service Workers,

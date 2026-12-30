@@ -290,14 +290,24 @@ export function githubLogin(v: unknown): string | null {
 }
 
 /**
- * The installation an event is about; recorded from the event itself when its `created` event never arrived. Such an
- * event does not say whether the installation covers all repositories or selected ones: that stays "unknown" until
- * GitHub is asked (selectionOf).
+ * The installation an event is about. One whose `created` event never arrived is recorded from the event, after
+ * GitHub, asked as the app, was asked about it: when GitHub does not know it (404), nothing is recorded and the answer
+ * is null, so an event handled after the uninstall (late, out of order, redelivered, or the next pull request of a
+ * job the uninstall overtook) cannot bring a deleted installation back and count it as installed again. The same
+ * answer says whether it covers all repositories or selected ones. When GitHub could not answer otherwise, the
+ * installation is recorded from the event as before, with that left "unknown" until GitHub is asked (selectionOf).
  */
 async function installationFor(ctx: Ctx, id: number, repo: RepoRef | null): Promise<Installation | null> {
   const known = await installationById(ctx.db, id);
   if (known || !repo?.owner) return known;
-  await upsertInstallation(ctx.db, { id, accountId: repo.owner.id, login: repo.owner.login, type: repo.owner.type, selection: "unknown", own: isOwnAccount(ctx.cfg, repo.owner.login) }, ctx.now());
+  let answer: Obj = {};
+  try {
+    answer = obj(await appClient(ctx.cfg, ctx.f, ctx.now, 2).get(`/app/installations/${id}`));
+  } catch (e) {
+    if (e instanceof GithubError && e.kind === "not_found") return null;
+  }
+  const selection = answer.repository_selection === "all" || answer.repository_selection === "selected" ? answer.repository_selection : "unknown";
+  await upsertInstallation(ctx.db, { id, accountId: repo.owner.id, login: repo.owner.login, type: repo.owner.type, selection, own: isOwnAccount(ctx.cfg, repo.owner.login) }, ctx.now());
   return installationById(ctx.db, id);
 }
 

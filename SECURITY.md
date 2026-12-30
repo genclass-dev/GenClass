@@ -143,7 +143,7 @@ receive them.
 | `genclass` (the `genclass` command), the newest release | yes |
 | `@genclass/mcp`, `@genclass/playwright`, the newest release of each | yes |
 | `@genclass/sv`, `@genclass/nuxt`, `@genclass/astro` (not yet released on npm) | the code on `main` |
-| `@genclass/runtime`, the newest published release (npm dist-tag `latest`) | yes |
+| `@genclass/runtime`, the newest published release (npm dist-tag `latest`, the 1.0 line since 2026-12-27) | yes |
 | `@genclass/runtime`, the newest published `0.2.x` release (`0.2.3`) | yes |
 | `@genclass/runtime`, the `0.3.0` prereleases (`0.3.0-beta.0` to `beta.11`) | no: upgrade to the newest release |
 | `@genclass/runtime`, all `0.1.0` betas and alphas | no |
@@ -169,8 +169,8 @@ receive them.
   built from this repository.
 - Advisories: [docs/security/](docs/security/). Latest: [2026-10, a link could raise the mode](docs/security/2026-10-mode-raise.md),
   fixed in `0.3.0-beta.2` and `0.2.3`; the four further findings from the review of that fix (route look-alikes,
-  an invalid `mode`, a stale sample bucket, aggressiveness level names) are fixed in `0.2.3` (npm's `latest` since
-  2026-10-28) and `0.3.0-beta.5` (`beta`, 2026-11-03).
+  an invalid `mode`, a stale sample bucket, aggressiveness level names) are fixed in `0.2.3` (npm's `latest` from
+  2026-10-28 to 0.3.0) and `0.3.0-beta.5` (`beta`, 2026-11-03).
 
 Recommended for production: keep the default `observe` mode until you have looked at what GenClass reports for your
 app; set `mode` explicitly (a URL parameter can then only lower it); keep payment, checkout and sign-in endpoints
