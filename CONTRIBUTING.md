@@ -79,6 +79,10 @@ NODE_OPTIONS=--expose-gc npx vitest run --exclude "test/browser/**" --exclude te
 NODE_OPTIONS=--expose-gc npx vitest run test/review-perf.test.ts --retry=2   # timing budgets; reported, not blocking
 ```
 
+The docs are checked too, against the source of this branch (`test/docs-samples.test.ts`): a
+`` ```ts `` block in a README or in `docs/runtime/` is a sample and must compile, a `` ```ts reference `` block lists
+types whose names must exist, and a command may only be shown with flags it takes.
+
 One test: `npx vitest run test/delivery.test.ts -t "<name>"`. `@genclass/playwright` has its own workflow,
 `playwright-reporter.yml` (typecheck, build, vitest; it runs when `packages/playwright/` or the lockfile changes and
 never blocks `ci.yml`). The visual bench (`visual-measure.yml`) runs on manual dispatch, and on pushes that change
@@ -156,11 +160,13 @@ Say in the PR which of them you could not run.
    tag: a worker older than 0.3.0 counts possible detections as detections.
 5. Tag `v<version>` on that `main` commit and push the tag; approve the `npm-publish` environment run of
    `release.yml`.
-6. Check the release: the dist-tags (a prerelease lands on the tag named after it and `latest` stays), the "Verify
-   the registry signature and provenance" step, `npm view @genclass/runtime@<version> version`, and that jsDelivr
-   serves `@<version>`, `/dist/cdn/worker.js` and `/dist/sinks/webhook.js` (HTTP 200). Then set `RUNTIME_ON_NPM` to
-   the version in `telemetry-worker/wrangler.toml` and in `telemetry-worker/wrangler.selfhost.toml` (the config
-   self-hosters deploy; its Connect panel names the runtime that sends tokens), and deploy the worker again.
+6. Check the release: the dist-tags (a prerelease lands on the tag named after it and `latest` stays; a version older
+   than the one its tag names, such as a `0.2.x` backport after `0.3.0`, lands on its line's tag, `latest-0.2`, and
+   `latest` stays), the "Verify the registry signature and provenance" step, `npm view @genclass/runtime@<version>
+   version`, and that jsDelivr serves `@<version>`, `/dist/cdn/worker.js` and `/dist/sinks/webhook.js` (HTTP 200).
+   Then (not for a backport) set `RUNTIME_ON_NPM` to the version in `telemetry-worker/wrangler.toml` and in
+   `telemetry-worker/wrangler.selfhost.toml` (the config self-hosters deploy; its Connect panel names the runtime that
+   sends tokens), and deploy the worker again.
 7. Site: genclass.dev is built in the private repository genclass-dev/genclass-site, which has this repository as
    its `lib/` submodule. After the merge, ask its maintainer to move that submodule, and the runtime version the
    site's pages name, to this release, so `/docs/telemetry` and `/privacy` match the released `TELEMETRY.md` and

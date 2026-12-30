@@ -63,9 +63,9 @@ Settings, Developer, Edit Config (`~/Library/Application Support/Claude/claude_d
 }
 ```
 
-### Cursor
+### Cursor (Grok Build desktop app)
 
-[![Add genclass MCP server to Cursor](https://cursor.com/deeplink/mcp-install-dark.png)](https://cursor.com/link/mcp/install?name=genclass&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBnZW5jbGFzcy9tY3BAMC4yLjgiXX0%3D) or `cursor://anysphere.cursor-deeplink/mcp/install?name=genclass&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBnZW5jbGFzcy9tY3BAMC4yLjgiXX0%3D`
+[![Add genclass MCP server to Cursor](https://cursor.com/deeplink/mcp-install-dark.png)](https://cursor.com/install-mcp?name=genclass&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBnZW5jbGFzcy9tY3BAMC4yLjgiXX0%3D) or `cursor://anysphere.cursor-deeplink/mcp/install?name=genclass&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBnZW5jbGFzcy9tY3BAMC4yLjgiXX0%3D`
 
 Or `.cursor/mcp.json` in the project (`~/.cursor/mcp.json` for all projects):
 
@@ -82,6 +82,25 @@ Or `.cursor/mcp.json` in the project (`~/.cursor/mcp.json` for all projects):
   }
 }
 ```
+
+### Grok Build CLI
+
+The terminal agent, `grok` (`--scope project` writes `.grok/config.toml` in the project, for everyone on it):
+
+```bash
+grok mcp add genclass -- npx -y @genclass/mcp@0.2.8
+grok mcp doctor genclass   # checks that it starts and connects
+```
+
+Or `~/.grok/config.toml` (`.grok/config.toml` in the project). The first start downloads the package; if that takes longer than the default 30 seconds, add `startup_timeout_sec`:
+
+```toml
+[mcp_servers.genclass]
+command = "npx"
+args = ["-y", "@genclass/mcp@0.2.8"]
+```
+
+`grok` also reads the project's `.mcp.json` and `.cursor/mcp.json`, so a project already set up for Claude Code or Cursor needs nothing more. If a project's server does not show up, `grok inspect` lists the servers it loaded and where each came from; its docs say that trusting the folder (`/hooks-trust`, or `grok --trust`) covers a project's servers too. Grok Build's desktop app takes the Cursor block.
 
 ### VS Code
 
@@ -309,9 +328,13 @@ To remove it: delete `.claude/skills/genclass/` (or the directory the skill tool
 
 Then connect the app's development build (once). `init` does it for you: it runs the runtime CLI at the version it
 pins with `init --agent-link`, which shows the lines it adds after GenClass's import in your entry file and asks
-first (`--no-link` skips it). By hand: the agent link needs `@genclass/runtime`
+first (`--no-link` skips it, `--yes` answers yes for you). In an app that has no GenClass yet, that command sets
+GenClass up for your live site too: the `/auto` import, a new app and token on genclass.dev, telemetry and Live Watch
+on. It shows all of it before it asks. For development only, use `init --no-link` and add the lines below by hand. The
+agent link needs `@genclass/runtime`
 0.3.0-beta.1 or later: `npm install @genclass/runtime@1.0.0`, the version this release was tested with (the older
-0.2.x has no agent entry):
+0.2.x has no agent entry). Put the lines in the file the browser loads first: `src/main.ts` or `src/main.tsx` (Vite),
+`src/hooks.client.ts` (SvelteKit), `instrumentation-client.ts` (Next.js 15.3 or later):
 
 ```ts
 import { GenClass } from "@genclass/runtime";
@@ -327,6 +350,24 @@ if (import.meta.env.DEV) {
 A production build drops all of this (measured with Vite, esbuild and Next.js 15; the package's `sideEffects` list names
 neither entry). Load a page of the dev server and ask the agent for `genclass_status`. The agent can also ask `genclass_setup`,
 which reads your `package.json` and shows the lines for your framework.
+
+These lines record clicks, requests and errors, but not what a response wrote into your state, so `genclass_findings`
+lists no `stale-write` from them alone. With the `/auto` import, which `init` writes, React, Redux and Zustand state is
+found by itself; register other state with `rt.atom` or `rt.guard`. `genclass_explore` needs neither: it compares what
+the page shows.
+
+A plain HTML page has no build step, so neither `import.meta.env` nor `process.env` exists there. Use the script tag, and
+load the agent entry of the same version on your machine only. Keep both out of the page you publish:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0" data-telemetry="off"></script>
+<script type="module">
+  if (["localhost", "127.0.0.1"].includes(location.hostname)) {
+    const { connectAgent } = await import("https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0/dist/agent.js");
+    connectAgent(GenClass.runtime);
+  }
+</script>
+```
 
 The skill and the server's instructions tell the agent to show you each of these and wait for your yes: running that
 install or adding those lines; `npx playwright install chromium` and `npm i -D playwright`; `genclass_scan` with `hosted: true`; writing a fix or a
@@ -369,7 +410,7 @@ both slow baselines show and it does not is named as what a slow response alone 
 | `genclass_sessions` | `{id?, live?, limit?}`: what real visitors did on the live site, from your dashboard's Recordings and Live Watch: the recorded visits newest first (device, place, first page, pages, clicks, problems), who is on the site now with `live: true`, and one visit told as a story with `id` (a visit's id, the start of one, or `latest`): each page in order, each click with the element and whether anything changed, what did not answer, the errors |
 | `genclass_heatmap` | `{days?, route?, device?}`: every recorded visit added up, from your dashboard's Heatmap: for each page its loads, FCP and LCP in milliseconds at the 75th percentile with the share of good, slow and poor loads, the largest element and where the time went; where visitors click on one page (each element with its selector, clicks, clicks that changed nothing, rage clicks), how far down they scroll, and the findings with what to do about each |
 | `genclass_setup` | the lines to add for your framework, and the config lines for the client it runs in |
-| `genclass_scan` | `{url, phone?, hosted?, maxLoads?, concurrency?, delay?}`: audit a page (the dev server, your own site or one you have permission to check; never a government website: the server refuses one before it runs anything) with the 23 measured visual checks in headless Chromium: a score and each problem with its element, selector and a suggested CSS fix, plus the JSON report. Runs `npx @genclass/runtime@1.0.0 scan --json --local` (or the project's own runtime), the address never through a shell; a site you do not run is scanned only with a runtime newer than 0.3.4, which follows its redirects without asking a government site and keeps request limits (with an older one: your dev server, or `hosted: true`); needs Playwright's Chromium (`npx playwright install chromium`), or `hosted: true` for the genclass.dev page check (public pages only, the URL is sent there); the agent asks before either. `maxLoads` (1 to 20), `concurrency` (1 to 4) and `delay` (seconds, 0 to 60) are passed as the runtime's `--max-loads`, `--concurrency` and `--delay` only when given, and need a runtime with those flags (newer than 0.3.4) |
+| `genclass_scan` | `{url, phone?, hosted?, maxLoads?, concurrency?, delay?}`: audit a page (the dev server, your own site or one you have permission to check; never a government website: the server refuses one before it runs anything) with the measured visual checks in headless Chromium: a score and each problem with its element, selector and a suggested CSS fix, plus the JSON report. Runs `npx @genclass/runtime@1.0.0 scan --json --local` (or the project's own runtime when it is newer than 0.3.4), the address never through a shell; a site you do not run is scanned only with a runtime newer than 0.3.4, which follows its redirects without asking a government site and keeps request limits (with an older one: your dev server, or `hosted: true`); needs Playwright's Chromium (`npx playwright install chromium`), or `hosted: true` for the genclass.dev page check (public pages only, the URL is sent there); the agent asks before either. `maxLoads` (1 to 20), `concurrency` (1 to 4) and `delay` (seconds, 0 to 60) are passed as the runtime's `--max-loads`, `--concurrency` and `--delay` only when given, and need a runtime with those flags (newer than 0.3.4) |
 | `genclass_clear` | forget recorded runs and findings |
 
 ## New findings without asking

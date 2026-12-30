@@ -36,6 +36,7 @@
 //   with a leading zero kept as a number, a value set by a script, a field nothing marks. Field names are redacted by the default
 //   redactor as usual.
 
+import { discoveryRegistry } from "./registry.js";
 import { isSensitiveField, labelText } from "../observe/dom-user.js";
 import { REDACTED, fnv1a, isPlainObject, isSensitiveName } from "../util.js";
 import type { Setter } from "../reflex/redo.js";
@@ -467,6 +468,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
    * outlives the input, or is made in the commit that takes the input away.
    */
   const held = new Set<string>();
+  const wasHeld = (discoveryRegistry.held = (v) => (typeof v === "string" || (typeof v === "number" && v > 999)) && held.has(keyOf(v)));
   const hold = (v: string): string => {
     const k = keyOf(v);
     if (held.size > 999) held.clear();
@@ -534,7 +536,7 @@ export function installReactDiscovery(host: DiscoveryHost): ReactDiscovery | nul
     if (text || typeof v === "number") {
       // One or two characters are in much other state too: compared only where a form keeps what is typed. A number: from
       // four digits on.
-      if (!(text && (depth < 2 || v[2]) && secrets().has(v)) && !((text || v > 999) && held.has(keyOf(v)))) return v;
+      if (!(text && (depth < 2 || v[2]) && secrets().has(v)) && !wasHeld(v)) return v;
       rec.secret.add(at);
       return REDACTED;
     }

@@ -15,6 +15,8 @@ export type FixPlan =
       target: number;
       /** The resolved background ("#rrggbb") the colour was computed against: the fix holds only while it is unchanged. */
       bg: string;
+      /** The backgrounds behind the text by computed style, when a re-measure last found that the fix fits (engine.ts). */
+      behind?: string;
     }
   | { type: "inline"; kind: Exclude<VisualFixKind, "text-invisible">; el: HTMLElement; props: string[] };
 
@@ -40,6 +42,8 @@ export interface Draft {
   plan?: FixPlan;
   /** Elements folded into this draft (count = their number). */
   els?: Element[];
+  /** The folded elements' own plans: each element was measured on its own background. */
+  plans?: FixPlan[];
   count?: number;
   /** Persistence (VISUAL.md 2.3): re-measure this long after the first measurement; the same verdict confirms it. */
   persistMs?: number;
@@ -61,6 +65,8 @@ export interface Ctx {
   sel(el: Element): string;
   /** Count a measurement that abstained (never reported). */
   abstain(why: string): void;
+  /** Text in view that nothing could be measured on, because something else is on top of it. */
+  covered?(el: Element): void;
   /** The kind is on (visual.checks) for this pass's tier. */
   on(kind: CheckKind): boolean;
   /** Elements per step (maxElements, halved after a slow read). */

@@ -202,8 +202,9 @@ Details: [packages/playwright](https://github.com/genclass-dev/GenClass/blob/mai
 `?genclass=off` in the URL installs nothing on that page load; `localStorage.genclass = "off"` does the same until
 you remove it. `enabled: false` installs nothing. `rt.disable()` releases anything held and restores what GenClass
 wrapped. `npx @genclass/runtime remove` takes out the lines `init` added to your code and uninstalls the package
-when nothing else imports it (if you edited a marked line, it changes nothing and lists where). It keeps
-`.genclass.local` and its `.gitignore` line, and a dashboard `init` created stays on genclass.dev.
+when nothing else imports or needs it (`@genclass/playwright` keeps it installed; if you edited a marked line, it
+changes nothing and lists where). It keeps `.genclass.local` and its `.gitignore` line, and a dashboard `init`
+created stays on genclass.dev.
 `?genclass=no-telemetry` turns off only the diagnostics.
 
 Details: [INTERCEPTION.md, turning it off](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/INTERCEPTION.md#turning-it-off-and-restoring-the-page).

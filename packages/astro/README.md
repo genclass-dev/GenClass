@@ -4,7 +4,7 @@
 and GenClass watches your site in the browser for race conditions, stale responses, duplicate submits and inconsistent
 state, and reports them while they happen.
 
-GenClass is a browser library with a small local model (ONNX, in a Web Worker). It observes what your pages do at the
+GenClass is a browser library with a small model inside the package (GenClass 1). It observes what your pages do at the
 network boundary (fetch, XHR, WebSocket, EventSource), user actions, timers and errors, and asks the model about the
 situations that matter: a response that arrives after newer data, two identical requests in flight, a request storm.
 In the default `observe` mode it reports (one console line per finding; nothing is drawn on the page) and changes nothing;
@@ -15,6 +15,25 @@ false-intervention rate next to every recall number, is in the runtime's
 [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md).
 
 ## Install
+
+<!-- @genclass/astro on npm: delete from here to "end of the note" -->
+**`@genclass/astro` is not on npm yet**, so the two commands below fail today. Until it is, put the line the integration
+injects in the `<head>` of your layout:
+
+```bash
+npm install @genclass/runtime
+```
+
+```astro
+<!-- src/layouts/Layout.astro, inside <head> -->
+<script>import "@genclass/runtime/auto";</script>
+```
+
+`npx @genclass/runtime init --no-token` does both for you, in every layout that has a `<head>`, and shows the change
+first. Instead of the integration's options: import `@genclass/runtime/auto/guard` for guard mode, and add
+`<meta name="genclass" content="telemetry=off" />` above the script to send no diagnostics. Once the integration is
+released, take the script out and use it:
+<!-- end of the note -->
 
 ```bash
 npx astro add @genclass/astro
@@ -39,9 +58,8 @@ export default defineConfig({
 That is all the setup. The integration injects one script into every page, bundled by Vite with the page's other
 scripts, whose first line is the runtime's `import "@genclass/runtime/auto"`: GenClass is installed when the page's
 scripts run, before your islands hydrate and before their first request. On the server (SSR, endpoints, the build)
-nothing is imported and nothing runs. The peer range asks for `@genclass/runtime`
-0.3.0-beta.1 or later (the `token` option, the dashboard and interaction analytics need it): npm's `latest` satisfies it,
-the older `0.2.x` does not.
+nothing is imported and nothing runs. The peer range asks for `@genclass/runtime` 1.x, which is what
+`npm install @genclass/runtime` gets; a project on 0.x updates the runtime first.
 
 With options:
 
@@ -69,13 +87,15 @@ export default defineConfig({
 
 `token` and `telemetry` are passed to the runtime as `window.GENCLASS_CONFIG`, the page configuration it documents, by
 a virtual module the script imports before the runtime. Everything else GenClass offers (`policy`, `sinks`, `routes`,
-`aggressiveness`, ...) still works the way it does without the integration: a `<meta name="genclass" content="...">`
-tag in a layout's head, or `window.GENCLASS_CONFIG` set from a head script, is read as usual; keys set there win over
-the integration's.
+`aggressiveness`, ...) still works the way it does without the integration: set it in `window.GENCLASS_CONFIG` from an
+inline head script (`<script is:inline>`); keys set there win over the integration's. A
+`<meta name="genclass" content="...">` tag in a layout's head is read too, but only for the short options (`mode`,
+`sinks`, `visual`, ...; not `policy`, `routes` or `aggressiveness`), and the integration's `token` and `telemetry` win
+over it.
 
 ## What it sees in an Astro site
 
-GenClass watches the network and user input on every page: stale typeahead responses, duplicate submits, failure
+GenClass watches the network, user input and what the page shows: stale typeahead responses, duplicate submits, failure
 storms, retries and stalls, whether the code is a plain `<script>` or a framework island. For React islands it also
 finds component state on its own (automatic state discovery: `useState`, `useReducer`, Redux, Zustand), so it can tell
 when a late response overwrites newer data. Vue, Svelte, Solid and Preact state is not discovered yet; decisions that
@@ -105,8 +125,9 @@ Visitors can also opt out with `?genclass=no-telemetry` or `localStorage["gencla
 
 ## Content-Security-Policy
 
-If your site sets a CSP, allow `https://cdn.jsdelivr.net` in `connect-src` (the model is downloaded from there once
-and cached) and `'wasm-unsafe-eval'` in `script-src`, or self-host the model
+GenClass's files are scripts on your own origin, so a CSP that allows your own scripts needs nothing more for them. With
+telemetry on, add `https://genclass.dev` to `connect-src`. The text model, which loads only when your code needs it
+(for example `rt.ask()`), needs more
 ([README](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#content-security-policy-and-self-hosting)).
 
 ## Development
@@ -117,7 +138,9 @@ npm test             # the generated script, the hook's calls, and one astro bui
 ```
 
 Tested with Astro 7.4; the integration uses only `injectScript("page", ...)` and `updateConfig`, available since
-Astro 4, which is what the peer range says. A starter site with the integration installed is in
+Astro 4, which is what the peer range says. Astro 4 to 6 build with Vite 7 or earlier and also need
+`vite: { worker: { format: "es" } }` in `astro.config.mjs`; without it the build stops with
+`Invalid value "iife" for option "worker.format"`. A starter site with the integration installed is in
 [templates/astro](https://github.com/genclass-dev/GenClass/tree/main/templates/astro).
 
 ## License

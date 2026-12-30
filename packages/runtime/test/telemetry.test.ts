@@ -104,6 +104,26 @@ describe("telemetry: defaults and opt-outs (TELEMETRY.md)", () => {
     m.GenClass.destroy();
   });
 
+  it("the opt-out the notice names works after the one-line import: nothing is ever sent", async () => {
+    vi.resetModules();
+    const fake = vi.fn(() => Promise.resolve(new Response(null, { status: 202 })));
+    vi.stubGlobal("fetch", fake);
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("document", {});
+    vi.stubGlobal("location", { hostname: "shop.example.com", protocol: "https:", search: "" });
+    vi.stubGlobal("GENCLASS_CONFIG", { model: false, report: "silent" });
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const { default: started } = await import("../src/auto.js");
+    const m = await import("../src/index.js");
+    expect(started.telemetry?.enabled).toBe(true);
+    expect(info.mock.calls.flat()).toContain(TELEMETRY_NOTICE);
+    expect(TELEMETRY_NOTICE).toContain("GenClass.init({ telemetry: false })");
+    expect(m.GenClass.init({ telemetry: false })).toBe(started);
+    await started.telemetry!.flush();
+    m.GenClass.destroy();
+    expect(fake).not.toHaveBeenCalled();
+  });
+
   it("says once per page who found the problems, on a public page only, and never under report: \"silent\"", async () => {
     const fake = vi.fn(() => Promise.resolve(new Response(null, { status: 202 })));
     const line = "[GenClass] Finds bugs: https://genclass.dev/?src=console";

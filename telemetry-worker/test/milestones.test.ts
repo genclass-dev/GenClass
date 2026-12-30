@@ -240,11 +240,15 @@ describe("kept no longer than the app", () => {
     const a = await make("One"), b = await make("Two");
     const [ia, ib] = [a, b].map((x) => x.project?.id ?? x.id!);
     for (const i of [ia, ib]) s2.db.prepare("INSERT INTO milestones VALUES (?, 'visits:10', '', '-')").run(i!);
+    // what Cyber Safe kept for an app goes the same way (src/cyber.ts)
+    for (const i of [ia, ib]) s2.db.prepare("INSERT INTO cyber_stacks (project_id, stack, updated) VALUES (?, 'next 15.0.0', '2026-12-01')").run(i!);
     expect((await call(env, "PUT", `/api/account/projects/${ib}/wins`, { cookie, body: { wins: { pages: PAGE } } })).status).toBe(200);
     expect((await call(env, "PUT", `/api/account/projects/${ib}/wins`, { body: { wins: { pages: PAGE } } })).status).toBe(401);
     expect((await call(env, "DELETE", `/api/account/projects/${ia}`, { cookie, body: { confirm: "delete" } })).status).toBe(204);
     expect(s2.rows("SELECT DISTINCT project_id FROM milestones")).toEqual([{ project_id: ib }]);
+    expect(s2.rows("SELECT project_id FROM cyber_stacks")).toEqual([{ project_id: ib }]);
     expect((await call(env, "DELETE", "/api/account", { cookie, body: { confirm: "delete" } })).status).toBeLessThan(300);
+    expect(s2.rows("SELECT project_id FROM cyber_stacks")).toEqual([]);
     expect(s2.rows("SELECT * FROM milestones")).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 # GenClass documentation
 
 This is the index of the GenClass Runtime documentation: which document answers which question, how current each one
-is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs the 0.3 line;
+is, and where genclass.dev shows it. It covers `@genclass/runtime` on `main` (`npm i @genclass/runtime` installs the newest release, 1.0.0 since 2026-12-27;
 its [CHANGELOG](../../packages/runtime/CHANGELOG.md) names the newest release) and the text model
 `@genclass/runtime-model` 0.2.0. Items marked 0.3.0 are in
 the 0.3.0 line (0.3.0-beta.0 and later) and not in 0.2.x; items marked 1.0.0 are new in the current release.
@@ -81,8 +81,9 @@ repository map and the rules for coding agents working on GenClass itself.
 - **trigger**: the kind of moment at which the runtime may ask the model: `delivery` (a response or pushed message
   is about to reach the app), `mutation` (a state write), `request` (a request is about to be sent), `failure`,
   `stall`, `inconsistency` (a learned relation between fields broke), `transition` (an operation changed state
-  unlike it usually does), `error`, and `ask` (a question the app asks itself with `rt.ask()` or `rt.decide()`,
-  which offers no actions). Each of the other eight has its own passive action and its own set of actions
+  unlike it usually does), `error`, `press` (1.0.0, only with GenClass 1: the same control pressed again within 0.3 s,
+  when the first press made the app send something), and `ask` (a question the app asks itself with `rt.ask()` or
+  `rt.decide()`, which offers no actions). Each of the other nine has its own passive action and its own set of actions
   ([API.md, Triggers and actions](API.md#triggers-and-actions)).
 - **situation**: what the runtime knows about one trigger, also written as a short text (sections `app`, `trigger`,
   `facts`, `in_flight`,
@@ -132,6 +133,7 @@ repository map and the rules for coding agents working on GenClass itself.
   intranet or VPN-only production app is on one. Not the same as a **development host** (`src/devhost.ts`: http(s) on
   `localhost`, `127.0.0.1`, `[::1]` or `*.localhost` with an explicit port, or `*.test`), the narrower set where
   `?genclass=` or `localStorage.genclass` may raise the mode and where the measured visual checks are on by default
+  (the checks of a visit, 1.0.0, run on every host)
   ([THREAT-MODEL.md T8](THREAT-MODEL.md#t8-configuration-by-url-storage-and-meta-tags)).
 - **protected request**: a request matched by `requests.protect` (for example `protectPreset("payments", "auth")`).
   It is observed and reported but never acted on, nor is anything its response causes.
