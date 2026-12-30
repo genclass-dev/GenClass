@@ -294,7 +294,11 @@ paid plan (Solo Dev or Startup; the Individual plan was one until 22 October 202
 processes payments for us. We keep the number of developers a subscription pays for (for one bought per project on 12 November 2026,
 which app it pays for), next to its status. When you choose Free for an app, we keep when, the reason you picked and anything you wrote (at most 500 characters), and we read them to improve our plans. When you upgrade, we send Stripe
 your account's email (if it has one) and your GenClass account id, and you type your card or other payment details
-into Stripe's own checkout page: they go to Stripe and never reach GenClass. Stripe handles them under its own privacy
+into Stripe's checkout form (shown on genclass.dev in a frame Stripe serves, or on Stripe's own page): they go to
+Stripe and never reach GenClass. Three days before a free trial ends, we email your account's address, once it is
+confirmed (see "Reports and alerts by email"), when it ends, what is charged then and where to cancel. An account without
+a confirmed address, such as one made with GitHub, gets no such email: we do not write to the address you type into
+Stripe's form. Stripe handles your payment details under its own privacy
 policy (stripe.com/privacy) and keeps your invoices and receipts, which you can see under Manage billing on your
 billing page.
 
@@ -315,9 +319,10 @@ are stored encrypted.
 stored. Export keys are stored as one-way hashes.
 
 For apps on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise; the Individual plan while it
-was paid for), the dashboard data and the stored events are kept longer than 90 days, at most 1 year: for a paid plan,
-also for 30 days after the paid period ends; for one agreed in writing, until the agreement ends. Then they are
-deleted as for every other app. Deleting your
+was paid for; in GenClass for Shopify, Scale and Custom), the dashboard data and the stored events are kept longer than
+90 days, at most 1 year: for a plan bought on genclass.dev, also for 30 days after the paid period ends; for a store's
+plan in Shopify, while the store is on it; for one agreed in writing, until the agreement ends. Then they are deleted
+as for every other app. Deleting your
 account cancels a paid plan at once and deletes the forwarding settings, export keys and stored copies made for your apps; Stripe keeps its
 own records of past payments as the law requires.
 

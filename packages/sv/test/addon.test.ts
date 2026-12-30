@@ -21,12 +21,14 @@ describe("the add-on definition", () => {
     expect(reasons).toEqual([]);
   });
 
-  it("says in its next steps what the model download costs, whether diagnostics are sent, and how to undo it", () => {
+  it("says in its next steps what a page loads, whether diagnostics are sent, and how to undo it", () => {
     const steps = (telemetry: boolean, mode: "observe" | "guard") =>
       addon.nextSteps?.({ options: { mode, telemetry }, packageManager: "pnpm", directory: { src: "src" } } as unknown as Parameters<NonNullable<typeof addon.nextSteps>>[0]).join("\n") ?? "";
     const off = steps(false, "observe");
     expect(off).toContain("pnpm run dev");
-    expect(off).toContain("13 MB");
+    // runtime 1.0.0: GenClass 1 comes with the package, no model is downloaded
+    expect(off).toContain("0.7 MB (0.4 MB compressed)");
+    expect(off).not.toContain("13 MB");
     expect(off).toContain("Anonymous diagnostics are off");
     expect(off).toContain("telemetry=off");
     expect(off).toContain("never holds, drops or changes a request");

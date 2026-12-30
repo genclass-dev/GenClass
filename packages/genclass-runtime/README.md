@@ -16,11 +16,11 @@ failures, and `heal` is experimental.
 
 ```bash
 npx @genclass/runtime init
-npx @genclass/runtime init --token gc_...   # use a token you already have (no call to genclass.dev)
+npx @genclass/runtime init --token gc_...   # use a token you already have (creates no app)
 npx @genclass/runtime init --no-token       # no token, no call to genclass.dev
 ```
 
-`@genclass/runtime` 0.3 is the stable line (npm's `latest`). npm's `genclass-runtime` is still at `0.1.0-beta.3`, so
+`@genclass/runtime` 1.0 is the stable line (npm's `latest`). npm's `genclass-runtime` is still at `0.1.0-beta.3`, so
 `npx genclass-runtime init` runs that old CLI unless the project already has `@genclass/runtime` installed (see
 below).
 
@@ -28,8 +28,9 @@ below).
 entry file. From `0.3.0`, once you approve the diff, it also creates your app's token and private dashboard link at
 genclass.dev (sending your `package.json` name), writes the token into what it adds and saves the link in
 `.genclass.local` (keep that link private: anyone with it sees your app's dashboard, and it is the only way to open
-it). `--token gc_...` uses a token you already have and `--no-token` skips the token; neither contacts genclass.dev,
-though the package manager still installs from its registry. Docs:
+it). `--token gc_...` uses a token you already have and creates no app; it only tells genclass.dev that the app is
+installed (`--no-network` sends nothing). `--no-token` skips the token and never contacts genclass.dev. With either,
+the package manager still installs from its registry. Docs:
 [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime).
 
 ## What does this package install?
@@ -47,13 +48,15 @@ a project, `npx genclass-runtime` downloads this deprecated package.
 ## Privacy
 
 `@genclass/runtime` sends **anonymous diagnostics by default** on public hosts: GenClass's decisions and counts, no
-text from your page unless the app opts in, to the GenClass maintainers to improve the model; with an app token the
-same diagnostics also feed your app's private dashboard. They are off on `localhost` and other local hosts from
-`0.2.2`; earlier versions (`0.1.0-beta.3` to `0.2.1`) send from them too, and `0.1.0-beta.3` to `0.2.0` include the
-redacted situation text by default. Opt out with `GenClass.init({ telemetry: false })`, `?genclass=no-telemetry`,
-`localStorage.setItem("genclass.telemetry", "off")` or `init --no-telemetry` (which also skips the token); browsers
-sending Global Privacy Control are never collected. Details:
-[TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md).
+text from your page unless the app opts in, to the GenClass maintainers to improve the model; with an app token the same
+diagnostics also feed your app's private dashboard. Live Watch is separate: `init` turns it on with a new app and says so
+first (`--no-watch` leaves it out). It records visits, page text included, for that app's dashboard, never to train a
+model; for the dashboard's suggestions, a text summary of the recordings goes to OpenAI's API. The diagnostics are off
+on `localhost` and other local hosts from `0.2.2`; earlier versions (`0.1.0-beta.3` to `0.2.1`) send from them too, and
+`0.1.0-beta.3` to `0.2.0` include the redacted situation text by default. Opt out with `telemetry: false` in the
+options GenClass starts with, `?genclass=no-telemetry`, `localStorage.setItem("genclass.telemetry", "off")` or
+`init --no-telemetry` (which also skips the token); browsers sending Global Privacy Control are never collected.
+Details: [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md).
 
 <!-- Maintainers: npmjs.com shows the README and package.json fields of the published version. On 2026-10-27 npm has
 genclass-runtime 0.1.0-beta.3 (latest, published 2026-10-09) with its older README and description ("Short alias for

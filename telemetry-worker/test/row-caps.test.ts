@@ -733,7 +733,7 @@ describe("a normal app", () => {
       seed(before, metric, Math.min(keys, 200), unit);
     }
     t.sql.db.exec("INSERT INTO daily (token, day, metric, key, count) SELECT token, day, metric, '', SUM(count) FROM daily WHERE metric IN ('ix_views', 'ix_click', 'ix_engaged_ms') GROUP BY token, day, metric");
-    for (const [range, days] of [["90d", 90], ["1y", 365]] as const) {
+    for (const [range, days] of [["90d", 90], ["180d", 180], ["1y", 365]] as const) {
       const from = new Date(Date.parse(`${TODAY}T00:00:00Z`) - (days - 1) * 86_400_000).toISOString().slice(0, 10);
       expect(Number(t.sql.rows("SELECT COUNT(*) AS n FROM daily WHERE day >= ?", from)[0]!.n)).toBeGreaterThan(500_000);
       const s = await stats(t.sql.api, await t.project(), range, now());

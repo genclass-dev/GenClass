@@ -1,7 +1,8 @@
 # GenClass visual checks: design (v1, with v2 and v3 outlined)
 
 GenClass measured visual checks find visual and CSS bugs that throw no error, such as unreadable text, broken images,
-fonts and stylesheets, sideways scrolling on phones, and invisible layers that swallow clicks (23 kinds, section 3).
+fonts and stylesheets, sideways scrolling on phones, and invisible layers that swallow clicks (26 kinds, section 3), and
+since 1.0.0 what a visit shows to be wrong (13 kinds, section 3a).
 They are deterministic measurements with documented thresholds; the model is not involved and does not look at
 pixels. In `@genclass/runtime` 0.3.0-beta.0 they are on by default on development hosts (`visual: "local"`), three
 narrow runtime fixes run only when the app opts in and the mode is guard or heal, and the measurements are in
@@ -428,6 +429,12 @@ The owner's first example. One check with two dimensions: the colour scheme the 
   colour on that element, re-measured, removed if it does not clear 4.5:1 (3:1 large). The colour is computed for
   one background: the fix is measured again on every periodic read, after class or style changes and when the colour
   scheme changes, and undone when the background differs or the target is no longer met.
+- The fix covers the whole page, not only the first element: every element folded into the finding gets the colour
+  computed for its own background. A pass measures the text in view, so once scrolling pauses for 300 ms (the page or
+  a container in it), elements that the finding's selector matches, now in view and not known to read fine, go through
+  the same two measurements and get the same fix. Nothing is recoloured before it was measured in view: computed
+  styles alone cannot see an image or a layer behind the text. Text inside an editor or a code block is never judged,
+  whatever the selector matches. At most 200 elements per finding; without a fix in place a scroll measures nothing.
 
 ### 3.9 `text-template-leak`
 
@@ -1007,7 +1014,7 @@ Until v3, the model never sees visual checks and visual checks never see model o
 
 ### 7.1 Surface
 
-```ts
+```ts reference
 interface InitOptions {
   /**
    * Measured visual checks (docs/runtime/VISUAL.md). Default: off in createRuntime(); "local" in GenClass.init()
@@ -1020,8 +1027,8 @@ interface InitOptions {
 interface VisualOptions {
   /** Same values as the shorthand. Default "local" in GenClass.init(), false in createRuntime(). */
   on?: boolean | "local";
-  /** Turn single kinds on or off. Default: every v1 kind on. */
-  checks?: Partial<Record<CheckKind, boolean>>;
+  /** Turn single kinds on or off. Default: every kind on. stallMs: when `request-stalled` reports (default 15,000). */
+  checks?: Partial<Record<CheckKind, boolean>> & { stallMs?: number };
   /** Runtime fixes (section 11). Default false. true = the v1 fix kinds; or a list of them. */
   fix?: boolean | Array<"text-invisible" | "pointer-events-leak" | "scroll-lock-stuck">;
   /** Selectors (and hosts, for text-placeholder) never checked, for example third-party widgets. */
@@ -1049,14 +1056,14 @@ Zero-code paths use the existing merge in `cdn/config.ts`:
 - URL: `?genclass-visual=off` always turns checks off. `?genclass-visual=on` turns on report-only checks on any host
   (the cost lands only on the person who opened the link, and nothing on the page changes). A URL can never turn on
   fixes. `?genclass=off` installs nothing, as today.
-- CLI: `genclass-runtime init --no-visual` writes `visual=off` into the tag it adds.
+- CLI: `init` has no flag for it. Set `visual: false`, `data-visual="off"` or `visual=off` in the meta tag by hand.
 
 ### 7.2 Defaults and the reasoning
 
 | entry | public host | development host (`devHost`) or devtools mounted |
 |---|---|---|
 | `createRuntime()` | off | off |
-| `GenClass.init()` / `/auto` / script tag | off | on, report-only |
+| `GenClass.init()` / `/auto` / script tag | only the checks of a visit (section 3a, 1.0.0), report-only | on, report-only |
 | with `visual: true` | on, report-only | on, report-only |
 | with `visual: { fix: true }` and `mode: "guard"` or `"heal"` | on, v1 fixes allowed | on, v1 fixes allowed |
 | any, with `mode: "observe"` | never fixes | never fixes |
@@ -1127,10 +1134,13 @@ All timers are Clock timers; idle callbacks come from the injected global (secti
    is queued: the dirty roots and a wanted full pass are kept, and one re-check runs when it is visible again. Image `load`/`error` queue that image. A `resize`, debounced 1,000 ms, queues the
    overflow check. `pageshow` with `persisted` queues one re-check. Mutations of `data-genclass-fix` and anything
    inside `[data-genclass-ignore]` (the devtools host) are ignored. More than 3,000 records in a second (an animation
-   library writing inline styles on every frame) rest the observer for 5 s, then one full pass runs.
+   library writing inline styles on every frame) rest the observer for 5 s, then one full pass runs. When a dialog is
+   removed, closed or hidden, the text that something was on top of when it was last read (at most 200 elements) is
+   measured too: it was skipped, not judged.
 7. **On interaction**: `click-blocked` on clicks, `focus-obscured` on keyboard focus and anchor jumps, state
    measurements of `text-invisible` on hover and focus (at most one per 500 ms), `control-unreachable` on reaching max
-   scroll, `dialog-covered` when a dialog appears.
+   scroll, `dialog-covered` when a dialog appears. While a colour fix is in place, a scroll that pauses looks for more
+   of the same text (3.8).
 8. **Periodic**: `pointer-events-leak` and `scroll-lock-stuck` read two computed styles every 2,000 ms while visible,
    and stop while hidden (the fix gate and the route are checked every 2 s even then). The document height and the
    open set are read only when something is locked.
@@ -1189,13 +1199,14 @@ tier.
 
 ### 9.1 Finding
 
-```ts
+```ts reference
 type CheckKind =
   | "image-broken" | "image-css-broken" | "media-failed" | "stylesheet-failed" | "font-failed"
   | "icon-font-failed" | "csp-blocked" | "text-invisible" | "text-template-leak" | "text-placeholder"
   | "text-encoding" | "css-var-undefined" | "image-distorted" | "page-overflow-x" | "viewport-meta-missing"
   | "layout-shift" | "page-blank" | "click-blocked" | "pointer-events-leak" | "scroll-lock-stuck"
-  | "control-unreachable" | "focus-obscured" | "dialog-covered" | "ad-heavy" | "text-warped";
+  | "control-unreachable" | "focus-obscured" | "dialog-covered" | "request-stalled" | "ad-heavy" | "text-warped"
+  | VisitCheckKind; // the 13 kinds of section 3a (1.0.0)
 
 interface CheckFinding {
   /** "c1", "c2", ... per runtime (a counter). */
@@ -1348,6 +1359,8 @@ A fix runs only when all hold, checked when it is applied and again on every sta
    `document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]`. The element gets a token
    (`data-genclass-fix="f3"`, space-separated when there are several), and the rule is
    `[data-genclass-fix~="f3"] { color: rgb(75, 85, 99) !important; }` (plus `-webkit-text-fill-color` when that was set).
+   One fix covers all the elements of its finding; a second background that needs another colour adds a rule and a
+   token (`f3-2`) to the same fix.
    Values are colours generated by the chunk, never page text, so the rule cannot inject CSS. The only write to the
    element is that attribute; app classes and inline styles are never touched. Fixes run only after the settle gates
    (section 2.3), which in practice is after hydration, so a framework does not see the attribute as a hydration
@@ -1367,9 +1380,15 @@ background differs or the colour no longer reaches its target (the item stopped 
 toggle, a dark-mode switch), it is undone with the reason "the background or colour scheme changed, so the fix no
 longer fits", and a later re-check may apply it again (at most twice per finding and page). An element outside the
 viewport is not re-measured (hit testing finds no points there, which would read as a changed background): its fix
-stays as it is until it is back in view; the same holds while `pointer-events: none` reaches the element (hit testing
-skips it). Tokens carry a prefix per engine (`f<prefix>-3`), so two runtimes on one page
-never share a rule.
+stays while the background colours of the element and its ancestors, up to the first opaque one, are the ones it was
+last measured with, and comes off when they are not (a theme switch while it is out of view). The same holds while
+`pointer-events: none` reaches the element (hit testing skips it), while something is on top of the text (a dialog, a
+sticky header) and while a transition runs on it. Tokens carry a prefix per engine (`f<prefix>-3`), so two runtimes
+on one page never share a rule.
+
+A fix on many elements is measured on each one, one element a step in idle slices of 8 ms, and comes off only the
+elements it does not fit; the last one undoes it. Each re-measure compares the backgrounds of all of them by computed
+style, and hit-tests 5 of those in view, in turn, or all of them as soon as one does not fit.
 
 ### 11.3 Undo
 
@@ -1384,7 +1403,9 @@ never share a rule.
 - **Never fight the app**: when the app changes a fixed element's `class` or `style`, or the element is replaced, that
   fix is dropped (an owned rule is removed; a removed inline declaration is forgotten, not restored). When a dialog or
   menu opens while a `pointer-events` or scroll-lock fix is in place, the fix is dropped, because the app now owns
-  that value. A re-check may apply the same fix again at most once per page.
+  that value. A re-check may apply a colour fix again at most once per page. A fix on many elements comes off the
+  one the app wrote to; after the second time it stays off that element. An element the app only moved (a sorted list)
+  keeps it.
 - A library that replaces `document.adoptedStyleSheets` with its own list drops the sheet; GenClass re-adopts it at
   most once, then reports "fix removed by the page" and stops.
 - Fixes never feed the breaker or any decision. Each apply, undo and drop writes an audit entry of kind `"fix"`.
@@ -1575,7 +1596,7 @@ What to say about v1, which shipped in 0.3.0-beta.0 (README and genclass.dev), i
 > colour, a leaked `pointer-events: none`, a stuck scroll lock); each is reversible, and observe mode never changes
 > the page.
 
-What it catches today (after v1): the 23 kinds in section 3, in the visitor's own colour scheme, viewport and
+What it catches today (after v1): the 26 kinds in section 3, in the visitor's own colour scheme, viewport and
 browser, on development hosts by default and in production when the app turns it on.
 
 What it does not catch yet, said plainly:
@@ -1662,7 +1683,7 @@ What the code does where it differs from the design above (2026-10-13, branch `w
 - **`pause()`** undoes fixes at the next 2 s periodic read rather than at once (no first-load code for it), also while
   the tab is hidden; `setMode("observe")`, the breaker, `disable()` and `destroy()` undo them at once.
 - **One summary key.** `SessionSummary.visual` holds `checks`, `checksByRoute`, `fixes` and the cost fields, instead
-  of separate `checks`, `fixes` and `visual` keys. Telemetry sends none of it (section 10).
+  of separate `checks`, `fixes` and `visual` keys. Telemetry sends counts from it since 0.3.0-beta.5 (section 10).
 - **Folding** is by finding key: elements of the same kind with the same selector fold into one finding.
 - **`csp-blocked`** names the element that requested a blocked URL when the event does not.
 - **`control-unreachable`** only counts covers up to 40% of the viewport tall (a full-screen invisible layer is
@@ -1678,7 +1699,7 @@ What the code does where it differs from the design above (2026-10-13, branch `w
   (two runs), a longest slice of 8.5 ms and no partial pass. On the fixture pages every planted fault was found and
   nothing else was reported (35 faults, 23 kinds; written by the checks' author, so this is not a precision figure).
 - **Not built yet:** the explain step (likely source rule, 2.6), the "inserted content" cause tag of `layout-shift`,
-  `genclass-runtime init --no-visual`, Firefox and WebKit in the browser job (it runs Chromium only), v2 and v3.
+  an `init` flag that turns the checks off, Firefox and WebKit in the browser job (it runs Chromium only), v2 and v3.
 
 What the bench (section 15, [RESULTS.md section 14](RESULTS.md#visual-bench)) changed, 2026-10-13. Every finding on
 a public site was looked at from its element crop; each check error led to an exclusion with a unit test in

@@ -44,7 +44,8 @@ local GenClass ONNX model (the text model), in a module Worker. The runtime's de
   attention_mask token_type_ids choice_q choice_items score_q score_items noul_q noul_t noul_f`; outputs
   `choice_logits score_logits noul_logits`, fp32 or fp16).
 
-`genclass-runtime fetch-model <dir> [--from <baseUrl>] [--variant q8|fp16|all] [--force]` (bin/) downloads a
+`genclass-runtime fetch-model <dir> [--from <baseUrl>] [--variant q8|fp16|all] [--ort wasm|webgpu|all|none]
+[--ort-from <url>] [--force] [--quiet]` (bin/) downloads the onnxruntime-web files into `<dir>/ort/` and a
 directory with Node fetch (follows redirects, so GitHub release URLs work), verifies sizes and sha256, skips files
 already present and valid, keeps variants fetched earlier, and writes a card in the format above listing exactly the
 files on disk with their hashes. `genclass-runtime info <dir>` verifies a directory.
@@ -77,8 +78,8 @@ files on disk with their hashes. `genclass-runtime info <dir>` verifies a direct
    a model file, against `ORT_WASM_PINS` (an entry cached before the pin is hashed once); streamed with progress;
    size + sha256 checked (WebCrypto, pure-TS fallback for insecure contexts); quota errors, opaque responses and
    missing Cache Storage fall back to the network.
-7. Threads: `min(4, hardwareConcurrency)` only in the worker of a crossOriginIsolated page, else 1. `proxy = false`,
-   `logLevel = "error"`.
+7. Threads: `min(4, cores - 1)`, at least 1 (`model.threads: "auto"`), only in the worker of a crossOriginIsolated
+   page, else 1. `proxy = false`, `logLevel = "error"`.
 
 ## Host (`createModelHost(opts)`)
 

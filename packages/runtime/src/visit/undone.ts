@@ -33,6 +33,8 @@ function moved({ recs }: Changes): { gone: Set<string>; came: Set<string> } {
   for (const x of gone) if (came.delete(x)) gone.delete(x);
   return { gone, came };
 }
+/** Something may have left the page with this. */
+const leaves = (r: MutationRecord): boolean => (r.type === "childList" ? r.removedNodes.length > 0 : r.attributeName === "hidden");
 /** How many buttons that say the same can be seen where this one stands or stood (one without words: that look the same). */
 function like(el: Element, root: ParentNode): number {
   const by = el.textContent!.trim() ? "textContent" : "className";
@@ -46,6 +48,8 @@ export const undoIgnored: Check = {
     const { notes } = s;
     /** `row`: a row left with its button, and these texts of it stand nowhere else. `n`: so many buttons like it stayed. */
     let did: { p: Press; gone: Set<string>; came: Set<string>; row: string[]; n: number; root: ParentNode }[] = [];
+    /** Looks at what became of a write that are still to come: they read `did` then, also when their own row has left it. */
+    let open = 0;
 
     s.on("press", (p) => {
       const { el } = p;
@@ -54,6 +58,9 @@ export const undoIgnored: Check = {
       s.during(
         SOON,
         (c) => {
+          // Only a row that goes with its button can be taken back, and what other presses move matters only while such a
+          // row is known. Else nothing is read: a list drawn anew under a button that stays is a lot of text.
+          if (!open && !did.some((d) => d.row.length) && !(c.recs.some(leaves) && !showing(el))) return;
           const m = moved(c);
           if (!m.gone.size && !m.came.size) return;
           const n = m.gone.size && !showing(el) ? like(el, root) : 0;
@@ -71,7 +78,11 @@ export const undoIgnored: Check = {
       const first = did.find((d) => d.p === a);
       if (!later.length || !first?.row.length || like(a.el!, first.root) <= first.n) return;
       const says = pageSays(notes);
-      s.after(2500, () => undone(w, first, later, says));
+      open++;
+      s.after(2500, () => {
+        open--;
+        undone(w, first, later, says);
+      });
     });
     function undone(w: Write, first: (typeof did)[0], later: Press[], says: string): void {
       if (w.op.status !== "ok") return;
