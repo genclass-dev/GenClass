@@ -392,22 +392,24 @@ function rootSetting(text) {
 }
 
 /**
- * Where a Vite app's index.html is: Vite's `root` (vite.config, or the folder named in a package.json script, `vite
- * build client`), else this folder, else the only folder below it with an index.html that starts a module of the
- * project. `{ root, others }`: `others` are the other such folders when there is no telling which one is meant. `lost`:
+ * Where a Vite app's index.html is: Vite's `root` in vite.config, else this folder, else the folder named in a
+ * package.json script (`vite build client`), else the only folder below it with an index.html that starts a module of
+ * the project. `{ root, others }`: `others` are the other such folders when there is no telling which one is meant. `lost`:
  * vite.config sets a root that is not a folder of this project, or cannot be read while there are pages further down:
  * then nothing is guessed.
  */
 function viteRoot(dir, pkg) {
   const conf = firstFile(dir, VITE_CONFIGS);
   const own = rootSetting(conf && readText(conf));
-  const named = [own.path, ...Object.values(pkg?.scripts ?? {}).map((x) => /\bvite(?:\s+(?:build|dev|serve|preview))?\s+(?!-)([\w./-]+)/.exec(String(x))?.[1])];
-  for (const n of named) if (n && isFile(join(dir, n, "index.html"))) return { root: join(dir, n), others: [] };
+  if (own.path && isFile(join(dir, own.path, "index.html"))) return { root: join(dir, own.path), others: [] };
   const lost = own.path ? own.path.split(sep).join("/") : "set in vite.config";
   if (own.set && lost.startsWith("..")) return { root: dir, others: [], lost };
   if (isFile(join(dir, "index.html"))) return { root: dir, others: [] };
   // a folder without a page: a server writes the page (Django, Flask), and the entry is looked for there and here
   if (own.path && isDir(join(dir, own.path)) && own.set) return { root: join(dir, own.path), others: [] };
+  // `vite client`, `vite build client`: the folder, never the command itself (build/ is where the last build went)
+  const scripts = own.set ? [] : Object.values(pkg?.scripts ?? {}).map((x) => /\bvite(?:\s+(?:build|dev|serve|preview))?\s+(?!-|(?:build|dev|serve|preview)(?![\w./-]))([\w./-]+)/.exec(String(x))?.[1]);
+  for (const n of scripts) if (n && isFile(join(dir, n, "index.html"))) return { root: join(dir, n), others: [] };
   const below = pageRoots(dir);
   // (`root: __dirname` names no folder either: only a page further down would be a guess)
   if (own.set) return { root: dir, others: [], ...(own.path || below.length ? { lost } : {}) };
@@ -417,7 +419,12 @@ function viteRoot(dir, pkg) {
 /** Why a Vite project is a library, not an app, or null: it builds with `build.lib`, or it is published and has no page. */
 function viteLibrary(dir, pkg, root) {
   const conf = firstFile(dir, VITE_CONFIGS);
-  if (conf && /\blib\s*:\s*\{/.test(readText(conf) ?? "")) return `${basename(conf)} builds a library (build.lib)`;
+  const text = (conf && readText(conf)) || "";
+  const code = blank(text);
+  const obj = exportedObject(code);
+  const build = obj && keysOf(text, code, obj).get("build");
+  // the exported `build` only: a comment, or a mode that builds a widget beside the app, does not make it a library
+  if (build && code[build.at] === "{" && keysOf(text, code, { open: build.at, end: closing(code, build.at) }).has("lib")) return `${basename(conf)} builds a library (build.lib)`;
   return isFile(join(root, "index.html")) ? null : libraryEvidence(pkg);
 }
 

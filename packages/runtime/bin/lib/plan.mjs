@@ -6,6 +6,7 @@ import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { firstFile, isDir, isFile, moduleEntryOf, readText, walkSources, withExts } from "./detect.mjs";
 import { documentTags, headEnd, headStart } from "./html.mjs";
+import { blank } from "./js-config.mjs";
 import { isMail, mainPage, sitePages } from "./pages.mjs";
 import { keepChange, keepNote } from "./side-effects.mjs";
 import { maxSource } from "./text.mjs";
@@ -113,11 +114,13 @@ function planVite(p, o) {
   // every page of the app that starts a module of its own (index.html, admin.html): the home page's entry first
   const pages = lost ? configPages(p.dir, join(p.dir, lost)) : [join(root, "index.html"), ...pagesOf(root).filter((f) => !/[\\/]index\.html$/i.test(f)), ...configPages(p.dir, root)];
   const entries = [...new Set(pages.map((f) => moduleEntryOf(f, root)).filter(Boolean))];
+  // what a page loads is browser code, whatever it imports; an entry found another way may be a server's
+  const fromPage = entries.length > 0;
   if (!entries.length) entries.push(...configInputs(p.dir));
   if (!entries.length && lost) return { changes: [], manual: `Vite's root (${lost}) has no index.html that was found from here`, place: "page" };
   const usual = [...withExts("src/main"), ...withExts("src/index"), ...withExts("resources/js/app"), ...withExts("app/frontend/entrypoints/application")];
   if (!entries.length) entries.push(...[firstFile(root, usual) ?? firstFile(p.dir, usual)].filter(Boolean));
-  const nodeOnly = entries.length === 1 ? nodeOnlyImport(readText(entries[0])) : null;
+  const nodeOnly = entries.length === 1 && !fromPage ? nodeOnlyImport(readText(entries[0])) : null;
   if (nodeOnly) return { changes: [], manual: `${posix(relative(p.dir, entries[0]))} imports "${nodeOnly}", so it is Node code (a server?), not the browser entry`, place: "page" };
   if (!entries.length) return { changes: [], manual: "no entry file found (looked at index.html's module script, src/main.*, src/index.*)", place: "page" };
   return { entry: entries[0], changes: entries.map((f) => editEntry(f, { ...o, devCond: DEV.vite })), notes: [] };
@@ -167,8 +170,13 @@ const NODE_IMPORT_RE =
 
 /** The Node-only module a file imports (it is a server or tool entry, not a browser entry), or null. */
 export function nodeOnlyImport(text) {
-  const m = NODE_IMPORT_RE.exec(text ?? "");
-  return m ? m[2] : null;
+  const code = blank(text ?? "");
+  for (const m of (text ?? "").matchAll(new RegExp(NODE_IMPORT_RE, "gm"))) {
+    // not one in a comment or a string
+    const at = m.index + m[0].search(/\S/);
+    if (code[at] === text[at]) return m[2];
+  }
+  return null;
 }
 
 /** The browser entry a bundler project names itself: webpack's `entry`, rsbuild's `source.entry`, an HTML page's module (Parcel), an esbuild script. */

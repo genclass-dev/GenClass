@@ -321,6 +321,12 @@ describe("only the person's own app is edited, and only what remove finds again 
   it.each<[string, Files, string]>([
     ["a plugin's root", { "vite.config.js": 'export default { plugins: [paths({ root: "../../" })] };\n', "index.html": HTML("/src/main.js"), "src/main.js": "x();\n" }, "src/main.js"],
     ["the tests' root", { "vite.config.js": 'export default { test: { root: ".." } };\n', "index.html": HTML("/src/main.js"), "src/main.js": "x();\n" }, "src/main.js"],
+    ["`vite build` is no folder, also when build/ holds the last build", { "package.json": pkg({ vite: "^8.0.0" }, { scripts: {"dev":"vite dev","build":"tsc -b && vite build","preview":"vite preview"} }), "vite.config.js": 'export default { build: { outDir: "build" } };\n', "index.html": HTML("/src/main.js"), "src/main.js": "x();\n", "build/index.html": HTML("/assets/index-1a2b.js"), "build/assets/index-1a2b.js": "x()" }, "src/main.js"],
+    ["`vite build client`", { "package.json": pkg({ vite: "^8.0.0" }, { scripts: {"build":"vite build client"} }), "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n", "demo/index.html": HTML("/main.js"), "demo/main.js": "x();\n" }, "client/src/main.js"],
+    ["`vite demo` beside the app's own page", { "package.json": pkg({ vite: "^8.0.0" }, { scripts: {"dev":"vite","demo":"vite demo"} }), "index.html": HTML("/src/main.js"), "src/main.js": "x();\n", "demo/index.html": HTML("/main.js"), "demo/main.js": "x();\n" }, "src/main.js"],
+    ["a commented lib is no library", { "vite.config.js": 'export default {\n  // build: { lib: { entry: "x" } },\n  css: { lib: { a: 1 } },\n};\n', "index.html": HTML("/src/main.js"), "src/main.js": "x();\n" }, "src/main.js"],
+    ["a comment about a Node module", { "vite.config.js": "export default {};\n", "src/main.js": '// not from "http", but fetch\nx();\n' }, "src/main.js"],
+    ["the page's own entry, with a Node module that is polyfilled", { "vite.config.js": "export default {};\n", "index.html": HTML("/src/main.js"), "src/main.js": 'import http from "http";\nx(http);\n' }, "src/main.js"],
     ["a root in a comment", { "vite.config.js": 'export default {\n  // root: "../web",\n};\n', "index.html": HTML("/src/main.js"), "src/main.js": "x();\n" }, "src/main.js"],
     ["a root through a const", { "vite.config.js": 'const rootDir = path.resolve(__dirname, "client");\nexport default { root: rootDir };\n', "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n" }, "client/src/main.js"],
     ["a typed const over several lines", { "vite.config.ts": 'const root: string = resolve(\n  __dirname,\n  "client",\n);\nexport default defineConfig({ root });\n', "client/index.html": HTML("/src/main.js"), "client/src/main.js": "x();\n" }, "client/src/main.js"],
@@ -331,6 +337,14 @@ describe("only the person's own app is edited, and only what remove finds again 
     const r = init(dir);
     expect(r.code, r.out).toBe(0);
     expect(readFileSync(join(dir, entry), "utf8")).toContain("genclass:init");
+  });
+
+  it("a Vite library is still left alone, and a server's file with a Node import too", () => {
+    const lib = project({ "package.json": pkg({ vite: "^8.0.0" }), "vite.config.js": 'export default defineConfig({ build: { lib: { entry: "src/main.js" } } });\n', "src/main.js": "x();\n" });
+    expect(init(lib).out).toContain("builds a library (build.lib)");
+    const server = project({ "package.json": pkg({ vite: "^8.0.0" }), "vite.config.js": "export default {};\n", "src/main.js": '/* the server */ \nimport http from "http";\nhttp.createServer();\n' });
+    expect(init(server).out).toContain('imports "http", so it is Node code');
+    for (const dir of [lib, server]) expect(readdirSync(join(dir, "src"))).toEqual(["main.js"]);
   });
 
   it.each(['"nowhere"', '"../elsewhere"', "findRoot()"])("Vite's root that is not found is not guessed: %s", (root) => {
