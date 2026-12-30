@@ -101,7 +101,7 @@ import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planBy
 import { trialFor } from "./billing.js";
 import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
-import { cancelForDeletion } from "./stripe.js";
+import { cancelForDeletion, checkoutHref } from "./stripe.js";
 import { forgetInstall, installOf, installsOf, installsOfAccount } from "./installs.js";
 import { forgetMilestones, lookAround } from "./milestones.js";
 import { putWins } from "./wins.js";
@@ -1893,6 +1893,8 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   await forgetInstall(c.db, p.token);
   // and its firsts and round numbers (migration 0047, src/milestones.ts)
   await forgetMilestones(c.db, id);
+  // and what Cyber Safe kept for it: its stack and the last check (migration 0032, src/cyber.ts)
+  await c.db.prepare("DELETE FROM cyber_stacks WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
   await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
@@ -2018,6 +2020,8 @@ async function deleteAccount(c: C): Promise<Response> {
   await c.db.prepare("DELETE FROM founder_emails WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // and their firsts and round numbers (migration 0047, src/milestones.ts)
   await c.db.prepare(`DELETE FROM milestones WHERE project_id IN (${owned} AND private_link = 0)`).bind(id).run().catch(() => undefined);
+  // and what Cyber Safe kept for them (migration 0032, src/cyber.ts)
+  await c.db.prepare(`DELETE FROM cyber_stacks WHERE project_id IN (${owned})`).bind(id).run().catch(() => undefined);
   await c.db.batch([
     // paid features of every app in the account (apps that keep a private link leave without them)
     c.db.prepare(`DELETE FROM integrations WHERE project_id IN (${owned})`).bind(id),
@@ -2164,7 +2168,8 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   const cli = !!cliRow;
   const { repo, reviewed } = ghRead;
   const first = own.find((p) => p.id === (own.length ? oldest?.id : undefined)) ?? own[0] ?? mine[0] ?? null;
-  const start = plan ? `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1` : null;
+  // the checkout on genclass.dev itself (src/billing.ts checkoutStart), or the plan page that opens Stripe's own
+  const start = plan ? checkoutHref(c.env, plan) : null;
   // Free counts as having the plan when its file gives what Pro gave (entitlement `cli`: plans.json version 10)
   const paid = access.source !== null || !!team || hasCli(access);
   // the runtime is in an app once it sends pages, or once the command (signed in from a terminal) put an app in the account

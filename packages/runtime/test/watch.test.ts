@@ -245,6 +245,26 @@ describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
     expect(maskTyped("abc", true)).toBe("");
   });
 
+  it("a <meta>'s content is never recorded (a CSRF token, a key), but a viewport's or color-scheme's", async () => {
+    document.head.innerHTML = `<meta name="csrf-token" content="tok_abc"><meta name="_csrf" content="tok_def"><meta name="api-key" content="key_123"><meta property="og:title" content="Ada's chart"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light">`;
+    const a = await wrun();
+    await started(a);
+    const metas = byTag(snap(a.sent)[3], "meta").map((n) => n[4]);
+    expect(metas).toEqual([
+      { name: "csrf-token" },
+      { name: "_csrf" },
+      { name: "api-key" },
+      { property: "og:title" },
+      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "color-scheme", content: "dark light" },
+    ]);
+    document.head.querySelector("meta")!.setAttribute("content", "tok_new");
+    document.body.innerHTML = "<p>x</p>";
+    await sentKind(a, "M");
+    const out = JSON.stringify(all(a.sent));
+    for (const s of ["tok_", "key_123", "Ada"]) expect(out).not.toContain(s);
+  });
+
   it("a phone number with its area code in brackets is dots, as is one in pairs", async () => {
     const hidden = [
       "(416) 555-1234", "(416) 555 1234", "(416)555-1234", "(416) 555.1234", "(416) 5551234", "(416)\u00a0555-1234", "(416) - 555-1234",
@@ -304,6 +324,26 @@ describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
     const out = JSON.stringify(all(a.sent));
     for (const s of ["Order 1042", "Ada Lovelace", "Ship to Ada", "Grace Hopper"]) expect(out).not.toContain(s);
     expect(out).toContain("Shop now");
+  });
+
+  it("text typed into a contenteditable editor is dots, in the copy and in its changes; data-genclass-unmask keeps it", async () => {
+    document.body.innerHTML = `<div contenteditable="true"><p id="e">my diagnosis</p></div><div contenteditable data-genclass-unmask><p id="u">Draft title</p></div><div contenteditable="false"><p>Static text</p></div>`;
+    const a = await wrun();
+    await started(a);
+    const text = snap(a.sent)[3].filter((n) => n[2] === 3).map((n) => n[3]);
+    expect(text).toContain(maskTyped("my diagnosis", false));
+    expect(text).toContain("Draft title");
+    expect(text).toContain("Static text");
+    // typing changes the text node; Enter adds a paragraph
+    document.getElementById("e")!.firstChild!.nodeValue = "my diagnosis is HIV positive";
+    const p = document.createElement("p");
+    p.textContent = "call me on Friday";
+    document.getElementById("e")!.parentElement!.appendChild(p);
+    await sentKind(a, "M");
+    const out = JSON.stringify(all(a.sent));
+    for (const s of ["my diagnosis", "HIV positive", "call me on Friday"]) expect(out).not.toContain(s);
+    expect(out).toContain(maskTyped("my diagnosis is HIV positive", false));
+    expect(out).toContain(maskTyped("call me on Friday", false));
   });
 
   it("never records the devtools overlay ([data-genclass-ignore])", async () => {
@@ -497,6 +537,28 @@ describe("Live Watch: changes, input and chunks (LIVE-WATCH.md section 3)", () =
     expect(moves.length).toBeGreaterThanOrEqual(2);
     expect(moves.length).toBeLessThan(10);
     expect(moves[moves.length - 1]!.slice(2)).toEqual([90, 5]);
+  });
+
+  it("a chunk that fails is sent again with its number, together with what came after it", async () => {
+    document.body.innerHTML = `<span id="n">0</span>`;
+    const a = await wrun();
+    await started(a);
+    const n = document.getElementById("n")!;
+    a.fetch.mockImplementationOnce(() => Promise.reject(new TypeError("offline")));
+    n.firstChild!.nodeValue = "1";
+    const calls = a.fetch.mock.calls.length;
+    for (let i = 0; i < 40 && a.fetch.mock.calls.length === calls; i++) {
+      await settle();
+      await a.clock.advance(1_000);
+    }
+    n.firstChild!.nodeValue = "2";
+    for (let i = 0; i < 40 && a.sent.length < 2; i++) {
+      await settle();
+      await a.clock.advance(1_000);
+    }
+    expect(a.sent.map((c) => c.url.searchParams.get("s"))).toEqual(["0", "1"]);
+    const texts = a.sent[1]!.events.filter((e) => e[0] === "M").flatMap((e) => (e[2] as unknown[][]).map((op) => op[2]));
+    expect(texts).toEqual(["1", "2"]);
   });
 
   it("chunks carry the recording id, the chunk number and the visit's summary; the tab keeps the recording", async () => {

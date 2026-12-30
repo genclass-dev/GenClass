@@ -2130,6 +2130,18 @@ describe("the site the visitor checked names their first app (the owner, 2026-11
     }
   });
 
+  it("Get started step 2: an app name with quotes and markup stays text in the Copy buttons' labels (no injected element)", () => {
+    const name = '"><meta http-equiv=refresh content=0;url=//evil.tld>';
+    const g = glanceOf({ first: { id: shop.id, name, token: "gc_TestToken0123456789abc", live: false }, steps: [{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: false }] });
+    const html = getStartedPage("n", { account, projects: [{ id: shop.id, name }], glance: g, command: "npx genclass init gc_TestToken0123456789abc" });
+    expect(html).not.toContain("<meta http-equiv=refresh");
+    const { doc, close } = run(html, undefined);
+    expect(doc.querySelector("meta")).toBeNull();
+    const labels = [...doc.querySelectorAll(".wz-copy")].map((b) => b.getAttribute("aria-label"));
+    expect(labels).toEqual([`Copy the command that connects ${name}`, `Copy the script tag for ${name}`]);
+    close();
+  });
+
   it("Get started with an app already: no site script on the page", () => {
     const g = glanceOf({ first: { id: shop.id, name: "Shop", token: "gc_TestToken0123456789abc", live: false }, steps: [{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: false }] });
     const html = getStartedPage("n", { account, projects: [shop], glance: g, command: "npx genclass init gc_TestToken0123456789abc" });

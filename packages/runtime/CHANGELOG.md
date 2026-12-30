@@ -18,9 +18,14 @@
   trace); errors carry the trace id and, while Live Watch records, the recording and the offset. It adds no header,
   holds and changes nothing and writes nothing to the event log (a test checks that history, decisions and situation
   text are the same with it on and off). The work is a lazy chunk (`dist/monitor/index.js`, 11.8 KB gzip); the
-  first load grows by 0.47 KB (`/auto`) and 0.45 KB (main entry), and keeps the first 5 errors until the chunk loads.
+  first load grows by 0.50 KB (`/auto`) and 0.48 KB (main entry), and keeps the first 5 errors until the chunk loads.
   Page config: `data-monitor`, `data-release`, `monitor=` and `release=` in the meta tag, and
   `<meta name="genclass-release">`. Live Watch's recorder now exposes the offset into its recording (`at()`) to it.
+- **`GenClass.init({ telemetry: false })` turns the diagnostics off while GenClass runs.** The console notice names it,
+  but after the one-line import (`/auto`), the script tag or an earlier `init()` it was ignored, like every option of a
+  second call. Now nothing more is sent, what was waiting is dropped, interaction analytics, Live Watch and the monitor stop
+  with it, and the console says `Diagnostics are off.` Other options of a second call are still ignored.
+- **`runtime.watch.stop()` drops the part of a recording that is being packed.** It was still sent.
 
 ## 1.0.0 (2026-12-27)
 

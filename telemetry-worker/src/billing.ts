@@ -1,9 +1,14 @@
 // Routes for the paid plans. Checked before the account routes (src/auth.ts); null for any other path.
 //
-//   POST /api/billing/checkout {plan: "<id>", seats?, next?, offer?}  browser session + Origin; {url} of Stripe Checkout (with
-//                                                       switch: true when it replaces the plan already paid); `seats`
-//                                                       (1 to 200, default 1) for a plan sold per seat (Team); `next`
-//                                                       (/scan?url=..., scanNext): Stripe and the plan page return there
+//   POST /api/billing/checkout {plan: "<id>", seats?, next?, offer?}  browser session + Origin; {client_secret} of an
+//                                                       embedded Checkout (src/stripe.ts embeddedCheckout), else {url}
+//                                                       of Stripe's own page (with switch: true when it replaces the
+//                                                       plan already paid); `seats` (1 to 200, default 1) for a plan
+//                                                       sold per seat (Team); `next` (/scan?url=..., scanNext): Stripe
+//                                                       and the plan page return there
+//   GET  /account/billing/start?plan=<plan>[&seats][&interval][&offer][&project][&next]  the checkout on genclass.dev:
+//                                                       a heading, the price, Stripe's embedded form (checkoutStart)
+//   GET  /account/billing/return?session_id=cs_...     where the embedded form comes back to (checkoutReturn)
 //   GET  /api/billing/pro                              browser session or the genclass command's token; {pro, via,
 //                                                       trial_days}: what the page check asks before showing a report
 //   POST /api/billing/trial                            410: the trial of 2026-10 is gone; Pro's trial starts at Checkout
@@ -19,6 +24,8 @@
 //   GET  /api/billing                                  browser session; the plan and the subscription
 //   GET  /account/billing                              the plan page (src/billing-pages.ts); ?next=/scan?url=... goes
 //                                                       back to that report after the checkout (straight away with Pro);
+//                                                       ?plan=<plan>&start=1 opens that plan's checkout at once
+//                                                       (/account/billing/start when it is embedded, else Stripe's page);
 //                                                       ?plan=<plan>&offer=<code>: an offer link (src/plans.ts offerFor),
 //                                                       its trial days instead of the plan's, kept through the sign-in
 //   GET  /account/trial                                to the account page (genclass.dev's pricing page linked
@@ -38,7 +45,8 @@
 // EXPORT_LIMIT's.
 
 import { accountContext, accountProjects, authenticate, csrfFail, entryRedirect, fail, originOk, ownedProject, page, readJson, redirect, safeNext, webSession, type Auth, type C } from "./auth.js";
-import { billingPage, projectPlanPage, type BillingUsage } from "./billing-pages.js";
+import { billingPage, chargeText, checkoutCsp, checkoutDonePage, checkoutPage, projectPlanPage, type BillingUsage } from "./billing-pages.js";
+import { securityHeaders } from "./pages.js";
 import { suggestionLimits, usedToday } from "./suggest.js";
 import { liveFixUsage, monthOf } from "./usage.js";
 import type { Env, HandleOptions, RateLimiterLike } from "./collector.js";
@@ -52,11 +60,14 @@ import {
   accountBilling,
   accountPlan,
   canBuy,
+  checkoutPath,
   countryOf,
   entitled,
+  givenPlan,
   hasYearly,
   intervalOf,
   isLifetime,
+  LIVE_STATUSES,
   MAX_SEATS,
   minSeats,
   seatsToBuy,
@@ -82,7 +93,9 @@ import {
   cancelNow,
   cancelRefundDue,
   checkCustomer,
+  checkoutJson,
   checkoutSession,
+  embeddedCheckout,
   ensureCustomer,
   foreignInvoice,
   HOLDING_STATUSES,
@@ -93,7 +106,9 @@ import {
   modeNote,
   notifyOwner,
   openTrialElsewhere,
+  ownCheckoutSession,
   portalSession,
+  publishableKey,
   refreshSubscription,
   money,
   refundOnCancel,
@@ -203,7 +218,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
   const integ = /^\/api\/account\/projects\/([^/]+)\/integrations(?:\/([^/]+)(\/test)?)?$/.exec(path);
   const events = /^\/api\/account\/projects\/([^/]+)\/events$/.exec(path);
   const keys = /^\/api\/account\/export-keys(?:\/([^/]+))?$/.exec(path);
-  const billing = path === "/api/billing" || path.startsWith("/api/billing/") || path === "/account/billing" || path === "/account/trial";
+  const billing = path === "/api/billing" || path.startsWith("/api/billing/") || path === "/account/billing" || path === "/account/billing/start" || path === "/account/billing/return" || path === "/account/trial";
   if (!integ && !events && !keys && !billing) return null;
   const c = accountContext(request, url, env, opts);
   if (!c) return null; // the account routes answer "unavailable"
@@ -216,7 +231,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       if (m !== "POST") return method();
       const raw = await readCapped(request, 512 * 1024);
       if (raw === null) return fail(413, "body too large");
-      return stripeWebhook({ env, db: c.db, fetch: f, now: c.now }, raw, request.headers.get("stripe-signature"));
+      return stripeWebhook({ env, db: c.db, fetch: f, now: c.now, origin: c.cfg.origin }, raw, request.headers.get("stripe-signature"));
     }
     case "/api/billing/checkout":
       return m === "POST" ? checkout(c, f) : method();
@@ -232,6 +247,10 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       return get ? proAnswer(c) : method();
     case "/api/billing/trial":
       return m === "POST" ? fail(410, `a trial starts at Checkout, on an app's plan page: ${c.cfg.origin}/account/billing`) : method();
+    case "/account/billing/start":
+      return get ? checkoutStart(c, url) : method();
+    case "/account/billing/return":
+      return get ? checkoutReturn(c, f, url) : method();
     case "/account/trial":
       // genclass.dev's pricing page linked here until 2026-10-19 (bookmarks, caches): the account page
       return get ? ((await webSession(c)) ? redirect("/account") : entryRedirect(c, `/signup?next=${encodeURIComponent("/account")}`)) : method();
@@ -290,6 +309,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
             live: canBuy(env, a.account),
             testMode: stripeMode(env) === "test",
             country: countryOf(c.req),
+            embedded: embeddedPlans(env),
             done: url.searchParams.get("done") === "1",
             go: start,
             fromCli,
@@ -327,6 +347,12 @@ export async function routeBilling(request: Request, url: URL, path: string, env
         // no app yet (the pricing page's trial button, from a new account): make one first; its plan page follows
         if (go && !(await accountProjects(c, a.account.id)).some((x) => x.account_id === a.account.id)) return redirect("/account/new");
       }
+      // ?start=1 with Checkout embedded: the checkout on genclass.dev itself (/account/billing/start), with what the
+      // address asked for; the pricing page and genclass commands before 2026-12 link here. Without it the plan page
+      // below opens Stripe's own page
+      if (go && picked && picked.per_project !== true && embeddedCheckout(env, picked)) {
+        return redirect(checkoutPath(picked, { seats: seatsAsked, yearly: yearlyAsked, offer: offer ? offerCode : null, next }));
+      }
       const access = await accountAccess(c.db, a.account.id, env, c.now);
       const apps = (await accountProjects(c, a.account.id)).map((p) => ({ id: p.id!, name: p.name }));
       const b = await accountBilling(c.db, a.account.id, env);
@@ -338,7 +364,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
       // what the account has used of its plan, for the strip at the top: the counters the dashboard and the model keep
       const usage = await billingUsage(c, a.account.id, access, owned.map((x) => ({ token: x.row.token, name: names.get(x.row.token)!, plan: x.access.plan })));
       const trialDays: Record<string, number> = {};
-      for (const p of PAID_PLANS) trialDays[p.id] = await trialFor(c.db, a.account.id, p, 0, offer).catch(() => 0);
+      for (const p of PAID_PLANS) trialDays[p.id] = givenPlan(access, p) ? 0 : await trialFor(c.db, a.account.id, p, 0, offer).catch(() => 0);
       // an AppSumo lifetime grant shows its code (src/appsumo.ts, migration 0025)
       const appsumo = access.lifetime
         ? ((await c.db.prepare("SELECT code FROM appsumo_codes WHERE account_id = ? AND refunded IS NULL ORDER BY redeemed").bind(a.account.id).all<{ code: string }>().catch(() => ({ results: [] as { code: string }[] }))).results ?? []).map((r) => r.code)
@@ -365,6 +391,7 @@ export async function routeBilling(request: Request, url: URL, path: string, env
           next,
           switchTo: pickedPlan(url.searchParams.get("to"))?.id ?? null,
           managedPlans: PAID_PLANS.filter((p) => managedPayments(env, p)).map((p) => p.name),
+          embedded: embeddedPlans(env),
           usage,
           trialDays,
           appsumo,
@@ -384,6 +411,138 @@ export async function routeBilling(request: Request, url: URL, path: string, env
 }
 
 // --------------------------------------------------------------------------------------------- Checkout, portal
+
+/** The ids of the plans whose checkout is on genclass.dev (src/stripe.ts embeddedCheckout): the plan pages' buttons go there. */
+const embeddedPlans = (env: Env): string[] => PAID_PLANS.filter((p) => embeddedCheckout(env, p)).map((p) => p.id);
+
+/**
+ * GET /account/billing/start?plan=<plan>[&seats][&interval=yearly][&offer][&project][&next]: the checkout on
+ * genclass.dev itself (src/billing-pages.ts checkoutPage, the owner 2026-12-16: starting the trial should feel like one
+ * calm step, not a jump to Stripe's big page). A short heading, the price after the trial, and Stripe's Embedded
+ * Checkout, mounted with STRIPE_PUBLISHABLE_KEY; the form asks POST /api/billing/checkout for its session, so every
+ * check that route makes (a plan already paid, a switch, one trial per account, an offer link) applies as before.
+ * A browser that cannot show the form (js.stripe.com blocked, a key Stripe refuses) asks for the same checkout on
+ * Stripe's own page (`hosted`) and goes there. Without the key (or for a plan sold through Managed Payments) nothing
+ * links here, and the page, if it is opened all the same, sends the buyer on to Stripe's own page. Only this page's CSP
+ * lets Stripe in (checkoutCsp). Signed out: the sign-in, then back here.
+ */
+async function checkoutStart(c: C, url: URL): Promise<Response> {
+  const a = await webSession(c);
+  if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
+  const plan = pickedPlan(url.searchParams.get("plan"));
+  // nothing to buy here: no plan named, nothing on sale to this account, or an AppSumo lifetime plan (never billed)
+  if (!plan || !canBuy(c.env, a.account)) return redirect("/account/billing");
+  if (isLifetime(await c.db.prepare("SELECT comp_until FROM accounts WHERE id = ?").bind(a.account.id).first<{ comp_until: string | null }>())) return redirect("/account/billing");
+  // from a page check: already on Pro, straight back to the report
+  const next = scanNext(url.searchParams.get("next"));
+  if (next && (await proVia(c, a.account)) !== null) return redirect(next);
+  const b = await accountBilling(c.db, a.account.id, c.env);
+  const subscribed = !!b.subscription_id && LIVE_STATUSES.has(b.subscription_status ?? "");
+  // already paying for this plan: its page, where seats and invoices are
+  if (subscribed && b.plan === plan.id) return redirect("/account/billing");
+  // GenClass gave the account this plan or more: its page says so and has no button to buy it (billing-pages.ts planAction)
+  const access = await accountAccess(c.db, a.account.id, c.env, c.now);
+  if (givenPlan(access, plan)) return redirect("/account/billing");
+  const switching = subscribed && b.plan !== FREE.id;
+  const pid = url.searchParams.get("project");
+  const project = pid ? await ownedProject(c, a.account.id, pid) : null;
+  const offerCode = url.searchParams.get("offer");
+  const offer = await offerFor(offerCode, plan, c.now);
+  // no seats named: one for each person the account has now, as the plan page's picker starts (planAction)
+  const seats =
+    plan.per_seat === true
+      ? (seatsToBuy(plan, Number(url.searchParams.get("seats"))) ?? Math.min(MAX_SEATS, Math.max(minSeats(plan), (await teamOf(c.db, c.env, a.account.id, c.now)).used)))
+      : 1;
+  const yearly = intervalOf(plan, url.searchParams.get("interval")) === "yearly";
+  const trialDays = switching ? 0 : await trialFor(c.db, a.account.id, plan, 0, offer).catch(() => 0);
+  const embedded = embeddedCheckout(c.env, plan);
+  const apps = (await accountProjects(c, a.account.id)).map((p) => ({ id: p.id!, name: p.name }));
+  const nonce = randomBase62(22);
+  const html = checkoutPage(nonce, {
+    account: { id: a.account.id, email: a.account.email, githubLogin: a.account.github_login },
+    apps,
+    access,
+    plan,
+    trialDays,
+    switching,
+    refund: switching && b.subscription_status === "active",
+    charge: chargeText(plan, { seats, yearly, country: countryOf(c.req) }),
+    // Stripe ends a trial of N days N days after the subscription starts, which is when this checkout completes
+    chargeOn: trialDays > 0 && !switching ? new Date(c.now.getTime() + trialDays * 86_400_000) : null,
+    key: embedded ? publishableKey(c.env) : null,
+    // what POST /api/billing/checkout is sent: the same fields the plan pages sent it
+    body: {
+      plan: plan.id,
+      ...(plan.per_seat === true ? { seats } : {}),
+      ...(yearly ? { interval: "yearly" } : {}),
+      ...(offer ? { offer: offerCode } : {}),
+      ...(project?.id ? { project_id: project.id } : {}),
+      ...(next && !project?.id ? { next } : {}),
+    },
+    back: project?.id ? `/account/billing?project=${encodeURIComponent(project.id)}` : next ?? "/account/billing",
+    testMode: stripeMode(c.env) === "test",
+  });
+  // Stripe's script, frames and API on this page only; a wallet's popup (Link, PayPal) keeps its opener
+  const headers = securityHeaders(nonce, embedded ? { "content-security-policy": checkoutCsp(nonce), "cross-origin-opener-policy": "same-origin-allow-popups" } : {}, { account: true });
+  return new Response(html, { status: 200, headers });
+}
+
+/**
+ * GET /account/billing/return?session_id=cs_...[&project][&offer]: where the embedded checkout sends the buyer when it
+ * is done (src/stripe.ts checkoutSession return_url). The session is read from Stripe and must be one GenClass made for
+ * this account. Still open (a payment at a bank's page that did not go through): the same checkout again. A trial
+ * just started: a page that says so, with the way on (the app's dashboard, the dashboard, or Get started with no app
+ * yet), once the webhook has written the plan: until then what the button opens would still offer the trial. Anything
+ * else (a paid start, a switch, a page check's report) goes where Stripe's own page went back to: the plan page, which
+ * waits for the payment as before. The plan itself is still written only by the webhook.
+ */
+async function checkoutReturn(c: C, f: Fetch, url: URL): Promise<Response> {
+  const a = await webSession(c);
+  if (!a) return entryRedirect(c, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
+  const pid = url.searchParams.get("project");
+  const project = pid ? await ownedProject(c, a.account.id, pid) : null;
+  let s: { status: string; metadata: Record<string, string> } | null;
+  try {
+    s = await ownCheckoutSession(c.env, f, a.account.id, url.searchParams.get("session_id") ?? "");
+  } catch {
+    // Stripe did not answer: the plan page, which waits for the webhook
+    return redirect(project?.id ? `/account/billing?project=${encodeURIComponent(project.id)}&done=1` : "/account/billing?done=1");
+  }
+  const plan = s ? pickedPlan(s.metadata.genclass_plan ?? null) : null;
+  if (!s || !plan) return redirect("/account/billing");
+  const next = scanNext(s.metadata.genclass_next);
+  if (s.status === "open") {
+    const seats = plan.per_seat === true ? Number(s.metadata.genclass_seats) || null : null;
+    const yearly = !!plan.stripe_lookup_keys.yearly && s.metadata.genclass_price === plan.stripe_lookup_keys.yearly;
+    return redirect(checkoutPath(plan, { seats, yearly, offer: url.searchParams.get("offer"), project: project?.id ?? null, next }));
+  }
+  if (s.status !== "complete") return redirect(project?.id ? `/account/billing?project=${encodeURIComponent(project.id)}` : "/account/billing");
+  const trialDays = Number(s.metadata.genclass_trial_days ?? 0);
+  const switched = !!s.metadata.genclass_switch_from;
+  if (!(trialDays > 0) || switched || next) {
+    return redirect(project?.id ? `/account/billing?project=${encodeURIComponent(project.id)}&done=1` : `/account/billing?done=1${switched ? `&to=${plan.id}` : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}`);
+  }
+  const all = await accountProjects(c, a.account.id);
+  const go = project?.id
+    ? { href: `/account/apps/${encodeURIComponent(project.id)}`, label: `Open ${project.name}` }
+    : all.some((p) => p.account_id === a.account.id)
+      ? { href: "/account", label: "Go to your dashboard" }
+      : { href: "/account/get-started", label: "Set up your first app" };
+  const has = project ? await projectAccess(c.db, project, c.env, c.now) : await accountAccess(c.db, a.account.id, c.env, c.now);
+  const seats = plan.per_seat === true ? Number(s.metadata.genclass_seats) || minSeats(plan) : 1;
+  const yearly = !!plan.stripe_lookup_keys.yearly && s.metadata.genclass_price === plan.stripe_lookup_keys.yearly;
+  return page(200, (n) =>
+    checkoutDonePage(n, {
+      account: { id: a.account.id, email: a.account.email, githubLogin: a.account.github_login },
+      apps: all.map((p) => ({ id: p.id!, name: p.name })),
+      plan,
+      trialDays,
+      charge: chargeText(plan, { seats, yearly, country: countryOf(c.req) }),
+      go,
+      ...(has.source === "paid" || has.locked === "pro_apps" ? {} : { wait: `/api/billing${project?.id ? `?project=${encodeURIComponent(project.id)}` : ""}` }),
+    }),
+  );
+}
 
 /**
  * POST /api/billing/projects/<id>/continue: an app the account's plan covers goes on with it (the plan page's
@@ -488,10 +647,13 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
     if (!PAID_PLANS.length) return fail(400, `no plan is sold on genclass.dev: Free costs nothing, and Enterprise is agreed by email with ${PLANS_FILE.contact}`);
     return fail(400, `choose a plan: ${PAID_PLANS.map((p) => p.id).join(" or ")}`);
   }
+  // a page left open from before GenClass gave the account this plan, or more: nothing to pay for
+  const access = await accountAccess(c.db, a.account.id, c.env, c.now);
+  if (givenPlan(access, plan)) return fail(409, `your account has ${access.plan.name} from GenClass${access.until ? ` until ${access.until.slice(0, 10)}` : ""}, so there is nothing to buy; questions: ${PLANS_FILE.contact}`);
   // a plan sold per project (billing/plans.json version 4) is bought for one of the account's apps
   if (plan.per_project === true) {
     if (typeof body.project_id !== "string" || !body.project_id) return fail(400, `the ${plan.name} plan is bought for one project: send project_id`);
-    return checkoutProject(c, f, a, plan, body.project_id);
+    return checkoutProject(c, f, a, plan, body.project_id, body.hosted === true);
   }
   // a plan sold per seat (Business since version 8): how many people (the owner included); the plan's minimum when the
   // page sends none
@@ -511,6 +673,8 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
   // started from an app's plan page: Stripe returns there; from a page check (next): Stripe and the plan page return to it
   const backTo = typeof body.project_id === "string" && (await ownedProject(c, a.account.id, body.project_id))?.id ? body.project_id : undefined;
   const next = backTo ? null : scanNext(typeof body.next === "string" ? body.next : null);
+  // the checkout page could not show the form (checkoutPage): the same checkout on Stripe's own page
+  const hosted = body.hosted === true;
   if (await overBudget(c.env.AUTH_LIMIT, "checkout", a.account.id)) return tooMany();
   // as stored: ensureCustomer decides what to do with a customer from the other Stripe mode
   const account = { id: a.account.id, email: a.account.email, ...(await accountBilling(c.db, a.account.id)) };
@@ -548,14 +712,14 @@ async function checkout(c: C, f: Fetch): Promise<Response> {
         if (await foreignInvoice(c.env, f, customer.id, subs)) return refuseShared(c, f, account.id, customer.id, SHARED_INVOICE);
         // once the new subscription's first payment clears, the webhook refunds `held`'s unused time to its card and
         // cancels it; until then it stays
-        const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, switchFrom: held.id, seats, interval, country: countryOf(c.req) });
-        return json(200, { url, switch: true });
+        const opened = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, switchFrom: held.id, seats, interval, country: countryOf(c.req), hosted });
+        return json(200, { ...checkoutJson(opened), switch: true });
       }
     }
     // the first subscription starts with the plan's trial (trialFor), or an offer link's, once per account
     const trialDays = customer.fresh || first ? await trialFor(c.db, a.account.id, plan, 0, offer) : 0;
-    const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, seats, interval, trialDays, backTo, country: countryOf(c.req), ...(next ? { next } : {}) });
-    return json(200, { url, trial_days: trialDays || null });
+    const opened = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, seats, interval, trialDays, backTo, country: countryOf(c.req), hosted, ...(next ? { next } : {}), ...(offer && typeof body.offer === "string" ? { offerCode: body.offer } : {}) });
+    return json(200, { ...checkoutJson(opened), trial_days: trialDays || null });
   } catch (e) {
     return stripeFail(e);
   }
@@ -821,7 +985,7 @@ export async function trialFor(db: D1Like, accountId: string, plan: Plan, stripe
  * of quantity 1 per project, its metadata naming the project (src/stripe.ts checkoutSession, applyProjectSubscription);
  * the account's other subscriptions are never touched. The first one starts with the plan's trial (trialFor).
  */
-async function checkoutProject(c: C, f: Fetch, a: Auth, plan: Plan, projectId: string): Promise<Response> {
+async function checkoutProject(c: C, f: Fetch, a: Auth, plan: Plan, projectId: string, hosted: boolean): Promise<Response> {
   const p = await ownedProject(c, a.account.id, projectId);
   if (!p || !p.id) return fail(404, "not found");
   const access = await projectAccess(c.db, p, c.env, c.now);
@@ -850,8 +1014,8 @@ async function checkoutProject(c: C, f: Fetch, a: Auth, plan: Plan, projectId: s
     // account has had one (trialFor), or another project's open Checkout already holds it
     const elsewhere = customer.fresh ? false : await openTrialElsewhere(c.env, f, customer.id, a.account.id, p.id).catch(() => true);
     const trialDays = elsewhere ? 0 : await trialFor(c.db, a.account.id, plan, first ? 0 : 1);
-    const url = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, project: { id: p.id }, trialDays, country: countryOf(c.req) });
-    return json(200, { url, trial_days: trialDays || null });
+    const opened = await checkoutSession(c.env, f, { account, customer: customer.id, plan, origin: c.cfg.origin, now: c.now, fresh: customer.fresh, project: { id: p.id }, trialDays, country: countryOf(c.req), hosted });
+    return json(200, { ...checkoutJson(opened), trial_days: trialDays || null });
   } catch (e) {
     return stripeFail(e);
   }

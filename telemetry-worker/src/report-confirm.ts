@@ -6,7 +6,8 @@
 // Invariants:
 // - mailOf() is the one answer to "may this account's address be written to". Every sender that writes to an account
 //   asks it right before it sends: reports, alerts, setup reminders and test reports (src/report.ts sendReport), and the
-//   emails about moving an app (src/move.ts). A new sender must ask it too.
+//   emails about moving an app (src/move.ts). A new sender must ask it too, or mailOfTyped() for an address that is on no
+//   account.
 // - Confirming is about email only. It is kept in columns of its own (accounts.report_address, migration 0045); it never
 //   sets email_verified, and nothing in src/auth.ts reads it. If it did, a stranger could sign up with a victim's
 //   address, have the victim press Confirm, and share an account with the victim's later Google sign-in.
@@ -185,11 +186,25 @@ export async function mailOf(db: D1Like, accountId: string, email: string | null
 }
 
 /**
+ * The same question for an address that is on no account: the one on the Stripe customer of an account without an email
+ * (src/stripe.ts trialReminder). Its buyer typed it on Stripe's form and Stripe does not ask the mailbox, so it can be
+ * anyone's and proves as little as one typed here: blocked, unknown or unconfirmed, never ok.
+ */
+export async function mailOfTyped(db: D1Like, email: string): Promise<Pick<Mail, "state" | "confirmed">> {
+  try {
+    const blocked = await db.prepare("SELECT 1 AS x FROM report_blocks WHERE hash = ?").bind(await mailboxHash(email)).first();
+    return { state: blocked ? "blocked" : "unconfirmed", confirmed: false };
+  } catch (e) {
+    return { state: notMigrated(e) ? "unconfirmed" : "unknown", confirmed: false };
+  }
+}
+
+/**
  * Whether an email the account did not ask for, but that is not a report, may go to it (src/move.ts): the address is
  * proven, and its mailbox did not say "This wasn't me". Somebody whom Google vouched for and who stopped the reports
  * still hears that an app of theirs moved; a typed address that stopped them hears nothing.
  */
-export const mayNotify = (m: Mail): boolean => m.confirmed;
+export const mayNotify = (m: Pick<Mail, "confirmed">): boolean => m.confirmed;
 
 /** For the SQL of a sender that reads many accounts: the address of `a` (a table alias with its dot, or "") is proven and nobody stopped it. */
 export const confirmedSql = (a = ""): string => `(${a}email_verified = 1 OR ${a}report_address = lower(${a}email)) AND ${a}report_stopped IS NULL`;

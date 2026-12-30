@@ -127,6 +127,9 @@ already use those, is decision 11 below.
     texts came out the same as before.
 - Found by a real run, not by a test: a Python app that set no service, release or environment reported each as the
   text "None", which made a release called "None". Fixed with a test.
+- A second merge the same evening (`4650f203`), one conflict, in the runtime's changelog. `main` had learnt to turn the
+  diagnostics off while a page runs (`GenClass.init({ telemetry: false })`), and the monitor would have gone on sending.
+  It stops with them now and drops what it holds (`src/monitor/start.ts`, `test/telemetry-turned-off.test.ts`).
 
 ## Tested, and not tested (2026-12-29, on one Mac, Node 22.23.4)
 
@@ -140,7 +143,7 @@ already use those, is decision 11 below.
 | Type checks and builds of the runtime, MCP and Node packages | clean |
 | Collector type check | one error, in `src/cluks.ts`: it needs a file that is generated at deploy; the same on `main` |
 | All migrations in order, then errors from Node, Python and a Sentry envelope, an OpenTelemetry log line, the crons and the dashboard page | works (the real collector code, on this machine) |
-| First load of the runtime with the monitor in it | +0.47 KB (`/auto`), +0.45 KB (main entry), under CI's 0.6 KB |
+| First load of the runtime with the monitor in it | +0.50 KB (`/auto`), +0.48 KB (main entry), under CI's 0.6 KB |
 
 Not run, and why:
 
@@ -190,7 +193,7 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 | `genclass` CLI: `issues`, `issue`, `resolve`/`ignore`/`reopen`, `traces`, `trace`, `speed`, `logs`, `monitors`, `releases`, `sourcemaps`, `migrate sentry` (and `remove` undoes it) | `packages/cli/src/platform.mjs`, `migrate.mjs` | `packages/cli/test/platform.test.ts`, `remove.test.ts` (against the collector in process) |
 | `@genclass/mcp`: `genclass_issues`, `genclass_issue`, `genclass_trace`, `genclass_performance`, read only through the private link | `packages/mcp/src/platform.ts` | `packages/mcp/test/platform.test.ts` |
 | Local collector: the worker's code on `node:sqlite` for end-to-end runs | `telemetry-worker/scripts/local-collector.mjs` | used by every `bench/sentry` script |
-| Browser monitor, opt-in (`monitor: true`): errors with stacks, page speed with causes, request spans linked to the server's trace through `Server-Timing`, sessions; +0.47 KB first load | `packages/runtime/src/monitor/` | `test/monitor.test.ts`; RESULTS.md section 36; `bench/sentry/e2e-browser.mjs` in Chromium |
+| Browser monitor, opt-in (`monitor: true`): errors with stacks, page speed with causes, request spans linked to the server's trace through `Server-Timing`, sessions; +0.50 KB first load | `packages/runtime/src/monitor/` | `test/monitor.test.ts`; RESULTS.md section 36; `bench/sentry/e2e-browser.mjs` in Chromium |
 | `@genclass/node`: errors, traces (http, fetch, databases, queues), logs, metrics, check-ins, sessions, four measured checks; no dependencies; sends with `node:http(s)` on its own agent; default endpoint `https://genclass.dev/api` | `packages/node/`, workflow `sdk-node.yml` | its vitest suite (Node 20, 22, 24); `bench/sentry/e2e.mjs` |
 | The Python package (`import genclass`, no name on PyPI yet): the same records; WSGI, ASGI, Django, DB-API, `logging`; standard library only; default endpoint `https://genclass.dev/api` | `sdks/python/`, workflow `sdk-python.yml` | `sdks/python/tests/` (its own tests only; no end-to-end run against a Sentry or OpenTelemetry Python SDK) |
 | Side-by-side checks with the published Sentry SDKs | `bench/sentry/e2e.mjs`, `e2e-browser.mjs`, `browser-size.mjs`, `server-overhead.mjs` | tables in `bench/sentry/README.md` |
@@ -240,7 +243,7 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 ## Differences from Sentry, measured (`bench/sentry/README.md`)
 
 - GenClass's browser first load (101 to 110 KB gzipped) is larger than `@sentry/browser`'s (31 to 97 KB): it is the
-  whole runtime, not error monitoring alone. The monitor adds 0.47 KB to it and 9.2 KB later.
+  whole runtime, not error monitoring alone. The monitor adds 0.50 KB to it and 9.2 KB later.
 - A page with an uncaught error: Sentry 11 sends the session as `unhandled` (counted errored); the GenClass monitor
   counts it crashed.
 - `@genclass/node` counts a session per request; `@sentry/node` also counts the process's own.
@@ -268,7 +271,7 @@ The main ones, in plain words:
 3. **What is the Python package called?** `genclass` is taken on PyPI. For example `genclass-sdk`; whether a name is free
    has not been checked.
 4. **Is Cloudflare on the paid Workers plan?** On the free one, some requests would go over its limit of database calls.
-5. **Is a slightly bigger download fine for every app?** The runtime's first load grows by 0.47 KB also where the monitor
+5. **Is a slightly bigger download fine for every app?** The runtime's first load grows by 0.50 KB also where the monitor
    is off, so the size test's limit went from 109.2 to 109.71 KB.
 6. **Who may be watched by an uptime check?** As built, an account can point up to 10 checks per app at a site that is
    not its own. Either that is accepted, or the site must be proven first.

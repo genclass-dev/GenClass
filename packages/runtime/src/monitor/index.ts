@@ -110,8 +110,8 @@ export type EarlyError = [handled: boolean, raw: unknown, at: number, ev?: unkno
 export interface MonitorController {
   /** A raw error seen at clock time `at`; `handled`: it came through runtime.reportError. */
   error(handled: boolean, raw: unknown, at: number, ev?: unknown): void;
-  /** Remove every listener and observer, put runtime.scopeOf back, send what is queued. */
-  stop(): void;
+  /** Remove every listener and observer, put runtime.scopeOf back, and send what is queued or drop it. */
+  stop(send: boolean): void;
 }
 
 /** What the stub hands the chunk. */
@@ -985,5 +985,5 @@ export function startMonitor(rt: RuntimeImpl, ctx: MonitorContext): MonitorContr
     pending.length = 0;
   }
 
-  return { error, stop: () => stop(true) };
+  return { error, stop };
 }

@@ -83,6 +83,14 @@ export function startMonitor(rt: RuntimeImpl, opt: unknown, release: unknown, te
     g.removeEventListener("unhandledrejection", onRejection as never, lo);
     if (rt.reportError == wrapped) rt.reportError = report;
   };
+  // nothing more is sent: the chunk stopped itself or did not load, or telemetry was turned off (endTelemetry)
+  const end = (t.endMonitor = (why: string): void => {
+    if (!s.enabled) return;
+    off();
+    c?.stop(false);
+    s.enabled = false;
+    s.reason = why;
+  });
   const wrapped = (e: unknown, i?: { source?: string }): void => {
     const ev = (g as { event?: { error?: unknown; message?: unknown; reason?: unknown } }).event;
     if (e === last) last = undefined;
@@ -100,17 +108,13 @@ export function startMonitor(rt: RuntimeImpl, opt: unknown, release: unknown, te
   (monitorRegistry.loader ?? (() => import("./index.js") as Promise<MonitorChunk>))().then(
     (m) => {
       if (!dead)
-        c = m.startMonitor(rt, { t, opt, release, transport: custom ? (own as typeof nativeTransport) : nativeTransport, early, watch: watchRegistry, done: (why) => (off(), (s.enabled = false), (s.reason = why)) });
+        c = m.startMonitor(rt, { t, opt, release, transport: custom ? (own as typeof nativeTransport) : nativeTransport, early, watch: watchRegistry, done: end });
     },
-    () => {
-      off();
-      s.enabled = false;
-      s.reason = "error";
-    },
+    () => end("error"),
   );
   rt.addTeardown(() => {
     off();
-    c?.stop();
+    c?.stop(true);
   });
   return s;
 }
