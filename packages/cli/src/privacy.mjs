@@ -6,8 +6,10 @@
 // - Every sentence is true of the runtime this command was built with (1.0.0) and genclass.dev's collector as packages/runtime/TELEMETRY.md and
 //   PRIVACY.md describe them; the field list is compared with TELEMETRY.md by test/privacy.test.ts. A change there
 //   that this file does not say is a bug here.
-// - What the files do not say for certain is "not read", with the file and line, and is never counted as off. "off" is
-//   said only of what cannot be on; analytics and recordings that code may still start are "off at the start".
+// - "off" is said only when every place that starts GenClass certainly gets the option that turns it off (options.mjs).
+//   Analytics and recordings that nothing turns on are "off at the start": code may still start them. Everything else
+//   that is not known to be on is "not read", with the file, the line and the reason. A key that is not found turns
+//   nothing off: it may be in a file that is not read.
 
 import { TOKEN_RE } from "../../runtime/bin/lib/token.mjs";
 import { inspectProject } from "../../runtime/bin/lib/init.mjs";
@@ -15,7 +17,7 @@ import { compareVersions, installedVersion } from "../../runtime/bin/lib/version
 import { c, err, out, sym } from "../../runtime/bin/lib/ui.mjs";
 import { BUILD } from "./assets.mjs";
 import { hostOf, pick, UNREAD, webhookOf } from "./options.mjs";
-import { readSetup } from "./shared.mjs";
+import { readSetup, readUnknown } from "./shared.mjs";
 import { appsBelow } from "./state.mjs";
 import { clean, linkLine, para, rule } from "./tui.mjs";
 
@@ -68,10 +70,13 @@ const older = (v, than) => !!v && compareVersions(v, than) === -1;
 /** The setup `npx genclass setup` writes, for a project that has none yet. */
 const STANDARD = { starts: [{ kind: "auto" }], sets: [], calls: {}, files: [], notRead: [], opts: { token: `gc_${"0".repeat(22)}`, analytics: true, watch: true } };
 
+const NO_KEY = "No key was found in the files read here. Without one it stays off.";
+
 /**
  * The report as data. `st`: the runtime CLI's inspectProject; `r`: shared.mjs readSetup of it. Each `sends` row:
- * { id, label, state: "on" | "off" | "off at the start" | "not read", to, what, use, kept, stop }, and with "off at the
- * start" the call that would turn it on (`call`) and where the code may make it (`called`; absent when none was found).
+ * { id, label, state: "on" | "off" | "off at the start" | "not read", to, what, use, kept, stop }, with "not read" for
+ * want of a key the sentence that says so (`why`), and with "off at the start" the call that would turn it on (`call`)
+ * and where the code may make it (`called`; absent when none was found). `notFollowed`: files and imports not read.
  */
 export function privacyReport(st, r = readSetup(st)) {
   const setUp = r.starts.length > 0;
@@ -95,14 +100,15 @@ export function privacyReport(st, r = readSetup(st)) {
   const kept = (words) => (to === "genclass.dev" ? words : "as long as that server keeps it.");
   const key = o.token === UNREAD || (typeof o.token === "string" && TOKEN_RE.test(o.token));
 
-  // a part that needs diagnostics on, and the key or a collector of the app's own: without them its start() does nothing
+  // a part that needs diagnostics on, and the key or a collector of the app's own
   const part = (k) => {
     if (off) return mode.off;
     if (o[k] === UNREAD) return mode.unread;
-    if (!key && !own && endpoint !== UNREAD) return mode.off;
     if (!o[k]) return mode.later;
-    return telState === mode.unread || o.token === UNREAD ? mode.unread : mode.on;
+    return telState === mode.unread || ((!key || o.token === UNREAD) && !own) ? mode.unread : mode.on;
   };
+  const keyless = !key && !own && !off;
+  const why = (k) => (keyless && part(k) === mode.unread && o[k] !== UNREAD ? { why: NO_KEY } : {});
   const later = (k) => (part(k) === mode.later ? { call: `runtime.${k}.start()`, ...(r.calls[k] ? { called: r.calls[k], stop: `Take runtime.${k}.start() out of your code.` } : {}) } : {});
   const stop = (command, option) => (marked || !setUp ? `npx genclass ${command}` : `${option} where you start GenClass.`);
   const text = off ? undefined : pick(pick(tel, "include"), "situation");
@@ -138,6 +144,7 @@ export function privacyReport(st, r = readSetup(st)) {
     use: to === "genclass.dev" ? "For your dashboard, never for training." : null,
     kept: kept(DAYS_90),
     stop: stop("analytics off", "Take analytics: true out"),
+    ...why("analytics"),
     ...later("analytics"),
   });
   const maskText = pick(o.watch, "maskText") === true;
@@ -150,13 +157,14 @@ export function privacyReport(st, r = readSetup(st)) {
     use: to === "genclass.dev" ? "For your dashboard, never for training." : null,
     kept: kept("30 days, or until you delete it. Nothing is kept of visits from the EU, the EEA, the UK, Switzerland or Quebec."),
     stop: stop("live off", "Take watch: true out"),
+    ...why("watch"),
     ...later("watch"),
   });
-  // webhook sinks: the app's own, and none of the switches above stops them
-  const sinks = o.sinks === UNREAD ? [UNREAD] : Array.isArray(o.sinks) ? o.sinks : [];
-  for (const s of sinks) {
+  // the app's own sinks: a webhook, or code ({ send }, a function). None of the switches above stops them. The other
+  // names ("console-json") send nothing
+  for (const s of [o.sinks].flat()) {
     const url = typeof s === "string" ? webhookOf(s) : null;
-    if (s !== UNREAD && !url) continue;
+    if (!s || (typeof s === "string" && !url)) continue;
     sends.push({
       id: "webhook",
       label: url ? "Your webhook" : "A sink in your code",
@@ -203,7 +211,7 @@ export function privacyReport(st, r = readSetup(st)) {
   const others = [];
   if (telState !== mode.off && to === "genclass.dev") {
     others.push({ name: "Cloudflare", what: "genclass.dev runs there, and all of this is stored there." });
-    if (key) others.push({ name: "OpenAI", what: `Its API gets ${active("watch") ? "a text summary of the recordings, to write suggestions, and " : ""}numbers from your dashboard (pages, kinds of problem, counts${active("analytics") ? ", visits, sources, devices, countries, names of clicked elements" : ""}), for the summary in your e-mail reports and to answer what you ask Cluks or genclass ask.` });
+    others.push({ name: "OpenAI", what: `${key ? "Its" : "Only with a key, and none was found in the files read here: its"} API gets ${active("watch") ? "a text summary of the recordings, to write suggestions, and " : ""}numbers from your dashboard (pages, kinds of problem, counts${active("analytics") ? ", visits, sources, devices, countries, names of clicked elements" : ""}), for the summary in your e-mail reports and to answer what you ask Cluks or genclass ask.` });
   }
 
   // the switches below are telemetry's: a webhook or a sink of the app's own is not stopped by them (TELEMETRY.md)
@@ -222,10 +230,8 @@ export function privacyReport(st, r = readSetup(st)) {
   if (setUp && !runtime) notes.push(`Which version of GenClass your site runs is not read here. This describes ${DESCRIBES}.`);
   if (runtime && older(DESCRIBES, runtime)) notes.push(`This describes GenClass ${DESCRIBES} and yours is ${runtime}. For yours, run npx genclass@latest privacy.`);
   if (runtime && older(runtime, DESCRIBES)) notes.push(`This describes GenClass ${DESCRIBES}. Yours is ${runtime}, and older versions can send more. Run npx genclass doctor to see how to update.`);
-  if (o.analytics === true && !key && !own && !off) notes.push("analytics: true is set, but no key is: nothing is counted until the key is there.");
-  if (o.watch && o.watch !== UNREAD && !key && !own && !off) notes.push("watch is on, but no key is set: nothing is recorded until the key is there.");
   if (unlessSet) for (const s of sends) if (s.to === to) s.where = [s.where, unlessSet].filter(Boolean).join(" ");
-  return { setUp, app: st.project.name ?? null, runtime, describes: DESCRIBES, files: r.files, sends, others, loads, stores, optOuts, notes, notRead: r.notRead };
+  return { setUp, app: st.project.name ?? null, runtime, describes: DESCRIBES, files: r.files, sends, others, loads, stores, optOuts, notes, notRead: r.notRead, notFollowed: r.notFollowed ?? [] };
 }
 
 const MARKS = { on: () => c.cyan(sym.dot), off: () => c.gray(sym.dot), "not read": () => c.yellow(sym.warn), "off at the start": () => c.gray(sym.dot) };
@@ -246,8 +252,10 @@ function print(rep, all) {
   for (const s of rep.sends) {
     out(`  ${MARKS[s.state]()} ${c.bold(s.label)}  ${/^off/.test(s.state) ? c.gray(s.state) : s.state === "not read" ? c.yellow("not read: it may be on") : s.state}`);
     if (s.state === "off") continue;
+    if (s.why) para(s.why, "    ");
     if (s.call && !s.called) {
-      para(`Only a call to ${s.call} would turn it on, and none was found here.`, "    ", c.gray);
+      const left = rep.notFollowed;
+      para(`Only a call to ${s.call} would turn it on, and none was found ${left.length ? `in the files read. Not read: ${left.slice(0, 3).map((f) => clean(f, 80)).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""}` : "here"}.`, "    ", c.gray);
       continue;
     }
     para(`To ${clean(s.to, 80)}${s.to === "genclass.dev" ? " (GenClass, Inc.)" : ""}. ${s.what}`, "    ");
@@ -278,10 +286,11 @@ function print(rep, all) {
 
   if (rep.notRead.length) {
     head("Not read");
-    para("Your files set these in a way this command cannot follow. Count them as on until you have looked.", "    ");
+    para("This command cannot tell for certain what your site gets of these. Count them as on until you have looked.", "    ");
     for (const at of new Set(rep.notRead.map((n) => n.at))) {
-      const options = rep.notRead.filter((n) => n.at === at).map((n) => n.option);
-      para(`${at}: ${options.length > 6 ? "any option" : options.join(", ")}`, "    ", c.yellow);
+      const here = rep.notRead.filter((n) => n.at === at);
+      const reasons = [...new Set(here.map((n) => n.why).filter(Boolean))];
+      para(`${clean(at, 120)}: ${here.length > 6 ? "any option" : here.map((n) => n.option).join(", ")}${reasons.length ? `. ${reasons.join(" ")}` : ""}`, "    ", c.yellow);
     }
   }
   if (rep.notes.length) {
@@ -305,25 +314,27 @@ function print(rep, all) {
 
 /** `genclass privacy [--all] [--json] [--cwd <dir>]`. Exit code: 0; 1 when the folder holds no web app; 2 when it cannot be read. */
 export async function privacy(o = {}) {
-  let st;
+  let rep = null;
+  let apps = [];
   try {
-    st = inspectProject({ cwd: o.cwd });
+    const st = inspectProject({ cwd: o.cwd });
+    if (!st.project.refused && st.project.framework) rep = privacyReport(st);
+    else ({ apps } = appsBelow(st.cwd));
+    const other = rep || apps.length ? null : readUnknown(st);
+    if (other) rep = privacyReport(other.st, other.r);
   } catch (e) {
     err(`genclass privacy: ${clean(e?.message ?? e, 200)}`);
     return 2;
   }
-  if (st.project.refused || !st.project.framework) {
-    const { apps } = appsBelow(st.cwd);
+  if (!rep) {
     if (o.json) out(JSON.stringify({ ok: false, error: "no web app in this folder", apps: apps.map((a) => a.dir) }, null, 2));
     else {
       out();
-      para("There is no web app in this folder, so there is nothing to read here.");
-      if (apps.length) para(`Try npx genclass privacy --cwd ${apps[0].dir}`);
+      para(apps.length ? `There is no web app in this folder itself. Try npx genclass privacy --cwd ${apps[0].dir}` : "No web app was found in this folder.");
       out();
     }
     return 1;
   }
-  const rep = privacyReport(st);
   if (o.json) out(JSON.stringify({ ok: true, ...rep, fields: TELEMETRY_FIELDS }, null, 2));
   else print(rep, !!o.all);
   return 0;

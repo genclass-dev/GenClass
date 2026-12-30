@@ -194,6 +194,73 @@ describe("genclass doctor: a setup it cannot follow is something to look at, nev
   });
 });
 
+describe("genclass doctor: exit 1 is for what is certainly broken", () => {
+  const NOKEY = CONFIG + AUTO;
+  const PLAIN = '<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0/dist/genclass.global.min.js"></script>';
+  const LOCAL = { ".genclass.local": `GENCLASS_TOKEN=${TOKEN}\n` };
+  const START = { "src/main.jsx": 'import "@genclass/runtime/auto";\n' };
+  const meta = (content: string) => ({ "index.html": page(`<meta name="genclass" content="${content}">`).replace("<p>Hi</p>", '<script type="module" src="/src/main.jsx"></script>') });
+  const key = (token: string) => ({ "src/main.jsx": NOKEY, "genclass.config.js": `globalThis.GENCLASS_CONFIG = { token: "${token}" };\n` });
+  const none = { "src/main.jsx": REST, "genclass.config.js": "" };
+
+  it.each<[string, () => string, string[]]>([
+    ["a tag in a page over 1 MB", () => site(page(`${TAG()}\n<!-- ${"x".repeat(1_000_100)} -->`)), ["start warn"]],
+    ["a tag without quotes and https:", () => site(page(`<script src=//cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0/dist/genclass.global.min.js data-token=${TOKEN}></script>`)), []],
+    ["a tag in a server's template", () => app({ ...none, "resources/views/app.blade.php": PLAIN }), ["start warn"]],
+    ["a tag in an .ejs template", () => app({ ...none, "views/layout.ejs": PLAIN }), ["start warn"]],
+    ["a start in a folder named test", () => app({ ...none, "src/test/setup.js": AUTO }), ["start warn"]],
+    ["a start named in package.json", () => app({ ...none, "package.json": '{"name":"shop","browser":"@genclass/runtime/auto","dependencies":{"@genclass/runtime":"^1.0.0"},"devDependencies":{"vite":"^8.0.0"}}' }), ["start warn"]],
+    ["a script named in angular.json", () => app({ ...none, "package.json": '{"name":"shop","dependencies":{"@angular/core":"^21.0.0","@genclass/runtime":"^1.0.0"}}', "angular.json": '{"scripts":["node_modules/@genclass/runtime/dist/genclass.global.min.js"]}' }), ["start warn"]],
+    ["a kind of app that setup does not know", () => site("", { "package.json": '{"name":"docs"}', ".vitepress/theme/index.ts": AUTO }), ["app warn"]],
+    ["a key in a server's template and in .genclass.local", () => app({ ...LOCAL, ...START, "genclass.config.js": "", "resources/views/app.blade.php": '<meta name="genclass" content="token={{ $key }}">' }), ["key warn"]],
+    ["a key the build fills in and .genclass.local", () => app({ ...LOCAL, ...START, "genclass.config.js": "", ...meta("%VITE_GENCLASS%") }), ["key warn"]],
+    ["a key with spaces around it", () => app(key(` ${TOKEN} `)), []],
+    ["a placeholder for the key", () => app(key("REPLACE_WITH_GENCLASS_TOKEN")), ["key warn"]],
+  ])("%s exits 0", async (_name, dir, said) => {
+    const d = dir();
+    expect(await ids(d)).toEqual(said);
+    await printed(async () => expect(await doctor({ cwd: d }, deps)).toBe(0));
+    // while a key with letters missing is broken
+    expect(await ids(app(key("gc_short")))).toEqual(["key bad"]);
+  });
+
+  it("60,000 empty lines, or an import and 1,500 blanks, keep it no longer than any file", async () => {
+    for (const main of ["\n".repeat(60000) + REST + CONFIG + AUTO, `${REST}${CONFIG}${AUTO}import ${" ".repeat(1500)}x;\n`]) {
+      const dir = app({ "src/main.jsx": main });
+      const t = Date.now();
+      expect(await ids(dir)).toEqual(["order warn"]);
+      expect(Date.now() - t).toBeLessThan(1000);
+    }
+  });
+
+  it("the package listed further up in the repository is not missing", async () => {
+    const root = tempDir();
+    write(root, { "nx.json": "{}", "package.json": '{"dependencies":{"@genclass/runtime":"^1.0.0"}}', "node_modules/@genclass/runtime/package.json": '{"version":"1.0.0"}' });
+    const dir = join(root, "apps", "shop");
+    viteApp(dir);
+    write(dir, { "src/main.jsx": CONFIG + AUTO, "genclass.config.js": OPTIONS });
+    expect(await ids(dir)).toEqual([]);
+  });
+
+  it("a file that no browser gets, as far as the files show, is something to look at", async () => {
+    const server = app({ "src/main.jsx": REST, "server.js": `import express from "express";\n${AUTO}express().listen(3000);\n` });
+    expect(await one(server, "start")).toMatchObject({ state: "warn", detail: "server.js imports express, so it runs on a server. GenClass only works in a browser." });
+    const unused = app({ "src/main.jsx": REST, "src/unused.js": CONFIG + AUTO });
+    expect(await one(unused, "start")).toMatchObject({ state: "warn", detail: "No file read here loads src/unused.js, so GenClass may never start." });
+    expect(await ids(app({ "src/main.jsx": `import "./setup";\n${REST}`, "src/setup.js": CONFIG + AUTO }))).toEqual([]);
+  });
+
+  it("GenClass.init({ telemetry: false }) in an opt-out button is not to be made the app's own options", async () => {
+    const button = (o: string) => one(app({ "src/privacy.js": `import { GenClass } from "@genclass/runtime";\nexport const optOut = () => GenClass.init(${o});\n` }), "options");
+    for (const o of ["{ telemetry: false }", "{ telemetry: allowed }"]) {
+      const { fix } = await button(o);
+      expect(fix).toContain('localStorage.setItem("genclass.telemetry", "off")');
+      expect(fix).toContain("Do not move them to window.GENCLASS_CONFIG");
+    }
+    expect((await button('{ mode: "guard" }')).fix).toBe("Put them in window.GENCLASS_CONFIG, in a file imported before GenClass.");
+  });
+});
+
 describe("genclass doctor: a Content-Security-Policy", () => {
   const csp = async (file: string, body: string) => (await rows(app({ [file]: body })))[0] ?? null;
   const headers = (policy: string) => `/*\n  Content-Security-Policy: ${policy}\n`;
@@ -237,6 +304,21 @@ describe("genclass doctor: a Content-Security-Policy", () => {
   });
 });
 
+describe("genclass doctor: the sources a policy allows", () => {
+  const html = (policy: string, tag = TAG()) => site(page(`<meta http-equiv="Content-Security-Policy" content="${policy}">\n${tag}`));
+
+  it("every host, however it is written, lets GenClass through; another host's pattern does not", async () => {
+    for (const source of ["https://*", "https://*:443", "https://*:*", "*:*", "*", "https:"]) expect([source, await ids(html(`default-src 'self' ${source}`))]).toEqual([source, []]);
+    expect(await one(html("default-src 'self' https://*.dev"), "csp")).toMatchObject({ state: "bad", fix: "Allow https://cdn.jsdelivr.net in script-src." });
+  });
+
+  it("'self' may be the collector's own address; it is never genclass.dev's", async () => {
+    const own = (to: string) => `<script src="/genclass.global.min.js" data-manual></script><script>GenClass.init({ token: "${TOKEN}", telemetry: { endpoint: "https://${to}/v1" } });</script>`;
+    expect(await ids(html("default-src 'self' 'unsafe-inline'", own("shop.example")))).toEqual(["csp warn"]);
+    expect(await ids(html("default-src 'self' 'unsafe-inline'", own("genclass.dev")))).toEqual(["csp bad"]);
+  });
+});
+
 describe("genclass doctor --fix", () => {
   const late = `import x from "./x"; // mine\n${CONFIG}${AUTO}${REST}`;
 
@@ -276,6 +358,27 @@ describe("genclass doctor --fix", () => {
     const locked = app({ "src/main.jsx": AUTO + CONFIG + REST });
     chmodSync(join(locked, "src/main.jsx"), 0o444);
     expect(flat(await printed(async () => expect(await doctor({ cwd: locked, fix: true, yes: true }, deps)).toBe(1)))).toContain("A file was left as it was");
+  });
+
+  it("leaves a line alone that holds more than setup wrote there, and a file with a byte order mark, and says so", async () => {
+    const LATE = 'import "./polyfills";\n';
+    const kept = async (files: Record<string, string>, dir = app(files)) => {
+      const before = Object.keys(files).map((f) => text(dir, f));
+      const said = flat(await printed(() => doctor({ cwd: dir, fix: true, yes: true }, deps)));
+      expect(Object.keys(files).map((f) => text(dir, f))).toEqual(before);
+      return said;
+    };
+    expect(await kept({ "src/main.jsx": `${LATE}${CONFIG}import "@genclass/runtime/auto"; import "./x"; // genclass:init\n` })).toContain("--fix leaves this file alone: a line marked genclass:init holds other code too.");
+    expect(await kept({ "src/main.jsx": `\uFEFF${LATE}${CONFIG}${AUTO}` })).toContain("--fix leaves this file alone: it starts with an invisible mark (a byte order mark).");
+    const line = { "index.html": `<!doctype html>\n<html><head>${TAG("@0.3.5")}<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5/dist/genclass.global.js" data-manual></script></head><body></body></html>\n` };
+    await kept(line, site(line["index.html"]));
+    expect((await one(site(line["index.html"]), "tag")).fix).toContain("--fix leaves this one alone");
+  });
+
+  it("the change it shows holds no whole key", async () => {
+    const said = await printed(() => doctor({ cwd: site(page(`    ${TAG("@0.3.5")}`)), fix: true }, deps));
+    expect(said).toContain("genclass.global.min.js");
+    expect(said).not.toContain(TOKEN);
   });
 
   it("shows the change and writes nothing without --yes when there is no terminal; writes with it, then checks again", async () => {

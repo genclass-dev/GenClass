@@ -384,15 +384,23 @@ Both read this folder's files (and the packages of the same repository that the 
 nothing. `doctor` looks for what keeps a setup from working on the live site: the package missing or behind, GenClass
 not started, started late, twice or before its options, a script tag with no fixed version, a key that only your
 computer has, a Content-Security-Policy that blocks it. Each comes with what to do. `doctor --fix` puts GenClass's own
-marked lines right (it shows the change and asks first). Its exit code is 1 when something is broken, so it can run in
-CI; what it cannot follow in your code is something to look at, never broken. It asks npm for the newest version number,
+marked lines right (it shows the change and asks first). It leaves a line alone that holds anything else, and a file that
+starts with a byte order mark, and says so. Its exit code is 1 when something is certainly broken, so it can run in CI.
+What it cannot follow in your code is something to look at, with exit code 0. It asks npm for the newest version number,
 nothing else.
 
 `privacy` is for writing your privacy page: each part that is on (diagnostics, visitor analytics, recordings, a webhook
 of yours), what it holds, where it goes, who else handles it, how long it is kept and how to turn it off; what stays in the
-browser; and how a visitor is left out. An option your code sets in a way it cannot follow is listed as not read, never as
-off. Analytics and recordings that are not on from the start are "off at the start", with the place in your code that may
-start them, if one was found. `--all` lists every field. It is not legal advice.
+browser; and how a visitor is left out.
+
+A part is "off" only when every place that starts GenClass certainly gets the option that turns it off before it runs: in
+the start itself, higher up in the `<head>` of every page it runs on, or in a file imported on a line above. Anything
+else is "not read", with the file and the reason, also when it may work. Two examples are a build that puts packages in a
+chunk of their own (`manualChunks`) and a tag in a server's template. A key that was not found turns nothing off: the
+report says that none was found in the files it read. Analytics and recordings that nothing turns on are "off at the
+start", with the place in your code that may start them. If no place was found, the report names the files it did not
+read. It does not see build settings that an installed package brings, or a script that a tag manager adds. `--all` lists
+every field. It is not legal advice.
 
 ## AI Wrapped
 
