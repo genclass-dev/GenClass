@@ -252,4 +252,73 @@ describe("what was taken back happens anyway", () => {
     ["the whole list is saved a while after each change", { sends: (s) => void send(s, "PUT", "/api/list", { ids: [1, 2] }) }],
     ["it is sent, and then taken back at the server", { undoSends: true }],
   ])("is not told: %s", async (_n, how) => expect((await go(how)).kinds()).toEqual([]));
+
+  /** Archives "Contract", takes it back, and presses "Filter" (`filters`: another row takes its place) before the timer of the first press is over. */
+  const filtered = async (filters: boolean) => {
+    const s = page(`<button id="f">Filter</button>${LIST}`);
+    s.server.on("POST", "/api/m/2/archive", { body: {}, latency: 100 });
+    const row = $("[data-id='2']");
+    on("[data-id='2'] .a", "click", () => {
+      row.remove();
+      s.later(() => void send(s, "POST", "/api/m/2/archive"), 6000);
+      $("#t").innerHTML = `Archived <button id="u">Undo</button>`;
+      on("#u", "click", () => ($("ul").append(row), ($("#t").innerHTML = "")));
+    });
+    on("#f", "click", () => ((filters ? row.remove() : undefined), $("ul").insertAdjacentHTML("beforeend", li(3, "Invoice"))));
+    press("[data-id='2'] .a");
+    await s.clock.advance(1300);
+    press("#u");
+    await s.clock.advance(1300);
+    press("#f");
+    await s.clock.advance(9000);
+    return s;
+  };
+  it("what later presses take out still counts, also where their own button stays", async () => {
+    expect((await filtered(false)).kinds()).toEqual(["undo-ignored"]);
+    done();
+    expect((await filtered(true)).kinds()).toEqual([]);
+  });
+
+  it("also when it was taken out again after ten more presses, while what became of the write is waited for", async () => {
+    const s = page(`<button id="n">Next</button><button id="f">Filter</button><p id="m">Picture zero</p>${LIST}`);
+    s.server.on("POST", "/api/m/2/archive", { body: {}, latency: 100 });
+    const row = $("[data-id='2']");
+    on("[data-id='2'] .a", "click", () => {
+      row.remove();
+      s.later(() => void send(s, "POST", "/api/m/2/archive"), 1650);
+      $("#t").innerHTML = `Archived <button id="u">Undo</button>`;
+      on("#u", "click", () => ($("ul").append(row), ($("#t").innerHTML = "")));
+    });
+    let i = 0;
+    on("#n", "click", () => ($("#m").innerHTML = `Picture ${"abcdefghijkl"[i++].repeat(3)}`));
+    on("#f", "click", () => row.remove());
+    press("[data-id='2'] .a");
+    await s.clock.advance(800);
+    press("#u");
+    await s.clock.advance(100);
+    for (let k = 0; k < 9; k++) press("#n"), await s.clock.advance(100);
+    await s.clock.advance(700);
+    press("#f");
+    await s.clock.advance(9000);
+    expect(s.server.log.map((c) => c.method)).toEqual(["POST"]);
+    expect(s.kinds()).toEqual([]);
+  });
+
+  it("a list that is drawn anew under a button that stays is not read, before a row was taken out", async () => {
+    const s = page(`<button id="r">Reload</button>${LIST}`);
+    let read = 0;
+    const draw = () => {
+      const t = document.createTextNode("Quarterly report");
+      Object.defineProperty(t, "nodeValue", { get: () => (read++, "Quarterly report") });
+      const row = document.createElement("li");
+      row.append(t);
+      $("ul").replaceChildren(row);
+    };
+    on("#r", "click", draw);
+    for (let i = 0; i < 3; i++) {
+      press("#r");
+      await s.clock.advance(1000);
+    }
+    expect(read).toBe(0);
+  });
 });

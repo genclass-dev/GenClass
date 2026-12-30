@@ -92,7 +92,8 @@ segment holding an `@`, such as an e-mail address, is `:id` too).
   (the runtime never records them in the first place; where your app copies one into its own React state, the copy is
   redacted on a best effort: one inside a longer text, a `Map` or a `Set`, for example, can reach the situation text above), cookies, request or response headers, request or response
   bodies (with situation text on, the text can hold a short redacted summary of a small JSON request body or of a
-  WebSocket or EventSource message, at most 60 characters each; see the situation text above), storage contents, the sentences GenClass prints about what it changed, the measured visual checks'
+  WebSocket or EventSource message, at most 60 characters each, redacted by key name and, in JSON request bodies where
+  React state is discovered, also by what such inputs held; see the situation text above), storage contents, the sentences GenClass prints about what it changed, the measured visual checks'
   selectors, element text, colours, URLs, sizes and messages (only their counts, above), IP addresses or user agents
   (the collector does not store them).
 
@@ -716,6 +717,15 @@ Any one of these turns telemetry off for the page:
 | `?genclass=no-telemetry` in the page URL (`?genclass=off` turns GenClass off entirely) | anyone, for one page load |
 | `localStorage.setItem("genclass.telemetry", "off")` (`localStorage.setItem("genclass", "off")` turns GenClass off entirely, unless the URL has its own `?genclass=` value, which takes precedence) | a user or tester, persistent per origin |
 | **Global Privacy Control**: `navigator.globalPrivacyControl === true` | the user's browser setting |
+
+**After GenClass has started** (from the release after `1.0.0`): `GenClass.init({ telemetry: false })` also works later,
+for example in an app that starts GenClass with the one line (`/auto`) or the script tag. From then on nothing more is
+sent, what was waiting is dropped, and interaction analytics and Live Watch stop. The first batch leaves about 10 s after
+the start, or when the page is hidden or closed, so a call while the app starts means that no diagnostics are sent at all.
+Live Watch, where it is on, sends sooner: its first request and its copy of the page leave as soon as its code has loaded.
+The call lasts for this page load (or until `GenClass.destroy()` and a new `init()`), so make it on every one. When it comes
+before analytics or Live Watch have loaded, an entry that an earlier page left in the browser's storage stays there, unused.
+In `1.0.0` and earlier a later call changes nothing.
 
 **Global Privacy Control (GPC).** California law (CCPA as amended by the CPRA, and its regulations) requires
 businesses to treat a GPC signal as a valid request to opt out of the sale or sharing of personal information, and

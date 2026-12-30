@@ -7,7 +7,7 @@ import { MAX_OWN_ACCOUNTS, ownAccounts } from "../src/github/config.js";
 import { deleteInstallation, githubRetention, upsertInstallation } from "../src/github/store.js";
 import { advance, call, now, resetClock, setNow, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
-import { APP_ID, deliver, fakeGithub, githubSetup, INSTALLATION, installationCreated, OWNER, pullRequest, REPO, result, SHA1 } from "./github-helpers.js";
+import { APP_ID, commentEvent, deliver, fakeGithub, githubSetup, INSTALLATION, installationCreated, OWNER, pullRequest, REPO, result, SHA1 } from "./github-helpers.js";
 
 beforeEach(() => {
   resetClock();
@@ -92,6 +92,26 @@ describe("github app: installs and uninstalls per day (src/github/store.ts heade
     // its `created` event arrives late: the installation is already counted
     await deliver(env, "installation", created(), { fetch: gh.fetch });
     expect(sql.rows(DAYS)).toEqual([{ day: DAY, own: 0, installs: 1, uninstalls: 0 }]);
+  });
+
+  it("an event handled after the uninstall (late, out of order, redelivered) does not bring the installation back", async () => {
+    const { env, sql } = githubSetup();
+    let gone = false;
+    // once uninstalled, GitHub knows the installation no more: asked about it or for a token, it answers 404
+    const gh = fakeGithub({ answer: (c) => (gone && /^\/app\/installations\/9001(\/|$)/.test(c.path) ? new Response(JSON.stringify({ message: "Not Found" }), { status: 404, headers: { "content-type": "application/json" } }) : undefined) });
+    await deliver(env, "installation", created(), { fetch: gh.fetch });
+    await pullRequest(env, gh, "opened", 12, SHA1);
+    gone = true;
+    expect(await result(await deliver(env, "installation", deleted(), { fetch: gh.fetch }))).toBe("deleted");
+    const after = [{ day: DAY, own: 0, installs: 1, uninstalls: 1 }];
+    expect(sql.rows(DAYS)).toEqual(after);
+    // a push to the pull request, and a command on it, delivered after the uninstall
+    expect(await result(await pullRequest(env, gh, "synchronize", 12, SHA1))).toBe("unknown installation");
+    expect(await result(await deliver(env, "issue_comment", commentEvent(12, "@genclass-dev help"), { fetch: gh.fetch }))).toBe("suspended");
+    for (const t of ["github_installations", "github_prs", "github_usage"]) expect(sql.rows(`SELECT * FROM ${t}`), t).toEqual([]);
+    expect(sql.rows(DAYS)).toEqual(after);
+    const sum = sql.rows("SELECT SUM(installs) - SUM(uninstalls) AS n FROM github_install_days")[0]!.n;
+    expect(sum).toBe(sql.rows("SELECT COUNT(*) AS n FROM github_installations")[0]!.n);
   });
 
   it("an installation first recorded when a person connects GitHub counts as an install, once", async () => {

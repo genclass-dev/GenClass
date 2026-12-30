@@ -61,6 +61,21 @@ describe("reflex: the network", () => {
     expect(actionsOf("failure", true)).toEqual(["deliver", "retry", "serve_cached"]);
     expect(WEIGHTS.pairs).not.toContain("request/delay");
   });
+  it("the first layer that export.py has added up is the one it would add up itself, to the last bit", () => {
+    const { cols, triggers, pairs, diagnoses, h, q } = WEIGHTS;
+    const [h1, h2, h3] = h;
+    const n = cols.length;
+    const bytes = Uint8Array.from(atob(WEIGHTS.f), (c) => c.charCodeAt(0));
+    const f = new Float32Array(bytes.buffer);
+    const end = f.length - h1;
+    const sum = f.slice(end - 2 * pairs.length - diagnoses.length - h3 - h2 - h1).subarray(0, h1); // b1
+    for (let j = 0, k = n * h1; j < n; j++) for (let i = 0; i < h1; i++, k++) sum[i] += Math.fround(((q[k] === "~" ? 92 : q.charCodeAt(k)) - 66) * f[n + j]);
+    expect([...f.subarray(end)]).toEqual([...sum]);
+    // and it is read from where it stands
+    const without = createNet({ ...WEIGHTS, f: btoa(String.fromCharCode(...bytes.subarray(0, end * 4))) });
+    const x = Object.fromEntries(cols.flatMap((c, j) => (j % 3 ? [] : [[c, (j % 23) / 5 - 1]])));
+    for (const t of triggers) expect(createNet(WEIGHTS).run(x, t)).toEqual(without.run(x, t));
+  });
   it("stays small", () => {
     expect(createNet(WEIGHTS).bytes).toBeLessThan(460 * 1024);
   });

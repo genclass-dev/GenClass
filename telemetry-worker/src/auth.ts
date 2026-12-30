@@ -84,6 +84,7 @@ import {
   lockPrompts,
   stripProblems,
   type D1Like,
+  type D1Stmt,
   type Project,
 } from "./dashboard.js";
 import { appExtrasData, appExtrasHtml } from "./billing-pages.js";
@@ -99,7 +100,7 @@ import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planBy
 import { trialFor } from "./billing.js";
 import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
-import { cancelForDeletion } from "./stripe.js";
+import { cancelForDeletion, checkoutHref } from "./stripe.js";
 import { forgetInstall, installOf, installsOf, installsOfAccount } from "./installs.js";
 import { forgetMilestones, lookAround } from "./milestones.js";
 import { putWins } from "./wins.js";
@@ -1877,20 +1878,24 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   if (paid?.subscription_status && ["active", "trialing", "past_due", "unpaid"].includes(paid.subscription_status)) {
     return fail(409, `${p.name} has a paid plan: cancel it on its plan page (${c.cfg.origin}/account/billing?project=${p.id}) first, then delete the project`);
   }
-  await c.db.batch([
+  // its extra keys go with it. Its own key stays only as an extra key of another app of this account: two apps merged into one
+  const keys = c.db
+    .prepare("DELETE FROM app_keys WHERE project_token = ?1 OR (token = ?1 AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.token = app_keys.project_token AND p.account_id = ?2))")
+    .bind(p.token, a.account.id);
+  await deleteWithKeys(c.db, keys, [
     c.db.prepare("DELETE FROM integrations WHERE project_id = ?").bind(id),
     c.db.prepare("DELETE FROM forward_log WHERE project_id = ?").bind(id),
     ...["daily", "hourly", "recent", "sessions", "visits", "agent_reports", "agent_log"].map((t) => c.db.prepare(`DELETE FROM ${t} WHERE token = ?`).bind(p.token)),
     c.db.prepare("DELETE FROM projects WHERE id = ? AND account_id = ?").bind(id, a.account.id),
   ]);
-  // its extra keys (migration 0022) go with it; before that migration the table is missing and there is nothing to delete
-  await c.db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
   // and the errors it reported through a Sentry SDK (migration 0026, src/sentry.ts), on their own for the same reason
   await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
   // and what init reported of its install (migration 0043, src/installs.ts)
   await forgetInstall(c.db, p.token);
   // and its firsts and round numbers (migration 0047, src/milestones.ts)
   await forgetMilestones(c.db, id);
+  // and what Cyber Safe kept for it: its stack and the last check (migration 0032, src/cyber.ts)
+  await c.db.prepare("DELETE FROM cyber_stacks WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
   await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
@@ -2011,7 +2016,12 @@ async function deleteAccount(c: C): Promise<Response> {
   await c.db.prepare("DELETE FROM founder_emails WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // and their firsts and round numbers (migration 0047, src/milestones.ts)
   await c.db.prepare(`DELETE FROM milestones WHERE project_id IN (${owned} AND private_link = 0)`).bind(id).run().catch(() => undefined);
-  await c.db.batch([
+  // and what Cyber Safe kept for them (migration 0032, src/cyber.ts)
+  await c.db.prepare(`DELETE FROM cyber_stacks WHERE project_id IN (${owned})`).bind(id).run().catch(() => undefined);
+  const keys = c.db
+    .prepare("DELETE FROM app_keys WHERE project_token IN (SELECT token FROM projects WHERE account_id = ?1 AND private_link = 0) OR token IN (SELECT token FROM projects WHERE account_id = ?1 AND private_link = 0)")
+    .bind(id);
+  await deleteWithKeys(c.db, keys, [
     // paid features of every app in the account (apps that keep a private link leave without them)
     c.db.prepare(`DELETE FROM integrations WHERE project_id IN (${owned})`).bind(id),
     c.db.prepare(`DELETE FROM forward_log WHERE project_id IN (${owned})`).bind(id),
@@ -2044,6 +2054,20 @@ async function deleteAccount(c: C): Promise<Response> {
   // requests to move a project from or to it (migration 0027, src/move.ts)
   await c.db.prepare("DELETE FROM project_moves WHERE from_account = ? OR to_account = ?").bind(id, id).run().catch(() => undefined);
   return withCookies(noContent(), [clearCookie(c, c.cfg.session)]);
+}
+
+/**
+ * Delete apps and their extra keys (migration 0022) in one batch: all of it or nothing. Before that migration the table
+ * is missing and there are no keys. A deleted app's own key goes too where it is kept as an extra key of an app in
+ * another account: while the app was there its own key won, and without the app its site would count on that account.
+ */
+async function deleteWithKeys(db: D1Like, keys: D1Stmt, rest: D1Stmt[]): Promise<void> {
+  try {
+    await db.batch([keys, ...rest]);
+  } catch (e) {
+    if (!/no such table: app_keys/i.test(String((e as { message?: unknown } | null)?.message ?? e))) throw e;
+    await db.batch(rest);
+  }
 }
 
 /** The sidebar's plan card and the Get started steps, in the server's words (GET /api/account/glance, /account/get-started). */
@@ -2151,7 +2175,8 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   const cli = !!cliRow;
   const { repo, reviewed } = ghRead;
   const first = own.find((p) => p.id === (own.length ? oldest?.id : undefined)) ?? own[0] ?? mine[0] ?? null;
-  const start = plan ? `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1` : null;
+  // the checkout on genclass.dev itself (src/billing.ts checkoutStart), or the plan page that opens Stripe's own
+  const start = plan ? checkoutHref(c.env, plan) : null;
   // Free counts as having the plan when its file gives what Pro gave (entitlement `cli`: plans.json version 10)
   const paid = access.source !== null || !!team || hasCli(access);
   // the runtime is in an app once it sends pages, or once the command (signed in from a terminal) put an app in the account

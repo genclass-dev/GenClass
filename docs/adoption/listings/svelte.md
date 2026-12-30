@@ -1,8 +1,12 @@
 # Svelte listings for @genclass/sv
 
 Where the SvelteKit add-on (`packages/sv`, npm `@genclass/sv`) can be listed, with the text to paste. Submit only
-after `@genclass/sv@0.1.0` and `@genclass/runtime@0.3.0-beta.1` are both on npm: the add-on writes
-`^0.3.0-beta.1`, which npm cannot install before that runtime release exists.
+after `@genclass/sv@0.1.0` is on npm (`.github/workflows/release-sv.yml` on a `sv-v0.1.0` tag; the first version is
+the owner's one publish from the run's `sv-tarball` artifact). On 2026-12-29 it is not (`npm view @genclass/sv`
+answers 404). The add-on writes `@genclass/runtime` `^1.0.0`, which npm resolves to `1.0.0`, its `latest` (checked
+2026-12-29); the release run stops if that stops being true. The same day the packed add-on
+was applied to a new SvelteKit app through `sv` 1.12.1, npm's `latest` (the add-on is built and tested with 1.1.1):
+it wrote the dependency, the import in `src/hooks.client.ts` and the telemetry opt-out in `src/app.html`.
 
 ## npm keyword search (no submission)
 
@@ -31,9 +35,9 @@ Longer description, if the form has one:
 > A community add-on for the Svelte CLI. `npx sv add @genclass` adds `@genclass/runtime` and imports it first in
 > `src/hooks.client`; nothing is drawn on the page. GenClass watches fetch, XHR, WebSocket,
 > EventSource and user input in the browser and reports stale responses, duplicate requests, retries and failure
-> storms; it starts in observe mode, which never changes a request. Its model (about 13 MB, cached) is downloaded from
-> jsDelivr on a browser's first visit. The add-on writes GenClass's telemetry opt-out unless you choose to send
-> anonymous diagnostics. `npx @genclass/runtime remove` undoes it.
+> storms; it starts in observe mode, which never changes a request. Its model comes with the package: two files from your
+> own site, about 0.7 MB (0.4 MB compressed), loaded after the start. The add-on writes GenClass's telemetry opt-out
+> unless you choose to send anonymous diagnostics. `npx @genclass/runtime remove` undoes it.
 
 ## The GenClass README
 

@@ -1,6 +1,6 @@
 // `genclass wrapped`: it asks before reading, never prints a line of a message, keeps its copy readable by this user
 // only and hands the year to the browser in the address fragment (never to a server).
-import { readFileSync, statSync, existsSync } from "node:fs";
+import { readFileSync, statSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
@@ -94,6 +94,21 @@ describe("genclass wrapped", () => {
     expect(r.text).toContain("No AI tool history found");
     expect(r.text).toContain("npx genclass wrapped --import");
     expect(r.collect).not.toHaveBeenCalled();
+  });
+
+  it("--import reads the export it names (the real collector, nothing else on this machine looked at)", async () => {
+    const { collect } = await import("../../wrapped/src/collect/index.mjs");
+    const exp = join(tempDir("genclass-wrapped-export-"), "conversations.json");
+    const at = "2026-03-01T10:00:00Z";
+    writeFileSync(exp, JSON.stringify([{ uuid: "c1", name: "Haiku", created_at: at, updated_at: at, chat_messages: [{ uuid: "m1", sender: "human", text: "write a haiku about rust", content: [{ type: "text", text: "write a haiku about rust" }], created_at: at }, { uuid: "m2", sender: "assistant", text: "borrow checker", content: [{ type: "text", text: "borrow checker" }], created_at: at }] }]));
+    const printed: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((s: any) => (printed.push(String(s)), true));
+    const code = await wrapped(["--yes", "--json", "--year", "2026", "--import", exp], { core, collector: { discover: async () => [], collect, PROVIDER_NAMES: [] }, openBrowser: () => false, dir: tempDir("genclass-wrapped-") });
+    vi.restoreAllMocks();
+    expect(code).toBe(0);
+    const data = JSON.parse(printed.join("").trim());
+    expect(data.totals).toMatchObject({ prompts: 1, replies: 1 });
+    expect(data.sources).toEqual([expect.objectContaining({ provider: "claude-ai", status: "read" })]);
   });
 
   it("--json prints the data and nothing else", async () => {
