@@ -60,7 +60,7 @@ const HELP = [
     ["npx genclass export", "every stored event, as a file (--from, --to, --format csv, --out)"],
   ]],
   ["Act", [
-    ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini)"],
+    ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini | grok)"],
     ["npx genclass fix <address>", "the page check's findings for one page, to your coding agent: no account needed, the three worst in full (signed in: all of them)"],
     ['npx genclass ask "..."', "ask about your app in plain words; the model answers from its numbers"],
     ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all; the site read's limits: --max-requests, --concurrency, --gap-ms)"],
@@ -118,7 +118,7 @@ export function usage(cols = width()) {
     }
   }
   lines.push("");
-  text("Options: --app <name>  --range 24h|7d|30d|90d|1y  --all  --json  --cwd <dir>  --yes  --no-browser  --help  --version", "  ");
+  text("Options: --app <name>  --range 24h|7d|30d|90d|180d|1y  --all  --json  --cwd <dir>  --yes  --no-browser  --help  --version", "  ");
   lines.push("");
   text('Run it in your web app\'s folder. Setup keeps the command in your project (package.json), so npx genclass runs it for everyone who installs it; "npm install -g genclass" makes it just "genclass". Every part GenClass sets up is listed by "npx genclass status --all". Docs: https://genclass.dev/docs/cli', "  ");
   return lines.join("\n");
@@ -135,7 +135,7 @@ export function usageOf(cmd, cols = width()) {
   const rows = HELP.flatMap(([, r]) => r).filter(([line]) => line.split(" ").slice(2)[0] === cmd);
   if (!cmd || !rows.length) return usage(cols);
   const w = Math.max(40, cols - 2);
-  return [...rows.flatMap(([line, what]) => [`  ${line}`, ...wrap(what, w - 6).map((l) => `      ${l}`)]), "", ...wrap("Options: --app <name>  --range 24h|7d|30d|90d|1y  --all  --json  --cwd <dir>. Every command: npx genclass help", w - 2).map((l) => `  ${l}`)].join("\n");
+  return [...rows.flatMap(([line, what]) => [`  ${line}`, ...wrap(what, w - 6).map((l) => `      ${l}`)]), "", ...wrap("Options: --app <name>  --range 24h|7d|30d|90d|180d|1y  --all  --json  --cwd <dir>. Every command: npx genclass help", w - 2).map((l) => `  ${l}`)].join("\n");
 }
 
 const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", "no-watch": "noWatch", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy", fix: "fix" };

@@ -19,8 +19,8 @@
 //   due until it is confirmed: accounts made with strangers' addresses take no place in the queue. Before migration 0045
 //   the queue is the one it was.
 // - An alert goes out at most once a day per app and rule (report_alerts), only for P0 items, only to an account with
-//   alerts on and reports not 'off', and never in the same run as that account's report (the report holds the same
-//   items). Every email counts against the account's daily cap (src/report.ts claimSend).
+//   alerts on and reports not 'off', and never for an app that account's report covered in the same run (the report
+//   holds the same items; it covers the first MAX_APPS apps, so an app past them can still have an alert then). Every email counts against the account's daily cap (src/report.ts claimSend).
 // - Good news alone goes out last, at most once a day per account, only for firsts and round numbers, to an account with
 //   alerts on that got no report and no alert in this run. Each is claimed before its email is sent and stays claimed
 //   when the send fails or the day's cap is used up: late good news is not worth a second try. Nothing of an app that is
@@ -44,7 +44,7 @@ import {
   emailLinks,
   everyOf,
   hourlyWorthSending,
-  measuredApps,
+  MAX_APPS,
   MODEL_EVERY_MS,
   nextSlot,
   originOf,
@@ -126,10 +126,8 @@ export async function runReport(env: Env, a: AccountRow, now: Date, f: Fetch): P
   if (!built) return false;
   const r = built.report;
   if (every === "hourly" && !hourlyWorthSending(r)) return false;
-  // an account Karan writes to hears about its setup from him (src/founder.ts), not from a reminder too: nor from one
-  // that is a report only because signing up was itself a new browser sign-in. A new terminal, passkey or password is told
-  if (inFounderSeries(env, a.created) && !measuredApps(r).length && r.items.every((i) => i.section === "setup" || i.rule === "account:web")) return false;
-  if (setupOnly(r) && !setupReminderDue(r, a, now)) return false;
+  // an account Karan writes to hears about its setup from him (src/founder.ts), not from a reminder too
+  if (setupOnly(r) && (inFounderSeries(env, a.created) || !setupReminderDue(r, a, now))) return false;
   if (r.summary) await db.prepare("UPDATE accounts SET report_model = ? WHERE id = ?").bind(now.toISOString(), a.id).run().catch(() => undefined);
   const sent = await sendReport(env, r, renderReport(r), now);
   // a report covers the P0 items it lists: no alert for them for a day
@@ -149,7 +147,8 @@ async function markAlerted(db: D1Like, items: Item[], now: Date): Promise<void> 
 /**
  * The P0 items of the apps that sent something in the last 30 hours, per account, that no email told their owner
  * about in the last day. Reads the 24-hour stats of at most ALERT_APPS apps (the most recent first). Only accounts
- * with alerts on and reports not 'off'; never `skip` (accounts whose report went out this run).
+ * with alerts on and reports not 'off'; never an app that the report of its account covered this run (`skip`: the
+ * accounts whose report went out, each covering its first MAX_APPS apps).
  */
 export async function dueAlerts(env: Env, now: Date, skip: Set<string>): Promise<Map<string, Item[]>> {
   const db = env.DB!;
@@ -163,11 +162,12 @@ export async function dueAlerts(env: Env, now: Date, skip: Set<string>): Promise
   const out = new Map<string, Item[]>();
   const access = new Map<string, Awaited<ReturnType<typeof accountProjectsAccess>>>();
   for (const p of apps) {
-    if (!p.account_id || !p.id || skip.has(p.account_id)) continue;
+    if (!p.account_id || !p.id) continue;
     try {
       if (!access.has(p.account_id)) access.set(p.account_id, await accountProjectsAccess(db, p.account_id, env, now));
-      const acc = access.get(p.account_id)!.find((x) => x.row.id === p.id)?.access;
-      if (!acc) continue;
+      const i = access.get(p.account_id)!.findIndex((x) => x.row.id === p.id);
+      if (i < 0 || (i < MAX_APPS && skip.has(p.account_id))) continue;
+      const acc = access.get(p.account_id)![i]!.access;
       const s = await stats(db, p, "24h", now);
       const app = appReport(p, acc, s, origin, "daily");
       // an app without what Pro had (app.pro: every plan since plans.json version 10 but a locked app) is alerted to the
@@ -190,7 +190,7 @@ async function runAlert(env: Env, accountId: string, fresh: Item[], now: Date, f
   const db = env.DB!;
   const a = await db.prepare(`SELECT ${ACCOUNT_REPORT_COLUMNS} FROM accounts WHERE id = ?`).bind(accountId).first<AccountRow>();
   if (!a) return false;
-  const built = await buildReport(env, a, { kind: "alert", now, model: false, fetch: f });
+  const built = await buildReport(env, a, { kind: "alert", now, model: false, fetch: f, must: new Set(fresh.map((i) => i.appId)) });
   if (!built) return false;
   const want = new Set(fresh.map((i) => `${i.appId}\t${i.rule}`));
   const r = { ...built.report, items: built.report.items.filter((i) => want.has(`${i.appId}\t${i.rule}`)) };

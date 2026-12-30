@@ -1134,8 +1134,8 @@ function visitStmts(db: D1Like, token: string, iso: string, country: string | nu
 
 // --------------------------------------------------------------------------------------------- stats
 
-/** 90d and 1y: account dashboards on a plan with that much history (src/plans.ts); link dashboards use RANGES. */
-export type Range = "24h" | "7d" | "30d" | "90d" | "1y";
+/** 90d, 180d and 1y: account dashboards on a plan with that much history (src/plans.ts); link dashboards use RANGES. */
+export type Range = "24h" | "7d" | "30d" | "90d" | "180d" | "1y";
 export const RANGES: Range[] = ["24h", "7d", "30d"];
 const SERIES_METRICS = ["sessions", "decisions", "detections", "acted", "possible", "checks", "ix_views", "ix_sessions"];
 /** The totals compared with the period before. */
@@ -1760,7 +1760,7 @@ function cleanRecent(r: Record<string, unknown>): Record<string, unknown> {
 export async function stats(db: D1Like, p: Project, range: Range, now: Date): Promise<Stats> {
   const hourly = range === "24h";
   const table = hourly ? "hourly" : "daily";
-  const span = hourly ? 24 : range === "7d" ? 7 : range === "90d" ? 90 : range === "1y" ? 365 : 30;
+  const span = hourly ? 24 : range === "7d" ? 7 : range === "90d" ? 90 : range === "180d" ? 180 : range === "1y" ? 365 : 30;
   // the period's hours or days, and as many before them
   const both: string[] = [];
   for (let i = 2 * span - 1; i >= 0; i--) {

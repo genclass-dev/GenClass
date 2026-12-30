@@ -31,7 +31,7 @@ export interface Weights {
    * with `~` for the backslash), times one scale per input (W, U, T, S) or output row.
    */
   q: string;
-  /** The scales of those matrices, then the biases (b1, b2, b3, bG, bD), and per pair the output scale: float32, base64. */
+  /** The scales of those matrices, then the biases (b1, b2, b3, bG, bD), per pair the output scale, and b1 plus every row of U (older weights: without it): float32, base64. */
   f: string;
   /** The gate: margins in cost units per trigger and level (ModelGate, kind "gain"). */
   gate: unknown;
@@ -116,9 +116,13 @@ export function createNet(w: Weights): Net {
   const bG = floats(nG);
   const bD = floats(nD);
   const outScale = floats(nG);
-  // first layer when nothing is known, per trigger
-  const zero = Float32Array.from(b1);
-  for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < h1; i++, k++) zero[i] += U[k];
+  // first layer when nothing is known, per trigger: b1 and every row of U. export.py has added it up, for it is as many
+  // sums as U has numbers, at every load (weights without it: added up here)
+  let zero = floats(h1);
+  if (!zero.length) {
+    zero = Float32Array.from(b1);
+    for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < h1; i++, k++) zero[i] += U[k];
+  }
   const none = w.triggers.map((_, t) => zero.map((x, i) => x + T[t * h1 + i]));
   const at = new Map(w.cols.map((c, i) => [c, i]));
   const pairs = w.pairs.map((p) => p.split("/") as [TriggerKind, string]);

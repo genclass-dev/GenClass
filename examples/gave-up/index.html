@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<title>The page gave up</title>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"></script>
+<h1>Tea menu</h1>
+<p id="status">Loading…</p>
+<ul id="list"></ul>
+<script>
+  // The bug: one bad answer from the server and the page gives up.
+  async function load() {
+    const status = document.getElementById("status");
+    const res = await fetch("/api/menu");
+    if (!res.ok) return (status.textContent = "Sorry, something went wrong.");
+    const { teas } = await res.json();
+    status.textContent = `${teas.length} teas`;
+    document.getElementById("list").innerHTML = teas.map((tea) => `<li>${tea}</li>`).join("");
+  }
+  load();
+</script>
+</html>

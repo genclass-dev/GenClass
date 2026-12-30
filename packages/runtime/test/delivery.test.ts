@@ -4,7 +4,8 @@ import { LazyMessage, messageSummary } from "../src/observe/messages.js";
 import { defaultRedact } from "../src/util.js";
 import type { Answer, EvaluateRequest, Op } from "../src/types.js";
 import { stateText } from "../src/situation/serialize.js";
-import { FakeClock, ManualDecider, defaultScript, setup, type Setup } from "./helpers.js";
+import { FakeClock, ManualDecider, ScriptedDecider, defaultScript, setup, type Setup } from "./helpers.js";
+import { createRuntime } from "../src/index.js";
 
 const stale = defaultScript({ delivery: { diagnosis: "stale", action: "discard" }, mutation: { diagnosis: "stale", action: "discard" } });
 
@@ -165,6 +166,39 @@ describe("delivery: typeahead", () => {
     void s.fetch("/api/x").then(() => (at = s.clock.now() - t0));
     await s.clock.advance(100);
     expect(at).toBe(50); // neither the request nor the response waited
+  });
+});
+
+describe("delivery discard: the chain's later writes (CONTRACT §8)", () => {
+  // A discarded delivery marks its op for 10 s, so its chain's later writes over newer data are dropped too.
+  it("the later write over newer data is dropped", async () => {
+    const holder: { clock?: FakeClock } = {};
+    const s = setup({ script: stale, observe: { fetch: true, timers: true }, extraGlobal: timers(holder) });
+    holder.clock = s.clock;
+    s.server.on("GET", "/api/search", ({ url }) => {
+      const q = url.searchParams.get("q") ?? "";
+      return { body: { q, items: [`${q}-1`] }, latency: q === "a" ? 600 : 100 };
+    });
+    const st = s.rt.atom("search", { items: [] as string[] });
+    const setT = s.g.setTimeout as (f: () => void, ms: number) => unknown;
+    const load = (q: string, later = false) =>
+      s.rt.user({ kind: "type", target: 'input "Search"', value: q }, () => {
+        void (async () => {
+          const d = (await (await s.fetch(`/api/search?q=${q}`)).json()) as { items: string[] };
+          if (later) setT(() => st.set({ items: [...d.items, "late"] }), 2000);
+          else st.set({ items: d.items });
+        })();
+      });
+    load("z");
+    await s.clock.advance(300);
+    load("a", true); // slow; its handler writes 2 s after its response
+    await s.clock.advance(20);
+    load("ab");
+    await s.clock.advance(800); // "a" answered at ~600 over "ab": discard
+    expect(s.rt.decisions().map((x) => x.ran)).toContain("discard");
+    await s.clock.advance(3000);
+    expect(st.get().items).toEqual(["ab-1"]);
+    expect(s.rt.history().filter((e) => e.kind === "action" && e.name === "dropped")).toHaveLength(1);
   });
 });
 
@@ -359,6 +393,69 @@ describe("delivery: WebSocket messages", () => {
   });
 });
 
+describe("delivery: the order of a held message, what waits behind it and the channel's close (CONTRACT §6, INTERCEPTION.md)", () => {
+  /** The board app with #2 held over the pending move of c1 and #3 queued behind it. */
+  async function heldBoard() {
+    const manual = new ManualDecider();
+    const s = setup({ decider: manual, observe: { fetch: true, websocket: true }, extraGlobal: { WebSocket: FakeWS } });
+    s.server.on("PATCH", "/api/cards/c1", { body: { ok: true }, latency: 800 });
+    const { b, seen, socket } = board(s);
+    const closes: number[][] = []; // what the app had seen when each close event came
+    socket.addEventListener("close", () => closes.push([...seen]));
+    socket.emit({ n: 1, card: "c2", col: "doing" });
+    await s.clock.advance(50);
+    s.rt.user({ kind: "click", target: 'button "Move c1 to done"' }, () => {
+      b.set((v) => ({ cards: { ...v.cards, c1: "done" } }));
+      void s.fetch("/api/cards/c1", { method: "PATCH", body: '{"col":"done"}' });
+    });
+    await s.clock.advance(50);
+    socket.emit({ n: 2, card: "c1", col: "todo" }); // held
+    socket.emit({ n: 3, card: "c2", col: "review" }); // queued behind #2
+    await s.clock.flush();
+    expect(seen).toEqual([1]);
+    expect(manual.pending.map((p) => p.req.trigger)).toEqual(["delivery"]);
+    return { s, manual, b, seen, socket, closes };
+  }
+
+  it("WebSocket: a close from the server comes after the held message and the one behind it", async () => {
+    const { s, manual, seen, socket, closes } = await heldBoard();
+    socket.dispatchEvent(new Event("close"));
+    manual.answer(defaultScript());
+    await s.clock.flush();
+    expect(closes).toEqual([[1, 2, 3]]);
+    await s.clock.advance(1000);
+  });
+
+  // Two runtimes on one global (the second wraps the first's EventSource): each keeps its own gate per channel, so
+  // the inner one (it sees events first) still intercepts custom types the app listens to.
+  const twoRuntimes = () => {
+    const manual = new ManualDecider();
+    const s = setup({ decider: manual, triage: "always", observe: { fetch: true, eventsource: true }, extraGlobal: { EventSource: FakeES } });
+    const second = createRuntime({ clock: s.clock, global: s.g, decider: new ScriptedDecider(), report: "silent", observe: { fetch: false, xhr: false, user: false, errors: false, nav: false, storage: false, perf: false, websocket: false, timers: false, eventsource: true } });
+    const got: string[] = [];
+    const es = new (s.g.EventSource as typeof FakeES)("http://app.test/stream");
+    const push = (e: Event) => got.push(`${e.type} n=${(JSON.parse((e as MessageEvent).data as string) as { n: number }).n}`);
+    es.addEventListener("message", push);
+    es.addEventListener("update", push);
+    const src = FakeES.all[FakeES.all.length - 1];
+    return { s, manual, second, got, es, src };
+  };
+
+  it("two runtimes on one global: a custom event type waits behind a message the inner runtime holds", async () => {
+    const { s, manual, second, got, src } = twoRuntimes();
+    src.emit("message", { n: 1 }, "e1"); // held by the first runtime (triage always)
+    src.emit("update", { n: 2 }, "e2"); // must not overtake it
+    await s.clock.flush();
+    expect(got).toEqual([]);
+    while (manual.pending.length) {
+      manual.answer(defaultScript());
+      await s.clock.flush();
+    }
+    expect(got).toEqual(["message n=1", "update n=2"]);
+    second.destroy();
+  });
+});
+
 describe("delivery: push messages are parsed and summarised only when read (INTERCEPTION.md, WebSocket)", () => {
   const feed = (s: Setup) => {
     const got: unknown[] = [];
@@ -441,6 +538,70 @@ describe("delivery: push messages are parsed and summarised only when read (INTE
   });
 });
 
+describe("push messages: the ops and events kept for a message do not keep its payload alive (CONTRACT §3, ops and events)", () => {
+  const gcTwice = async () => {
+    const gc = (globalThis as { gc?: () => void }).gc!;
+    await new Promise((r) => setImmediate(r));
+    gc();
+    await new Promise((r) => setImmediate(r));
+    gc();
+  };
+  const hasGc = typeof (globalThis as { gc?: unknown }).gc === "function";
+
+  it.skipIf(!hasGc)("binary messages and sends: the op and event read back the size; the buffers are collected", async () => {
+    const s = setup({ mode: undefined, observe: { fetch: true, websocket: true }, extraGlobal: { WebSocket: FakeWS } });
+    const ws = new (s.g.WebSocket as typeof FakeWS)("ws://app.test/frames");
+    let got = 0;
+    ws.addEventListener("message", () => got++);
+    const socket = FakeWS.all[FakeWS.all.length - 1];
+    const refs: WeakRef<ArrayBuffer>[] = [];
+    // in a plain function, so no buffer stays in the async test's own frame
+    const frame = () => {
+      const inBuf = new ArrayBuffer(64 * 1024);
+      const outBuf = new ArrayBuffer(64 * 1024);
+      refs.push(new WeakRef(inBuf), new WeakRef(outBuf));
+      socket.dispatchEvent(new MessageEvent("message", { data: inBuf }));
+      ws.send(outBuf);
+    };
+    for (let i = 0; i < 20; i++) frame();
+    socket.sent.length = 0; // the fake socket's own record of what was sent
+    await s.clock.flush();
+    await gcTwice();
+    expect(got).toBe(20);
+    const ops = [...s.rt.ops.byId.values()].filter((o) => o.name.endsWith(" /frames") && o.instant);
+    expect(ops).toHaveLength(40); // still in the registry...
+    expect(new Set(ops.map((o) => o.detail))).toEqual(new Set(["65536 bytes"]));
+    const evs = s.rt.history().filter((e) => e.name === "ws.message" || e.name === "ws.send");
+    expect(new Set(evs.map((e) => (e.data as { summary: string }).summary))).toEqual(new Set(["65536 bytes"]));
+    expect(refs.filter((r) => r.deref() !== undefined)).toHaveLength(0); // ...but not their payloads
+  });
+
+  it.skipIf(!hasGc)("text too long to summarise from its content (over 16 KB): its op does not keep the text", async () => {
+    const s = setup({ mode: undefined, observe: { fetch: true, websocket: true }, extraGlobal: { WebSocket: FakeWS } });
+    const ws = new (s.g.WebSocket as typeof FakeWS)("ws://app.test/snapshots");
+    let got = 0;
+    ws.addEventListener("message", () => got++);
+    const socket = FakeWS.all[FakeWS.all.length - 1];
+    await gcTwice();
+    const before = process.memoryUsage().heapUsed;
+    // 1 MB of JSON per message, a flat string as the network gives (repeat() would build a tiny rope)
+    const json = (i: number) => new TextDecoder().decode(new Uint8Array(1024 * 1024).fill(48 + (i % 10))).replace(/^../, "[\"").replace(/..$/, "\"]");
+    for (let i = 0; i < 40; i++) {
+      socket.dispatchEvent(new MessageEvent("message", { data: json(i) }));
+      ws.send(json(i));
+    }
+    socket.sent.length = 0;
+    await s.clock.flush();
+    await gcTwice();
+    const grownMb = (process.memoryUsage().heapUsed - before) / 1024 / 1024;
+    expect(got).toBe(40);
+    const details = [...s.rt.ops.byId.values()].filter((o) => o.instant && o.name.endsWith(" /snapshots")).map((o) => o.detail);
+    expect(details).toHaveLength(80);
+    expect(details.every((d) => /^\d+ chars$/.test(d!))).toBe(true);
+    expect(grownMb).toBeLessThan(16); // 80 MB of text went through
+  });
+});
+
 describe("delivery: EventSource", () => {
   it("custom event types are observed as ops; a held message delays the handler, order kept", async () => {
     const manual = new ManualDecider();
@@ -517,6 +678,7 @@ function makeXHR(ref: { clock?: FakeClock }, handler: (method: string, url: stri
         this.#status = r.status;
         this.#text = r.body;
         this.#fire("readystatechange");
+        if (this.#rs !== 4) return; // XHR spec: aborted or opened again in readystatechange, no load or loadend
         this.#fire("load");
         this.#fire("loadend");
       }, r.latency);
@@ -629,6 +791,82 @@ describe("delivery: XMLHttpRequest", () => {
     manual.answer();
     await s.clock.flush();
     expect(seen).toEqual(["load", "abort y"]);
+  });
+});
+
+describe("delivery: XMLHttpRequest, a held response's events reach the app as a dispatch would (CONTRACT §0.5: holding is only latency)", () => {
+  /** Run `app` on one XHR of the same fake, once with GenClass in guard holding the delivery and once without GenClass. */
+  async function both(app: (x: InstanceType<ReturnType<typeof makeXHR>>, log: string[]) => void): Promise<{ held: string[]; native: string[]; trigger: string[] }> {
+    const ref: { clock?: FakeClock } = {};
+    const XHR = makeXHR(ref, () => ({ status: 200, body: '{"n":1}', latency: 50 }));
+    const manual = new ManualDecider();
+    const s = setup({ decider: manual, triage: "always", observe: { fetch: false, xhr: true }, extraGlobal: { XMLHttpRequest: XHR } });
+    ref.clock = s.clock;
+    const held: string[] = [];
+    const x = new (s.g.XMLHttpRequest as typeof XHR)();
+    x.open("GET", "/api/n");
+    app(x, held);
+    x.send();
+    manual.answer(); // request: send
+    await s.clock.advance(60);
+    const trigger = manual.pending.map((p) => p.req.trigger);
+    held.push("-- released");
+    while (manual.pending.length) manual.answer();
+    await s.clock.advance(10);
+    const ref2: { clock?: FakeClock } = { clock: new FakeClock() };
+    const XHR2 = makeXHR(ref2, () => ({ status: 200, body: '{"n":1}', latency: 50 }));
+    const native: string[] = [];
+    const y = new XHR2();
+    y.open("GET", "/api/n");
+    app(y as never, native);
+    y.send();
+    await ref2.clock!.advance(60);
+    native.push("-- released");
+    return { held, native, trigger };
+  }
+
+  it("guard: a held load listener sees the XHR as currentTarget and target", async () => {
+    const r = await both((x, log) => x.addEventListener("load", (e) => log.push(`load ${e.currentTarget === x} ${e.target === x}`)));
+    expect(r.trigger).toEqual(["delivery"]);
+    expect(r.held).toEqual(["-- released", "load true true"]);
+    expect(r.native).toEqual(["load true true", "-- released"]);
+  });
+
+  it("guard: a handler or listener removed in readystatechange at DONE does not run; abort() there skips load and loadend", async () => {
+    const removeIn = await both((x, log) => {
+      const late = () => log.push("removed listener ran");
+      x.addEventListener("readystatechange", () => {
+        if (x.readyState !== 4) return;
+        log.push("done");
+        x.onload = null;
+        x.removeEventListener("load", late);
+      });
+      x.onload = () => log.push("onload ran");
+      x.addEventListener("load", late);
+    });
+    expect(removeIn.held).toEqual(["-- released", "done"]);
+    expect(removeIn.native).toEqual(["done", "-- released"]);
+    const abortIn = await both((x, log) => {
+      x.onreadystatechange = () => {
+        if (x.readyState !== 4) return;
+        log.push("done");
+        x.abort();
+      };
+      x.addEventListener("load", () => log.push("load"));
+      x.addEventListener("loadend", () => log.push("loadend"));
+    });
+    expect(abortIn.held).toEqual(["-- released", "done"]);
+    expect(abortIn.native).toEqual(["done", "-- released"]);
+  });
+
+  it("guard: stopImmediatePropagation in a held listener stops the later ones; a once listener runs once", async () => {
+    const r = await both((x, log) => {
+      x.addEventListener("load", (e) => (log.push("first"), e.stopImmediatePropagation()));
+      x.addEventListener("load", () => log.push("second"));
+      x.addEventListener("loadend", () => log.push("once"), { once: true });
+    });
+    expect(r.held).toEqual(["-- released", "first", "once"]);
+    expect(r.native).toEqual(["first", "once", "-- released"]);
   });
 });
 
