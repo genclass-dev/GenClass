@@ -51,7 +51,7 @@ export function readQuestion(body: Record<string, unknown>): Question | string {
 }
 
 type Row = { key: string; count: number };
-const RANGE_WORDS: Record<string, string> = { "24h": "the last 24 hours", "7d": "the last 7 days", "30d": "the last 30 days", "90d": "the last 90 days", "1y": "the last year" };
+const RANGE_WORDS: Record<string, string> = { "24h": "the last 24 hours", "7d": "the last 7 days", "30d": "the last 30 days", "90d": "the last 90 days", "180d": "the last 180 days", "1y": "the last year" };
 const top = (list: Row[] | undefined, n: number): Row[] => (list ?? []).slice(0, n);
 const named = (list: Row[] | undefined, n: number, name: string, max = 120): Record<string, unknown>[] => top(list, n).map((x) => ({ [name]: line(x.key, max) ?? "(none)", count: x.count }));
 /** "a TAB b" rows as { [first]: a, [second]: b, count }. */

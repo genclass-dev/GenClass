@@ -71,7 +71,8 @@ import { githubApp } from "./github/config.js";
 import { repoStatusForAccount } from "./github/http.js";
 import { json } from "./http.js";
 import { personShare, type ModelCaller } from "./model-budget.js";
-import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasCli, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pays, pickRange, priceText, problemsLock, projectAccess, RANGE_DAYS, viewRanges, type Access } from "./plans.js";
+import { accountAccess, accountBilling, accountProjectsAccess, appsCovered, better, planParam, canBuy, countryOf, entitled, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasAsk, hasCli, hasDashboard, hasProblems, hasPrompts, PAID_PLANS, pays, pickRange, billedText, offerText, problemsLock, projectAccess, RANGE_DAYS, viewRanges, type Access, type Plan } from "./plans.js";
+import { checkoutHref } from "./stripe.js";
 import { limitProblems, liveFixUsage } from "./usage.js";
 import { appKey, askModel, byWeight, claimRun, giveBackRun, hasModel, keepAnswer, lastAnswer, MAX_SUGGEST_BYTES, readDigest, runKeys, suggestionLimits, usedToday, type PlanItem, type SuggestAnswer } from "./suggest.js";
 import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "./team.js";
@@ -146,6 +147,12 @@ export async function cliPaid(c: C, a: Auth): Promise<boolean> {
   return (await cliVia(c, a)) !== null;
 }
 
+/** What a plan costs, short enough for a line of a terminal when there are two prices: "$250/year or $25/month" (src/plans.ts offerText). */
+function termPrice(plan: Plan, country: string | null): string {
+  const price = offerText(plan, country);
+  return price.includes(" or ") ? price.replace(/ \/ /g, "/") : price;
+}
+
 /**
  * What the command says about itself (`cli` in the overview and the account): `paid` with `via` (cliVia), and for
  * an account without Pro the plan, its price, the trial it has left and the page that opens its checkout at once (the
@@ -155,7 +162,7 @@ async function cliJson(c: C, a: Auth): Promise<{ paid: true; via: "plan" | "team
   const via = await cliVia(c, a);
   if (via !== null) return { paid: true, via };
   const plan = PAID_PLANS[0]!;
-  return { paid: false, plan: plan.name, price: priceText(plan, countryOf(c.req)), trial_days: (await trialFor(c.db, a.account.id, plan)) || null, checkout_url: `${c.cfg.origin}/account/billing?plan=${planParam(plan)}&start=1` };
+  return { paid: false, plan: plan.name, price: termPrice(plan, countryOf(c.req)), trial_days: (await trialFor(c.db, a.account.id, plan)) || null, checkout_url: `${c.cfg.origin}${checkoutHref(c.env, plan, countryOf(c.req))}` };
 }
 
 /**
@@ -222,11 +229,11 @@ async function offerFor(c: C, account: { id: string; email: string | null }, acc
   const trialDays = (await trialFor(c.db, account.id, plan)) || null;
   return {
     plan: { id: plan.id, name: plan.name },
-    price: priceText(plan, countryOf(c.req)),
+    price: termPrice(plan, countryOf(c.req)),
     summary: plan.summary,
     // the plan's own "N days free" line only while the account still has the trial
     features: plan.features.filter((f) => f.available && !/^Everything in /i.test(f.text) && (trialDays || !/days free/i.test(f.text))).map((f) => f.text).slice(0, 12),
-    checkout_url: one ? `${c.cfg.origin}/account/billing?project=${encodeURIComponent(one)}&from=cli` : `${c.cfg.origin}/account/billing?plan=${planParam(plan)}&start=1`,
+    checkout_url: one ? `${c.cfg.origin}/account/billing?project=${encodeURIComponent(one)}&from=cli` : `${c.cfg.origin}${checkoutHref(c.env, plan, countryOf(c.req))}`,
     trial_days: trialDays,
     // a plan sold by units of apps (a design never sold): always null, kept because the genclass command reads it
     apps_per_unit: null,
@@ -351,7 +358,7 @@ async function suggest(c: C): Promise<Response> {
     // the answer was kept from an earlier run (Free sees it again; a plan out of runs for the day sees its last)
     cached_at: created,
     upgrade_url: locked.length || hidden || limited ? `${c.cfg.origin}/account/billing?plan=${planParam(pro ?? PAID_PLANS[0]!)}&from=cli` : null,
-    upgrade_plan: pro ? { name: pro.name, price: priceText(pro, countryOf(c.req)), trial_days: pro.trial_days ?? null } : null,
+    upgrade_plan: pro ? { name: pro.name, price: termPrice(pro, countryOf(c.req)), trial_days: pro.trial_days ?? null } : null,
     remaining_today: used === null ? Math.max(0, lim.per_day - (await usedToday(c.db, runs, c.now))) : Math.max(0, lim.per_day - used),
     limited,
   });
@@ -393,7 +400,7 @@ async function account(c: C): Promise<Response> {
   const apps = await accountProjects(c, a.account.id);
   return json(200, {
     account: accountJson(a.account),
-    plan: { id: access.plan.id, name: access.plan.name, price: access.plan.id === FREE.id ? null : priceText(access.plan, countryOf(c.req)), summary: access.plan.summary },
+    plan: { id: access.plan.id, name: access.plan.name, price: access.plan.id === FREE.id ? null : billedText(access.plan, b.billing_interval, countryOf(c.req)), summary: access.plan.summary },
     // why the account has its plan now: "paid", "comp" (GenClass's own grant), "open" (this server's PLAN_GATES), or null on Free
     access: access.source,
     // the plan the account works under through a team when it is better than its own (workingAccess), else null:

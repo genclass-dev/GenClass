@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<title>Charged twice</title>
+<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"></script>
+<h1>Your order</h1>
+<p>One tin of tea, $24</p>
+<button id="pay">Pay $24</button>
+<p id="status"></p>
+<script>
+  // The bug: the button stays on while the payment runs, so a double-click pays twice.
+  document.getElementById("pay").addEventListener("click", async () => {
+    const status = document.getElementById("status");
+    status.textContent = "Paying…";
+    const res = await fetch("/api/pay", { method: "POST" });
+    const { charges } = await res.json();
+    status.textContent = `Paid. The server charged you ${charges === 1 ? "once" : `${charges} times`}.`;
+  });
+  fetch("/api/new-order", { method: "POST" });
+</script>
+</html>

@@ -572,7 +572,7 @@ ${opt("analytics", "Visitor analytics", "Where shoppers come from, what they cli
 ${opt("mask", "Hide all text in recordings", "Recordings show every text as dots. Turn on if your pages show personal details.")}
 </s-section>
 <s-section heading="Privacy">
-<s-paragraph>Recordings and visitor analytics start only once a shopper allows analytics in your store's cookie banner, where one asks. GenClass never records visits from the EU, the UK, Switzerland or Quebec, and never runs on Shopify's checkout.</s-paragraph>
+<s-paragraph>Recordings and visitor analytics start only once a shopper allows analytics in your store's cookie banner, where one asks. GenClass never records visits from the EU, the EEA, the UK, Switzerland or Quebec, and never runs on Shopify's checkout.</s-paragraph>
 </s-section>
 <s-section heading="Theme">
 <div class="gc-row"><span class="gc-sub gc-grow">GenClass runs from an app embed in your theme. You can turn it off there at any time.</span><button class="gc-btn sec" type="button" id="theme">Open theme editor</button></div>
@@ -638,7 +638,8 @@ function planPage(nonce: string, v: AppView): string {
   const q = appQuery(v);
   const b = v.billing;
   const cur = b?.plan ?? STORE_PLANS[0]!;
-  const interval = b?.interval ?? "monthly";
+  // yearly first for a store that pays nothing yet (the owner, 2026-12-29); a paying store sees how it is billed
+  const interval = b?.interval ?? "yearly";
   const trial = Math.max(0, v.trialLeft ?? 0);
   const paid = cur.id !== "free";
   const lines: string[] = [];
@@ -712,7 +713,7 @@ const DEAL_JS = `
 const PLAN_JS = `
 (function(){
   var P = JSON.parse(document.getElementById("plancfg").textContent);
-  var iv = P.interval || "monthly", busy = false, wrap = document.querySelector(".gc-plans");
+  var iv = P.interval || "yearly", busy = false, wrap = document.querySelector(".gc-plans");
   try { var u = new URL(location.href); if (u.searchParams.has("charge_id")) { u.searchParams.delete("charge_id"); history.replaceState(history.state, "", u.pathname + u.search + u.hash); } } catch (e) {}
   function draw(){
     var nodes = document.querySelectorAll(".gc-price [data-m]");

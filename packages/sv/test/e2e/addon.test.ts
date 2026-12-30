@@ -5,8 +5,7 @@
 //   - applies the add-on a second time and checks that nothing changes;
 //   - runs the app's type check (`pnpm check`: svelte-check, in TypeScript or JSDoc);
 //   - builds the app, serves the production build and loads it once in Chromium: the runtime must be installed in
-//     the page (GenClass marks the fetch it wraps) and its model must load in a worker (downloaded from jsDelivr, as
-//     in a real app), the telemetry choice must be in <head>, no devtools overlay may be on the page, and
+//     the page (GenClass marks the fetch it wraps) and its model must load, the telemetry choice must be in <head>, no devtools overlay may be on the page, and
 //     the console must show no errors and no uncaught exceptions;
 //   - runs `genclass-runtime remove` from the installed runtime and checks that it takes out what the add-on wrote.
 // Two kinds: `observe` (defaults: observe, telemetry off, no hooks file before) and `guard` (guard, telemetry on,
@@ -122,7 +121,7 @@ test.concurrent.for(testCases)("@genclass/sv $kind.type $variant", async (testCa
   const { close } = await prepareServer({ cwd, page, buildCommand: "env -u NODE_ENV pnpm build" });
   ctx.onTestFinished(async () => await close());
 
-  // the runtime is installed in the page (it marks the fetch it wraps) and its model loads in a worker
+  // the runtime is installed in the page (it marks the fetch it wraps) and its model loads
   await page.waitForFunction(() => (window.fetch as typeof fetch & { __genclass?: boolean }).__genclass === true, null, { timeout: 20_000 });
   expect((await modelReady).text()).toContain(`Mode: ${testCase.kind.options[addon.id].mode}.`);
   const meta = await page.evaluate(() => document.head.querySelector('meta[name="genclass"]')?.getAttribute("content") ?? null);

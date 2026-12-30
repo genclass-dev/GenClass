@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
 import { handle } from "../src/collector.js";
 import { ownerOf, forgetOwner } from "../src/paid.js";
-import { pays, projectAccess } from "../src/plans.js";
+import { longRetention, pays, projectAccess } from "../src/plans.js";
 import { CUSTOM, linkRanges, planLines, STORE_PLANS, storePlanFor, testShop } from "../src/shopify/billing.js";
 import { call, ORIGIN, now, resetClock, setup, signedIn } from "./account-helpers.js";
 import { activeSub, APP, api, fakeShopify, open, SECRET, SHOP, tokenFor, type FakeShopify } from "./shopify-helpers.js";
@@ -32,6 +32,31 @@ function hook(env: any, sh: FakeShopify, topic: string, body: unknown) {
 }
 
 const planRow = (w: ReturnType<typeof setup2>, token: string) => w.sql.rows("SELECT plan, subscription_id, subscription_status, stripe_mode FROM projects WHERE token = ?", token)[0]!;
+
+describe("GenClass for Shopify: how long a store's data is kept (src/plans.ts longRetention)", () => {
+  it("past 90 days only for a store whose dashboard shows the year: Scale, Custom, and a pilot of one of them; not Grow", async () => {
+    const { w, token } = await store();
+    const kept = () => {
+      const l = longRetention(now(), "live")!;
+      return w.sql.db.prepare(`SELECT 1 AS x FROM projects WHERE token = ? AND token IN (${l.tokens})`).all(token, ...(l.params as string[])).length > 0;
+    };
+    const year = async () => linkRanges(await projectAccess(w.sql.api, { account_id: null, token }, w.env, now()), true).includes("1y");
+    const until = new Date(now().getTime() + 30 * 86_400_000).toISOString();
+    const seen: Record<string, boolean> = {};
+    for (const p of [...STORE_PLANS, CUSTOM]) {
+      w.sql.db.prepare("UPDATE projects SET plan = ?, subscription_id = 'gid://shopify/AppSubscription/1', subscription_status = 'active', current_period_end = ?, stripe_mode = 'shopify', comp_until = NULL, comp_plan = NULL WHERE token = ?").run(p.plan.id, until, token);
+      forgetOwner(token);
+      seen[p.id] = kept();
+      expect(kept(), p.id).toBe(await year());
+      w.sql.db.prepare("UPDATE projects SET plan = NULL, subscription_id = NULL, subscription_status = NULL, current_period_end = NULL, stripe_mode = NULL, comp_until = ?, comp_plan = ? WHERE token = ?").run(until, p.plan.id, token);
+      forgetOwner(token);
+      seen[`${p.id} pilot`] = kept();
+      expect(kept(), `${p.id} pilot`).toBe(await year());
+    }
+    // a pilot of "free" names no plan to grant, so it is GenClass's own grant (plans.ts grantPlan)
+    expect(seen).toEqual({ free: false, "free pilot": true, grow: false, "grow pilot": false, scale: true, "scale pilot": true, custom: true, "custom pilot": true });
+  });
+});
 
 describe("GenClass for Shopify (src/shopify/billing.ts): the plans", () => {
   it("sells Free, Grow and Scale with GenClass's own limits, in words that are true of the store's dashboard", () => {
@@ -67,6 +92,8 @@ describe("GenClass for Shopify (src/shopify/billing.ts): choosing a plan", () =>
     for (const n of ["Free", "Grow", "Scale"]) expect(html).toContain(`data-name="${n}"`);
     expect(html).toContain('data-m="$25" data-y="$250"');
     expect(html).toContain('data-m="$79" data-y="$790"');
+    // a store that pays nothing yet sees the year's price first (the owner, 2026-12-29)
+    expect(html).toContain('data-m="$25" data-y="$250">$250</span>');
     expect(html).toContain("Shopify bills paid plans on your Shopify invoice");
     expect(html).not.toContain("/account/billing");
   });

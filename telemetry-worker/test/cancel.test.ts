@@ -44,7 +44,7 @@ describe("GET /api/billing/cancel: what the popups say, before anything changes"
     const t = await paying();
     const r = await t.get();
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ ok: true, plan: "Pro", trial: false, ends: new Date(END * 1000).toISOString(), refund: null, discount: false, offer: { percent_off: 15, months: 6 } });
+    expect(await r.json()).toEqual({ ok: true, plan: "Pro", trial: false, ends: new Date(END * 1000).toISOString(), until: null, refund: null, discount: false, offer: { percent_off: 15, months: 6 } });
     expect(t.writes()).toEqual([]);
     expect(t.row()).toEqual({ plan: "pro", subscription_status: "active", cancel_at_period_end: 0 });
   });
