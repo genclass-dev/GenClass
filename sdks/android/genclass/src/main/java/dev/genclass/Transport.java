@@ -1,8 +1,8 @@
 // Files waiting to be sent, and sending them, one at a time, on the client's own thread.
 //
 // 2xx and any refusal but 408 and 429 end a file: a body the collector does not take will not be taken later. 429, 5xx
-// and no answer leave it for the next time, later each time, and not before the time the collector named. A file older
-// than 7 days goes unsent, and so do the oldest past 40, those that say how a run ended last of all.
+// and no answer leave it for the next time, later each time, and not before the time the collector named, an hour at
+// most. A file older than 7 days goes unsent, and so do the oldest past 40, those that say how a run ended last of all.
 
 package dev.genclass;
 
@@ -20,8 +20,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -52,20 +54,38 @@ final class Transport {
     keep(body, false);
   }
 
-  /** `end`: how a run ended is in it. It is sent before anything else, and kept when others have to go. */
-  void keep(JSONObject body, boolean end) throws IOException {
+  /** A report could not be written down: most likely the phone is full. */
+  static final class Full extends IOException {
+    Full(String s, Throwable t) {
+      super(s, t);
+    }
+  }
+
+  private static byte[] pack(JSONObject body) throws IOException {
     ByteArrayOutputStream b = new ByteArrayOutputStream(8192);
     try (OutputStream z = new GZIPOutputStream(b)) {
       z.write(body.toString().getBytes(StandardCharsets.UTF_8));
     }
-    if (b.size() > BYTES_MAX) return;
-    if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("no folder for reports");
+    return b.toByteArray();
+  }
+
+  /** `end`: how a run ended is in it. It is sent before anything else, and kept when others have to go. */
+  void keep(JSONObject body, boolean end) throws IOException {
+    byte[] b = pack(body);
+    if (b.length > BYTES_MAX) return;
+    if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new Full("no folder for reports", null);
     String name = String.format(Locale.ROOT, "%013d-%04d-%s", System.currentTimeMillis(), seq.incrementAndGet() % 10_000, Timing.hex(3));
     File part = new File(dir, name + ".part");
     try (FileOutputStream f = new FileOutputStream(part)) {
-      b.writeTo(f);
+      f.write(b);
+    } catch (IOException e) {
+      part.delete();
+      throw new Full("a report could not be written", e);
     }
-    if (!part.renameTo(new File(dir, name + (end ? END : ".gz")))) throw new IOException("a report could not be named");
+    if (!part.renameTo(new File(dir, name + (end ? END : ".gz")))) {
+      part.delete();
+      throw new Full("a report could not be named", null);
+    }
   }
 
   /**
@@ -88,7 +108,7 @@ final class Transport {
       Matcher m = TAKEN.matcher(f.getName());
       boolean taken = m.find();
       if (taken && now - ts <= AGE_MAX) {
-        if (Run.alive(Integer.parseInt(m.group(1)))) continue;
+        if (SENDING.contains(f.getName()) || Run.alive(Integer.parseInt(m.group(1)))) continue;
         // whoever took it is gone, and may not have sent it
         File free = new File(dir, f.getName().substring(0, m.start()));
         if (f.renameTo(free)) f = free;
@@ -108,6 +128,8 @@ final class Transport {
   }
 
   private static final Pattern TAKEN = Pattern.compile("\\.(\\d{1,9})$");
+  /** What this process is sending: after `stop` and `start` there are two of us for a moment. */
+  private static final Set<String> SENDING = Collections.synchronizedSet(new HashSet<>());
 
   private static long now() {
     return System.nanoTime() / 1_000_000;
@@ -132,60 +154,81 @@ final class Transport {
     for (File free : all) {
       if (ended && !free.getName().endsWith(END)) break;
       File f = new File(free.getPath() + "." + Process.myPid());
-      if (!free.renameTo(f)) continue;
-      int status = 0;
-      // half a minute, then twice as long each time, up to an hour
-      long wait = 30L << Math.min(failures, 7);
+      if (!SENDING.add(f.getName())) continue;
       try {
-        byte[] body = read(f);
-        // apps can ask Android to complain about traffic nobody claims
-        android.net.TrafficStats.setThreadStatsTag(0x6763);
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        try {
-          c.setConnectTimeout(10_000);
-          c.setReadTimeout(15_000);
-          c.setUseCaches(false);
-          c.setInstanceFollowRedirects(false);
-          c.setRequestMethod("POST");
-          c.setDoOutput(true);
-          c.setFixedLengthStreamingMode(body.length);
-          c.setRequestProperty("content-type", "application/json");
-          c.setRequestProperty("content-encoding", "gzip");
-          c.setRequestProperty("authorization", "Bearer " + key);
-          try (OutputStream o = c.getOutputStream()) {
-            o.write(body);
-          }
-          status = c.getResponseCode();
-          String after = c.getHeaderField("retry-after");
-          if (after != null && after.matches("\\d{1,6}")) wait = Math.max(wait, Long.parseLong(after));
-          // read to its end and closed: the connection is used again for the next file, and nothing is left open
-          try (InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream()) {
-            if (in != null) read(in, 65_536);
-          }
-        } catch (IOException e) {
-          c.disconnect();
-          if (status == 0) throw e;
-        } finally {
-          android.net.TrafficStats.clearThreadStatsTag();
+        if (!free.renameTo(f)) continue;
+        long wait = post(read(f));
+        if (wait > 0) {
+          f.renameTo(free);
+          return wait;
         }
-        Client.say("sent " + body.length + " bytes, answered " + status);
-      } catch (Exception e) {
-        Client.say("not sent, will try again: " + e);
-      }
-      if ((status >= 200 && status < 300) || (status >= 400 && status < 500 && status != 429 && status != 408)) {
         f.delete();
-        failures = 0;
-      } else {
+      } catch (IOException e) {
+        // gone, or not to be read: the next ones are not
         f.renameTo(free);
-        failures++;
-        unreachable = status == 0;
-        // not every phone at the same moment
-        wait = Math.min(Math.max(wait, 5), 3600) * 1000 + Timing.chance.nextInt(5000);
-        notBefore = now() + wait;
-        return wait;
+        Client.say("not read: " + e);
+      } finally {
+        SENDING.remove(f.getName());
       }
     }
     return 0;
+  }
+
+  /** Sends one that is in no file. Returns how long to wait before the next try, 0 when it is done with. */
+  long send(JSONObject body) throws IOException {
+    return now() < notBefore ? notBefore - now() : post(pack(body));
+  }
+
+  /** One request. Returns 0 when the server took it or never will, else how long to wait before the next try. */
+  private long post(byte[] body) {
+    int status = 0;
+    // half a minute, then twice as long each time, up to an hour
+    long wait = 30L << Math.min(failures, 7);
+    try {
+      // apps can ask Android to complain about traffic nobody claims
+      android.net.TrafficStats.setThreadStatsTag(0x6763);
+      HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+      try {
+        c.setConnectTimeout(10_000);
+        c.setReadTimeout(15_000);
+        c.setUseCaches(false);
+        c.setInstanceFollowRedirects(false);
+        c.setRequestMethod("POST");
+        c.setDoOutput(true);
+        c.setFixedLengthStreamingMode(body.length);
+        c.setRequestProperty("content-type", "application/json");
+        c.setRequestProperty("content-encoding", "gzip");
+        c.setRequestProperty("authorization", "Bearer " + key);
+        try (OutputStream o = c.getOutputStream()) {
+          o.write(body);
+        }
+        status = c.getResponseCode();
+        String after = c.getHeaderField("retry-after");
+        if (after != null && after.matches("\\d{1,6}")) wait = Math.max(wait, Long.parseLong(after));
+        // read to its end and closed: the connection is used again for the next file, and nothing is left open
+        try (InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream()) {
+          if (in != null) read(in, 65_536);
+        }
+      } catch (IOException e) {
+        c.disconnect();
+        if (status == 0) throw e;
+      } finally {
+        android.net.TrafficStats.clearThreadStatsTag();
+      }
+      Client.say("sent " + body.length + " bytes, answered " + status);
+    } catch (Exception e) {
+      Client.say("not sent, will try again: " + e);
+    }
+    if ((status >= 200 && status < 300) || (status >= 400 && status < 500 && status != 429 && status != 408)) {
+      failures = 0;
+      return 0;
+    }
+    failures++;
+    unreachable = status == 0;
+    // not every phone at the same moment
+    wait = Math.min(Math.max(wait, 5), 3600) * 1000 + Timing.chance.nextInt(5000);
+    notBefore = now() + wait;
+    return wait;
   }
 
   static byte[] read(File f) throws IOException {

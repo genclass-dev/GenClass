@@ -37,6 +37,8 @@ final class Run {
   int pid;
   long started, beat, memory;
   boolean active, ended, crashed, errored, debugged;
+  /** Somebody opened the app: only then does its end count for a session. */
+  volatile boolean visit;
   private final Crumb[] crumbs = new Crumb[CRUMBS];
   private int next;
   private ByteBuffer to;
@@ -71,7 +73,7 @@ final class Run {
     to.putLong(8, started);
     to.putLong(16, beat);
     to.putLong(24, memory);
-    to.put(32, (byte) ((active ? 1 : 0) | (ended ? 2 : 0) | (crashed ? 4 : 0) | (errored ? 8 : 0) | (debugged ? 16 : 0)));
+    to.put(32, (byte) ((active ? 1 : 0) | (ended ? 2 : 0) | (crashed ? 4 : 0) | (errored ? 8 : 0) | (debugged ? 16 : 0) | (visit ? 32 : 0)));
     string(SID, 64, sid);
     string(RELEASE, 128, release);
     string(ENVIRONMENT, 64, environment);
@@ -173,6 +175,7 @@ final class Run {
     r.crashed = (is & 4) != 0;
     r.errored = (is & 8) != 0;
     r.debugged = (is & 16) != 0;
+    r.visit = (is & 32) != 0;
     r.sid = string(b, SID, 64);
     r.release = string(b, RELEASE, 128);
     r.environment = string(b, ENVIRONMENT, 64);

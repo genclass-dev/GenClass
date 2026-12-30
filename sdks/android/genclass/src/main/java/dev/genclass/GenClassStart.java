@@ -27,6 +27,7 @@ public final class GenClassStart extends ContentProvider {
         return false;
       }
       GenClass.Options o = new GenClass.Options();
+      o.manifest = true;
       o.endpoint = m.getString("dev.genclass.endpoint", o.endpoint);
       o.environment = m.getString("dev.genclass.environment");
       o.service = m.getString("dev.genclass.service");

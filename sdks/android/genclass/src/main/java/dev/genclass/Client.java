@@ -334,10 +334,9 @@ final class Client {
       JSONObject x = describe(e).put("level", "fatal").put("handled", false).put("ts", ts).put("first", true);
       place(x);
       // by itself, before anything else: what else waits may be too much for the memory there is, or for one report
-      transport.keep(
-          head(run.release, run.environment).put("errors", new JSONArray().put(x))
-              .put("sessions", new JSONArray().put(new JSONObject().put("sid", run.sid).put("status", "crashed").put("ts", ts))),
-          true);
+      JSONObject alone = head(run.release, run.environment).put("errors", new JSONArray().put(x));
+      if (run.visit) alone.put("sessions", new JSONArray().put(new JSONObject().put("sid", run.sid).put("status", "crashed").put("ts", ts)));
+      transport.keep(alone, true);
       run.crashed = run.ended = true;
       run.save();
       if (ts - run.started < 10_000) early.createNewFile();
@@ -374,6 +373,10 @@ final class Client {
           later = true;
           continue;
         }
+      } catch (Transport.Full e) {
+        // no room to write it down: it stays as it is, for the next start
+        lost("a run that is over", e);
+        continue;
       } catch (Throwable t) {
         // one that cannot be read must not stand before the others for ever
         lost("a run that is over", t);
@@ -396,6 +399,8 @@ final class Client {
   private boolean ended(Run r, File d, boolean again) throws Exception {
     Exits.End how = Exits.of(this, r, new File(d, "freeze"));
     if (how.wait && !again) return true;
+    // a push message or a job that failed is an error, but nobody had opened the app
+    if (!r.visit) how.status = null;
     JSONObject b = head(r.release, r.environment);
     if (how.error != null) b.put("errors", new JSONArray().put(how.error));
     if (how.status != null) b.put("sessions", new JSONArray().put(new JSONObject().put("sid", r.sid).put("status", how.status).put("ts", how.ts)));
@@ -493,7 +498,7 @@ final class Client {
         run.errored = true;
         run.save();
         e.put("first", true);
-        waiting.session("errored", e.optLong("ts"));
+        if (run.visit) waiting.session("errored", e.optLong("ts"));
       }
       waiting.errors.put(e);
     }
@@ -595,15 +600,20 @@ final class Client {
 
   // ---- the app comes and goes (on its main thread)
 
+  /** Its process was started for a screen: an end before that one is there is a visit's too. */
+  void opening() {
+    run.visit = true;
+  }
+
   void active() {
-    run.active = true;
+    run.active = run.visit = true;
     run.beat = System.currentTimeMillis();
     run.save();
     if (freezes != null) freezes.set(true);
     q.execute(() -> {
       try {
         // a start for a push message or a job in the background is no visit
-        if (!visited) waiting.session("ok", run.started);
+        if (!visited) waiting.session(run.errored ? "errored" : "ok", run.started);
         visited = true;
         // back after half an hour is a new session
         if (leftAt > 0 && System.currentTimeMillis() - leftAt > 30 * 60_000) {
@@ -661,6 +671,9 @@ final class Client {
     }
   }
 
+  /** What could not be written down for want of room. On q. */
+  private JSONObject unkept;
+
   private void flush() {
     synchronized (timer) {
       if (next != null) next.cancel(false);
@@ -668,14 +681,20 @@ final class Client {
     }
     try {
       name();
-      JSONObject b = waiting.take();
-      if (b != null) transport.keep(b);
+      if (unkept == null) unkept = waiting.take();
+      if (unkept != null) transport.keep(unkept);
+      unkept = null;
     } catch (Throwable t) {
       // no room for one more: what is there already still goes, and makes some
       lost("keep", t);
     }
     try {
       long again = transport.send();
+      if (unkept != null) {
+        // never written down, so it goes from memory; not again and again when there is no network either
+        if (again == 0) again = transport.send(unkept);
+        if (again == 0) unkept = null;
+      }
       // while nobody uses the app, what could not be sent waits in its file: trying costs the phone's battery
       if (again > 0 && run.active) flushWithin(Math.max(1000, again));
     } catch (Throwable t) {

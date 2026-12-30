@@ -46,7 +46,17 @@
     ["the clinic can't open and won't close", "the clinic can't open and won't close"],
     ["Index 4 out of bounds for length 3", "Index 4 out of bounds for length 3"],
     ["Unexpectedly found nil while unwrapping an Optional value", "Unexpectedly found nil while unwrapping an Optional value"],
-    ["-[__NSCFString foo]: unrecognized selector sent to instance", "-[__NSCFString foo]: unrecognized selector sent to instance"]
+    ["-[__NSCFString foo]: unrecognized selector sent to instance", "-[__NSCFString foo]: unrecognized selector sent to instance"],
+    ["Could not save note 'what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note '", "Could not save note [text]"],
+    ["Could not save note `what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note `", "Could not save note [text]"],
+    ["Notiz «what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note »", "Notiz [text]"],
+    ["Value what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note what Mara wrote in the note  of type java.lang.String cannot be converted to JSONObject", "Value [text]"],
+    ["No patient with class \"Mara Lind\"", "No patient with class [text]"],
+    ["For input string: \"12 my secret plan\"", "For input string: [text]"],
+    ["failed to connect to api.example.com/203.0.113.7 (port 443) from /192.168.1.23 (port 41234) after 10000ms", "failed to connect to api.example.com/[ip] (port 443) from /[ip] (port 41234) after 10000ms"],
+    ["failed to connect to api.example.com/2001:db8::7 (port 443) from /2001:db8:1::23 (port 41234)", "failed to connect to api.example.com/[ip] (port 443) from /[ip] (port 41234)"],
+    ["Failed to connect to maras-macbook.local/192.168.1.5:8080", "Failed to connect to [local]/[ip]:8080"],
+    ["Failed to connect to /10.0.2.2:8080", "Failed to connect to /[ip]:8080"]
   ],
   "text": [
     ["no clinic for ada@example.com", "no clinic for [email]"],
@@ -71,7 +81,12 @@
     ["version 8.2.1 of 9.1.0", "version 8.2.1 of 9.1.0"],
     ["call 416.555.0199 on build 10.0.19045.3803", "call [number] on build 10.0.19045.3803"],
     ["12.3456789 for 12345678-1234-4abc-8def-1234567890ab", "12.3456789 for 12345678-1234-4abc-8def-1234567890ab"],
-    ["2026-12-29 05:38:11.123 took 3", "2026-12-29 05:38:11.123 took 3"]
+    ["2026-12-29 05:38:11.123 took 3", "2026-12-29 05:38:11.123 took 3"],
+    ["Invalid API key: sk_example_12ab", "Invalid API key: [hidden]"],
+    ["the private key: abc123 was refused", "the private key: [hidden] was refused"],
+    ["sent Bearer abcdef0123456789 to it", "sent Bearer [hidden] to it"],
+    ["bearer authentication is off", "bearer authentication is off"],
+    ["GenClass 1.2.3.4 for com.android.internal.os", "GenClass 1.2.3.4 for com.android.internal.os"]
   ],
   "route": [
     ["/bookings/1234/notes", "/bookings/:id/notes"],
@@ -85,7 +100,10 @@
     ["/api/find-a-time", "/api/find-a-time"],
     ["/api/trpc/user.byId", "/api/trpc/user.byId"],
     ["/v1.2/index.html", "/v1.2/index.html"],
-    ["", "/"]
+    ["", "/"],
+    ["/invite/dQw4w9WgXcQ", "/invite/:id"],
+    ["/auth/oauth2Callback", "/auth/oauth2Callback"],
+    ["/step2Confirm/getUserById", "/step2Confirm/getUserById"]
   ],
   "host": [
     ["api.example.com", "api.example.com"],

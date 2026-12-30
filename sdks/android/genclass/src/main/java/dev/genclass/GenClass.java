@@ -27,6 +27,8 @@ public final class GenClass {
 
   /** Every option has a default that is right for most apps. */
   public static final class Options {
+    /** Started by the manifest's key, which is before any screen. */
+    boolean manifest;
     /** Where reports go. */
     public String endpoint = "https://genclass.dev/api";
     /** The version, as {@code name@version+build}. From the app's manifest when null. */

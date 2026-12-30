@@ -2,6 +2,7 @@ package dev.genclass;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
@@ -12,6 +13,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
 import org.json.JSONObject;
 import org.junit.After;
@@ -28,6 +31,7 @@ public class TransportTest {
   private ServerSocket server;
   private volatile int answer = 202;
   private volatile String after;
+  private volatile CountDownLatch slow;
   private String at;
   private File dir;
 
@@ -66,6 +70,7 @@ public class TransportTest {
     byte[] body = new byte[length];
     in.readFully(body);
     got.add(new String(Transport.read(new GZIPInputStream(new ByteArrayInputStream(body)), 1 << 20), "UTF-8"));
+    if (slow != null) slow.await(5, TimeUnit.SECONDS);
     String said = "{\"dropped\":[\"spans\"]}";
     x.getOutputStream().write(("HTTP/1.1 " + answer + " x\r\ncontent-length: " + said.length() + "\r\nconnection: close\r\n" + (after == null ? "" : "retry-after: " + after + "\r\n") + "\r\n" + said).getBytes("UTF-8"));
     x.getOutputStream().flush();
@@ -153,6 +158,44 @@ public class TransportTest {
     assertEquals(0, t.send());
     assertEquals(1, got.size());
     assertEquals(0, waiting());
+  }
+
+  @Test
+  public void aSecondStartLeavesAloneWhatTheFirstIsStillSending() throws Exception {
+    new Transport(at, "gc_key", dir).keep(body(1));
+    slow = new CountDownLatch(1);
+    Thread first = new Thread(() -> new Transport(at, "gc_key", dir).send());
+    first.start();
+    for (int i = 0; i < 500 && got.isEmpty(); i++) Thread.sleep(10);
+    assertEquals(1, got.size());
+    assertEquals(0, new Transport(at, "gc_key", dir).send());
+    slow.countDown();
+    first.join(5000);
+    assertEquals("[{\"n\":1}]", got.toString());
+    assertEquals(0, waiting());
+  }
+
+  @Test
+  public void aFullPhoneSaysSoAndLeavesNothingHalfWritten() throws Exception {
+    Transport t = new Transport(at, "gc_key", dir);
+    assertTrue(dir.mkdirs() && dir.setWritable(false));
+    try {
+      t.keep(body(1), true);
+      fail("kept without a place for it");
+    } catch (Transport.Full e) {
+      // as it should
+    } finally {
+      dir.setWritable(true);
+    }
+    assertEquals(0, waiting());
+    // what has no file goes from memory, and waits as the others do
+    assertEquals(0, t.send(body(2)));
+    assertEquals("[{\"n\":2}]", got.toString());
+    answer = 503;
+    after = "60";
+    near(60_000, t.send(body(3)));
+    assertTrue(t.send(body(3)) > 55_000);
+    assertEquals(2, got.size());
   }
 
   @Test

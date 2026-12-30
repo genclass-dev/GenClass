@@ -33,9 +33,13 @@ final class Lifecycle implements Application.ActivityLifecycleCallbacks, Compone
     // started for a screen, not for a job, a push message or a widget
     ActivityManager.RunningAppProcessInfo me = new ActivityManager.RunningAppProcessInfo();
     ActivityManager.getMyMemoryState(me);
-    opening = me.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
-    // started from code while a screen is already there, after a question about consent for one: no activity will say so
-    if (opening) {
+    // nor because another app on screen uses a provider or a service of this one, which counts as much for Android
+    opening = me.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        && me.importanceReasonCode == ActivityManager.RunningAppProcessInfo.REASON_UNKNOWN;
+    if (opening) client.opening();
+    // started from code while a screen is already there, after a question about consent for one: no activity will say so.
+    // The manifest's start comes before any screen
+    if (opening && !client.options.manifest) {
       new Handler(Looper.getMainLooper()).post(() -> {
         if (shown.isEmpty() && client == Client.shared) client.active();
       });
@@ -71,7 +75,9 @@ final class Lifecycle implements Application.ActivityLifecycleCallbacks, Compone
   @Override
   public void onActivityStopped(Activity a) {
     // turning the phone makes the activity again: the app did not go anywhere
-    if (shown.remove(a) && shown.isEmpty() && !a.isChangingConfigurations()) client.background();
+    // also for one that was there before GenClass: its start was not seen
+    shown.remove(a);
+    if (shown.isEmpty() && !a.isChangingConfigurations()) client.background();
   }
 
   /** {@code BookingActivity} is {@code Booking}. Activities keep their names in a release build: the manifest has them. */
@@ -92,7 +98,10 @@ final class Lifecycle implements Application.ActivityLifecycleCallbacks, Compone
   public void onActivityCreated(Activity a, Bundle b) {}
 
   @Override
-  public void onActivityPaused(Activity a) {}
+  public void onActivityPaused(Activity a) {
+    // it was there before GenClass: the next one to come is not the app opening
+    if (!shown.contains(a)) opening = false;
+  }
 
   @Override
   public void onActivitySaveInstanceState(Activity a, Bundle b) {}
