@@ -158,7 +158,7 @@ describe("a failed write is sent again where that cannot hurt", () => {
   it("nor again once a repeat itself may have been done", async () => {
     const a = app();
     await a.reads("/api/items/1", ITEM);
-    a.on("PUT", "/api/items/1", (_h, n) => ({ ...(n === 1 ? BAD : { status: 504 }), body: { n } }));
+    a.on("PUT", "/api/items/1", (_h, n) => ({ ...(n === 1 ? BAD : { status: 503 }), body: { n } }));
     const x = a.go("PUT", "/api/items/1", { name: "b" });
     await a.clock.advance(10_000);
     expect([a.hits.length, x.status, x.body]).toEqual([2, 503, { n: 1 }]);
@@ -350,6 +350,130 @@ describe("whether the server did it is not known: GenClass looks before it sends
     expect(x.a.decider.calls.map((c) => c.trigger)).toEqual((await shop({ headers: { "idempotency-key": "k" } })).a.decider.calls.map((c) => c.trigger));
     const own = [...(x.a.rt as unknown as { ops: { byId: Map<number, { method?: string; genclass?: boolean }> } }).ops.byId.values()].filter((o) => o.method === "GET");
     expect(own.map((o) => !!o.genclass)).toEqual([false, true]);
+  });
+
+  it("a second gateway's error: the write itself may be what breaks the server, each time after its mail", async () => {
+    for (const status of [502, 503, 520]) {
+      const x = await shop({ fail: { status, body: {} }, bad: 9, ms: 12_000 });
+      expect([status, x.looks, x.writes, x.r.status]).toEqual([status, 1, 2, status]);
+    }
+  });
+
+  it("the server took nothing on, and then its gateway broke: nobody asked about a look, so it ends there", async () => {
+    const a = app();
+    await a.reads("/api/items/1", ITEM);
+    a.on("PUT", "/api/items/1", (_h, n) => (n === 1 ? BAD : { status: 502, body: {} }));
+    const x = a.go("PUT", "/api/items/1", { name: "b" });
+    await a.clock.advance(10_000);
+    expect([a.hits.length, x.status, a.numbers()["w.look"]]).toEqual([2, 503, undefined]);
+  });
+
+  it("a line that breaks after a long time was cut by a time limit: the server may still be at it", async () => {
+    const x = await shop({ fail: { error: "network", latency: 11_000 }, ms: 40_000 });
+    expect([x.looks, x.writes, x.why]).toEqual([0, 1, "a PATCH may have been done already"]);
+  });
+
+  /** An app that read `seen` in this order, and whose server does what it is told and then breaks the line. */
+  async function twice(seen: [string, unknown][], write: [string, string, unknown?], then: (path: string, n: number) => Reply = () => ({ status: 200, body: {} }), more: Record<string, unknown> = {}, init: RequestInit = {}) {
+    const a = app("retry", {}, more);
+    const gets: string[] = [];
+    const at = (url: string) => new URL(url, "http://app.test").pathname;
+    for (const [path, body] of seen) {
+      a.on("GET", at(path), () => (gets.push(path), { status: 200, body, latency: 5 }));
+      void a.fetch(path);
+      await a.clock.advance(50);
+    }
+    gets.length = 0;
+    a.on(write[0], at(write[1]), (_h, n) => (n === 1 ? { error: "network" } : then(write[1], n)));
+    a.go(write[0], write[1], write[2], init);
+    await a.clock.advance(6000);
+    return { a, gets, writes: sent(a, write[0]).length, why: a.why() };
+  }
+
+  it("a list of the same name that belongs to something else says nothing: another team's members", async () => {
+    const TEAM = [{ id: "u7", role: "viewer" }, { id: "u8", role: "viewer" }];
+    for (const w of [["PATCH", "/teams/b/members/u7", { role: "admin" }], ["DELETE", "/teams/b/members/u7"]] as [string, string, unknown?][]) {
+      const other = await twice([["/teams/a/members", TEAM]], w);
+      expect([other.gets, other.writes]).toEqual([[], 1]);
+      const both = await twice([["/teams/b/members", TEAM], ["/teams/a/members", TEAM]], w);
+      expect([both.gets, both.writes]).toEqual([["/teams/b/members"], 2]);
+    }
+  });
+
+  it("the write's login goes nowhere but where the write went, and no look goes to another origin", async () => {
+    const auth = { headers: { authorization: "Bearer t" } };
+    const cdn = await twice([["https://cdn.partner.example/products", [ITEM, { id: 2, name: "z" }]]], ["PATCH", "/api/products/1", { name: "b" }], undefined, {}, auth);
+    expect([cdn.a.raw.length, cdn.writes]).toEqual([2, 1]);
+    const own = await twice([["http://api.app.test/items/1", ITEM]], ["PATCH", "http://api.app.test/items/1", { name: "b" }], undefined, { requests: { crossOrigin: { own: ["api.app.test"] } } }, auth);
+    expect([own.a.raw.length, own.why]).toEqual([2, "a PATCH may have been done already"]);
+  });
+
+  it("a protected address is not read again", async () => {
+    const x = await twice([["/api/queue", [ITEM, { id: 2, name: "z" }]]], ["PATCH", "/api/queue/1", { name: "b" }], undefined, { requests: { protect: [/\/api\/queue$/] } });
+    expect([x.gets, x.writes]).toEqual([[], 1]);
+  });
+
+  it("at its own address all of the answer counts, also around an object with an id in it", async () => {
+    let me: Record<string, unknown> = { name: "Ann", company: { id: 3, name: "Acme" } };
+    const a = app();
+    a.on("GET", "/api/me", () => ({ status: 200, body: me, latency: 5 }));
+    a.on("PATCH", "/api/me", (h) => ((me = { ...me, ...JSON.parse(h.body) }), { error: "network" }));
+    void a.fetch("/api/me");
+    await a.clock.advance(50);
+    a.go("PATCH", "/api/me", { name: "Anna" });
+    await a.clock.advance(6000);
+    expect(sent(a, "PATCH").length).toBe(1);
+  });
+
+  it("an answer with two lists, or a list that shows only the beginning of the text that is changed, says nothing; the thing's own address does", async () => {
+    const LONG = "The order of the second customer was late again";
+    const board = await twice([["/api/cards", { columns: [{ id: 1, name: "To do" }], cards: [{ id: 1, name: "a" }] }]], ["PATCH", "/api/cards/1", { name: "b" }]);
+    expect([board.gets, board.writes]).toEqual([[], 1]);
+    for (const [shown, now] of [["The order of…", LONG], ["The order of the second customer", LONG]]) {
+      const list: [string, unknown] = ["/api/notes", [{ id: 1, text: shown }, { id: 2, text: "z" }]];
+      const only = await twice([list], ["PATCH", "/api/notes/1", { text: now }]);
+      expect([shown, only.gets, only.writes]).toEqual([shown, [], 1]);
+      const own = await twice([["/api/notes/1", { id: 1, text: "The order of the first customer" }], list], ["PATCH", "/api/notes/1", { text: now }]);
+      expect([shown, own.gets, own.writes]).toEqual([shown, ["/api/notes/1"], 2]);
+    }
+  });
+
+  it("what a store on the way kept says nothing, and with a service worker nothing can be trusted", async () => {
+    const x = await shop({ look: (s) => ({ status: 200, body: s, headers: { age: "12" } }) });
+    expect([x.looks, x.writes, x.r.error]).toEqual([1, 1, "TypeError"]);
+    const fresh = await shop({ look: (s) => ({ status: 200, body: s, headers: { age: "0" } }) });
+    expect([fresh.looks, fresh.writes]).toEqual([1, 2]);
+    const a = app("retry", { navigator: { onLine: true, serviceWorker: { controller: {} } } });
+    await a.reads("/api/items/1", ITEM);
+    a.on("PATCH", "/api/items/1", () => ({ error: "network" }));
+    a.go("PATCH", "/api/items/1", { name: "b" });
+    await a.clock.advance(6000);
+    expect([a.hits.length, a.why()]).toEqual([1, "a PATCH may have been done already"]);
+  });
+
+  it("what the app put around its fetch does not hear of the look", async () => {
+    const a = app();
+    const g = a.rt as unknown as { global: { fetch: typeof fetch } };
+    const inner = g.global.fetch;
+    const heard: string[] = [];
+    g.global.fetch = async (u: RequestInfo | URL, i?: RequestInit) => {
+      const r = await inner(u, i);
+      heard.push(`${i?.method ?? "GET"} ${r.status}`);
+      return r;
+    };
+    let reads = 0;
+    a.on("GET", "/api/items/1", () => (reads++ ? { status: 401, body: {} } : { status: 200, body: ITEM }));
+    a.on("PATCH", "/api/items/1", () => ({ status: 502, body: {} }));
+    void g.global.fetch("/api/items/1");
+    await a.clock.advance(50);
+    void g.global.fetch("/api/items/1", { method: "PATCH", body: '{"name":"b"}' });
+    await a.clock.advance(6000);
+    expect([reads, heard]).toEqual([2, ["GET 200", "PATCH 502"]]);
+  });
+
+  it("a look that nobody waits for any more is broken off", async () => {
+    const x = await shop({ look: (s) => ({ status: 200, body: s, latency: 60_000 }), ms: 20_000 });
+    expect((x.a.raw.at(-1)!.init.signal as AbortSignal).aborted).toBe(true);
   });
 });
 

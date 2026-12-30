@@ -31,9 +31,14 @@ const PAUSE_MS = 400;
 /**
  * After these the app's server may never have seen the write, and whether it did is looked up: a line that broke, a gateway
  * without a server behind it. Not after a time limit (504, 408): the server may still be at it. Not after a 500: the
- * app's own code ran, and may have sent its mail before it broke.
+ * app's own code ran, and may have sent its mail before it broke. (Behind some gateways that is a 502 as well, which nothing
+ * here can tell: so never twice, see LOOK_AGAIN.)
  */
 const LOOK = /^(0|50[23]|52[0-3])$/;
+/** Nor after a second gateway's error: the write itself may be what breaks the server, each time after its mail. */
+const LOOK_AGAIN = /^(0|52[1-3])$/;
+/** A line that breaks later than this was cut by a time limit on the way. */
+const CUT_MS = 10_000;
 /** Such a write is given this long on the server, or twice the time that it usually takes there. */
 const WORK_MS = 1000;
 /** (More brought nothing in the visits, and the app waits.) */
@@ -141,8 +146,8 @@ interface Rec extends Sent {
   refused?: boolean;
   /** The last answer does not say whether it was done, but a look can. */
   unsure?: boolean;
-  /** Where the app had read the thing. */
-  from?: string;
+  /** Where a look can be taken, the thing as the app had read it there, and all that is compared. */
+  look?: { url: string; list: boolean; x: Obj; all: string };
   /** The app sent it again by itself. */
   redone?: boolean;
   /** A repeat went through then. */
@@ -256,8 +261,11 @@ export class Writes implements Sense {
   private vain = new Map<string | undefined, number>();
   private unhear: () => void;
 
-  /** `rt`: what GenClass itself sends goes out in its `runAsGenClass`: recorded as its own, and never asked about. */
-  constructor(readonly host: SenseHost, private readonly rt?: { runAsGenClass<T>(name: string, f: () => T): T }) {
+  /**
+   * `rt`: what GenClass itself sends goes out in its `runAsGenClass`: recorded as its own, and never asked about. (With the
+   * fetch as it was at the start: what the app put around it since then, such as a sign-out at a 401, is not for a look.)
+   */
+  constructor(readonly host: SenseHost, private readonly rt?: { runAsGenClass<T>(name: string, f: () => T): T; isCrossOrigin(url: string): boolean; readonly pageFetch?: typeof fetch | undefined }) {
     const g = host.global as unknown as EventTarget;
     for (const t of DOM) g.addEventListener?.(t, this.heard, /down/.test(t));
     this.unhear = host.env.events.onEvent((e) => {
@@ -410,7 +418,7 @@ export class Writes implements Sense {
         this.count(r, 1, 0);
       }
       const how = { status: f.kind === "http" ? f.status! : 0, after: f.after };
-      this.told(r, how);
+      this.told(r, how, (op.end ?? this.host.clock.now()) - op.start);
       const wait = f.kind === "timeout" ? undefined : soon(how);
       const why = !req.replayable ? "the request body cannot be replayed" : wait === undefined ? "not after such an answer" : (this.barred(r) ?? this.unsafe(r));
       const [n, m] = this.known.get(req.signature) ?? [0, 0];
@@ -420,10 +428,10 @@ export class Writes implements Sense {
     return look ?? no("not possible here");
   }
 
-  /** What an answer says about whether the write was done. */
-  private told(r: Rec, o: Outcome): void {
+  /** What an answer that took `ms` says about whether the write was done; `again`: that of a repeat (the model was asked with or without a look). */
+  private told(r: Rec, o: Outcome, ms: number, again = false): void {
     r.refused = refused(o);
-    r.unsure = !r.refused && LOOK.test(`${o.status || 0}`);
+    r.unsure = !r.refused && (!again || !!r.unsure) && (again ? LOOK_AGAIN : LOOK).test(`${o.status || 0}`) && (!!o.status || ms < CUT_MS);
   }
 
   /** It is sent again only after a look. */
@@ -465,7 +473,21 @@ export class Writes implements Sense {
     if (req.headers?.some((h) => h.startsWith("if-"))) return "it holds only for the version it was made for";
     if (this.keyOf(r) !== undefined || asks(r)) return null;
     if (fieldsOf(r).some(([k]) => RELATIVE.test(k))) return "it says by how much, not to what";
-    return (r.refused || (r.unsure && this.rt)) && (req.method === "DELETE" ? this.gives(r) : this.absolute(r)) ? null : `a ${req.method} may have been done already`;
+    const x = r.refused ? this.was(r) : r.unsure ? this.where(r) : null;
+    return x && (req.method === "DELETE" ? this.gives(r, x) : this.absolute(r, x)) ? null : `a ${req.method} may have been done already`;
+  }
+
+  /**
+   * The thing as the place shows it that a look would read, null where none can be trusted: on another origin (cookies go there
+   * only when the app says so), with a service worker that may answer from its own store, or in a list that shows only the
+   * beginning of a text that is changed.
+   */
+  private where(r: Rec): Obj | null {
+    this.was(r);
+    const l = r.look;
+    const nav = this.host.global.navigator as Navigator | undefined;
+    if (!l || !this.rt?.pageFetch || this.rt.isCrossOrigin(r.req.url) || nav?.serviceWorker?.controller) return null;
+    return l.list && Object.entries(sentIn(r, l.x) ?? {}).some(([k, v]) => excerpt(l.x[k], v)) ? null : l.x;
   }
 
   /** Whether a write says by how much (`by`), and whether it says what it is to be (`sets`, as far as its endpoint showed). */
@@ -480,15 +502,13 @@ export class Writes implements Sense {
   }
 
   /** A DELETE of one thing the app had read, by its name (not by its place in the list, not so many of it). */
-  private gives(r: Rec): boolean {
-    const x = this.was(r);
+  private gives(r: Rec, x: Obj | null): boolean {
     return !!x && !query(r.req.url) && !r.body() && String(idOf(x)) === cut(at(r.req))[1];
   }
 
   /** All that is sent is a new value of a field the app had read, and something is new. */
-  private absolute(r: Rec): number | undefined {
+  private absolute(r: Rec, x = this.was(r)): number | undefined {
     if (!/^(PUT|PATCH)$/.test(r.req.method) || query(r.req.url)) return undefined;
-    const x = this.was(r);
     const o = sentIn(r, x);
     return x && o && sets(x, o) && Object.keys(o).some((k) => text(x[k]) !== text(o[k])) ? 1 : undefined;
   }
@@ -514,12 +534,18 @@ export class Writes implements Sense {
     const a = at(r.req);
     const [up] = cut(a);
     let last: Obj | null | undefined;
+    let best = 1;
     for (const [url, s] of this.seen) {
       if ((since ? s.op.start < r.op.start : s.op.end! > r.op.start) || !(url === a || url === up || (!since && cut(url)[1] === cut(up)[1]))) continue;
       const x = inAnswer(a, url, s.text!());
       if (x === undefined || (x === null && !since)) continue;
       last = x;
-      if (!since) r.from = s.req.url;
+      // (a look goes to its own address first, or to the list right above it: /teams/a/members says nothing about /teams/b/members/7)
+      const near = url === a ? 2 : +(url === up);
+      const all = !since && x && near >= best && !s.op.scope?.protected && shown(a, url, s.text!());
+      if (!all) continue;
+      best = near;
+      r.look = { url: s.req.url, list: near < 2, x: x!, all };
     }
     return last;
   }
@@ -527,20 +553,24 @@ export class Writes implements Sense {
   /** Read again what the app had read: why the write must not be sent, or undefined where nothing of it was done. */
   private async done(l: Loop, ms: number): Promise<string | undefined> {
     const { r } = l;
-    const was = this.was(r);
+    const { url, all } = r.look!;
     // (with the login the write had; what says something about a body or a version is the write's own)
     const headers = [...r.headers()].filter(([k]) => !/^(content-|if-)/i.test(k));
+    const stop = new AbortController();
     const ask = async (): Promise<string | undefined> => {
-      const x = await this.rt!.runAsGenClass("look", () => (this.host.global.fetch as typeof fetch)(r.from!, { headers, cache: "reload" }));
-      return x.status === 200 ? x.text() : undefined;
+      const x = await this.rt!.runAsGenClass("look", () => this.rt!.pageFetch!.call(this.host.global, url, { headers, cache: "reload", signal: stop.signal }));
+      // (`Age`: a store on the way kept this answer, maybe from before)
+      return x.status === 200 && !(+(x.headers.get("age") ?? 0) > 0) ? x.text() : undefined;
     };
-    const b = r.from && was ? await Promise.race([ask().catch(() => undefined), this.nap(l, ms)]) : undefined;
+    const b = await Promise.race([ask().catch(() => undefined), this.nap(l, ms)]);
     l.wake?.();
-    const x = b ? inAnswer(at(r.req), resource(r.from), b) : undefined;
+    if (b === undefined) stop.abort();
+    const a = at(r.req);
+    const x = inAnswer(a, resource(url), b || undefined);
     if (x === undefined) return "the server does not say whether it was done";
     if (!x) return "it is gone already";
     // (all of it, not only what is sent: a server can mark an entry as cancelled, or note when it was asked, and do the rest later)
-    return text(x) === text(was) ? undefined : "it was done, or somebody else changed it";
+    return shown(a, resource(url), b!) === all ? undefined : "it was done, or somebody else changed it";
   }
 
   // ---------------------------------------------------------------------------------------------- sending again
@@ -608,7 +638,7 @@ export class Writes implements Sense {
         return { changed: `Sent ${label} again (${sends} of ${SENDS}); the app got the ${o.status} of that.` };
       }
       const wait = soon(o);
-      this.told(r, o);
+      this.told(r, o, clock.now() - from, true);
       if (wait === undefined || this.over(l)) break;
       pause = Math.max(PAUSE_MS * 2 ** sends, wait, still());
     }
@@ -656,6 +686,16 @@ function inAnswer(a: string, url: string, answer: string | undefined): Obj | nul
   if (!rows || (rows.length && rows.every((y, i) => +(idOf(y) as string) === i))) return undefined;
   return rows.find((y) => String(idOf(y)) === cut(a)[1]) ?? null;
 }
+
+/** What a look compares: the whole answer of the thing's own address, its entry in a list. Empty where there are two lists. */
+function shown(a: string, url: string, answer: string | undefined): string {
+  const b = parseJsonBody(answer);
+  return url === a ? text(b) : isObj(b) && Object.values(b).filter(Array.isArray).length > 1 ? "" : text(inAnswer(a, url, answer));
+}
+
+/** `was` may be only the beginning of a text, and what is changed in `now` lies behind it. */
+const excerpt = (was: unknown, now: unknown): boolean =>
+  typeof was === "string" && typeof now === "string" && was !== now && (/(…|\.\.\.)$/.test(was) || (was.length >= 20 && now.startsWith(was)));
 
 /** Nothing of a large body is kept. */
 function shed(r: Rec): void {

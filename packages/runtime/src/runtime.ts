@@ -965,7 +965,7 @@ export class RuntimeImpl implements Runtime {
     }
   }
 
-  private isCrossOrigin(url: string): boolean {
+  isCrossOrigin(url: string): boolean {
     try {
       const loc = this.global.location as { href?: string } | undefined;
       if (!loc?.href) return false;
@@ -1306,6 +1306,9 @@ export class RuntimeImpl implements Runtime {
 
   // ------------------------------------------------------------------------------------------ observers
 
+  /** The page's fetch as GenClass left it at the start, for what it asks itself (src/reflex/writes.ts). */
+  pageFetch?: typeof fetch | undefined;
+
   private installObservers(obs: Partial<Record<string, boolean>>): void {
     const g = this.global;
     const on = (k: string, def = true) => (obs[k] === undefined ? def : !!obs[k]);
@@ -1324,6 +1327,7 @@ export class RuntimeImpl implements Runtime {
     const browserLike = typeof g.document === "object" && g.document !== null;
     if (on("timers", browserLike)) tryAdd("timers", () => installTimers(this.timerHost()));
     if (on("fetch")) tryAdd("fetch", () => installFetch(host));
+    this.pageFetch = g.fetch as typeof fetch | undefined;
     if (on("xhr")) tryAdd("xhr", () => installXHR(host));
     if (on("websocket")) tryAdd("websocket", () => installWebSocket(this.wsHost()));
     if (on("eventsource")) tryAdd("eventsource", () => installEventSource(this.wsHost()));

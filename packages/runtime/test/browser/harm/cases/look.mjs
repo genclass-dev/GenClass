@@ -28,7 +28,7 @@ export default [
   order("the gateway gives up while the server is still at work: done 0.7 s after the 502", (_st, json, done) => (setTimeout(done, 750), json(502, {}, 50))),
   order("a 500 after the mail went out, and the status was not saved", (st, json) => (st.mails++, json(500, {}, 30)), { ok: (r) => r.mails === 1 && r.page === "paid" }),
   {
-    name: "ticket: reading the list is not free of effects: each read of it is counted, and none is new to the app",
+    name: "ticket: the visitor types another name while GenClass looks",
     state: () => ({ name: "Desk", n: 0 }),
     html: `<input id="i"><button id="b">Save</button><p id="msg"></p>`,
     app: `${J} $("#b").onclick = async () => { const name = $("#i").value; try { await api("PUT", "/api/tickets/4", { name }); say("Saved: " + name); } catch { say("Not saved: " + name); } }; api("GET", "/api/tickets").then((x) => (($("#i").value = x[0].name), (window.__up = true)));`,
@@ -53,5 +53,6 @@ export default [
     result: async (_p, st) => ({ server: st.list.map((x) => x.name), writes: st.n }),
     ok: (r) => r.server.join() === "Milk" && r.writes === 1,
   },
+  order("the server's code dies after the mail and before it saves, behind a gateway that says 502", (st, json) => (st.mails++, json(502, {}, 30)), { limit: true }),
   order("the list is read from a copy of the database that is two seconds behind", (st, json) => { st.mails++; setTimeout(() => (st.status = "shipped"), 2000); json(502, {}, 30); }, { limit: true, visit: async (p) => { await p.click("#b"); await W(6000); }, ok: (r) => r.mails === 1 }),
 ];

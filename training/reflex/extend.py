@@ -11,7 +11,7 @@ With --fold, <base.pt> has to be a network trained without that fold; what is sa
 from __future__ import annotations
 import argparse, time
 import numpy as np, torch, torch.nn.functional as F
-from data import DIAG, PAIRS, by_pair
+from data import DIAG, PAIRS, TRIG, by_pair
 from net import Net, checkpoint, encode, predict
 from train import LIVE, folds, load
 
@@ -30,6 +30,8 @@ def main():
     new = a.new.split(","); D = load(a.data, ("S",)); at = {n: i for i, n in enumerate(D["cols"])}; c, where = widen(checkpoint(a.base), new); V = np.stack([D["X"][:, at[n]] for n in new], 1); has = np.isfinite(V).any(1) & (D["split"] != 2); assert set(np.unique(V[np.isfinite(V)])) <= {0.0, 1.0}, "only for numbers that are 1 or unknown"
     out = np.zeros(len(has), bool)
     if a.fold: k_, n_ = map(int, a.fold.split("/")); out = folds(D, n_) == k_
+    assert list(c["triggers"]) == TRIG, "the base counts fewer kinds of moment: its columns are elsewhere"
+    assert not a.fold or c["args"].get("fold") == a.fold, "the base has seen the apps this fold leaves out"
     ix = np.where(has)[0]; X = np.full((len(ix), len(c["cols"])), np.nan, np.float32); got = [i for i, n in enumerate(c["cols"]) if n in at]; X[:, got] = D["X"][ix][:, [at[c["cols"][i]] for i in got]]
     x = torch.tensor(encode(X, D["trig"][ix], c["mid"], c["scale"], c["keep"], c["edges"])[:, :c["din"]]); m = Net(c["din"], tuple(map(int, c["h"].split(","))), 0, len(c["pairs"])); m.load_state_dict(c["state"]); m.eval(); [q.requires_grad_(False) for q in m.parameters()]
     with torch.no_grad(): h0 = m.a(x)

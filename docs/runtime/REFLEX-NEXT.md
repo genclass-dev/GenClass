@@ -36,15 +36,22 @@ are the apps' own mistakes. A "100x" is not there to be had.
 ## What is built: look before sending again
 
 (`failure`, `retry`, `heal` only; `packages/runtime/src/reflex/writes.ts`.) After a network error, 502, 503 or 520 to 523 nobody
-knows whether a write was done, so 1.0.0 leaves it (of 658 such failures it sent 8 again). Now the address the app itself read the
-thing from is read again first, no sooner than a second after the write left, or twice its usual time. Only where the whole thing is
-still as it was is it sent. In any other case the app gets its failure, never an invented success. Only writes that set new values of
+knows whether a write was done, so 1.0.0 leaves it (of 658 such failures it sent 8 again). Now the thing is read again first, at its
+own address or in the list right above it, wherever the app had read it, no sooner than a second after the write left, or twice its
+usual time. Only where the whole thing is still as it was is it sent. In any other case the app gets its failure, never an invented success. Only writes that set new values of
 fields the app had read; never a POST. Not after a 500: the app's own server code ran and may have sent a mail before it broke, which
 no look can see.
 
-It is an offer: the network chooses and the gate applies, as for every action. One harm stays possible and is a case of the harm lab
-(`test/browser/harm/cases/look.mjs`): a list that is read from a copy of the database that lags behind says "not done" about a write
-that was done.
+It is an offer: the network chooses and the gate applies, as for every action. Four harms stay possible: a read from a copy of the
+database or a store that lags behind says "not done" about a write that was done; a server that breaks between its mail and its save
+sends the mail again, once (a second gateway's error ends it); the first write of its kind may still be at work after a second; a
+GET that changes something does so once more. The first two are known limits in the harm lab
+(`test/browser/harm/cases/look.mjs`), all four are in `API.md`. The exam's servers do a write whole or not at all, so it cannot show the second.
+
+**What a second reader found, before the exam was opened.** The first version also believed a list of the same name elsewhere
+(another team's members), which could send a finished write twice and take the write's login to another origin. It read protected
+addresses again, compared the wrong object of an answer that holds several, and went through whatever the app had put around its
+`fetch`. All of that is fixed, with a test for each. The outcomes in the table below were measured before that; it only takes looks away.
 
 **What was trained: 256 weights.** The network of 1.0.0 gets one number more, `w.look` (this write has to be looked up first), and
 only that number's row in the first layer is learned (`training/reflex/extend.py`, five seconds). Where the number is unknown the

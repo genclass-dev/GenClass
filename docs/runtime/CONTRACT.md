@@ -583,9 +583,11 @@ bit-for-bit compatible with the PyTorch packer (parity fixtures exist in the Gen
   is told as well. When the page goes, what waits to be told is told at once.
 - **Failed writes** (`writes.ts`, loaded with it): `retry` of a write without a key only after an answer that says it was not
   taken on (429 or 503 with Retry-After) or, after 1.0.0, after a look. After a network error, 502, 503 or 520 to 523 the
-  address the app had read the thing from is read once more, by GenClass, before every send and no sooner than 1 s after the
-  write left (or twice its usual time). It is sent only where the whole thing still is as the app had read it. In every other case the app gets its first failure; GenClass never says that a
-  write was done. Never a POST, never after 500, 504, 408 or a time limit.
+  thing is read once more by GenClass, at its own address or in the list right above it, wherever the app had read it, before
+  every send and no sooner than 1 s after the write left (or twice its usual time). It is sent only where the thing still is
+  as the app had read it. In every other case, and after a second 502, 503 or 520, the app gets its first failure; GenClass never
+  says that a write was done. Never a POST, never after 500, 504, 408, a time limit or a line that broke after 10 s or more. No look
+  at a protected read, at another origin, under a service worker, or where the answer cannot show the change (API.md).
 - **The visitor's clock** (`src/trace/acts.ts`): how far two presses are apart, or an answer and the press after it, is told
   to Reflex by when the visitor pressed (`event.timeStamp`), without the time the app's own code ran for a press. So the
   numbers do not depend on how fast the device is. The facts of the text model keep the times at which the page got to it.
