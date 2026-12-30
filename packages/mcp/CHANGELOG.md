@@ -15,6 +15,19 @@
   wood desk", which the baseline does not`), and otherwise say how often each side shows it (`it shows "Reading lamp"
   2 times, 1 in the baseline`). The lists under "page text only in this run" and in `genclass_explain` add the same
   to such a line: `"Reading lamp" (2 times in this run, 1 in the baseline)`.
+- **Grok Build.** `genclass-mcp config grok`, the README's install section and `genclass_setup` (for a client whose
+  name has "grok" in it) give the steps for Grok Build's terminal agent, the `grok` command: `grok mcp add genclass --
+  npx -y @genclass/mcp@<version>`, or `[mcp_servers.genclass]` in `~/.grok/config.toml` (`.grok/config.toml` in a
+  project), as docs.grok.com/build/features/mcp-servers gives them (read 2026-12-17; the commands were not run: there
+  was no `grok` on the development machine, and the name it sends at `initialize` is not in its docs). The Cursor
+  block is headed "Cursor (Grok Build desktop app)", the product's name in its docs since Cursor became Grok Build;
+  `config cursor` still finds it, and its `cursor://` link, its button's image and `.cursor/mcp.json` are unchanged,
+  because those docs keep the scheme and the file paths.
+- **The "Add to Cursor" button opens a page that works.** Its web link was `https://cursor.com/link/mcp/install?...`,
+  which cursor.com now answers with "Unsupported Cursor link" (loaded in a browser on 2026-12-17, with the docs' own
+  example too). `cursorWebLink` now gives `https://cursor.com/install-mcp?name=genclass&config=...`, which showed
+  "MCP server installation should be starting in Cursor" and the decoded entry the same day. Whether the app then
+  installs it was not seen: no Cursor or Grok Build app is on the development machine.
 
 ## 0.2.8 (2026-12-27)
 
