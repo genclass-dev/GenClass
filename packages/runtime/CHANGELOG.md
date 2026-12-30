@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **`GenClass.init({ telemetry: false })` turns the diagnostics off while GenClass runs.** The console notice names it,
+  but after the one-line import (`/auto`), the script tag or an earlier `init()` it was ignored, like every option of a
+  second call. Now nothing more is sent, what was waiting is dropped, interaction analytics and Live Watch stop with it, and
+  the console says `Diagnostics are off.` Other options of a second call are still ignored.
+- **`runtime.watch.stop()` drops the part of a recording that is being packed.** It was still sent.
+- Analytics: `rt.analytics.stop()` also drops the interaction counts that wait for the next batch.
+- Coding-agent link: with many responses at once, the gap between releases (`gapMs`) no longer holds one past
+  `maxHoldMs`. It goes at the limit and the run is marked forced.
+- **Less work at a click.** The check for an Undo that is ignored read every text a click had changed. In a CPU profile taken
+  before this change, on a page that draws a list of 60 rows anew at each click, that was the largest single item of the runtime
+  (3.7 ms for ten clicks, of 26 ms of JavaScript in all). Where the pressed button stays, it now reads them only while it
+  remembers a row that an earlier click took out. What it finds is the same.
 - **What a password, card or one-time-code field holds, or held, is redacted in the short summary of a small JSON request
   body too**, under any key. Until now the summary (at most 60 characters) was redacted by key name only. It works where
   GenClass finds React state by itself (`autoState`: `/auto`, the script tag); elsewhere, and in form-encoded bodies, texts

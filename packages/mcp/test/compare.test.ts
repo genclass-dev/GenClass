@@ -727,6 +727,20 @@ describe("compare: the evidence in reading order (AGENT.md §5.1)", () => {
     expect(nameDifference(g.diffs[0])).toBe('it shows "Maple note 8", which the baseline does not');
   });
 
+  it("a line the baseline shows too is named with how often each side shows it, after a line it never shows", () => {
+    const base = { fields: [], textOnlyBaseline: [], textOnlyRun: [], errors: [] };
+    // the Tiny Shop: the page always shows a product card "Reading lamp"; a stale search result shows the name again
+    const counts = { "Reading lamp": { baseline: 1, run: 2 }, "Real wood desk": { baseline: 0, run: 1 } };
+    expect(nameDifference({ ...base, textOnlyRun: ["Reading lamp", "Real wood desk"], textCounts: counts })).toBe('it shows "Real wood desk", which the baseline does not');
+    expect(nameDifference({ ...base, textOnlyRun: ["Reading lamp"], textCounts: counts })).toBe('it shows "Reading lamp" 2 times, 1 in the baseline');
+    expect(nameDifference({ ...base, textOnlyBaseline: ["Reading lamp"], textCounts: { "Reading lamp": { baseline: 2, run: 1 } } })).toBe('it shows "Reading lamp" 1 time, 2 in the baseline');
+    // a diff kept without the counts reads as before
+    expect(nameDifference({ ...base, textOnlyRun: ["Reading lamp"] })).toBe('it shows "Reading lamp", which the baseline does not');
+    // and from the comparison itself, which keeps the counts
+    const g = compareRuns(session(snap({}, ["Reading lamp"]), [snap({}, ["Reading lamp", "Reading lamp"])]))[0];
+    expect(nameDifference(g.diffs[0])).toBe('it shows "Reading lamp" 2 times, 1 in the baseline');
+  });
+
   it("the name goes to the page's content, then an error, a form value, a label, a write, a count", () => {
     const base = { fields: [], textOnlyBaseline: [], textOnlyRun: [], errors: [] };
     const write = { where: "requests" as const, name: "PUT /x", baseline: "1", run: "2" };
