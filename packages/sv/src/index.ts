@@ -83,9 +83,9 @@ export default defineAddon({
     return [
       `Run ${color.command(dev)}: GenClass reports in the browser console, one [GenClass] line per finding. It draws nothing on your pages.`,
       options.mode === "guard"
-        ? `Mode guard: GenClass may act (reuse a duplicate's result, back off) when its model is confident; every action is logged with its evidence.`
+        ? `Mode guard: GenClass may act (drop a stale response, reuse a duplicate's result) when its model is confident; every action is logged with its evidence.`
         : `Mode observe: GenClass reports only and never holds, drops or changes a request.`,
-      `Each browser downloads GenClass's model from jsDelivr on its first visit, about 13 MB (18 MB on WebGPU), cached afterwards; devices with 2 GB of memory or less and Save-Data connections skip it. Self-hosting: ${color.website(SELF_HOST_DOC)}`,
+      `Each page loads two more GenClass files from your own site after the start, about 0.7 MB (0.4 MB compressed); nothing comes from another host. Content-Security-Policy: ${color.website(SELF_HOST_DOC)}`,
       options.telemetry
         ? `Anonymous diagnostics are on for your deployed site (never from localhost). To turn them off, add ${color.path('<meta name="genclass" content="telemetry=off" />')} to ${color.path(`${directory.src}/app.html`)}. What is sent: ${color.website(TELEMETRY_DOC)}`
         : `Anonymous diagnostics are off: ${color.path(`${directory.src}/app.html`)} has ${color.path('<meta name="genclass" content="telemetry=off" />')}. What turning them on would send: ${color.website(TELEMETRY_DOC)}`,

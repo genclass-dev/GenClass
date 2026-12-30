@@ -179,7 +179,7 @@ export async function storeFacts(db: D1Like, env: Env, now: Date, s: StoreRef, q
       recordings_and_live_watch: onOff(st.watch),
       visitor_analytics: onOff(st.analytics),
       hide_all_text_in_recordings: onOff(st.mask),
-      note: "recordings and analytics start only for shoppers who allow analytics in the store's cookie banner, and never for visitors in the EU, the UK, Switzerland or Quebec",
+      note: "recordings and analytics start only for shoppers who allow analytics in the store's cookie banner, and never for visitors in the EU, the EEA, the UK, Switzerland or Quebec",
     },
   };
   if (!p?.first_event) facts.setup = "no shopper page has reached GenClass yet: the next step is the GenClass embed in the theme, then one visit to the store";

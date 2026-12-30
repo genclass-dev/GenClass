@@ -44,7 +44,7 @@
 // responses?
 
 import type { ActStep, Run, Snapshot } from "./types.js";
-import { ageless, agesIn, fieldShape, lineWeight, pathShape, q, routeShape, sameAges, sigOf, type Elapsed } from "./text.js";
+import { ageless, agesIn, fieldShape, lineWeight, pathShape, q, routeShape, sameAges, sigOf, times, type Elapsed } from "./text.js";
 
 /** The runtime's redaction placeholder (packages/runtime/src/util.ts REDACTED). */
 export const REDACTED = "[redacted]";
@@ -282,13 +282,32 @@ export function strongestFirst<T extends Pick<RunDiff, "fields" | "textOnlyBasel
   return diffs.map((d, i) => ({ d, i, s: score(d) })).sort((x, y) => y.s - x.s || x.i - y.i).map((x) => x.d);
 }
 
+/**
+ * How many times each side showed a line a diff lists as only one side's, when both showed it (RunDiff.textCounts): lines
+ * are compared as counts, so a product card's name that a stale result repeats is "only in the run" and on the baseline's
+ * page too. Null when one side never showed it or the counts were not kept. Whole numbers, whatever a state file holds.
+ */
+export function onBothSides(counts: unknown, line: string): { baseline: number; run: number } | null {
+  const c = (counts as Record<string, { baseline?: unknown; run?: unknown } | undefined> | null | undefined)?.[line];
+  const whole = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.min(Math.floor(v), 300) : 0);
+  const [baseline, run] = [whole(c?.baseline), whole(c?.run)];
+  return baseline > 0 && run > 0 ? { baseline, run } : null;
+}
+
 /** What a run's difference comes down to, in one phrase (the most telling evidence first; page strings quoted). */
-export function nameDifference(d: Pick<RunDiff, "fields" | "textOnlyBaseline" | "textOnlyRun" | "errors">): string {
+export function nameDifference(d: Pick<RunDiff, "fields" | "textOnlyBaseline" | "textOnlyRun" | "errors" | "textCounts">): string {
+  // of the lines of one weight, one the other side never shows comes first: "which the baseline does not" is true of it
+  const pick = (lines: string[], weight: number): string | undefined => {
+    const of = lines.filter((l) => lineWeight(l) === weight);
+    return of.find((l) => !onBothSides(d.textCounts, l)) ?? of[0];
+  };
   const line = (weight: number): string | null => {
-    const inRun = d.textOnlyRun.find((l) => lineWeight(l) === weight);
-    if (inRun !== undefined) return `it shows ${q(inRun, 80)}, which the baseline does not`;
-    const inBase = d.textOnlyBaseline.find((l) => lineWeight(l) === weight);
-    return inBase !== undefined ? `it does not show ${q(inBase, 80)}, which the baseline does` : null;
+    const inRun = pick(d.textOnlyRun, weight);
+    const l = inRun ?? pick(d.textOnlyBaseline, weight);
+    if (l === undefined) return null;
+    const both = onBothSides(d.textCounts, l);
+    if (both) return `it shows ${q(l, 80)} ${times(both.run)}, ${both.baseline} in the baseline`;
+    return inRun !== undefined ? `it shows ${q(l, 80)}, which the baseline does not` : `it does not show ${q(l, 80)}, which the baseline does`;
   };
   const field = d.fields.find((f) => f.where === "field");
   const write = d.fields.find(shownField);

@@ -716,7 +716,7 @@ export function openSourcePrompt(c: OpenSourceChoices = {}, n: PromptNames = PRO
       (quiet
         ? "Start it as early as possible, with GenClass's anonymous diagnostics off (telemetry: false), so it sends no data anywhere"
         : "Start it as early as possible, with GenClass's anonymous diagnostics on (the default: its decisions and counts go to genclass.dev from public hosts, never from local ones)") +
-        (own ? "" : `; the browser ${quiet ? "still " : ""}downloads its model and onnxruntime-web, public files, from cdn.jsdelivr.net (about 13 MB, 18 MB on WebGPU devices, then cached) unless the app serves them`) +
+        "; its model, GenClass 1, is part of the package and runs in the page" +
         ". With a bundler, in the browser entry (main.ts, the root layout or the root component), with the discover import first, before React, Redux or Zustand load:",
     ],
     '   import "@genclass/runtime/discover"; // first: lets GenClass find React, Redux and Zustand state',
@@ -729,9 +729,9 @@ export function openSourcePrompt(c: OpenSourceChoices = {}, n: PromptNames = PRO
     `   (Or npx ${n.pkg} init ${flags.join(" ")} does steps 1 and 2 and shows the diff, with a bundler or plain HTML pages: it starts GenClass with its zero-code entry (the /auto import with an option file, or the script tag pinned with an integrity hash), which finds React, Redux and Zustand state by itself, and adds step 3's dev-only overlay; the handle is then GenClass.runtime${mode ? `; add ${initAdds}` : ""}${own ? "; run the fetch-model command below before it" : ""}.)`,
     [
       (heal
-        ? "Mode heal, as chosen: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, merges or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos."
+        ? "Mode heal, as chosen: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, ignores an accidental second press or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos."
         : guard
-          ? "Mode guard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response or fixes a CSS bug on the page) and never changes a response."
+          ? "Mode guard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page)."
           : "Mode observe, as chosen: GenClass reports and never changes what the app does.") +
         ' In development builds also mount the devtools overlay, which shows what GenClass sees on the page: if (import.meta.env.DEV) import("@genclass/runtime/devtools").then((d) => d.mountDevtools(rt)); (Next.js: process.env.NODE_ENV === "development"; the script tag\'s data-devtools="local" does the same).',
     ],
@@ -831,10 +831,10 @@ export function openSourcePage(nonce: string): string {
 <section class="card stack">
   <fieldset class="copts" id="choices" data-dev>
     <legend class="cp-sub">What the prompt sets up (both off is observe: it only reports; tick Guard, and Heal, when you trust it)</legend>
-    ${choiceOpt("guard", "Guard", "GenClass fixes what it is sure of, reversibly: it drops a stale response, fixes a CSS bug on the page.", { on: d.guard })}
-    ${choiceOpt("heal", "Heal", "With Guard: the heal mode, which also blocks a repeat, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync. Wrong interventions: 0.59% on held-out simulated apps at the default setting, 0.00% on held-out real apps (model 0.2.0).", { sub: true, on: d.heal })}
+    ${choiceOpt("guard", "Guard", "GenClass fixes what it is sure of, reversibly: it drops a stale response, ignores an accidental second press, fixes a CSS bug on the page.", { on: d.guard })}
+    ${choiceOpt("heal", "Heal", "With Guard: the heal mode, which also blocks a repeat, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync. On apps built with real libraries it left 99.53% of healthy moments alone, on simulated ones 98.87% (GenClass 1).", { sub: true, on: d.heal })}
     ${choiceOpt("logs", "Findings in our own logs", "Each finding also goes to the console as one JSON line, for the log shipper you already run.")}
-    ${choiceOpt("selfHost", "Serve the model ourselves", "The model and onnxruntime-web's wasm come from your app's host, not jsDelivr: for a strict Content-Security-Policy or a closed network. With script tags, the prompt says what else to serve.")}
+    ${choiceOpt("selfHost", "Serve the model ourselves", "For a strict Content-Security-Policy or a closed network. With a bundler GenClass 1 already comes from your app's host; this adds the earlier text model's files. With script tags, the prompt says what else to serve.")}
     ${choiceOpt("quiet", "Nothing sent to genclass.dev", "No dashboard link, and the anonymous diagnostics off (telemetry: false): for teams that may send nothing to a hosted service.")}
     ${choiceOpt("deploy", "Deploy when done", "The agent deploys with the project's own deploy command.")}
   </fieldset>
@@ -849,7 +849,7 @@ export function openSourcePage(nonce: string): string {
   <h2 class="h2l">What leaves your network</h2>
   <ul class="facts">
     <li>To genclass.dev, with the defaults: the package name, once, when <code>init</code> creates the app's free dashboard link (the link stays in <code>.genclass.local</code>, which init adds to <code>.gitignore</code>), and then the runtime's anonymous diagnostics from public hosts: its decisions and counts with the app's hostname and the route without ids, no text from the page unless the app opts in, never from local hosts (every field: <a href="${repo}/blob/main/packages/runtime/TELEMETRY.md">TELEMETRY.md</a>). With <b>Nothing sent to genclass.dev</b> ticked: nothing; there is no token, and <code>telemetry: false</code> turns the diagnostics off.</li>
-    <li>Browsers download public files from jsDelivr (cdn.jsdelivr.net), once, then cached: the model and onnxruntime-web (about 13 MB on WASM, 18 MB on WebGPU) unless you serve them yourself, and on sites without a bundler the runtime's own files unless you serve its <code>dist/</code> folder. No app data goes with those requests.</li>
+    <li>With a bundler, browsers load GenClass and its model from your own site. On sites without one they load the runtime's files, the model included, from jsDelivr (cdn.jsdelivr.net), once, then cached, unless you serve its <code>dist/</code> folder. The earlier text model (about 13 MB, 18 MB on WebGPU) comes from there too, only for questions and actions of your own. No app data goes with those requests.</li>
     <li>The MCP server runs on your machine and its bridge listens on 127.0.0.1 only; with <code>GENCLASS_DASHBOARD</code> and <code>GENCLASS_REPORT</code> unset it sends nothing off the machine, and it keeps what it records in <code>.genclass/agent</code> in the project, which git ignores. <code>genclass_scan</code> and <code>scan --local</code> check pages in headless Chromium on your machine. A page URL leaves it only with <code>hosted: true</code> (or <code>scan</code> without <code>--local</code> when Playwright or its Chromium is missing): it then goes to GenClass's hosted page check (genclass-scan.mehar-144.workers.dev), which is not open source.</li>
     <li>On developer machines, npm install and npx fetch packages from the npm registry (or your mirror), and the page check's Chromium comes from Playwright's download servers; <code>fetch-model</code> (to serve the model yourself) downloads the model and onnxruntime-web from jsDelivr, or from a mirror you name with <code>--from</code> and <code>--ort-from</code>.</li>
     <li>The runtime, the MCP server, the model's training code and the collector behind genclass.dev are on <a href="${repo}">GitHub</a> under the Apache-2.0 license; the model's weights are on npm as <code>@genclass/runtime-model</code> (Apache-2.0).</li>
@@ -1244,16 +1244,16 @@ const DASH_JS = `
   var secret = location.pathname.split("/").filter(Boolean)[1] || "";
   var statsUrl = P.statsUrl || ("/api/projects/" + encodeURIComponent(secret));
   var range = "7d";
-  try { var saved = localStorage.getItem("gc.dash.range"); if (/^(24h|7d|30d|90d|1y)$/.test(saved || "") && document.querySelector('.seg button[data-r="' + saved + '"]')) range = saved; } catch (e) {}
+  try { var saved = localStorage.getItem("gc.dash.range"); if (/^(24h|7d|30d|90d|180d|1y)$/.test(saved || "") && document.querySelector('.seg button[data-r="' + saved + '"]')) range = saved; } catch (e) {}
   var nf = new Intl.NumberFormat("en-US"), MCP = "${MCP_PKG}", shownS = null, sampling = false, gcShow = null, realS = null, loading = null;
   function fmt(n){ return nf.format(Math.round(n || 0)); }
   function plural(n, one, many){ return fmt(n) + " " + (Math.round(n) === 1 ? one : many); }
-  var RANGE = { "24h": "In the last 24 hours", "7d": "In the last 7 days", "30d": "In the last 30 days", "90d": "In the last 90 days", "1y": "In the last year" };
-  var PREV = { "24h": "the 24 hours before", "7d": "the previous 7 days", "30d": "the previous 30 days", "90d": "the previous 90 days", "1y": "the year before" };
+  var RANGE = { "24h": "In the last 24 hours", "7d": "In the last 7 days", "30d": "In the last 30 days", "90d": "In the last 90 days", "180d": "In the last 180 days", "1y": "In the last year" };
+  var PREV = { "24h": "the 24 hours before", "7d": "the previous 7 days", "30d": "the previous 30 days", "90d": "the previous 90 days", "180d": "the previous 180 days", "1y": "the year before" };
   var TYPES = {
     duplicate: { name: "Double submits", c: "--t1",
       what: "The same request was sent again with no new intent behind it. Usually a second click on a button that stays enabled while the first request is still running.",
-      fix: "Disable the control while the request is in flight, or send an idempotency key so the server ignores the repeat. In guard mode GenClass can merge the repeat into the request already running." },
+      fix: "Disable the control while the request is in flight, or send an idempotency key so the server ignores the repeat. In guard mode GenClass can ignore the second press." },
     stale: { name: "Stale responses", c: "--t2",
       what: "An older response arrived after newer data and was about to replace it, like results for \\u201cpa\\u201d under a search box that says \\u201cparis\\u201d.",
       fix: "Ignore responses that are no longer the latest, with an AbortController or a request counter. In guard mode GenClass can drop the stale write." },
@@ -1902,7 +1902,7 @@ const DASH_JS = `
     host.textContent = ""; sec.classList.toggle("hidden", !n);
     var an = document.getElementById("errorsn"); if (an) an.textContent = n ? plural(n, "error", "errors") + " " + lower(RANGE[range]) : "";
     var note = document.getElementById("errors0");
-    if (note) { note.classList.toggle("hidden", list.length > 0 || !n); note.textContent = lock ? "Each error's message, place and stack trace come with " + (lock.plan || "Pro") + "." : S.locked && S.locked.limit ? "These came after Free's " + fmt(S.locked.limit.limit) + " problems this month: each one's message, place and stack trace come with " + (S.locked.limit.plan || "a paid plan") + "." : "The errors of this period are no longer listed."; }
+    if (note) { note.classList.toggle("hidden", list.length > 0 || !n); note.textContent = lock ? "Each error's message, place and stack trace come with " + (lock.plan || "a paid plan") + "." : S.locked && S.locked.limit ? "These came after Free's " + fmt(S.locked.limit.limit) + " problems this month: each one's message, place and stack trace come with " + (S.locked.limit.plan || "a paid plan") + "." : "The errors of this period are no longer listed."; }
     list.forEach(function(e){
       var c = el("article", "find"), top = el("div", "top"), h = el("h3"); h.appendChild(document.createTextNode(e.type));
       if (e.handled === false) h.appendChild(el("span", "bdg destructive", "Not caught"));
@@ -3082,9 +3082,9 @@ export interface DashboardOptions {
   site?: string | null;
 }
 
-const RANGE_LABELS: Record<string, string> = { "24h": "24 h", "7d": "7 days", "30d": "30 days", "90d": "90 days", "1y": "1 year" };
+const RANGE_LABELS: Record<string, string> = { "24h": "24 h", "7d": "7 days", "30d": "30 days", "90d": "90 days", "180d": "180 days", "1y": "1 year" };
 /** Short labels when a plan shows more than three ranges (five buttons fit the toolbar only this way). */
-const RANGE_SHORT: Record<string, string> = { "24h": "24h", "7d": "7d", "30d": "30d", "90d": "90d", "1y": "1y" };
+const RANGE_SHORT: Record<string, string> = { "24h": "24h", "7d": "7d", "30d": "30d", "90d": "90d", "180d": "180d", "1y": "1y" };
 
 function rangeButtons(ranges: string[]): string {
   const short = ranges.length > 3;
@@ -3125,7 +3125,7 @@ export function analyticsPrompt(token: string, where: string, endpoint: string |
   return [
     "Turn on GenClass visitor analytics in this web app: page views, visits, where visitors come from, devices and funnels, on the app's GenClass dashboard.",
     "",
-    `1. Install or upgrade the runtime to the newest beta with the project's package manager: npm install ${RUNTIME_PKG} (or pnpm add / yarn add / bun add). 0.2.x has no analytics. If GenClass is not set up in this app yet, run npx ${RUNTIME_PKG} init first.`,
+    `1. Install or upgrade the runtime to the newest release with the project's package manager: npm install ${RUNTIME_PKG} (or pnpm add / yarn add / bun add). 0.2.x has no analytics. If GenClass is not set up in this app yet, run npx ${RUNTIME_PKG} init first.`,
     `2. Turn analytics on where GenClass is configured, with this app's token ${token}:`,
     `   - GenClass.init({ ... }) in code: add analytics: true, for example GenClass.init({ token: "${token}", analytics: true }).`,
     "   - The config object in genclass.config.ts or genclass.config.js (which init writes): add analytics: true to it.",
@@ -3182,9 +3182,9 @@ export function installPrompt(token: string, endpoint: string | null = null, c: 
         ]
       : []),
     (heal
-      ? "3. Mode heal, as chosen on the dashboard: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, merges or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos."
+      ? "3. Mode heal, as chosen on the dashboard: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, ignores an accidental second press or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos."
       : guard
-        ? "3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response or fixes a CSS bug on the page) and never changes a response."
+        ? "3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page)."
         : "3. Mode observe, as chosen on the dashboard: GenClass reports and never changes what the app does.") +
       (badge
         ? ' Mount the devtools overlay on every host, the deployed site too, as chosen on the dashboard, so visitors see what GenClass does: import("@genclass/runtime/devtools").then((d) => d.mountDevtools(rt)); (the script tag\'s data-devtools does the same).'
@@ -3266,7 +3266,7 @@ function connectSection(c: ConnectOptions): string {
   const choices = ch
     ? `<div class="copts" id="cchoices" role="group" aria-label="What the prompt sets up">
   ${opt("guard", "Guard", "fixes what it is sure of", { on: d.guard })}
-  ${opt("heal", "Heal", "With Guard: the heal mode, which also blocks a repeat, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync (0.59% wrong interventions on held-out simulated apps, 0.00% on real, model 0.2.0)", { sub: true, on: d.heal })}
+  ${opt("heal", "Heal", "With Guard: the heal mode, which also blocks a repeat, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync (left alone: 99.53% of healthy moments on apps built with real libraries, 98.87% on simulated ones, GenClass 1)", { sub: true, on: d.heal })}
   ${opt("watch", "Live Watch", "watch and replay visits; what people type is hidden", { on: d.watch })}
   ${opt("badge", "Badge on the live site", "overlay on every host")}
   ${ch.agent ? opt("agent", "Connect my agent to production", agentNote) : ""}
@@ -3372,6 +3372,7 @@ const MCP_TOOLS: [string, string][] = [
   ["genclass_explain", "One finding in causal order, with a test"],
   ["genclass_explore", "Re-runs with the network reordered"],
   ["genclass_replay", "Replays one exact order"],
+  ["genclass_scan", "Checks one page for visual bugs"],
   ["genclass_status", "Connected pages"],
   ["genclass_setup", "The dev-build setup lines"],
   ["genclass_clear", "Forgets what was recorded"],
@@ -3472,7 +3473,7 @@ export function dashboardPage(
   <p class="fine">${helpLine("Not connecting?")}</p>
 </section>`
     : `<section id="nodata" class="nd first${glass ? " gs" : " hidden"}" data-v="overview problems pages activity visitors health loop">
-${glass ? setupRail(2) : ""}${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null, glass })}
+${glass ? setupRail(2, !!opts.install) : ""}${connectWays({ token: project.token, name: project.name, appId: acct && opts.id ? opts.id : null, install: opts.install ?? null, glass })}
 ${acct && opts.site ? siteCheckCard(opts.site, glass) : ""}
 <p class="gs-help"><a href="/dashboard/sample" target="_blank" rel="noopener">See a sample dashboard</a><button type="button" data-open="m-connect" data-tab="fw">Every framework</button><a href="#mcp" data-goto="mcp">Coding agent tools (MCP)</a><button type="button" data-open="m-connect" data-tab="ana">Visitor analytics</button></p>
 </section>`;
@@ -3490,7 +3491,7 @@ ${acct && opts.site ? siteCheckCard(opts.site, glass) : ""}
   <div class="keyrow"><div class="k">Project name</div><div class="kval"><span>${esc(project.name)}</span></div></div>
   ${acct && opts.id ? `<div class="keyrow"><div class="k">Project ID</div><div class="kval"><code id="sid">${esc(opts.id)}</code><button class="btn sm ghost" type="button" data-copy="${esc(opts.id)}" data-target="sid" aria-label="Copy the project ID">Copy</button></div></div>` : ""}
   <div class="keyrow"><div class="k">Created</div><div class="kval"><span>${project.created ? esc(project.created.slice(0, 10)) : "-"}</span></div></div>
-  <div class="keyrow"><div class="k">Data kept</div><div class="kval"><span id="keep">${keep >= 365 ? "1 year" : `${keep} days`}</span></div></div>
+  <div class="keyrow"><div class="k">History</div><div class="kval"><span id="keep">${keep >= 365 ? "1 year" : `${keep} days`}</span></div></div>
   <div class="keyrow"><div class="k">Owner</div><div class="kval"><span>${member ? "Your team's owner" : acct ? esc(orgName(acct.email)) : "Private link"}</span>${acct ? "" : '<a class="btn sm ghost" href="/login?next=%2Faccount%3Fclaim%3D1">Add to an account</a>'}</div></div>
 </section>
 <section class="blk" id="keys">
