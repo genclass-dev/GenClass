@@ -1,6 +1,10 @@
 # Installing the GenClass MCP server (for coding agents)
 
-These are the steps for an agent (Cline or another) that is asked to install GenClass. GenClass is a local MCP server,
+This page adds the GenClass MCP server, a tool for the coding agent itself. It doesn't add GenClass to a web app or its live
+site. If that is what the user asked for, run `npx genclass status --json` in the app's folder instead, then
+`npx genclass setup --yes` ([the guide for agents](packages/cli/README.md#for-coding-agents)).
+
+These are the steps for an agent (Cline or another) that is asked to install the MCP server. It runs on the user's machine and is
 `@genclass/mcp` on npm: it records what happens inside the pages of the user's web app running on this machine,
 re-runs a page with network responses delivered in different orders to find race conditions, replays one exact order,
 and writes a Playwright regression test; it also audits any page for visual bugs (`genclass_scan`). It is free, it

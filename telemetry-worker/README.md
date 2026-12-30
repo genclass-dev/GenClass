@@ -1788,7 +1788,7 @@ none). It answers questions about GenClass and the person's own account, and set
   (masked addresses), the report settings and open move requests (masked). Never an app's key, a private link, a full
   email address or an account id. The page's path is sent only when it is one of the dashboard's own (no move or
   invite code), and an app page's only when the account may read that app. Then the docs: `scripts/cluks-docs.mjs`
-  cuts `docs/runtime/*.md`, the runtime's README and TELEMETRY.md, PRIVACY.md and FAQ.md into sections with a word
+  cuts `docs/runtime/*.md` (not OVERVIEW.md, which repeats them), the runtime's README and TELEMETRY.md, PRIVACY.md and FAQ.md into sections with a word
   index before Wrangler bundles (`[build]` in `wrangler.toml`), and `searchDocs` (BM25) takes the best 6, at most
   9,000 characters. The dashboard's map (`PLACES`) is in the instructions.
 - **Actions are proposals.** The model may call `create_app`, `rename_app`, `make_agent_link`, `start_move`,
