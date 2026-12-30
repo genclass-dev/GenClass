@@ -14,6 +14,7 @@ import {
   CHECK_KINDS,
   claimSend,
   KINDS,
+  MAX_APPS,
   nextSlot,
   promptSignature,
   setupOnly,
@@ -27,7 +28,7 @@ import {
 import { reportSweep } from "../src/report-sweep.js";
 import { MODEL_URL } from "../src/suggest.js";
 import { fakeApp, fakeStats, NOW } from "./report-helpers.js";
-import { call, cliToken, confirmMailbox, createApp, detection, now, resetClock, sendBatch, setNow, setup, signedIn } from "./account-helpers.js";
+import { call, cliToken, confirmMailbox, createApp, detection, now, resetClock, sendBatch, setNow, setPlan, setup, signedIn } from "./account-helpers.js";
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).map((_, i) => i + 1)));
 
@@ -522,6 +523,25 @@ describe("reports: the hourly run", () => {
     expect(accountRow(sql, account.id).report_next).toBe("2026-10-14T13:00:00.000Z");
     await reportSweep(env, new Date("2026-10-13T16:07:00Z"), noModel);
     expect(box.sent).toHaveLength(1);
+  });
+
+  it("alerts for any app of the account, past the ten a report covers too", async () => {
+    const { env, sql, box } = world();
+    setNow(new Date("2026-10-13T15:00:00Z"));
+    const { cookie, account } = await signedIn(env);
+    confirmMailbox(sql, account.id);
+    setPlan(sql, account.id, "business", { seats: 5 });
+    let last = await createApp(env, cookie, "App 1");
+    for (let i = 2; i <= MAX_APPS + 2; i++) last = await createApp(env, cookie, `App ${i}`);
+    await sendBatch(env, last.token, [page("/"), ...detection("failing", "/api/items"), ...detection("failing", "/api/items"), ...detection("failing", "/api/items")]);
+    expect((await reportSweep(env, new Date("2026-10-13T15:07:00Z"), noModel)).alerts).toBe(1);
+    expect(box.sent.map((m) => m.subject)).toEqual([`[P0] App ${MAX_APPS + 2}: Failing endpoints`]);
+    // an account whose report goes out every hour gets it too: that report covers the first ten apps only
+    sql.db.prepare("DELETE FROM report_alerts").run();
+    sql.db.prepare("UPDATE accounts SET report_every = 'hourly', report_next = '2026-10-13T16:00:00.000Z' WHERE id = ?").run(account.id);
+    box.sent.length = 0;
+    expect((await reportSweep(env, new Date("2026-10-13T16:07:00Z"), noModel)).alerts).toBe(1);
+    expect(box.sent.map((m) => m.subject)).toContain(`[P0] App ${MAX_APPS + 2}: Failing endpoints`);
   });
 
   it("an hourly report with nothing in it is not sent; reports and alerts stop when the account says off", async () => {

@@ -551,23 +551,18 @@ export class TelemetryClient implements TelemetryStatus {
     // page exit: summary + beacon
     const g = this.g as { addEventListener?: (t: string, fn: () => void) => void; removeEventListener?: (t: string, fn: () => void) => void; document?: unknown };
     const doc = g.document as (EventTarget & { visibilityState?: string }) | undefined;
+    const end = (reason: "hidden" | "pagehide") => {
+      try {
+        this.summary(reason);
+        void this.flush(true);
+      } catch {
+        /* ignore */
+      }
+    };
     const onHide = () => {
-      try {
-        if (doc?.visibilityState !== "hidden") return;
-        this.summary("hidden");
-        void this.flush(true);
-      } catch {
-        /* ignore */
-      }
+      if (doc?.visibilityState === "hidden") end("hidden");
     };
-    const onPageHide = () => {
-      try {
-        this.summary("pagehide");
-        void this.flush(true);
-      } catch {
-        /* ignore */
-      }
-    };
+    const onPageHide = () => end("pagehide");
     try {
       if (typeof g.addEventListener === "function") {
         g.addEventListener("pagehide", onPageHide);
@@ -601,29 +596,11 @@ export class TelemetryClient implements TelemetryStatus {
     } catch {
       /* ignore */
     }
-    const c = this.c;
     this.push({
       t: "summary",
       reason,
-      counts: {
-        decisions: c.decisions,
-        acted: c.acted,
-        detections: c.detections,
-        possibleDetections: c.possibleDetections,
-        actionsOk: c.actionsOk,
-        actionsFailed: c.actionsFailed,
-        lateReverts: c.lateReverts,
-        undos: c.undos,
-        vetoes: c.vetoes,
-        breakerTrips: c.breakerTrips,
-        byTrigger: { ...c.byTrigger },
-        byDiagnosis: { ...c.byDiagnosis },
-        byAction: { ...c.byAction },
-        detectionsByDiagnosis: { ...c.detectionsByDiagnosis },
-        limits: { ...c.limits },
-        modelErrors: { ...c.modelErrors },
-        failOpen: { ...c.failOpen },
-      },
+      // a copy: the counts go on while the event waits
+      counts: JSON.parse(JSON.stringify(this.c)) as Ev,
       runtime: rs
         ? {
             model: compact({ state: rs.model.state, p50Ms: r4(rs.model.p50Ms), p95Ms: r4(rs.model.p95Ms), decisions: rs.model.decisions - this.rt.untold, dropped: rs.model.dropped, hiddenSkipped: rs.model.hiddenSkipped }),
@@ -661,16 +638,23 @@ export class TelemetryClient implements TelemetryStatus {
     }
   }
 
+  private disarm(): void {
+    if (this.timer === null) return;
+    try {
+      this.rt.clock.clearTimeout(this.timer);
+    } catch {
+      /* ignore */
+    }
+    this.timer = null;
+  }
+
   /**
    * Send everything queued, in requests of ≤ maxBatch events and ≤ MAX_REQUEST_BYTES. Never rejects. During a
    * back-off only a page-exit flush (`beacon`) sends; otherwise the queue waits for the back-off to end.
    */
   flush(beacon = false): Promise<void> {
     try {
-      if (this.timer !== null) {
-        this.rt.clock.clearTimeout(this.timer);
-        this.timer = null;
-      }
+      this.disarm();
       if (!beacon && this.rt.clock.now() < this.backoffUntil) {
         if (this.queue.length) this.arm();
         return Promise.resolve();
@@ -766,14 +750,7 @@ export class TelemetryClient implements TelemetryStatus {
     this.queue.unshift(...batch.slice(0, room));
     // several requests of one flush refused: keep the events in the order they were queued
     this.queue.sort((a, b) => (a.seq as number) - (b.seq as number));
-    if (this.timer !== null) {
-      try {
-        this.rt.clock.clearTimeout(this.timer);
-      } catch {
-        /* ignore */
-      }
-      this.timer = null;
-    }
+    this.disarm();
     this.arm();
   }
 
@@ -789,34 +766,22 @@ export class TelemetryClient implements TelemetryStatus {
     this.dropped += this.queue.length;
     this.queue.length = 0;
     this.stopped = true;
-    if (this.timer !== null) {
-      try {
-        this.rt.clock.clearTimeout(this.timer);
-      } catch {
-        /* ignore */
-      }
-      this.timer = null;
-    }
+    this.disarm();
   }
 
-  /** Final summary and flush (runtime destroyed). */
-  stop(): void {
+  /** Final summary and flush (runtime destroyed); with `drop` (turned off while running) nothing more is sent. */
+  stop(drop?: boolean): void {
     if (this.stopped) return;
-    try {
-      this.summary("destroy");
-      void this.flush(false);
-    } catch {
-      /* ignore */
-    }
-    this.stopped = true;
-    if (this.timer !== null) {
+    if (drop) this.queue = [];
+    else
       try {
-        this.rt.clock.clearTimeout(this.timer);
+        this.summary("destroy");
+        void this.flush(false);
       } catch {
         /* ignore */
       }
-      this.timer = null;
-    }
+    this.stopped = true;
+    this.disarm();
     for (const off of this.offs.splice(0)) {
       try {
         off();

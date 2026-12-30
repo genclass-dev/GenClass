@@ -67,6 +67,10 @@ Kill switch, for "is my app broken or did GenClass change something?":
 Outside a browser (no `window`/`document`, e.g. SSR), `GenClass.init()` returns an inert runtime: no observers,
 no model. Use [`createRuntime`](#headless-use-tests-ssr-simulation) for headless work.
 
+A second `GenClass.init()` returns the runtime that is already running and ignores its options, with one exception from
+the release after `1.0.0`: `telemetry: false` turns the diagnostics off from then on, and with them interaction analytics
+and Live Watch. They stay off until the next page load, or a new `GenClass.init()` after `GenClass.destroy()`.
+
 **Telemetry (privacy-relevant).** In a browser on a public host, `GenClass.init()` sends anonymous diagnostics
 (decisions, action outcomes, detections, model status and counts; no page text unless
 `telemetry: { include: { situation: true } }`) to `DEFAULT_TELEMETRY_ENDPOINT` and prints one console notice per

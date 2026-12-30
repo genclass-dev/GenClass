@@ -229,6 +229,40 @@ describe("autoState React, production build (CONTRACT §4)", () => {
     expect(commits.length).toBeGreaterThanOrEqual(2);
     root.unmount();
   });
+
+  it("the DevTools hook it installs keeps mounted roots only: an unmounted root and its last props are let go, after destroy too", async () => {
+    rt = createRuntime({ clock: new FakeClock(), global: globalThis, decider: null, report: "silent", autoState: true, observe: OFF }) as RuntimeImpl;
+    const R = loadReact(true);
+    const hook = G.__REACT_DEVTOOLS_GLOBAL_HOOK__ as { _genclass?: boolean; renderers: Map<number, unknown>; getFiberRoots(id: number): Set<unknown> };
+    expect(hook._genclass).toBe(true);
+    const [id] = [...hook.renderers.keys()];
+    const h = R.React.createElement;
+    function Popup(p: { data: number[] }) {
+      return h("p", null, String(p.data.length));
+    }
+    const kept = R.client.createRoot(document.body.appendChild(document.createElement("div")));
+    kept.render(h(Popup, { data: [1] }));
+    await drain(8);
+    // a dialog / popup library: a root per dialog, unmounted when it closes
+    const popups = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        const c = document.body.appendChild(document.createElement("div"));
+        const r = R.client.createRoot(c);
+        r.render(h(Popup, { data: new Array(1000).fill(i) }));
+        await drain(8);
+        r.unmount();
+        c.remove();
+      }
+    };
+    await popups(5);
+    expect(hook.getFiberRoots(id).size).toBe(1);
+    rt.destroy();
+    rt = null;
+    await popups(3);
+    expect(hook.getFiberRoots(id).size).toBe(1);
+    kept.unmount();
+    expect(hook.getFiberRoots(id).size).toBe(0);
+  });
 });
 
 // A test runner puts its own copy of GenClass on a page whose app starts one from npm (@genclass/playwright does).

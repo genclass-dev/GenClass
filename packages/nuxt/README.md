@@ -4,7 +4,7 @@
 `nuxt.config`, and GenClass watches your app in the browser for race conditions, stale responses, duplicate submits
 and inconsistent state, and reports them while they happen.
 
-GenClass is a browser library with a small local model (ONNX, in a Web Worker). It observes what your app does at
+GenClass is a browser library with a small model inside the package (GenClass 1). It observes what your app does at
 the network boundary (fetch, XHR, WebSocket, EventSource), user actions, timers and errors, and asks the model about
 the situations that matter: a response that arrives after newer data, two identical requests in flight, a request
 storm. In the default `observe` mode it reports (one console line per finding; nothing is drawn on the page) and changes
@@ -30,9 +30,8 @@ export default defineNuxtConfig({
 That is all the setup. The module adds one client-only plugin, placed before your own plugins, whose first line is the
 runtime's `import "@genclass/runtime/auto"`: GenClass is installed when the entry chunk runs, before Nuxt creates the
 app and before any component's first request. On the server (SSR, Nitro routes, prerendering) nothing is imported and
-nothing runs. The peer range asks for `@genclass/runtime`
-0.3.0-beta.1 or later (the `token` option, the dashboard and interaction analytics need it): npm's `latest` satisfies it,
-the older `0.2.x` does not.
+nothing runs. The peer range asks for `@genclass/runtime` 1.x, which is what `npm install @genclass/runtime` gets; a
+project on 0.x updates the runtime first.
 
 With options:
 

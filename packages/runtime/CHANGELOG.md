@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`GenClass.init({ telemetry: false })` turns the diagnostics off while GenClass runs.** The console notice names it,
+  but after the one-line import (`/auto`), the script tag or an earlier `init()` it was ignored, like every option of a
+  second call. Now nothing more is sent, what was waiting is dropped, interaction analytics and Live Watch stop with it, and
+  the console says `Diagnostics are off.` Other options of a second call are still ignored.
+- **`runtime.watch.stop()` drops the part of a recording that is being packed.** It was still sent.
 - Analytics: `rt.analytics.stop()` also drops the interaction counts that wait for the next batch.
 - Coding-agent link: with many responses at once, the gap between releases (`gapMs`) no longer holds one past
   `maxHoldMs`. It goes at the limit and the run is marked forced.
