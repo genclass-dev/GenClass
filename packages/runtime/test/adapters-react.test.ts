@@ -377,21 +377,21 @@ describe("useGenClassState when the runtime goes away or arrives after mount (CO
     expect(text("#v")).toBe("");
   });
 
-  it("GenClass.destroy() then init() again: the new runtime's atom continues from what the component shows", () => {
+  it("GenClass.destroy() keeps what the component shows; init() again starts fresh, so the next account never sees the last one's value", () => {
     const init = () => GenClass.init({ model: false, telemetry: false, visual: false, devtools: false }) as Runtime;
     try {
       const rt = init();
       const { List, api } = make("q", []);
       render(createElement(List));
-      act(() => api.set!(["more"]));
+      act(() => api.set!(["alice's draft"]));
       GenClass.destroy();
       act(() => root!.render(createElement(List)));
-      expect(text("#v")).toBe("more");
+      expect(text("#v")).toBe("alice's draft");
       const rt2 = init();
       expect(rt2).not.toBe(rt);
       act(() => root!.render(createElement(List)));
-      expect(text("#v")).toBe("more");
-      expect(getGenClassAtom<string[]>(rt2, "q")?.get()).toEqual(["more"]);
+      expect(text("#v")).toBe("");
+      expect(getGenClassAtom<string[]>(rt2, "q")?.get()).toEqual([]);
     } finally {
       GenClass.destroy();
     }
