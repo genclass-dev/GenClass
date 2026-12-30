@@ -19,3 +19,21 @@ export function cpu(): number {
   const { user, system } = process.cpuUsage();
   return (user + system) / 1000;
 }
+
+/**
+ * How many times as long four times as much takes: about 4 where every line is looked at once, about 16 where each is
+ * held against all the others, on a quick machine and on a slow one. `make` gets the part to build (a quarter, or 1) and
+ * gives back the work to be timed. Below 8 is what the tests ask for.
+ */
+export function growth(make: (part: number) => () => unknown): number {
+  const cost = (part: number) => {
+    const work = make(part);
+    const from = cpu();
+    work();
+    return cpu() - from;
+  };
+  cost(1 / 4); // (the first run is slow by itself)
+  const few = Math.min(cost(1 / 4), cost(1 / 4));
+  const many = cost(1);
+  return (many < 8 * few ? many : Math.min(many, cost(1))) / few;
+}

@@ -411,10 +411,17 @@ describe("where Python's packages come from", () => {
     expect([poetry(TORCH), poetry(OWN)]).toEqual([1, 0]);
   });
   it("takes no time over a file made to be long", () => {
-    const from = performance.now();
-    for (const unit of ["install -i ", "pip install -i $A ", "A=$B\\nB=$A\\n--index-url $A\\n", "PIP_INDEX_URL=[]", "index = [", "pip --index ", "${{ a", "&& ", "--index-url", "--index-url = ", "PIP_INDEX_URL=", "[[source]]\n", " ", "\\\n", "https://a@"]) for (const text of [unit.repeat(Math.ceil(1e6 / unit.length)), `${unit.repeat(Math.ceil(3990 / unit.length))}\n`.repeat(250)]) pipPlaces(text);
-    expect(performance.now() - from).toBeLessThan(6000);
-  });
+    const units = ["install -i ", "pip install -i $A ", "A=$B\\nB=$A\\n--index-url $A\\n", "PIP_INDEX_URL=[]", "index = [", "pip --index ", "${{ a", "&& ", "--index-url", "--index-url = ", "PIP_INDEX_URL=", "[[source]]\n", " ", "\\\n", "https://a@"];
+    const cost = (part: number) => {
+      const from = process.cpuUsage();
+      for (const unit of units) for (const text of [unit.repeat(Math.ceil((1e6 * part) / unit.length)), `${unit.repeat(Math.ceil(3990 / unit.length))}\n`.repeat(250 * part)]) pipPlaces(text);
+      return process.cpuUsage(from).user / 1000;
+    };
+    cost(1 / 4);
+    const few = Math.min(cost(1 / 4), cost(1 / 4));
+    // (on any machine: four times as much takes about four times as long, and sixteen where each place is held against all the others)
+    expect(Math.min(cost(1), cost(1)) / few).toBeLessThan(8);
+  }, 120_000);
 });
 
 describe("a private place makes a name private, a repository or a folder only one entry", () => {

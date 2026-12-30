@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import * as page from "../src/cyber/page.mjs";
 import { isolate } from "./helpers.js";
-import { cpu, named } from "./cyber-repo.js";
+import { growth, named } from "./cyber-repo.js";
 
 isolate();
 const app = (files: Record<string, string>) => named(page, files);
@@ -172,13 +172,15 @@ describe("genclass cyber: whose text it is, by the list a page walks and the nam
     expect(app({ [FILE2]: `const site = { reviews: [{ id: 1, body: "<b>Good</b>" }] };\nexport const P = () => site.reviews.map(({ id, body }) => ${p("body")});\n` })).toEqual({});
   });
   it("long pages of Ruby with many places stay quick", () => {
-    const page = (`<% ${"a.b ".repeat(750)} %>\n${"<%= raw r.body %>\n".repeat(140)}`).repeat(4);
-    const files = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`app/views/pears/a${i}.html.erb`, page]));
-    const from = cpu();
-    expect(app({ ...files, "app/views/products/show.html.erb": "<% @product.reviews.each do |r| %>\n<p><%= raw r.body %></p>\n<% end %>\n" })).toEqual({ "html-typed": ["app/views/products/show.html.erb:2"] });
-    // (about a second on a laptop, and twelve when the list was looked for at every letter; the room is for a busy CI machine)
-    expect(cpu() - from).toBeLessThan(6000);
-  });
+    const filesOf = (front: string) => {
+      const page = (`<% ${front.repeat(750)} %>\n${"<%= raw r.body %>\n".repeat(140)}`).repeat(4);
+      return { ...Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`app/views/pears/a${i}.html.erb`, page])), "app/views/products/show.html.erb": "<% @product.reviews.each do |r| %>\n<p><%= raw r.body %></p>\n<% end %>\n" };
+    };
+    const [list, none] = [filesOf("a.b "), filesOf("#-#;")];
+    expect(app(list)).toEqual({ "html-typed": ["app/views/products/show.html.erb:2"] });
+    // (a list was looked for at every letter that could be one, and that took twelve times as long)
+    expect(growth((part) => () => app(part < 1 ? none : list))).toBeLessThan(4);
+  }, 120_000);
 });
 
 describe("genclass cyber: tags put around a text by hand", () => {

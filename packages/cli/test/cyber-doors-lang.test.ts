@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import * as doors from "../src/cyber/doors.mjs";
 import { isolate } from "./helpers.js";
-import { cpu, repoOf } from "./cyber-repo.js";
+import { growth, repoOf } from "./cyber-repo.js";
 
 isolate();
 
@@ -2089,32 +2089,36 @@ describe("big files", () => {
     }
   }, 60_000);
   it("a file of 1.4 MB with thousands of ways in stays quick, in each language", () => {
-    const fill = (one: (i: number) => string, size = 1_400_000) => {
-      let s = "";
-      for (let i = 0; s.length < size; i++) s += one(i);
-      return s;
+    const appsOf = (part: number) => {
+      const fill = (one: (i: number) => string, size = 1_400_000) => {
+        let s = "";
+        for (let i = 0; s.length < size * part; i++) s += one(i);
+        return s;
+      };
+      const apps = [
+        { "main.py": `from fastapi import FastAPI, Request, HTTPException\napp = FastAPI()\n${fill((i) => `@app.get("/r${i}")\ndef r${i}(request: Request):\n    if not request.cookies.get("sid"):\n        raise HTTPException(401)\n    return ${i}\n\n`)}` },
+        { "go.mod": "module x\n", "main.go": `package main\nimport "net/http"\nfunc main() {\n${fill((i) => `\thttp.HandleFunc("GET /r${i}", func(w http.ResponseWriter, r *http.Request) {\n\t\tif _, err := r.Cookie("s"); err != nil {\n\t\t\thttp.Error(w, "x", 401)\n\t\t\treturn\n\t\t}\n\t})\n`)}}\n` },
+        { "routes/web.php": "<?php\nRoute::get('/a', fn () => 1)->middleware(M::class);", "app/Http/Middleware/M.php": `<?php\nclass M {\n public function handle($request, $next) {\n${fill((i) => `  $u${i} = $request->user(); if ($a${i} && $this->x($b)) { abort(403); }\n`)} return $next($request); }\n private function x($a) { return $this->x($a); }\n}\n` },
+        { "config/routes.rb": `Rails.application.routes.draw do\n${fill((i) => `  get "r${i}", to: "a#r${i}"\n`, 300_000)}end\n`, "app/controllers/a_controller.rb": `class AController < ActionController::Base\n${fill((i) => `  def r${i}\n    redirect_to "/l" unless current_user\n  end\n`)}end\n` },
+      ];
+      const wall = "func need(next http.Handler) http.Handler {\n\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tif _, err := r.Cookie(\"s\"); err != nil {\n\t\t\thttp.Error(w, \"x\", 401)\n\t\t\treturn\n\t\t}\n\t\tnext.ServeHTTP(w, r)\n\t})\n}\n";
+      const chi = (body: string) => ({ "go.mod": "module x\n", "main.go": `package main\nimport "github.com/go-chi/chi/v5"\n${wall}func main() {\n\tr := chi.NewRouter()\n${body}}\n` });
+      apps.push(
+        // (a guard on every other line, groups beside each other, and a file with one address after the other)
+        chi(fill((i) => `\tr.Use(need)\n\tr.Get("/r${i}", page)\n`)),
+        chi(fill((i) => `\tr.Group(func(r chi.Router) {\n\t\tr.Use(need)\n\t\tr.Get("/r${i}", page)\n\t})\n`)),
+        { "site1/settings.py": 'ROOT_URLCONF = "site1.urls"\n', "site1/urls.py": `from django.urls import path\nfrom rows import views\nurlpatterns = [\n${fill((i) => `    path("r${i}/", views.a),\n`)}]\n`, "rows/views.py": "def a(request):\n    return HttpResponse(1)\n" },
+        { "routes/web.php": "<?php\nRoute::get('/a', [ManyController::class, 'a']);", "app/Http/Controllers/ManyController.php": `<?php\nclass ManyController {\n public function a() {\n${fill((i) => `  if ($a${i}) { $b = ${i}; }\n`)} }\n}\n` },
+      );
+      return apps as Record<string, string>[];
     };
-    const apps = [
-      { "main.py": `from fastapi import FastAPI, Request, HTTPException\napp = FastAPI()\n${fill((i) => `@app.get("/r${i}")\ndef r${i}(request: Request):\n    if not request.cookies.get("sid"):\n        raise HTTPException(401)\n    return ${i}\n\n`)}` },
-      { "go.mod": "module x\n", "main.go": `package main\nimport "net/http"\nfunc main() {\n${fill((i) => `\thttp.HandleFunc("GET /r${i}", func(w http.ResponseWriter, r *http.Request) {\n\t\tif _, err := r.Cookie("s"); err != nil {\n\t\t\thttp.Error(w, "x", 401)\n\t\t\treturn\n\t\t}\n\t})\n`)}}\n` },
-      { "routes/web.php": "<?php\nRoute::get('/a', fn () => 1)->middleware(M::class);", "app/Http/Middleware/M.php": `<?php\nclass M {\n public function handle($request, $next) {\n${fill((i) => `  $u${i} = $request->user(); if ($a${i} && $this->x($b)) { abort(403); }\n`)} return $next($request); }\n private function x($a) { return $this->x($a); }\n}\n` },
-      { "config/routes.rb": `Rails.application.routes.draw do\n${fill((i) => `  get "r${i}", to: "a#r${i}"\n`, 300_000)}end\n`, "app/controllers/a_controller.rb": `class AController < ActionController::Base\n${fill((i) => `  def r${i}\n    redirect_to "/l" unless current_user\n  end\n`)}end\n` },
-    ];
-    const wall = "func need(next http.Handler) http.Handler {\n\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tif _, err := r.Cookie(\"s\"); err != nil {\n\t\t\thttp.Error(w, \"x\", 401)\n\t\t\treturn\n\t\t}\n\t\tnext.ServeHTTP(w, r)\n\t})\n}\n";
-    const chi = (body: string) => ({ "go.mod": "module x\n", "main.go": `package main\nimport "github.com/go-chi/chi/v5"\n${wall}func main() {\n\tr := chi.NewRouter()\n${body}}\n` });
-    apps.push(
-      // (a guard on every other line, groups beside each other, and a file with one address after the other)
-      chi(fill((i) => `\tr.Use(need)\n\tr.Get("/r${i}", page)\n`)),
-      chi(fill((i) => `\tr.Group(func(r chi.Router) {\n\t\tr.Use(need)\n\t\tr.Get("/r${i}", page)\n\t})\n`)),
-      { "site1/settings.py": 'ROOT_URLCONF = "site1.urls"\n', "site1/urls.py": `from django.urls import path\nfrom rows import views\nurlpatterns = [\n${fill((i) => `    path("r${i}/", views.a),\n`)}]\n`, "rows/views.py": "def a(request):\n    return HttpResponse(1)\n" },
-      { "routes/web.php": "<?php\nRoute::get('/a', [ManyController::class, 'a']);", "app/Http/Controllers/ManyController.php": `<?php\nclass ManyController {\n public function a() {\n${fill((i) => `  if ($a${i}) { $b = ${i}; }\n`)} }\n}\n` },
-    );
-    for (const files of apps) {
-      const repo = repoOf(files as Record<string, string>);
-      const from = cpu();
-      expect(doors.doors(repo).doors.length).toBeGreaterThan(0);
-      // (about half a second each on a laptop; the room is for a busy CI machine)
-      expect(cpu() - from).toBeLessThan(6000);
-    }
-  }, 60_000);
+    const quarter = appsOf(1 / 4);
+    appsOf(1).forEach((files, i) => {
+      expect(doors.doors(repoOf(files)).doors.length).toBeGreaterThan(0);
+      expect(growth((part) => {
+        const repo = repoOf(part < 1 ? quarter[i]! : files);
+        return () => doors.doors(repo);
+      }), Object.keys(files).join(" ")).toBeLessThan(8);
+    });
+  }, 180_000);
 });

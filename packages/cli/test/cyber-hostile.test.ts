@@ -18,7 +18,7 @@ import { pastSecrets } from "../src/cyber/secrets.mjs";
 import { hide, hideLine } from "../src/cyber/hide.mjs";
 import { TooLong, within } from "../src/cyber/within.mjs";
 import { run } from "../src/cli.mjs";
-import { cpu } from "./cyber-repo.js";
+import { cpu, growth } from "./cyber-repo.js";
 import { isolate, printed, tempDir, write } from "./helpers.js";
 
 isolate();
@@ -451,17 +451,17 @@ describe("genclass cyber: a small file never holds it for long", () => {
   });
 
   it("a file made to look like the start of a server, again and again", () => {
-    const from = cpu();
     const units: Record<string, string[]> = {
       ts: ["export const handler ", "export const handler = (event", ".listen(a.", ".listen(aP", "createServer ( "], py: ["from aiohttp import (", "starlette Mount(path = ", "from tornado import a ", "@a.a.a", "  @a.get(  "],
       go: ["g.Server ", "http.Serve "], java: ["Router.router ", "extends aGrpc."], php: ["Flight::route ", "$app->get('"], rb: ["<   ", "< Cuba"],
     };
-    for (const [ext, list] of Object.entries(units)) for (const u of list) for (const end of ["", "\n"]) {
-      const text = `${u}${end}`.repeat(Math.ceil(1_000_000 / (u.length + end.length)));
-      waysNotRead({ files: new Map([[`src/a.${ext}`, text]]), paths: [`src/a.${ext}`], conf: new Map(), cwd: "/nowhere" } as never, []);
-    }
-    expect(cpu() - from).toBeLessThan(6000);
-  });
+    expect(growth((part) => () => {
+      for (const [ext, list] of Object.entries(units)) for (const u of list) for (const end of ["", "\n"]) {
+        const text = `${u}${end}`.repeat(Math.ceil((1_000_000 * part) / (u.length + end.length)));
+        waysNotRead({ files: new Map([[`src/a.${ext}`, text]]), paths: [`src/a.${ext}`], conf: new Map(), cwd: "/nowhere" } as never, []);
+      }
+    })).toBeLessThan(8);
+  }, 120_000);
 
   it("many build files made to look like pip's options", () => {
     const dir = tempDir("genclass-cyber-builds-");

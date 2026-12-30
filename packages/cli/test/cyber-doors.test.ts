@@ -5,7 +5,7 @@ import * as doors from "../src/cyber/doors.mjs";
 import { signedBySender, unheeded } from "../src/cyber/doors-words.mjs";
 import * as packs from "../src/cyber/packs.mjs";
 import { isolate } from "./helpers.js";
-import { named, repoOf } from "./cyber-repo.js";
+import { growth, named, repoOf } from "./cyber-repo.js";
 
 isolate();
 
@@ -1686,20 +1686,27 @@ describe("genclass cyber doors: files made to hold the reader up", () => {
     return { ms: process.cpuUsage(before).user / 1000, got: got as { doors: Door[] } };
   };
   const lines = (n: number, line: (i: number) => string) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+  /** How many times as long four times as much of an app takes (see `growth`). */
+  const grows = (app: (part: number) => Record<string, string>, read: (repo: ReturnType<typeof repoOf>) => unknown = doors.doors) =>
+    growth((part) => {
+      const repo = repoOf(app(part));
+      return () => read(repo);
+    });
   it("thousands of ways in, one after the other in one file, are read in a moment", () => {
-    const plain = cost({ ...PLAIN, "s.js": `import http from "node:http";\nhttp.createServer(async (req, res) => {\n${lines(3000, (i) => `  if (req.method === "POST" && req.url === "/x${i}") { if (!req.headers.cookie) { res.writeHead(401); return res.end(); } return res.end("x"); }`)}\n}).listen(1);\n` });
-    const rpc = cost({ "package.json": '{"dependencies":{"@trpc/server":"1"}}', "r.ts": `import { initTRPC } from "@trpc/server";\nconst t = initTRPC.create();\nexport const appRouter = t.router({ a: t.router({\n${lines(3000, (i) => `  add${i}: t.procedure.mutation(({ input }) => db.pan.create({ data: input })),`)}\n}) });\n` });
-    const holes = cost({ ...SIGNS_IN, "server/index.js": `const app = require("express")();\n${lines(5000, (i) => `app.post("/r${i}", async (req, res) => { await db.query("DELETE FROM t WHERE id = $1", [req.body.id]); res.json(1); });`)}` }, doors.holes);
-    expect([plain.got.doors.length, rpc.got.doors.length]).toEqual([3000, 3000]);
-    for (const { ms } of [plain, rpc, holes]) expect(ms).toBeLessThan(4_000);
-  });
+    const plain = (part: number) => ({ ...PLAIN, "s.js": `import http from "node:http";\nhttp.createServer(async (req, res) => {\n${lines(3000 * part, (i) => `  if (req.method === "POST" && req.url === "/x${i}") { if (!req.headers.cookie) { res.writeHead(401); return res.end(); } return res.end("x"); }`)}\n}).listen(1);\n` });
+    const rpc = (part: number) => ({ "package.json": '{"dependencies":{"@trpc/server":"1"}}', "r.ts": `import { initTRPC } from "@trpc/server";\nconst t = initTRPC.create();\nexport const appRouter = t.router({ a: t.router({\n${lines(3000 * part, (i) => `  add${i}: t.procedure.mutation(({ input }) => db.pan.create({ data: input })),`)}\n}) });\n` });
+    const holes = (part: number) => ({ ...SIGNS_IN, "server/index.js": `const app = require("express")();\n${lines(5000 * part, (i) => `app.post("/r${i}", async (req, res) => { await db.query("DELETE FROM t WHERE id = $1", [req.body.id]); res.json(1); });`)}` });
+    expect([plain, rpc].map((app) => cost(app(1)).got.doors.length)).toEqual([3000, 3000]);
+    for (const n of [grows(plain), grows((part) => rpc(8 * part)), grows(holes, doors.holes)]) expect(n).toBeLessThan(8);
+  }, 120_000);
   it("a chain of a thousand routes keeps every one, and a thousand guards before a thousand routes end", () => {
-    const chain = cost({ ...deps("hono"), "a.ts": `import { Hono } from "hono";\nconst app = new Hono()\n${lines(1000, (i) => `  .get("/r${i}", (c) => c.json({}))`)};\nexport default app;\n` });
-    expect(chain.got.doors).toHaveLength(1000);
-    const guards = cost({ ...deps("express"), "a.js": `import express from "express";\nconst app = express();\n${lines(1000, (i) => `app.use((req, res, next) => { for (const p of list${i}) if (p === req.path) return next(); next(); });`)}\n${lines(1000, (i) => `app.post("/r${i}", ${ADD});`)}\n` });
-    expect(new Set(guards.got.doors.map((d) => d.auth))).toEqual(new Set(["none seen"]));
-    for (const { ms } of [chain, guards]) expect(ms).toBeLessThan(6_000);
-  });
+    const chain = (part: number) => ({ ...deps("hono"), "a.ts": `import { Hono } from "hono";\nconst app = new Hono()\n${lines(1000 * part, (i) => `  .get("/r${i}", (c) => c.json({}))`)};\nexport default app;\n` });
+    expect(cost(chain(1)).got.doors).toHaveLength(1000);
+    const guards = (part: number) => ({ ...deps("express"), "a.js": `import express from "express";\nconst app = express();\n${lines(1000 * part, (i) => `app.use((req, res, next) => { for (const p of list${i}) if (p === req.path) return next(); next(); });`)}\n${lines(1000 * part, (i) => `app.post("/r${i}", ${ADD});`)}\n` });
+    expect(new Set(cost(guards(1)).got.doors.map((d) => d.auth))).toEqual(new Set(["none seen"]));
+    // (a chain of a thousand is read before the clock can tell)
+    for (const n of [grows((part) => chain(8 * part)), grows(guards)]) expect(n).toBeLessThan(8);
+  }, 120_000);
   it("a file of blank lines, of brackets that fit nothing, or of a text that never ends", () => {
     const route = "export async function POST(req) {\n  return Response.json(await db.pan.create({ data: await req.json() }));\n}\n";
     for (const odd of ["\n".repeat(1_200_000), ")]}".repeat(400_000), `const a = "${"x ".repeat(600_000)}`, `/* ${"x ".repeat(600_000)}`, `const a = \`${"${".repeat(500_000)}`]) expect(cost({ ...SIGNS_IN, "app/api/pans/route.ts": `${route}${odd}` }).ms, odd.slice(0, 12)).toBeLessThan(4_000);
@@ -2619,10 +2626,11 @@ describe("genclass cyber doors: the reason never shows a text that is written in
 
 describe("genclass cyber doors: one line again and again", () => {
   it("a limit that is registered thousands of times is looked at once", () => {
-    const repo = repoOf({ "package.json": '{"dependencies":{"express":"4.21.0"}}', "app.js": `const app = require("express")();\nconst limiter = rateLimit({ max: 5 });\n${"app.use(limiter);\n".repeat(80_000)}app.post("/pears", (req, res) => res.end());\napp.listen(1);\n` });
-    const before = process.cpuUsage();
-    const list = doors.doors(repo).doors as Door[];
-    expect(process.cpuUsage(before).user / 1000).toBeLessThan(4_000);
+    let list: Door[] = [];
+    expect(growth((part) => {
+      const repo = repoOf({ "package.json": '{"dependencies":{"express":"4.21.0"}}', "app.js": `const app = require("express")();\nconst limiter = rateLimit({ max: 5 });\n${"app.use(limiter);\n".repeat(80_000 * part)}app.post("/pears", (req, res) => res.end());\napp.listen(1);\n` });
+      return () => (list = doors.doors(repo).doors as Door[]);
+    })).toBeLessThan(8);
     expect(list.map((d) => [d.way, d.limit])).toEqual([["/pears", true]]);
-  });
+  }, 120_000);
 });
