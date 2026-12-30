@@ -51,7 +51,7 @@ change is done) and the first call for each, so every client that passes them on
 the procedure (section 4.2) and does not need the plugin: `init` writes it into the project, and
 `npx skills add genclass-dev/GenClass` installs the repository-root copy (`skills/genclass/SKILL.md`, kept
 identical to the plugin's by the version sync) through a skill directory. Other clients
-(Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Cline, Goose, Zed, JetBrains, OpenCode): the install blocks in
+(Cursor, Grok Build CLI, VS Code, Codex CLI, Gemini CLI, Windsurf, Cline, Goose, Zed, JetBrains, OpenCode): the install blocks in
 [packages/mcp/README.md](../../packages/mcp/README.md#install), or `npx -y @genclass/mcp@0.2.8 config <client>`.
 Every launcher is pinned to the release. `packages/mcp/server.json` is the entry for the official MCP Registry
 (published by the release workflow with GitHub OIDC after the npm package); the listings for other directories are
@@ -170,7 +170,9 @@ Rules:
   decision, and until it lets it go, later responses keep waiting (bounded by `maxHoldMs`).
 - A request that fails or is aborted stops blocking at once; an XHR the app aborts while its response is held is
   dropped, never delivered. Requests older than 10 s (long polls, streams) neither block nor wait.
-- Releases are `gapMs` apart (default 30 ms) so one response's handlers run before the next arrives.
+- Releases are `gapMs` apart (default 30 ms) so one response's handlers run before the next arrives. The gap never
+  stretches a hold past its limit: when a ready response's delay plus `maxHoldMs` has run out, it and the ready
+  responses the schedule puts before it go at once, in order, and it counts as forced.
 - Protected requests (`requests.protect`, the presets) and routes in mode `"off"` are recorded but never held
   (`holdProtected: true` opts in, to explore a checkout on purpose). WebSocket and EventSource messages are recorded but
   never reordered (a socket's messages are ordered on the wire), and failure responses are not held (v1).

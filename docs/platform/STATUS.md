@@ -117,8 +117,8 @@ already use those, is decision 11 below.
   - The collector could have failed on start: a circle of imports (reports, sign-in, the platform's alerts, reports)
     left a function undefined. The alert rows' clean-up is now in its own file, `src/platform/alert-rows.ts`.
   - "Watch the recording" on an issue finds a recording by its id, also when it is past the list's first page.
-  - `@genclass/mcp` had outgrown the plugin directory's 256 KiB limit for one file. It is built smaller now (258,210 of
-    262,144 bytes, about 4 KB to spare).
+  - `@genclass/mcp` had outgrown the plugin directory's 256 KiB limit for one file. It is built smaller now (261,162 of
+    262,144 bytes after the third merge: about 1 KB to spare, so the next larger change to it needs room made first).
 - Why the pull request's CI was red:
   - `@genclass/node`, a real fault: after a blocked event loop, the report could say `(none)` in place of the route. It
     depended on which of two timers ran first (21 of 40 blocks in a test with a 50 ms tick; none of 40 now).
@@ -130,6 +130,8 @@ already use those, is decision 11 below.
 - A second merge the same evening (`4650f203`), one conflict, in the runtime's changelog. `main` had learnt to turn the
   diagnostics off while a page runs (`GenClass.init({ telemetry: false })`), and the monitor would have gone on sending.
   It stops with them now and drops what it holds (`src/monitor/start.ts`, `test/telemetry-turned-off.test.ts`).
+- A third merge the same evening (`540c5052`), two conflicts, both in text. `genclass issue` names Grok Build among the
+  agents it can start, as `genclass fix` does on `main`.
 
 ## Tested, and not tested (2026-12-29, on one Mac, Node 22.23.4)
 

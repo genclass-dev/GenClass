@@ -75,7 +75,7 @@ const HELP = [
     ["npx genclass migrate sentry", "keep Sentry and see its errors here too: what was found, the plan, the DSN line for each variable (--dry-run)"],
   ]],
   ["Act", [
-    ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini)"],
+    ["npx genclass fix", "hand a problem to your coding agent (fix 2 | fix stale | fix all; --print, --copy, --agent claude | codex | cursor-agent | gemini | grok)"],
     ["npx genclass fix <address>", "the page check's findings for one page, to your coding agent: no account needed, the three worst in full (signed in: all of them)"],
     ['npx genclass ask "..."', "ask about your app in plain words; the model answers from its numbers"],
     ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all; the site read's limits: --max-requests, --concurrency, --gap-ms)"],
