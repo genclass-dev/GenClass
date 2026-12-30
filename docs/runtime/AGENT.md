@@ -170,7 +170,9 @@ Rules:
   decision, and until it lets it go, later responses keep waiting (bounded by `maxHoldMs`).
 - A request that fails or is aborted stops blocking at once; an XHR the app aborts while its response is held is
   dropped, never delivered. Requests older than 10 s (long polls, streams) neither block nor wait.
-- Releases are `gapMs` apart (default 30 ms) so one response's handlers run before the next arrives.
+- Releases are `gapMs` apart (default 30 ms) so one response's handlers run before the next arrives. The gap never
+  stretches a hold past its limit: when a ready response's delay plus `maxHoldMs` has run out, it and the ready
+  responses the schedule puts before it go at once, in order, and it counts as forced.
 - Protected requests (`requests.protect`, the presets) and routes in mode `"off"` are recorded but never held
   (`holdProtected: true` opts in, to explore a checkout on purpose). WebSocket and EventSource messages are recorded but
   never reordered (a socket's messages are ordered on the wire), and failure responses are not held (v1).
