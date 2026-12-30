@@ -603,8 +603,10 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
     if (g) {
       if (!(sameCommit && f.status === "new")) f.status = f.status === "gone" || f.status === "not-run" ? "new" : "still";
       // Nothing is compared now. A mark stands for the tests it was made for: reproducible in a test the finding was
-      // not flagged in then, it may be new there, and that cannot be checked against files that were not read.
-      if (!compared && f.base && f.nt <= f.tests.length && g.hits.some((h) => h.sig.reproducible && !f.tests.includes(h.name))) f.base = false;
+      // not flagged in then, it may be new there, and that cannot be checked against files that were not read. Of a
+      // finding in more tests than are named here, a test without a name may be one of those only counted: it is
+      // another one for certain once more tests flag it than were counted.
+      if (!compared && f.base && (f.nt <= f.tests.length || g.hits.length > f.nt) && g.hits.some((h) => h.sig.reproducible && !f.tests.includes(h.name))) f.base = false;
       const hits = g.hits.map((h) => ({ test: h.name, rep: h.sig.reproducible, seeds: h.sig.seeds, of: h.test.seeds.length }));
       let names = hits.map((h) => h.test);
       if (unreadCount) {

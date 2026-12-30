@@ -661,6 +661,17 @@ describe("github app: what the default branch has too (src/github/review.ts head
     const wider = await review([...seeds(A, 2, [DUPLICATE]), ...seeds(B, 2, [DUPLICATE])], { prev: first.state, sha: SHA_B, view: unread });
     expect(wider.state.findings.map((f) => [f.status, f.base])).toEqual([["new", false]]);
     expect(rows(renderSummary(wider.m)!)[0]).toContain("| 1 | New |");
+    // of a finding in more tests than it keeps names of, one more test than were counted is such a test too
+    const seven = Array.from({ length: 7 }, (_, i) => `t${i}.spec.ts > test ${i}`);
+    const inTests = (n: number) => seven.slice(0, n).flatMap((t) => seeds(t, 2, [DUPLICATE]));
+    const six = await review(inTests(6), { base: { sha: BASE1, inputs: inTests(6) }, settings: failing("reproducible") });
+    expect(six.state.findings.map((f) => [f.base, f.nt, f.tests.length])).toEqual([[true, 6, 5]]);
+    const sixAgain = await review(inTests(6), { prev: six.state, sha: SHA_B, view: unread, settings: failing("reproducible") });
+    expect(sixAgain.state.findings.map((f) => [f.base, f.nt])).toEqual([[true, 6]]);
+    expect(renderCheck(sixAgain.m).conclusion).toBe("neutral");
+    const oneMore = await review(inTests(7), { prev: six.state, sha: SHA_B, view: unread, settings: failing("reproducible") });
+    expect(oneMore.state.findings.map((f) => [f.status, f.base, f.nt])).toEqual([["new", false, 7]]);
+    expect(renderCheck(oneMore.m).conclusion).toBe("failure");
     // the same when the comparison is made and shows the test clean on the default branch: new at the commit that brought it there
     const later = await review([...seeds(A, 2, [DUPLICATE]), ...seeds(B, 2, [DUPLICATE])], { prev: first.state, sha: SHA_B, base });
     expect(later.state.findings.map((f) => [f.status, f.base])).toEqual([["new", false]]);
