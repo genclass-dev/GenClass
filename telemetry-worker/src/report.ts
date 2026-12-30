@@ -52,7 +52,7 @@ import { dayKey, PROJECT_COLUMNS, stats, stripAnalytics, stripProblems, type D1L
 import { impactOf, impactRank, onMoneyPage, RAGE_FEW, URGENT, urgent, type Impact } from "./impact.js";
 import { backgroundShare, fitting, type ModelCaller } from "./model-budget.js";
 import { NAMES_ARE_DATA, pageName, quotedText, shortPage, UNKNOWN_KIND } from "./names.mjs";
-import { accountProjectsAccess, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, pays, pickRange, priceText, problemsLock, RANGE_DAYS, viewRanges, type Access } from "./plans.js";
+import { accountProjectsAccess, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, pays, pickRange, offerText, problemsLock, RANGE_DAYS, viewRanges, type Access } from "./plans.js";
 import { agentPrompt, MCP_PKG } from "./pages.js";
 import { mailOf } from "./report-confirm.js";
 import { sameSignature, signLink } from "./report-links.js";
@@ -1149,7 +1149,7 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
     designs: shownDesigns,
     designsHidden: designsAll.length - shownDesigns.length,
     showcase: showcaseFor(now),
-    upgrade: freeApp && lock ? { plan: lock.name, trialDays: lock.trial_days ?? null, price: priceText(lock), url: `${origin}/account/billing?project=${encodeURIComponent(freeApp.app.id)}` } : null,
+    upgrade: freeApp && lock ? { plan: lock.name, trialDays: lock.trial_days ?? null, price: offerText(lock), url: `${origin}/account/billing?project=${encodeURIComponent(freeApp.app.id)}` } : null,
     links: await emailLinks(env, a.id, origin),
     promptLinks: {},
   };

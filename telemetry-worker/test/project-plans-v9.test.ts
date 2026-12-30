@@ -305,7 +305,7 @@ describe("an app past what the plan covers waits on its plan page, on version 9'
     expect(one).toContain('<button class="btn ghost" type="submit" id="whygo" disabled><span>Continue with Free (limited)</span></button>');
     expect(one).toContain("<span>Start Solo Dev instead</span>");
     // the Checkout is bought for the account, from this page (it comes back here)
-    expect(one).toContain('gcPost("/api/billing/checkout", { plan: b.getAttribute("data-plan"), project_id: cfg.project })');
+    expect(one).toContain('gcPost("/api/billing/checkout", { plan: b.getAttribute("data-plan"), project_id: cfg.project, interval: every })');
     // it never sends anyone back to a terminal: the choice is made here (Pro's card lists the command as a feature)
     expect(one).toContain("<li>The genclass command in your terminal</li>");
     expect(one.replace("<li>The genclass command in your terminal</li>", "").toLowerCase()).not.toContain("terminal");
@@ -337,7 +337,7 @@ describe("an app past what the plan covers waits on its plan page, on version 9'
     const page = await text(call(t.env, "GET", `/account/billing?project=${t.apps[3]!.id}&start=1`, { cookie: t.cookie }));
     expect(page).toContain("<h1>Choose a plan for Extra</h1>");
     expect(page).toContain("Your <b>Solo Dev</b> plan covers up to 3 apps, and <b>Extra</b> is one more. <b>Startup</b> covers up to 10 apps.");
-    expect(page).toContain('<button class="btn" type="button" data-plan="business" data-pick><span>Switch to Startup</span></button>');
+    expect(page).toContain('<button class="btn" type="button" data-yearly data-plan="business" data-pick><span>Switch to Startup</span></button>');
     expect(page).toContain("Or remove an app you no longer use, and this one takes its place.");
     expect(page).not.toContain("Email us about Enterprise");
     expect(page).not.toContain('type="button" data-addapps>');
