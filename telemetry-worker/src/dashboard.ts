@@ -21,6 +21,10 @@
 //   detections: checks, check_kind, check_issue (kind TAB page), check_fix (applied, undone), check_loads (page
 //   loads whose checks ran), check_tier, check_partial, check_ms. The session event's `visual` and `fix` give
 //   visual_setting (off, local, on) and visual_fix, the coverage the counts are read against.
+// - Pages on localhost: an app whose developer turned telemetry on there sends its own test visits too. Their page loads and
+//   problems count like any other, and once more under local_* (local_sessions, local_detections, local_checks,
+//   local_detect_diagnosis, local_check_kind, local_detect_issue), so that src/report.ts can leave them out of what is
+//   urgent. A page load is one from localhost once its session event said so (SidState.local).
 // - Interaction analytics (runtime `interactions` events, docs/runtime/ANALYTICS.md; only from apps that turned them on):
 //   page views, engaged time, scroll milestones, and clicks, rage clicks and dead clicks per page and element key, as
 //   ix_* counters with their own per-batch budget (MAX_IX_COUNTERS), so they never crowd out the diagnostics counters.
@@ -820,6 +824,8 @@ export interface SidState {
   base?: string[];
   cut?: string[];
   id?: string;
+  /** The page is on localhost (its session event said so). */
+  local?: true;
 }
 
 /** Read a sessions row (null when there is none). Exported for tests. */
@@ -853,6 +859,7 @@ export function parseState(raw: string | null | undefined, summary?: SummaryValu
     if (Array.isArray(j.base)) st.base = strs(j.base);
     if (Array.isArray(j.cut)) st.cut = strs(j.cut);
     if (typeof j.id === "string") st.id = j.id;
+    if (j.local === true) st.local = true;
     return st;
   }
   const st = fresh();
@@ -956,6 +963,34 @@ function stateJson(s: SidState): string {
   return j;
 }
 
+/** Before a metric's name: what of it came from pages on localhost. */
+export const LOCAL = "local_";
+/** The exact metrics counted a second time for such a page. */
+const LOCAL_METRICS = ["sessions", "detections", "checks", "detect_diagnosis", "check_kind"];
+
+/**
+ * Whether a page's host is the visitor's own computer. Only the loopback names: an app on a private network or on a
+ * .local name can be a company's real one.
+ */
+export function isLocalhost(host: string | undefined): boolean {
+  const h = (host ?? "").toLowerCase().replace(/:\d+$/, "");
+  return h === "localhost" || h.endsWith(".localhost") || h === "[::1]" || h === "0.0.0.0" || /^127(?:\.\d{1,3}){3}$/.test(h);
+}
+
+/**
+ * What a batch of a page on localhost adds to the local_* counters: the same as to the counters themselves. The first
+ * batch that says so may come after others of its page load: then everything counted of it so far.
+ */
+function localCounts(prev: SidState, next: SidState, delta: Exact): [string, string, number][] {
+  const out: [string, string, number][] = [];
+  for (const m of LOCAL_METRICS) {
+    // with a baseline (SidState.base, cut) the state also holds what was never counted
+    const from = prev.local || prev.base || prev.cut?.includes(m) ? delta : next.hw;
+    for (const [k, n] of Object.entries(from[m] ?? {})) out.push([`${LOCAL}${m}`, k, n]);
+  }
+  return out;
+}
+
 /** The page load's state revision, NULL when there is no row, no revision (older format) or the JSON is corrupt. */
 const REV_OF = (col: string) => `(CASE WHEN json_valid(${col}) THEN json_extract(${col}, '$.rev') END)`;
 interface Guard {
@@ -983,6 +1018,7 @@ const guarded = (g: Guard) => ({ sql: `(SELECT ${REV_OF("counts")} FROM sessions
  */
 export async function aggregate(db: D1Like, token: string, batch: AggBatch, now: Date): Promise<void> {
   const { counters, ix, recent, exact, seqs, summary, visits, errors } = summarize(batch);
+  const onLocalhost = batch.events.some((e) => e.t === "session" && isLocalhost(str(e.host)));
   const iso = now.toISOString();
   const day = dayKey(now);
   const hour = hourKey(now);
@@ -1055,9 +1091,11 @@ export async function aggregate(db: D1Like, token: string, batch: AggBatch, now:
     }
     const at = inSlot ? slot : sidHash;
     const { next, delta } = advance(prev, exact, seqs, summary);
+    if (prev.local || onLocalhost) next.local = true;
     const state = stateJson(inSlot ? { ...next, id: sidHash } : next);
     const ec = new Counters();
     for (const [m, r] of Object.entries(delta)) for (const [k, n] of Object.entries(r)) ec.add(m, k, n);
+    const local = next.local ? localCounts(prev, next, delta) : [];
     const guard = guarded({ sidHash: at, rev: prev.rev });
     // a batch whose every event was already counted is a repeat: its event counters and recent rows are skipped too
     const repeat = seqs.length > 0 && seqs.every((q) => prev.seen.some(([lo, hi]) => q >= lo && q <= hi));
@@ -1066,13 +1104,14 @@ export async function aggregate(db: D1Like, token: string, batch: AggBatch, now:
       const v = visitStmts(db, token, iso, countryKey(batch.country), visitRows, Number(row?.visits) || 0, row?.known);
       if (v.unkept) ix.add(UNKEPT, "", v.unkept);
       const all = [...counters.entries(), ...ix.entries()];
+      if (next.local) all.push(...all.filter(([m]) => m === "detect_issue").map(([m, k, n]): [string, string, number] => [`${LOCAL}${m}`, k, n]));
       once.push(...addCounters(db, "daily", token, day, [...all, [ROWS_METRIC, "visits", v.added]]), ...addCounters(db, "hourly", token, hour, all), ...plain, ...v.stmts);
     }
     const added: [string, string, number] = [ROWS_METRIC, "page_loads", own || inSlot ? 0 : 1];
     const out = await db.batch([
       ...once,
-      ...addCounters(db, "daily", token, day, [...ec.entries(), added], guard),
-      ...addCounters(db, "hourly", token, hour, ec.entries(), guard),
+      ...addCounters(db, "daily", token, day, [...ec.entries(), ...local, added], guard),
+      ...addCounters(db, "hourly", token, hour, [...ec.entries(), ...local], guard),
       db
         .prepare(
           "INSERT INTO sessions (sid_hash, token, day, counts) VALUES (?, ?, ?, ?) ON CONFLICT (sid_hash) DO UPDATE SET counts = excluded.counts, day = excluded.day " +
@@ -1137,7 +1176,7 @@ function visitStmts(db: D1Like, token: string, iso: string, country: string | nu
 /** 90d, 180d and 1y: account dashboards on a plan with that much history (src/plans.ts); link dashboards use RANGES. */
 export type Range = "24h" | "7d" | "30d" | "90d" | "180d" | "1y";
 export const RANGES: Range[] = ["24h", "7d", "30d"];
-const SERIES_METRICS = ["sessions", "decisions", "detections", "acted", "possible", "checks", "ix_views", "ix_sessions"];
+const SERIES_METRICS = ["sessions", "decisions", "detections", "acted", "possible", "checks", "ix_views", "ix_sessions", "local_sessions", "local_detections", "local_checks"];
 /** The totals compared with the period before. */
 const PREV_METRICS = ["sessions", "detections", "acted", "checks", "ix_views", "ix_sessions"];
 
@@ -1157,9 +1196,9 @@ export interface Stats {
   /**
    * Per bucket; `possible` is the lower-confidence tier, never part of `detections`; `checks` the measured visual
    * checks' findings, never part of `detections` either; `ix_views` the page views and `ix_sessions` the visits counted
-   * by interaction analytics.
+   * by interaction analytics; `local_*` what of them came from pages on localhost, when any did.
    */
-  series: { bucket: string; sessions: number; decisions: number; detections: number; acted: number; possible: number; checks: number; ix_views: number; ix_sessions: number }[];
+  series: { bucket: string; sessions: number; decisions: number; detections: number; acted: number; possible: number; checks: number; ix_views: number; ix_sessions: number; local_sessions?: number; local_detections?: number; local_checks?: number }[];
   /** Detections per bucket by diagnosis (the dashboard's stacked timeline). */
   typeSeries: { bucket: string; counts: Record<string, number> }[];
   /** Measured check findings per bucket by check kind (their cards' sparklines). */
@@ -1279,7 +1318,7 @@ export function lockPrompts(s: Stats, lock: NonNullable<StatsLock["prompts"]>): 
 }
 
 /** What the problem lists, their pages and kinds are drawn from (the breakdowns a monthly problems limit holds). */
-export const PROBLEM_DETAIL = ["detect_issue", "detect_route", "detect_diagnosis", "detect_trigger", "fn_detect", "possible_issue", "possible_route", "possible_diagnosis", "possible_fn", "check_issue", "check_kind", "error_type", "error_issue"];
+export const PROBLEM_DETAIL = ["detect_issue", "detect_route", "detect_diagnosis", "detect_trigger", "fn_detect", "possible_issue", "possible_route", "possible_diagnosis", "possible_fn", "check_issue", "check_kind", "error_type", "error_issue", "local_detect_issue", "local_detect_diagnosis", "local_check_kind"];
 
 /**
  * The stats as a plan past its monthly problems limit sees them (src/usage.ts limitProblems; Free past 5,000 in a
@@ -1748,7 +1787,7 @@ export async function agentStats(db: D1Like, token: string, fromIso: string): Pr
 /** A breakdown as the stats answer it: most first, then by key; 200 keys for the type x page and ix_* metrics, else 25. */
 function topOf(metric: string, list: { key: string; count: number }[]): void {
   list.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
-  list.splice(metric === "detect_issue" || metric === "possible_issue" || metric === "check_issue" || metric === "error_issue" || metric.startsWith("ix_") ? 200 : 25);
+  list.splice(metric === "detect_issue" || metric === `${LOCAL}detect_issue` || metric === "possible_issue" || metric === "check_issue" || metric === "error_issue" || metric.startsWith("ix_") ? 200 : 25);
 }
 
 /** A `recent` row with its recorded names cleaned; what is null stays null. */

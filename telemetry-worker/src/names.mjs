@@ -204,9 +204,9 @@ export const wordsText = (v, max = 60) => `“${unquoted(v, max)}”`;
 // ----------------------------------------------------------------------------------------- the dashboard's counters
 
 const PAGE_METRICS = new Set(["route", "page_route", "detect_route", "possible_route", "ix_views", "ix_engaged_ms", "ix_entry", "ix_exit", "ix_first_n", "ix_first_ms"]);
-const KIND_METRICS = new Set(["detect_diagnosis", "possible_diagnosis", "diagnosis", "check_kind", "trigger", "detect_trigger", "acted_action", "intervention"]);
+const KIND_METRICS = new Set(["detect_diagnosis", "local_detect_diagnosis", "local_check_kind", "possible_diagnosis", "diagnosis", "check_kind", "trigger", "detect_trigger", "acted_action", "intervention"]);
 /** "kind TAB page". */
-const KIND_PAGE_METRICS = new Set(["detect_issue", "possible_issue", "check_issue"]);
+const KIND_PAGE_METRICS = new Set(["detect_issue", "local_detect_issue", "possible_issue", "check_issue"]);
 /** "page TAB page". */
 const PAGE_PAGE_METRICS = new Set(["ix_nav", "ix_nav_ms"]);
 /** "page TAB a name" (an element, a milestone, a kind of navigation). */
