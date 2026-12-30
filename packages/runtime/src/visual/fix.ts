@@ -3,16 +3,18 @@
 // visible tab, no abstain condition, the kind not disabled, fewer than 50 fixes on this page). Never in observe.
 //
 // Two kinds of change:
-// 1. An owned rule (text-invisible): one constructed stylesheet adopted by the document, one rule per fix,
-//    `[data-genclass-fix~="f3"] { color: rgb(...) !important }`, and that token on the element. The colour is generated
-//    here, never page text, so the rule cannot inject CSS. App classes and inline styles are never touched.
+// 1. An owned rule (text-invisible): one constructed stylesheet adopted by the document, one rule per fix and colour,
+//    `[data-genclass-fix~="f3"] { color: rgb(...) !important }`, and that token on every element of the finding that
+//    was measured unreadable. The colour is generated here, never page text, so the rule cannot inject CSS. App
+//    classes and inline styles are never touched.
 // 2. Removing one leaked inline declaration (pointer-events-leak, scroll-lock-stuck) on html or body, after recording
 //    its value and priority. Locks set through classes or stylesheets are never touched.
 //
 // Every fix is re-measured 50 ms later and undone if it did not clear the threshold. A colour fix is computed for one
 // background: it is re-measured on every periodic read, after class and style changes anywhere and when the colour
 // scheme changes, and undone as soon as the background differs or the colour no longer reaches its target (the app's
-// own colour may be right again, for example when an item stops being the active one). Undo restores exactly what was
+// own colour may be right again, for example when an item stops being the active one). A fix on several elements is
+// measured on each and comes off the ones it does not fit; the last one undoes it. Undo restores exactly what was
 // there; a developer undo disables the kind for the session (three undos disable all fixes). When the app changes a
 // fixed element's class or style, or replaces it, the fix is dropped, never restored over the app's write. Tokens
 // carry a per-engine prefix, so two runtimes on one page never share a rule.
@@ -23,9 +25,15 @@ import type { Win } from "./measure.js";
 
 export const FIX_KINDS: VisualFixKind[] = ["text-invisible", "pointer-events-leak", "scroll-lock-stuck"];
 export const MAX_FIXES = 50;
+/** Elements one colour fix covers at most (as many as one pass measures). */
+export const MAX_ELEMENTS = 200;
 /** The undo reason when a colour fix no longer fits its element (a re-check may apply it again). */
 export const CONTEXT_CHANGED = "the background or colour scheme changed, so the fix no longer fits";
+/** The text changed under a colour fix, nobody refused it: a re-check may apply it again (at most twice per finding and page). */
+export const mayReturn = (reason?: string): boolean => reason === CONTEXT_CHANGED || !!reason?.startsWith("the app ");
 const ATTR = "data-genclass-fix";
+/** The only colours a rule is written with: generated ones, never page text. */
+const COLOUR = /^rgb\(\d{1,3}, \d{1,3}, \d{1,3}\)$/;
 
 export interface FixHost {
   win: Win;
@@ -37,21 +45,28 @@ export interface FixHost {
   quietly(fn: () => void): void;
   /** Token prefix of this engine (default none). */
   prefix?: string;
-  /** Run a re-measure `ms` from now (the engine runs it in an idle callback; default a Clock timer). */
-  defer?(fn: () => void, ms: number): void;
+  /** Run a re-measure `ms` from now, one element a step (the engine: in idle slices; default: at once in a Clock timer). */
+  defer?(work: () => Generator<void>, ms: number): void;
 }
+
+/**
+ * Re-measure one element: the fix fits it (or nothing in view says otherwise), or it does not. null: only the backgrounds
+ * behind it were compared (it is out of view, or `full` is false), and they are the same.
+ */
+export type Fits = (plan: FixPlan, full: boolean) => boolean | null;
 
 interface Applied {
   id: string;
   kind: VisualFixKind;
-  el: Element;
+  /** The elements the fix is on, each with the plan it was measured for; the one re-measured last is at the end. */
+  els: Map<Element, FixPlan>;
   finding: CheckFinding;
   css: string;
-  rule?: CSSRule;
-  token?: string;
+  /** Owned rules by their declarations: one per colour, with the token that selects it. */
+  rules: Map<string, { rule: CSSRule; token: string }>;
   inline?: { prop: string; value: string; priority: string }[];
   /** Re-measure later (colour fixes): false means the fix no longer fits. */
-  recheck?: () => boolean;
+  recheck?: Fits;
 }
 
 type AdoptDoc = Document & { adoptedStyleSheets?: CSSStyleSheet[] };
@@ -65,6 +80,8 @@ export class Fixer {
   private disabledKinds = new Set<VisualFixKind>();
   private devUndos = 0;
   private pageFixes = 0;
+  /** How often a fix came off an element while it stayed on others (an app that keeps writing to it wins). */
+  private cameOff = new WeakMap<Element, number>();
   /** Fixes off for the rest of the session (a CSP style-src violation, three developer undos, the page removed our sheet). */
   off = false;
   applied = 0;
@@ -79,7 +96,7 @@ export class Fixer {
   /** Live owned-rule (colour) fixes. */
   get colour(): number {
     let n = 0;
-    for (const a of this.live.values()) if (a.rule) n++;
+    for (const a of this.live.values()) if (a.rules.size) n++;
     return n;
   }
 
@@ -98,35 +115,30 @@ export class Fixer {
   newPage(): void {
     this.pageFixes = 0;
     this.perKey.clear();
+    this.cameOff = new WeakMap();
   }
 
   /**
    * Apply a plan for a finding. `verify` re-measures 50 ms later (true: the threshold is cleared); `recheck`, when
-   * given, re-measures on every reverify() afterwards. Returns the finding's `fix` value.
+   * given, re-measures on every reverify() afterwards. Returns the finding's `fix` value. cover() puts it on more
+   * elements.
    */
-  apply(plan: FixPlan, f: CheckFinding, key: string, verify: () => boolean, recheck?: () => boolean): NonNullable<CheckFinding["fix"]> {
+  apply(plan: FixPlan, f: CheckFinding, key: string, verify: Fits, recheck?: Fits): NonNullable<CheckFinding["fix"]> {
     const doc = this.h.win.document as AdoptDoc;
     const id = `f${this.h.prefix ?? ""}${++this.seq}`;
-    const a: Applied = { id, kind: plan.kind, el: plan.el, finding: f, css: "", ...(recheck ? { recheck } : {}) };
+    const a: Applied = { id, kind: plan.kind, els: new Map([[plan.el, plan]]), finding: f, css: "", rules: new Map(), ...(recheck ? { recheck } : {}) };
     const fail = (reason: string): NonNullable<CheckFinding["fix"]> => ({ id, applied: false, reason, undo: () => false });
     try {
       if (plan.type === "color") {
         const Sheet = this.h.win.CSSStyleSheet;
         if (!Sheet || !Array.isArray(doc.adoptedStyleSheets)) return fail("this browser has no constructed stylesheets (adoptedStyleSheets)");
-        if (!/^rgb\(\d{1,3}, \d{1,3}, \d{1,3}\)$/.test(plan.color)) return fail("no safe colour");
+        if (!COLOUR.test(plan.color)) return fail("no safe colour");
         if (!this.sheet) {
           this.sheet = new Sheet();
           doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, this.sheet];
         }
-        const decl = `color: ${plan.color} !important;${plan.fill ? ` -webkit-text-fill-color: ${plan.color} !important;` : ""}`;
-        const i = this.sheet.insertRule(`[${ATTR}~="${id}"] { ${decl} }`, this.sheet.cssRules.length);
-        a.rule = this.sheet.cssRules[i];
-        a.token = id;
-        a.css = `${f.selector} { ${decl.replace(/ !important/g, "")} }`;
-        this.h.quietly(() => {
-          const cur = plan.el.getAttribute(ATTR);
-          plan.el.setAttribute(ATTR, cur ? `${cur} ${id}` : id);
-        });
+        this.h.quietly(() => this.mark(a, plan));
+        a.css = `${f.selector} { ${[...a.rules.keys()][0].replace(/ !important/g, "")} }`;
       } else {
         const el = plan.el;
         const rec: { prop: string; value: string; priority: string }[] = [];
@@ -156,19 +168,95 @@ export class Fixer {
       css: a.css,
       undo: () => this.undo(id, "undone by the developer", true),
     };
-    const check = () => {
-      if (!this.live.has(id)) return;
-      let ok = false;
+    this.soon(() => this.measure(a, [plan.el], verify, "did not clear the threshold"));
+    return out;
+  }
+
+  /**
+   * Put a finding's live colour fix on more elements, each with the colour computed for its own background (at most
+   * MAX_ELEMENTS; not where it came off twice). Each is re-measured 50 ms later and loses the fix alone.
+   */
+  cover(f: CheckFinding, plans: FixPlan[]): void {
+    const a = f.fix && this.live.get(f.fix.id);
+    if (!a?.recheck) return;
+    const added: Element[] = [];
+    this.h.quietly(() => {
+      for (const p of plans) {
+        if (!this.live.has(a.id) || a.els.size >= MAX_ELEMENTS) break;
+        if (p.type !== "color" || !COLOUR.test(p.color) || a.els.has(p.el) || !p.el.isConnected || (this.cameOff.get(p.el) ?? 0) >= 2) continue;
+        try {
+          this.mark(a, p);
+        } catch {
+          break;
+        }
+        a.els.set(p.el, p);
+        added.push(p.el);
+      }
+    });
+    if (added.length) this.soon(() => this.measure(a, added, a.recheck!, "did not clear the threshold"));
+  }
+
+  /** The token of the plan's colour on its element; the first element with a colour adds the rule. */
+  private mark(a: Applied, plan: Extract<FixPlan, { type: "color" }>): void {
+    const decl = `color: ${plan.color} !important;${plan.fill ? ` -webkit-text-fill-color: ${plan.color} !important;` : ""}`;
+    let r = a.rules.get(decl);
+    if (!r) {
+      const token = a.rules.size ? `${a.id}-${a.rules.size + 1}` : a.id;
+      const i = this.sheet!.insertRule(`[${ATTR}~="${token}"] { ${decl} }`, this.sheet!.cssRules.length);
+      a.rules.set(decl, (r = { rule: this.sheet!.cssRules[i], token }));
+    }
+    const cur = plan.el.getAttribute(ATTR);
+    plan.el.setAttribute(ATTR, cur ? `${cur} ${r.token}` : r.token);
+  }
+
+  private soon(work: () => Generator<void>): void {
+    if (this.h.defer) this.h.defer(work, 50);
+    else this.h.clock.setTimeout(() => void [...work()], 50);
+  }
+
+  /**
+   * Re-measure elements of a fix, one a step, and take it off each one it does not fit. `max`: once that many
+   * were measured, only the backgrounds of the rest are compared, unless one did not fit; the next call starts with them.
+   */
+  private *measure(a: Applied, els: Element[], fits: Fits, reason: string, max = Infinity): Generator<void> {
+    let n = 0;
+    for (const el of els) {
+      const plan = this.live.has(a.id) && a.els.get(el);
+      if (!plan) continue;
+      let ok: boolean | null = false;
       try {
-        ok = verify();
+        ok = fits(plan, n < max);
       } catch {
         ok = false;
       }
-      if (!ok) this.undo(id, "did not clear the threshold", false);
-    };
-    if (this.h.defer) this.h.defer(check, 50);
-    else this.h.clock.setTimeout(check, 50);
-    return out;
+      if (ok) {
+        n++;
+        a.els.delete(el);
+        a.els.set(el, plan);
+      } else if (ok === false) {
+        max = Infinity;
+        this.takeOff(a, el, () => this.undo(a.id, reason, false));
+      }
+      yield;
+    }
+  }
+
+  /** Take a fix off one element; with its last element the whole fix goes (`last`). */
+  private takeOff(a: Applied, el: Element, last: () => void): void {
+    if (!a.els.has(el)) return;
+    if (a.els.size === 1) return last();
+    a.els.delete(el);
+    this.cameOff.set(el, (this.cameOff.get(el) ?? 0) + 1);
+    this.h.quietly(() => this.unmark(a, el));
+  }
+
+  private unmark(a: Applied, el: Element): void {
+    const own = [...a.rules.values()].map((r) => r.token);
+    const cur = el.getAttribute(ATTR);
+    if (!own.length || cur === null) return;
+    const toks = cur.split(/\s+/).filter((t) => t && !own.includes(t));
+    if (toks.length) el.setAttribute(ATTR, toks.join(" "));
+    else el.removeAttribute(ATTR);
   }
 
   /** Reverse a fix exactly. `developer`: counts toward disabling the kind (and all fixes after three). */
@@ -209,18 +297,13 @@ export class Fixer {
     for (const id of [...this.live.keys()]) this.undo(id, reason, false);
   }
 
-  /** Re-measure the fixes that can be (colour fixes): undo each one that no longer fits (CONTEXT_CHANGED). */
-  reverify(): void {
-    for (const a of [...this.live.values()]) {
-      if (!a.recheck || !this.live.has(a.id)) continue;
-      let ok = false;
-      try {
-        ok = a.recheck();
-      } catch {
-        ok = false;
-      }
-      if (!ok) this.undo(a.id, CONTEXT_CHANGED, false);
-    }
+  /**
+   * Re-measure the fixes that can be (colour fixes), one element a step: each element it no longer fits loses it
+   * (CONTEXT_CHANGED). The backgrounds of every element are compared, and `max` in view of each fix are measured, in
+   * turn, and all of them once one does not fit.
+   */
+  *reverify(max = Infinity): Generator<void> {
+    for (const a of [...this.live.values()]) if (a.recheck) yield* this.measure(a, [...a.els.keys()], a.recheck, CONTEXT_CHANGED, max);
   }
 
   /** Drop every inline fix (a dialog or menu opened: the app owns html/body again). */
@@ -228,13 +311,19 @@ export class Fixer {
     for (const a of [...this.live.values()]) if (a.inline) this.drop(a.id, reason);
   }
 
-  /** The app changed a fixed element's class or style, or removed it: drop those fixes. */
+  /** The app changed a fixed element's class or style, or removed it: the fix comes off that element. */
   watch(records: MutationRecord[]): void {
     if (!this.live.size) return;
     for (const rec of records) {
       for (const a of [...this.live.values()]) {
-        if (rec.type === "attributes" && rec.target === a.el && (rec.attributeName === "class" || rec.attributeName === "style")) this.drop(a.id, `the app changed the element's ${rec.attributeName}`);
-        else if (rec.type === "childList") for (const n of rec.removedNodes) if (n === a.el || (n.nodeType === 1 && (n as Element).contains(a.el))) this.drop(a.id, "the app replaced the element");
+        const off = (el: Element, reason: string): void => this.takeOff(a, el, () => this.drop(a.id, reason));
+        if (rec.type === "attributes" && (rec.attributeName === "class" || rec.attributeName === "style")) off(rec.target as Element, `the app changed the element's ${rec.attributeName}`);
+        else if (rec.type === "childList") {
+          for (const n of rec.removedNodes as unknown as Iterable<Element>) {
+            // a leaf can only be a fixed element itself: no search. One that is back in the page was moved (a sorted list)
+            if (n.nodeType === 1 && !n.isConnected && (n.firstElementChild || a.els.has(n))) for (const el of [...a.els.keys()]) if (n.contains(el)) off(el, "the app replaced the element");
+          }
+        }
       }
     }
   }
@@ -243,7 +332,7 @@ export class Fixer {
   checkSheet(): void {
     const doc = this.h.win.document as AdoptDoc;
     if (!this.sheet || !Array.isArray(doc.adoptedStyleSheets) || doc.adoptedStyleSheets.includes(this.sheet)) return;
-    const owned = [...this.live.values()].filter((a) => a.rule);
+    const owned = [...this.live.values()].filter((a) => a.rules.size);
     if (!owned.length) return;
     if (!this.readopted) {
       this.readopted = true;
@@ -264,18 +353,15 @@ export class Fixer {
 
   private revert(a: Applied, restore: boolean): void {
     this.h.quietly(() => {
-      if (a.rule && this.sheet) {
+      for (const el of a.els.keys()) {
+        this.unmark(a, el);
+        const st = (el as HTMLElement).style;
+        if (a.inline && restore) for (const r of a.inline) if (!st.getPropertyValue(r.prop)) st.setProperty(r.prop, r.value, r.priority);
+      }
+      if (this.sheet) {
+        const own = [...a.rules.values()].map((r) => r.rule);
         const rules = this.sheet.cssRules;
-        for (let i = rules.length - 1; i >= 0; i--) if (rules[i] === a.rule) this.sheet.deleteRule(i);
-      }
-      if (a.token) {
-        const toks = (a.el.getAttribute(ATTR) ?? "").split(/\s+/).filter((t) => t && t !== a.token);
-        if (toks.length) a.el.setAttribute(ATTR, toks.join(" "));
-        else a.el.removeAttribute(ATTR);
-      }
-      if (a.inline && restore) {
-        const el = a.el as HTMLElement;
-        for (const r of a.inline) if (!el.style.getPropertyValue(r.prop)) el.style.setProperty(r.prop, r.value, r.priority);
+        for (let i = rules.length - 1; i >= 0; i--) if (own.includes(rules[i])) this.sheet.deleteRule(i);
       }
     });
   }

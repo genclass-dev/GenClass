@@ -183,10 +183,10 @@ describe("src/app.html: the telemetry opt-out", () => {
 });
 
 describe("versions and modes", () => {
-  it("asks for a range that holds the release the README documents and the one this repository builds", () => {
+  it("asks for a range that holds the release the docs' overview names and the one this repository builds", () => {
     const runtime = JSON.parse(readFileSync(new URL("../../runtime/package.json", import.meta.url), "utf8")) as { version: string };
-    const readme = readFileSync(new URL("../../../README.md", import.meta.url), "utf8");
-    const documented = /\*\*Status: `@genclass\/runtime@([^`]+)`/.exec(readme)?.[1];
+    const overview = readFileSync(new URL("../../../docs/runtime/OVERVIEW.md", import.meta.url), "utf8");
+    const documented = /\*\*Status: `@genclass\/runtime@([^`]+)`/.exec(overview)?.[1];
     expect(documented).toBeTruthy();
     expect(isRangeWithin(documented as string, RUNTIME_RANGE)).toBe(true);
     expect(isRangeWithin(runtime.version, RUNTIME_RANGE)).toBe(true);

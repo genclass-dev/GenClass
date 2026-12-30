@@ -1,0 +1,41 @@
+name: GenClass was wrong
+description: It reported a bug that wasn't one, or stepped in when your app was right.
+title: "False flag: "
+body:
+  - type: markdown
+    attributes:
+      value: Thank you. These reports become tests, and they are how GenClass gets more careful.
+  - type: textarea
+    id: said
+    attributes:
+      label: What did GenClass say or do?
+      description: Paste the [GenClass] line from the console with the group under it opened. Take out anything private.
+    validations:
+      required: true
+  - type: textarea
+    id: right
+    attributes:
+      label: Why was your app right?
+      description: For example, the second press was on purpose, or the page asks again every few seconds.
+    validations:
+      required: true
+  - type: dropdown
+    id: effect
+    attributes:
+      label: Did it change anything for your user?
+      options: ["No, it only reported", "Yes, and undo() put it back", "Yes, and it stayed changed", "I don't know"]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and mode
+      placeholder: "@genclass/runtime 1.0.0, guard"
+    validations:
+      required: true
+  - type: textarea
+    id: explain
+    attributes:
+      label: The decision itself, if you can
+      description: The id is in the console group. With the script tag, run GenClass.runtime.explain(id) in the console. With the npm package, call it from your code, where you import GenClass. Issues are public, so check it for anything private first.
+      render: json
