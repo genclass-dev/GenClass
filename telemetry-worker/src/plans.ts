@@ -864,8 +864,14 @@ export const keepDays = (plan: Plan): number => Math.max(RETENTION_DAYS, plan.li
 /**
  * The apps kept longer than RETENTION_DAYS: those of accounts on a plan with more history, of accounts whose paid
  * period ended less than GRACE_DAYS ago, and of accounts in GenClass's own grant (the grant plan's history; no grace
- * after it). `days` is the longest such plan's history. With `mode` (the current key's, null without one), a plan
- * bought in test mode counts only under a test key.
+ * after it). An app of an account can have such a plan of its own too (projects.plan, projects.comp_until): it is every
+ * app's of that account (coverage shows the best plan to all of them). With no account only a store's app has one
+ * (storeOwnRow: its Shopify plan, its pilot), and only a plan with a year of history counts: the store's dashboard has
+ * no other range past 90 days (src/shopify/billing.ts linkRanges), so Grow keeps RETENTION_DAYS. A store's plan that
+ * ended has no grace: clearPlan (src/shopify/billing.ts) leaves nothing on the row to read it from. Any other app with
+ * no account is on Free, whatever an earlier account left on its row.
+ * `days` is the longest such plan's history. With `mode` (the current key's, null without one), a plan bought in test
+ * mode counts only under a test key; it is the last parameter.
  */
 export function longRetention(now: Date, mode?: StripeMode | null): { tokens: string; params: unknown[]; days: number } | undefined {
   const long = PLANS.filter((p) => p.limits.history_days > RETENTION_DAYS);
@@ -873,14 +879,25 @@ export function longRetention(now: Date, mode?: StripeMode | null): { tokens: st
   const grace = new Date(now.getTime() - GRACE_DAYS * DAY).toISOString();
   const iso = now.toISOString();
   const granted = GRANT_PLAN.limits.history_days > RETENTION_DAYS;
+  const marks = (list: Plan[]): string => list.map(() => "?").join(", ");
+  const ids = (list: Plan[]): string[] => list.map((p) => p.id);
+  // the same test on an account's row (a) and on an app's own (q)
+  const kept = (t: "a" | "q"): string =>
+    (granted ? `${t}.comp_until > ? OR ` : "") +
+    `((${t}.plan IN (${marks(long)}) OR (${t}.subscription_id IS NOT NULL AND ${t}.current_period_end > ?))` +
+    (mode !== undefined ? ` AND ${MODE_OK_SQL.replace(/\ba\./g, `${t}.`)}` : "") +
+    ")";
+  const params = [...(granted ? [iso] : []), ...ids(long), grace, ...(mode !== undefined ? [mode ?? ""] : [])];
+  // a store's app with no account; a pilot whose plan is not named gets GRANT_PLAN (grantPlan)
+  const year = long.filter((p) => viewRanges(p).includes("1y"));
+  const short = PLANS.filter((p) => p.id !== FREE.id && !year.includes(p));
+  const pilot = `p.comp_until > ? AND COALESCE(p.comp_plan, '') NOT IN (${marks(short)}) AND EXISTS (SELECT 1 FROM shopify_shops s WHERE s.token = p.token)`;
   return {
     tokens:
-      "SELECT p.token FROM projects p JOIN accounts a ON a.id = p.account_id WHERE " +
-      (granted ? "a.comp_until > ? OR " : "") +
-      `((a.plan IN (${long.map(() => "?").join(", ")}) OR (a.subscription_id IS NOT NULL AND a.current_period_end > ?))` +
-      (mode !== undefined ? ` AND ${MODE_OK_SQL}` : "") +
-      ")",
-    params: [...(granted ? [iso] : []), ...long.map((p) => p.id), grace, ...(mode !== undefined ? [mode ?? ""] : [])],
+      `SELECT p.token FROM projects p WHERE p.account_id IS NULL AND (${granted ? `(${pilot}) OR ` : ""}(p.stripe_mode = 'shopify' AND p.plan IN (${marks(year)})))` +
+      ` UNION SELECT p.token FROM projects p JOIN accounts a ON a.id = p.account_id WHERE ${kept("a")}` +
+      ` UNION SELECT p.token FROM projects p WHERE p.account_id IN (SELECT q.account_id FROM projects q WHERE q.account_id IS NOT NULL AND (${kept("q")}))`,
+    params: [...(granted ? [iso, ...ids(short)] : []), ...ids(year), ...params, ...params],
     days: Math.max(...long.map((p) => p.limits.history_days)),
   };
 }

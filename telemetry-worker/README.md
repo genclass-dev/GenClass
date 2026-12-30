@@ -801,7 +801,8 @@ price and get their plan's new limits. The version paragraphs after this one are
 - **Startup has `custom_model`**: a paid Startup purchase records a `custom_requests` row and sends the owner the
   `custom_purchase` notice, as Individual's did.
 - **Kept:** daily counters, recent rows and stored batches 90 days for every app, a year for the apps of accounts on a
-  plan with more history (Solo Dev and up, a grant) and for 30 days after a paid period ends (`src/plans.ts`
+  plan with more history (Solo Dev and up, a grant) and for 30 days after a paid period ends, and for a Shopify store on
+  Scale or Custom (or a pilot of one) while it has that plan; a store on Grow sees and keeps 90 days (`src/plans.ts`
   longRetention).
 
 **Private prices.** The Worker secret `PLANS_PRIVATE` can give a plan more prices than `billing/plans.json` (same
@@ -985,7 +986,8 @@ email (no purchase, so no `custom_requests` row) and keeps data a year while the
 
 Apps without an account (private links, from `/start` or the CLI's `init`) are on Free (`NO_ACCESS`): collected,
 kept 90 days, and their link opens the dashboard under Free's rules. They have no export and no forwarding, since
-nobody can set them up (`src/paid.ts` afterBatch).
+nobody can set them up (`src/paid.ts` afterBatch). A Shopify store's app is the exception: it has the plan the store
+bought in Shopify.
 
 ### Teams
 
