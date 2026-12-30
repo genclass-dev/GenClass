@@ -14,6 +14,7 @@ import { telemetryOff, type TelemetryClient } from "./telemetry/client.js";
 import { resolveToken } from "./token.js";
 import { protect, setProtectResolver } from "./protect.js";
 import { devHost } from "./devhost.js";
+import { page } from "./page.js";
 import { startVisual } from "./visual/start.js";
 import { startAnalytics } from "./analytics/start.js";
 import { startWatch } from "./watch/start.js";
@@ -220,6 +221,7 @@ export const GenClass = {
   destroy(): void {
     const r = current;
     current = null;
+    if (r) page.ended = true;
     r?.destroy();
   },
   /** The same as the named export protect(): wrap a function so GenClass tracks and protects each call. */

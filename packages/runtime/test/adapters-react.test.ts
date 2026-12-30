@@ -15,6 +15,7 @@ import {
   useGenClassStatus,
 } from "../src/adapters/react.js";
 import { GenClass } from "../src/index.js";
+import { page } from "../src/page.js";
 import type { Runtime } from "../src/types.js";
 import { MockRuntime, makeAction, makeDecision } from "./browser/ui/mock-runtime.js";
 import { defaultScript, ManualDecider, setup } from "./helpers.js";
@@ -348,17 +349,84 @@ describe("useGenClassState when the runtime goes away or arrives after mount (CO
     expect(text("#o")).toBe("d"); // components that shared the name still share it
   });
 
-  it("starts the atom from what the component shows when a runtime arrives after mount", () => {
-    const rt = new MockRuntime();
-    const { List, api } = make("q", []);
-    render(withRt(null, createElement(List)));
-    act(() => api.set!(["typed by the user"]));
-    act(() => root!.render(withRt(rt, createElement(List)))); // GenClass.init() after the first render
-    expect(text("#v")).toBe("typed by the user");
-    expect(getGenClassAtom<string[]>(rt, "q")?.get()).toEqual(["typed by the user"]);
-    act(() => api.set!(["more"]));
-    expect(getGenClassAtom<string[]>(rt, "q")?.get()).toEqual(["more"]);
+  /** The page's own GenClass, as on a page that just loaded: no destroy() before. */
+  const onNewPage = (body: (init: () => Runtime) => void) => {
+    page.ended = false;
+    try {
+      body(() => GenClass.init({ model: false, telemetry: false, visual: false, devtools: false }) as Runtime);
+    } finally {
+      GenClass.destroy();
+    }
+  };
 
+  it("the page's first init() after mount: the atom starts from what the component shows", () =>
+    onNewPage((init) => {
+      const { List, api } = make("q", []);
+      render(createElement(List));
+      act(() => api.set!(["typed by the user"]));
+      const rt = init();
+      act(() => root!.render(createElement(List)));
+      expect(text("#v")).toBe("typed by the user");
+      expect(getGenClassAtom<string[]>(rt, "q")?.get()).toEqual(["typed by the user"]);
+      act(() => api.set!(["more"]));
+      expect(getGenClassAtom<string[]>(rt, "q")?.get()).toEqual(["more"]);
+    }));
+
+  it("what was typed before a runtime never reaches the next account's: after a destroy(), under another name, or in a provided runtime", () => {
+    let set: ((v: string) => void) | undefined;
+    const Draft = ({ name = "draft" }: { name?: string }) => {
+      const [v, s] = useGenClassState<string>(name, "");
+      set = s;
+      return createElement("p", { id: "v" }, v);
+    };
+    const empty = (rt: Runtime, name = "draft") => {
+      expect(text("#v")).toBe("");
+      expect(getGenClassAtom<string>(rt, name)?.get()).toBe("");
+      act(() => root!.unmount());
+      root = null;
+    };
+    for (const strict of [false, true]) {
+      const draw = (n: ReactNode) => (root ? act(() => root!.render(strict ? createElement(StrictMode, null, n) : n)) : render(strict ? createElement(StrictMode, null, n) : n));
+      onNewPage((init) => {
+        // on the page before GenClass; then a sign-out and a sign-in with no render between
+        draw(createElement(Draft));
+        act(() => set!("alice"));
+        init();
+        GenClass.destroy();
+        const rt = init();
+        draw(createElement(Draft));
+        empty(rt);
+      });
+      onNewPage((init) => {
+        // the account in the name, changed in the render that first sees the runtime, or in one before it
+        for (const between of [false, true]) {
+          page.ended = false;
+          draw(createElement(Draft, { name: "draft:alice" }));
+          act(() => set!("alice"));
+          if (between) draw(createElement(Draft, { name: "draft:bob" }));
+          const rt = init();
+          draw(createElement(Draft, { name: "draft:bob" }));
+          empty(rt, "draft:bob");
+          GenClass.destroy();
+        }
+      });
+      onNewPage((init) => {
+        // mounted between destroy() and init()
+        init();
+        GenClass.destroy();
+        draw(createElement(Draft));
+        act(() => set!("alice, signed out"));
+        const rt = init();
+        draw(createElement(Draft));
+        empty(rt);
+      });
+      page.ended = false;
+      const bob = new MockRuntime() as Runtime;
+      draw(withRt(null, createElement(Draft)));
+      act(() => set!("alice"));
+      draw(withRt(bob, createElement(Draft)));
+      empty(bob);
+    }
   });
 
   it("while one runtime runs, a value belongs to its name: another account's name starts fresh, a new key alone does not", () => {

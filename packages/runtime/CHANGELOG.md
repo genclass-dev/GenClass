@@ -34,10 +34,10 @@
 - **Text under a dialog is checked once the dialog is gone**, removed or closed, about a second later. It used to wait
   for the next full pass, or was never checked. A repair also stays in place while a dialog or a sticky header is on
   top of it.
-- React: `useGenClassState` keeps its value after `GenClass.destroy()`, and when the first `init()` runs after the
-  component is on the page. An `init()` after a `destroy()` starts from the initial value, as before, and runtimes from
-  `<GenClassProvider>` never share a value, so one account's text never reaches the next. While one GenClass runs, a value
-  belongs to its name: put the account in the name (`` `draft:${account}` ``), a new `key` alone keeps the old one.
+- React: `useGenClassState` keeps its value after `GenClass.destroy()`, and when the page's first `init()` runs after the
+  component is on the page. An `init()` after a `destroy()`, and a runtime given to `<GenClassProvider>`, start from the
+  initial value, as before. While one GenClass runs, a value belongs to its name: put the account in the name
+  (`` `draft:${account}` ``), a new `key` alone keeps the old one.
 - Text model: with `ortWasmPaths` on your own server and one thread, on a cross-origin isolated page, ONNX Runtime's
   loader file comes from there too. It was asked of jsDelivr, and the model failed where jsDelivr is blocked. Keep the
   `.mjs` file next to the `.wasm` one.

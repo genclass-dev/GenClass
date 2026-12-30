@@ -11,9 +11,10 @@
 // (a salient async write waiting for a decision) shows up in React when it is applied, and never if it is dropped.
 // A mounted component keeps its value when its runtime ends: when the runtime goes away (GenClass.destroy()) it keeps
 // using that runtime's atoms (a destroyed runtime's atom still reads, writes and notifies; a name change reaches that
-// name's atom, never the old name's), and an atom it creates on a runtime that arrived after mount starts from the value
-// it shows. From one runtime to the next (GenClass.init() after GenClass.destroy(), one <GenClassProvider> runtime per
-// account) nothing is carried over: a new atom starts from `initial`, so one account's value never reaches the next.
+// name's atom, never the old name's). An atom starts from the value a component shows in one case only: the page's first
+// GenClass.init() ran after that component mounted, under the same name. Every other new atom starts from `initial`
+// (init() after a destroy(), a <GenClassProvider> runtime, another name), so no runtime takes in what was typed for
+// another account.
 
 import {
   createContext,
@@ -30,6 +31,7 @@ import {
   type SetStateAction,
 } from "react";
 import { GenClass } from "../index.js";
+import { page } from "../page.js";
 import type { ActionRecord, Atom, Decision, ModelStatus, Runtime, RuntimeEvents, StoreOptions } from "../types.js";
 
 const Ctx = createContext<Runtime | null | undefined>(undefined);
@@ -84,20 +86,24 @@ let warned = false;
 /**
  * useState backed by a named runtime atom: the value is shared by every component using the same name, writes
  * are traced (with their causes) and go through GenClass's guard pipeline. `initial` (or a lazy initializer) is
- * used when the atom is created; `opts` (resync, hold, describe) too. GenClass.destroy(), and a first init() after
- * mount, do not reset the value the component shows. A new runtime after another one (init() after destroy(), another
- * one from <GenClassProvider>) starts from `initial`. While one runtime runs a value belongs to its name: put the
- * account in the name to start fresh for another account (a new `key` alone does not).
+ * used when the atom is created; `opts` (resync, hold, describe) too. GenClass.destroy(), and the page's first init()
+ * after mount, do not reset the value the component shows (of several components with one name, the first to render
+ * again gives its value). An init() after a destroy(), and a runtime from <GenClassProvider>, start from `initial`.
+ * While one runtime runs a value belongs to its name: put the account in the name to start fresh for another account
+ * (a new `key` alone does not).
  */
 export function useGenClassState<T>(name: string, initial: T | (() => T), opts?: StoreOptions<T>): [T, Dispatch<SetStateAction<T>>] {
   const rt = useRuntimeOrNull();
   // Without a runtime at mount this is plain React state (initialised only then).
   const [local, setLocal] = useState<unknown>(() => (rt ? NONE : typeof initial === "function" ? (initial as () => T)() : initial));
   // The runtime and atom this component used last: kept when the runtime goes away (the name's atom on that runtime,
-  // so a name change still reaches that name's value). Its value never seeds another runtime's atom.
+  // so a name change still reaches that name's value).
   const kept = useRef<[Runtime, Atom<T>] | null>(null);
   const last = kept.current;
-  const seed = last || local === NONE ? initial : () => local as T;
+  // What was typed before the page's first runtime goes on in it, under the name it was typed under (file header).
+  const typedAs = useRef(name).current;
+  const own = useContext(Ctx) === undefined;
+  const seed = own && !last && !page.ended && local !== NONE && typedAs === name ? () => local as T : initial;
   const from = rt ?? last?.[0];
   const atom = from ? atomFor(from, name, seed, opts) : null;
   if (from) kept.current = [from, atom!];
