@@ -178,7 +178,7 @@ export function githubLandingPage(nonce: string, o: { slug: string; privateRepos
 <section class="stack mt-l">
   <h2 class="h2l">What it keeps</h2>
   <ul class="facts">
-    <li>For an installation: its GitHub account's name and id. For a pull request: the ids of the app's own comment and check, the commit of the default branch its findings were compared with, and per finding a fingerprint, the short titles already in the comment and whether the default branch's race files flag it too.</li>
+    <li>For an installation: its GitHub account's name and id. For a pull request: the ids of the app's own comment and check, the commit of the default branch its findings were compared with, and per finding a fingerprint, the short titles already in the comment, whether the default branch's race files flag it too and, when they do, a short hash of the title of each test it was flagged in.</li>
     <li>Never: code, diffs, file contents, race files, tokens. An artifact is read in memory for the review and dropped.</li>
     <li>Uninstalling removes everything kept for the installation at once. <a href="${PRIVACY}">The privacy policy</a> has the full list.</li>
   </ul>

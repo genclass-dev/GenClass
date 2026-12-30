@@ -161,8 +161,9 @@ export interface StoredFinding {
   /** The default branch's race files flag it too, by the last comparison with them (PrState.base names the commit). */
   base: boolean;
   /**
-   * With `base`: the tests that comparison covers, each a hash of its name (testHash): those the default branch flags
-   * it in, and those it was flagged in here that were not checked there without it. Absent for more than MAX_MARK_TESTS.
+   * With `base`: the tests that comparison covers, each a hash of its name (testHash): those it was flagged in here
+   * that were not checked on the default branch without it. Absent when they are more than MAX_MARK_TESTS or not all
+   * known, or when the default branch flags it in a test it was not flagged in here (whose name is never stored).
    */
   made?: string[];
 }
@@ -539,7 +540,7 @@ const lookedAgain = (seeds: readonly number[], t: TestSummary | undefined, parti
  * clean on the default branch is the pull request's own (`now.beyond` names that test). Without a baseline the marks
  * stay as they were, a finding that is new to the state has none, and a mark is dropped when the finding is now
  * reproducible in a test that comparison does not cover (StoredFinding.made): that cannot be checked against files
- * that were not read. A mark that remembers no tests, for they were too many, stays. With "off" (the settings turn the comparison off) no finding keeps a mark. A flagged finding that had a
+ * that were not read. A mark that remembers no tests stays. With "off" (the settings turn the comparison off) no finding keeps a mark. A flagged finding that had a
  * mark and has none now is "new" at this commit: it was never listed as the pull request's own.
  * At most MAX_FINDINGS are kept. A finding that is flagged is never dropped: room for a new one is made only by the
  * oldest that are no longer flagged, and when the flagged ones alone are more than fit, the rest are not taken in
@@ -705,9 +706,9 @@ export async function mergeFindings(prev: PrState, summary: RaceSummary | null, 
       delete f.made;
       if (!f.base) continue;
       const flagged = compared.flagged.get(f.fp)!;
-      const here = [...f.tests, ...(live.get(f.fp)?.hits ?? []).map((h) => h.name)].filter((t) => !compared.checked.has(t));
-      const names = unique([...flagged, ...here]);
-      if (names.length <= MAX_MARK_TESTS) f.made = await Promise.all(names.map(hashOf));
+      const here = unique([...f.tests, ...(live.get(f.fp)?.hits ?? []).map((h) => h.name)]);
+      if (here.length < f.nt || here.length > MAX_MARK_TESTS || [...flagged].some((t) => !here.includes(t))) continue;
+      f.made = await Promise.all(here.filter((t) => flagged.has(t) || !compared.checked.has(t)).map(hashOf));
     }
     state.base = compared.sha;
   } else if (o.baseline === "off") forget();
@@ -955,7 +956,7 @@ function baselineLine(m: Pick<ReviewModel, "findings" | "unlisted" | "baseline" 
   }
   if (b.state === "unread") {
     return b.sha
-      ? `The default branch's race files were not read this time: what was compared with them at ${at} stands. A finding first flagged since then, or now flagged in a test it was not in then, is listed like any other.`
+      ? `The default branch's race files were not read this time: what was compared with them at ${at} stands. A finding first flagged since then, or now reproducible in a test that comparison did not cover, is listed like any other.`
       : `No baseline was read: the default branch's race files could not be read this time, so ${alike}.`;
   }
   const part = b.incomplete ? " Some of the default branch's race files may not have been read: a finding that is there may be listed as new, and one already fixed there as still there." : "";

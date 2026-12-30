@@ -359,7 +359,8 @@ branch's files are then not read.
   of our check, the latest commit's id, the id of the commit of your default branch that its findings were compared
   with, and for each finding a one-way fingerprint, its kind, the request it is about, the titles of up to five
   tests, the seeds it was seen in, and whether the default branch's race files show it too. This is the same text
-  that is in the comment on the pull request.
+  that is in the comment on the pull request. For a finding that the default branch's race files show too, also a
+  short one-way hash of the title of each test it was seen in on the pull request (at most 50).
 - The ids of the messages GitHub sent us, for 7 days, so that we handle each one once.
 - A count for each day: how many times the app was installed and how many times it was uninstalled. It is two numbers
   and a date. It holds no account, installation or repository, so it cannot say who installed or uninstalled. We keep

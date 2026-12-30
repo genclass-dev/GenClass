@@ -161,9 +161,11 @@ default, for a failing check. It still keeps a check from being green: something
   branch without seeing it; the review names the test, and the finding counts for the comment and the check as the pull request's own. One
   seed in such a test is not enough (a race that shows by chance wanders between tests), and a test the default
   branch did not run, or that could not be checked there, is not a test that was clean there. A mark that stands
-  without a comparison (below) covers the tests the default branch flagged it in and those it was flagged in here
-  that were not clean there: when the finding becomes reproducible in another test, the mark is dropped the same way.
-  It remembers up to 50 tests; of a finding in more, it stands until the next comparison. A finding that stops being the default branch's (this way, or because the default branch no longer flags it) is "New" at
+  without a comparison (below) covers the tests it was flagged in here that were not clean there, kept as short
+  hashes of their names: when the finding becomes reproducible in another test, the mark is dropped the same way. Of
+  a finding in more than 50 tests, or one the default branch flags in a test it was not flagged in here (that name
+  would be the first thing stored about a default branch), no tests are kept and the mark stands until the next
+  comparison. A finding that stops being the default branch's (this way, or because the default branch no longer flags it) is "New" at
   that commit: nobody was told it was the pull request's.
 - *Which runs.* Only runs a push to the default branch or its schedule started, filed under the branch's name, in
   the repository itself. GitHub's `branch` filter is not trusted for that: a fork's branch can be called `main`, and

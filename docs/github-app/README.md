@@ -291,8 +291,9 @@ being green, and `check.fail_on_baseline: true` makes it count like any other.
 - **No baseline.** Without such a run, or when its artifact has expired (the workflow files keep artifacts 30 days),
   a review is what it was before there were baselines: every finding is listed as the pull request's, and the comment
   and the check say "No baseline was read". When a comparison was made earlier and cannot be made again, its result
-  stands and the review says which commit it was with; a finding first flagged since, or now flagged in a test it
-  was not in then, is listed like any other.
+  stands and the review says which commit it was with; a finding first flagged since, or now reproducible
+  in a test that comparison did not cover (a new or renamed one, say), is listed like any other. A mark covers at most
+  50 tests; of a finding in more, it stands until the next comparison.
 - **Which commit.** Most commits of a default branch have no race files: a docs-only merge runs no end-to-end job,
   and a workflow with path filters does not run at all. So the app looks run by run, the most recent first, starting
   with the workflow that uploaded the pull request's own race files, and takes the first commit whose race files it
@@ -462,8 +463,9 @@ workflow runs, check runs (its own "Re-run"), and installs and uninstalls.
 - For a pull request: the ids of the app's comment and check, the head commit, whether it is paused, the number of
   the issue opened for it, the commit of the default branch its findings were last compared with, and per finding a
   fingerprint (a hash of its kind and operation), its group, operation, the titles of up to five tests, the seeds of
-  the first of them, and whether the default branch's race files flag it too: what is in the comment already. 30
-  days after it closes, the row is deleted.
+  the first of them, and whether the default branch's race files flag it too: what is in the comment already. Of one
+  they flag too, also a short hash of the title of each test it was flagged in here (at most 50). 30 days after it
+  closes, the row is deleted.
 - Webhook delivery ids, for a week, so that one delivery is handled once.
 - For each day, how many installations were added and how many were removed: two numbers and a date, with no account,
   installation or repository in them.

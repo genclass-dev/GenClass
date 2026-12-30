@@ -559,7 +559,7 @@ describe("github app: what the default branch has too (src/github/review.ts head
     expect(second.state.base).toBe(BASE1);
     const body = renderSummary(second.m)!;
     expect(rows(body)[1]).toContain("| 1 | Already on the default branch |");
-    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands. A finding first flagged since then, or now flagged in a test it was not in then, is listed like any other.");
+    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands. A finding first flagged since then, or now reproducible in a test that comparison did not cover, is listed like any other.");
     expect(body).not.toContain("race files of the default branch at");
     // A later commit of the default branch no longer flags it. It is this pull request's own now, and it was never
     // listed as that: it is new, as a finding first flagged at this commit would be
@@ -704,6 +704,12 @@ describe("github app: what the default branch has too (src/github/review.ts head
     }
     // the first review saw fewer tests than the default branch has it in
     expect(said(await later(on(0, 8), (await compare(on(0, 6), on(0, 8))).state))).toEqual(KNOWN);
+    // some of the commit's files went unread in between: the tests they counted are not all known, so the mark stands
+    const few = [...on(0, 1), ...on(8, 9, [])];
+    const whole = await compare(on(0, 8), few);
+    const part = await review(on(0, 2), { prev: whole.state, sha: SHA_A, partial: true, base: { sha: BASE1, inputs: few }, settings });
+    expect(said(part)).toEqual(KNOWN);
+    expect(said(await later(on(0, 8), part.state, SHA_A))).toEqual(KNOWN);
     // by chance in a test that was clean on the default branch, then reproducible there: a comparison would say new, too
     const chance = await compare([...on(0, 1), race(T[1]!, 1, [DUPLICATE]), race(T[1]!, 2, [])], [...on(0, 1), ...on(1, 2, [])]);
     expect(said(chance)).toEqual(KNOWN);
@@ -1342,7 +1348,7 @@ describe("github app: reviews against the default branch's race files (src/githu
     const body = s.gh.summary(12)!;
     expect(body).toContain("No race files for `2222222`.");
     expect(rows(body).map((l) => l.split(" | ")[1])).toEqual(["Already on the default branch", "Already on the default branch"]);
-    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands. A finding first flagged since then, or now flagged in a test it was not in then, is listed like any other.");
+    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands. A finding first flagged since then, or now reproducible in a test that comparison did not cover, is listed like any other.");
   });
 
   it("a pause set while the default branch's race files are read holds: that pass writes nothing more", async () => {
@@ -1457,7 +1463,7 @@ describe("github app: reviews against the default branch's race files (src/githu
     expect(await pushed(s, 12, SHA2, WITH_CART(), "synchronize")).toBe("findings");
     const body = s.gh.summary(12)!;
     expect(rows(body).map((l) => l.split(" | ").slice(0, 2).join(" | "))).toEqual(["| 3 | New", "| 1 | Already on the default branch", "| 2 | Already on the default branch"]);
-    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands. A finding first flagged since then, or now flagged in a test it was not in then, is listed like any other.");
+    expect(body).toContain("The default branch's race files were not read this time: what was compared with them at `ddddddd` stands. A finding first flagged since then, or now reproducible in a test that comparison did not cover, is listed like any other.");
     expect(body).not.toContain("race files of the default branch at");
     expect(stateOf(s).base).toBe(BASE1);
   });
