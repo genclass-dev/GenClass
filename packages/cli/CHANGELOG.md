@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`genclass suggest` now finds a secret key in the JavaScript your live site sends to every visitor.** It names the kind
+  of key and the script it is in, never the key.
 - **Grok Build is one of the agents the command starts** (`grok`, the terminal agent of the product that was Cursor):
   `genclass fix`, `fix <address>` and `suggest` start it when its command is installed, and `--agent grok` picks it,
   with the prompt as its one argument, as its docs show (docs.grok.com/build, read 2026-12-17; not run: there was no

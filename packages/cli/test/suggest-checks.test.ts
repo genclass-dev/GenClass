@@ -2,6 +2,7 @@
 // the catalog promises, and its words and evidence keep to the rules (ids stable, plain text, no secret values).
 import { describe, expect, it } from "vitest";
 import { AREAS, CHECKS, runChecks } from "../src/suggest/checks.mjs";
+import { fakeKeys } from "./keys-fixture.js";
 
 type Facts = { repo?: any; site?: any };
 
@@ -45,6 +46,7 @@ const goodSite = (): any => ({
   llms: { status: 200, html: false },
   notFound: { status: 404 },
   dns: { mx: true, spf: true, dmarc: true },
+  bundle: { read: 3, unread: 0, cut: [], pageCut: false, elsewhere: 1, found: [] },
 });
 
 /** A repository where every check passes. */
@@ -113,6 +115,7 @@ const IDS = [
   ["pricing-visible", "payments", 3],
   ["env-committed", "safety", 5],
   ["secrets-in-repo", "safety", 5],
+  ["secrets-in-bundle", "safety", 5],
   ["env-example", "safety", 1],
   ["tests", "quality", 2],
   ["ci", "quality", 3],
@@ -481,6 +484,58 @@ describe("suggest checks: safety", () => {
     expect(status("secrets-in-repo", { repo: null })).toBe("unknown");
   });
 
+  const found = (...kinds: string[]) => site((s) => (s.bundle.found = kinds.map((kind, i) => ({ kind, path: `/assets/s${i}.js` }))));
+  const bundle = (b: object) => one("secrets-in-bundle", { site: site((s) => Object.assign(s.bundle, b)) });
+
+  it("secrets-in-bundle names the kind of key in plain words and its script", () => {
+    expect(one("secrets-in-bundle", { site: found("openai-key") })).toMatchObject({ status: "fail", title: "Your live site sends a secret key to every visitor", evidence: ["an OpenAI key is in /assets/s0.js"] });
+    expect(one("secrets-in-bundle", { site: found("supabase-service-role", "stripe-secret-live", "aws-access-key") }).evidence).toEqual([
+      "a Supabase service_role key is in /assets/s0.js",
+      "a live secret key (Stripe, Clerk or Paystack) is in /assets/s1.js",
+      "an AWS access key with its secret is in /assets/s2.js",
+    ]);
+    expect(one("secrets-in-bundle", { site: found("openai-key", "groq-key", "private-key", "slack-token") }).evidence).toEqual(["an OpenAI key is in /assets/s0.js", "a Groq key is in /assets/s1.js", "and 2 more"]);
+    expect(bundle({ found: [{ kind: "github-token", path: null }] }).evidence).toEqual(["a GitHub token is in the home page itself"]);
+    // a kind with no words of its own is never printed as it is
+    for (const kind of ["something-new", "constructor"]) expect(bundle({ found: [{ kind, path: "/a.js" }] }).evidence).toEqual(["a secret key is in /a.js"]);
+    // it needs the live site only, and a key counts even when other scripts could not be read
+    expect(one("secrets-in-bundle", { repo: null, site: found("openai-key") }).status).toBe("fail");
+    expect(bundle({ unread: 3, pageCut: true, found: [{ kind: "openai-key", path: "/a.js" }] }).status).toBe("fail");
+  });
+
+  it("secrets-in-bundle has words for every kind the reader knows", () => {
+    for (const kind of Object.keys(fakeKeys())) expect(bundle({ found: [{ kind, path: "/a.js" }] }).evidence[0], kind).not.toMatch(/^a secret key /);
+  });
+
+  it("secrets-in-bundle passes only when everything it lists was read", () => {
+    expect(bundle({})).toMatchObject({ status: "pass", evidence: ["no secret key in the home page's own scripts (3 read)"] });
+    expect(bundle({ read: 0, elsewhere: 0 })).toMatchObject({ status: "pass", evidence: ["the home page loads no script, and there is no secret key in it"] });
+    expect(bundle({ unread: 1 })).toMatchObject({ status: "unknown", evidence: ["1 script of the site could not be read"] });
+    expect(bundle({ unread: 2, cut: ["/assets/index-a1.js"], pageCut: true })).toMatchObject({
+      status: "unknown",
+      evidence: ["the home page itself could not be read to its end", "2 scripts of the site could not be read", "/assets/index-a1.js is too large to read to its end"],
+    });
+    expect(bundle({ cut: ["/a.js", "/b.js"] })).toMatchObject({ status: "unknown", evidence: ["2 scripts are too large to read to their end"] });
+    expect(bundle({ read: 0, elsewhere: 4 })).toMatchObject({ status: "unknown", evidence: ["the home page loads its scripts from other sites, which are not read"] });
+    expect(bundle({ read: null })).toMatchObject({ status: "unknown", evidence: ["the scripts of the home page were not read"] });
+    expect(status("secrets-in-bundle", { site: site((s) => delete s.bundle) })).toBe("unknown");
+    expect(status("secrets-in-bundle", { site: site((s) => (s.home.status = 500)) })).toBe("unknown");
+    expect(status("secrets-in-bundle", { site: site((s) => (s.home = null)) })).toBe("unknown");
+    expect(status("secrets-in-bundle", { site: null })).toBe("unknown");
+  });
+
+  it("secrets-in-bundle says to make a new key and delete the old one first, then to move the call to the server", () => {
+    const c = CHECKS.find((x) => x.id === "secrets-in-bundle")!;
+    expect(c.fix).toMatch(/^First make a new key .* and delete the old one\. Then move the call .* to your server/);
+    const at = (part: string) => c.prompt.indexOf(part);
+    expect(at("make a new key")).toBeGreaterThan(0);
+    expect(at("delete the old one")).toBeGreaterThan(at("make a new key"));
+    expect(at("server code")).toBeGreaterThan(at("delete the old one"));
+    expect(c.prompt).toContain("Do not print the key.");
+    // whole when it is printed: `genclass suggest` cuts a prompt at 1,000 characters
+    expect(c.prompt.length).toBeLessThanOrEqual(1000);
+  });
+
   it("env-example", () => {
     const r = one("env-example", { repo: repo((x) => (x.env = { files: [".env", ".env.local"], tracked: [], example: false, ignored: true })) });
     expect(r.status).toBe("fail");
@@ -597,6 +652,7 @@ describe("suggest checks: evidence", () => {
       s.llms = { status: 404, html: false };
       s.notFound = { status: 200 };
       s.dns = { mx: true, spf: false, dmarc: false };
+      s.bundle = { read: 1, unread: 2, cut: ["/a.js"], pageCut: true, elsewhere: 1, found: Array.from({ length: 5 }, (_, i) => ({ kind: "openai-key", path: `/${"deep/".repeat(60)}f${i}-${fakeStripeKey}.js` })) };
     }),
     repo: repo((r) => {
       r.env = { files: [".env"], tracked: [".env", ".env.local", ".env.production", "api/.env"], example: false, ignored: false };
@@ -656,6 +712,8 @@ describe("suggest checks: evidence", () => {
       ["AKIA", "Q7RZ2M4X8N1P5T9W"].join(""),
       ["ghp", "Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe9Dc8Ba7"].join("_"),
       ["xoxb", "1234567890", "abcdefGHIJKL"].join("-"),
+      ["sb", "secret", "Zx9Yw8Vu7Ts6Rq5Po4Nm3L_k2Ji1Hg0"].join("_"),
+      ["eyJhbGciOiJIUzI1NiJ9", "eyJyb2xlIjoic2VydmljZV9yb2xlIn0", "Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2"].join("."),
     ];
     for (const shape of shapes) {
       const r = one("one-h1", { site: site((s) => (s.home.h1 = [`key ${shape}`, "second"])) });

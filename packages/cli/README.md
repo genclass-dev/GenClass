@@ -353,7 +353,8 @@ It measures your repository and your live site against a list of checks, in plai
 - **AI assistants:** whether ChatGPT, Claude and Perplexity may read the site, and whether the page has any text
   before JavaScript runs.
 - **Payments:** test keys on the live site, a secret key in browser code, a price people can see.
-- **Safety:** a `.env` file in git, keys in tracked files.
+- **Safety:** a `.env` file in git, keys in tracked files, a secret key in the JavaScript your live site sends to
+  every visitor.
 - **Quality:** tests, a workflow that runs them, something that reports errors from real users.
 - **Email:** SPF and DMARC, so your mail does not land in spam.
 
@@ -361,7 +362,8 @@ Each failed check comes with the evidence that was measured, what to do, and a p
 agent. genclass.dev orders the list for your app and words the reasons for it.
 
 Reading the site takes at most 30 GET requests, 4 at once and 100 ms apart, and stops early if the site slows down or
-answers 429 or 503. GenClass does not check government websites. What each GenClass tool sends to a site:
+answers 429 or 503. At most 16 of them read the home page's own scripts, for secret keys: the report names the kind of
+key and the script, never the key. GenClass does not check government websites. What each GenClass tool sends to a site:
 [docs/runtime/SCANNING.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/SCANNING.md).
 
 **What leaves your machine.** Requests to your own site, and, to get the plan, the checks that failed with their

@@ -1,6 +1,8 @@
 // Facts measured from a live site (src/suggest/site.mjs), against a stand-in site and stand-in DNS: no network.
 import { describe, expect, it, vi } from "vitest";
-import { AI_CRAWLERS, collectSiteFacts, emptySiteFacts, isPublicHost, parseHtml, parseRobots, robotsBlocks, SITE_BOUNDS, SITE_LIMITS } from "../src/suggest/site.mjs";
+import { runChecks } from "../src/suggest/checks.mjs";
+import { AI_CRAWLERS, collectSiteFacts, emptySiteFacts, isPublicHost, parseHtml, parseRobots, robotsBlocks, scriptSources, SCRIPT_LIMITS, SITE_BOUNDS, SITE_LIMITS } from "../src/suggest/site.mjs";
+import { fakeKeys, jwt, pieceOf, scramble } from "./keys-fixture.js";
 
 type Page = { status?: number; headers?: Record<string, string>; body?: string };
 
@@ -71,6 +73,7 @@ describe("genclass suggest: a well-made site (src/suggest/site.mjs)", () => {
       "https://polarparts.example/robots.txt": text("User-agent: *\nDisallow: /admin\n\nSitemap: https://polarparts.example/sitemap.xml\n"),
       "https://polarparts.example/sitemap.xml": text('<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://polarparts.example/</loc></url><url><loc>https://polarparts.example/pricing</loc></url></urlset>', "application/xml"),
       "https://polarparts.example/llms.txt": text("# Polar Parts\n"),
+      "https://polarparts.example/app.js": text('console.log("hello")', "text/javascript"),
       "https://polarparts.example/genclass-check-404-b7f3k9q2x": { status: 404, body: "<h1>Not found</h1>" },
     });
 
@@ -114,11 +117,12 @@ describe("genclass suggest: a well-made site (src/suggest/site.mjs)", () => {
     expect(f.llms).toEqual({ status: 200, html: false });
     expect(f.notFound).toEqual({ status: 404 });
     expect(f.dns).toEqual({ mx: true, spf: true, dmarc: true });
+    expect(f.bundle).toEqual({ read: 1, unread: 0, cut: [], pageCut: false, elsewhere: 0, found: [] });
     // each address once; only GETs; redirects are read here, not followed by fetch; the CLI says who it is
     const urls = w.calls.map((c) => c.url).sort();
     expect(new Set(urls).size).toBe(urls.length);
     expect(urls).toEqual(
-      ["http://polarparts.example/", "https://polarparts.example/", "https://polarparts.example/genclass-check-404-b7f3k9q2x", "https://polarparts.example/llms.txt", "https://polarparts.example/robots.txt", "https://polarparts.example/sitemap.xml", "https://www.polarparts.example/"].sort(),
+      ["http://polarparts.example/", "https://polarparts.example/", "https://polarparts.example/app.js", "https://polarparts.example/genclass-check-404-b7f3k9q2x", "https://polarparts.example/llms.txt", "https://polarparts.example/robots.txt", "https://polarparts.example/sitemap.xml", "https://www.polarparts.example/"].sort(),
     );
     for (const c of w.calls) expect([c.method, c.redirect, c.agent]).toEqual(["GET", "manual", "genclass-cli (+https://genclass.dev)"]);
   });
@@ -363,6 +367,240 @@ describe("genclass suggest: the home page first, plain words, a site of your own
 
   it("the bounds the command line checks are the ones the limits are kept in", () => {
     expect(SITE_BOUNDS).toEqual({ maxRequests: ["--max-requests", 1, 200], concurrency: ["--concurrency", 1, 16], gapMs: ["--gap-ms", 0, 60_000] });
+  });
+});
+
+describe("genclass suggest: secret keys in the scripts the home page loads (src/suggest/site.mjs readScripts, scriptSources)", () => {
+  const MB = 1024 * 1024;
+  const K = fakeKeys();
+  const ORIGIN = "https://shop.example";
+  const noWait = async () => undefined;
+  const js = (body: string): Page => ({ body, headers: { "content-type": "text/javascript" } });
+  const leak = (value: string) => `const k=${JSON.stringify(value)};fetch("/x",{headers:{Authorization:"Bearer "+k}});`;
+  const page = (srcs: string[], more = "") => `<!doctype html><html><head><title>Shop</title><link rel=icon href=/i.png>${srcs.map((s) => `<script type="module" src="${s}"></script>`).join("")}${more}</head><body><h1>Shop</h1></body></html>`;
+  /** A script sent in pieces, which then ends, breaks off or never ends. */
+  const pieces = (parts: string[], end: "close" | "break" | "stall") => async () => {
+    let i = 0;
+    return new Response(new ReadableStream({ pull: (c) => (i < parts.length ? c.enqueue(new TextEncoder().encode(parts[i++])) : end === "close" ? c.close() : end === "break" ? c.error(new Error("socket hang up")) : new Promise(() => {})) }, { highWaterMark: 0 }), { status: 200, headers: { "content-type": "text/javascript" } });
+  };
+  /** The facts of shop.example with this home page and these answers, and the addresses that were asked. */
+  async function read(html: string, scripts: Record<string, Page | (() => Promise<Response>)> = {}, opts: object = {}) {
+    const w = fakeWeb({ [`${ORIGIN}/`]: { body: html }, ...Object.fromEntries(Object.entries(scripts).map(([k, v]) => [k.startsWith("/") ? ORIGIN + k : k, v])) });
+    const facts = await collectSiteFacts(ORIGIN, { fetchFn: w.fetchFn, dns: dnsOf(), wait: noWait, ...opts });
+    const check = runChecks({ repo: null, site: facts }).find((r) => r.id === "secrets-in-bundle")!;
+    return { facts, bundle: facts.bundle, check, asked: w.calls.map((c) => c.url), calls: w.calls };
+  }
+
+  it("a key in a bundle is found: its kind and the script's path, without the query, and no part of its value anywhere", async () => {
+    for (const [kind, value] of Object.entries(K)) {
+      const r = await read(page([`/assets/index-a1.js?v=${encodeURIComponent(value)}#${encodeURIComponent(value)}`]), { [`/assets/index-a1.js?v=${encodeURIComponent(value)}`]: js(leak(value)) });
+      expect(r.bundle, kind).toEqual({ read: 1, unread: 0, cut: [], pageCut: false, elsewhere: 0, found: [{ kind, path: "/assets/index-a1.js" }] });
+      expect(r.check.status, kind).toBe("fail");
+      expect(r.check.evidence, kind).toEqual([expect.stringMatching(/^an? [A-Za-z_, ()]+ is in \/assets\/index-a1\.js$/)]);
+      expect(pieceOf(value, JSON.stringify([r.facts, r.check])), kind).toBeNull();
+    }
+  });
+
+  it("a key in a script's own name is not repeated either", async () => {
+    const value = K["openai-key"]!;
+    const r = await read(page([`/assets/${value}/index.js`]), { [`/assets/${value}/index.js`]: js(leak(value)) });
+    expect(r.bundle.found).toEqual([{ kind: "openai-key", path: "/assets/[redacted]/index.js" }]);
+    expect(pieceOf(value, JSON.stringify([r.facts, r.check]))).toBeNull();
+  });
+
+  it("a key in the page's own scripts and data is found; one in its visible text (documentation) is not", async () => {
+    const value = K["anthropic-key"]!;
+    const inline = await read(page([], `<script id="__NEXT_DATA__" type="application/json">{"props":{"key":"${value}"}}</script>`));
+    expect(inline.bundle.found).toEqual([{ kind: "anthropic-key", path: null }]);
+    expect(inline.check).toMatchObject({ status: "fail", evidence: ["an Anthropic key is in the home page itself"] });
+    expect(pieceOf(value, JSON.stringify([inline.facts, inline.check]))).toBeNull();
+    const text = await read(page([]).replace("<h1>Shop</h1>", `<h1>Shop</h1><pre>KEY=${value}</pre>`));
+    expect(text.bundle.found).toEqual([]);
+    expect(text.check.status).toBe("pass");
+  });
+
+  it("a page full of keys that are public by design passes", async () => {
+    const maps = `AIza${scramble(35, 201)}`;
+    const code = [
+      `initializeApp({apiKey:"AIza${scramble(35, 202)}",authDomain:"shop.firebaseapp.com",projectId:"shop",storageBucket:"shop.appspot.com",messagingSenderId:"${scramble(12, 203, "0123456789")}",appId:"1:${scramble(12, 203, "0123456789")}:web:${scramble(22, 204, "0123456789abcdef")}",measurementId:"G-4T7QX92LMN"})`,
+      `loadStripe("${["pk", "live", scramble(99, 205)].join("_")}")`,
+      `createClient("https://qzkvhtwmcpdr.supabase.co","${jwt({ iss: "supabase", ref: "qzkvhtwmcpdr", role: "anon", iat: 1700000000, exp: 2015000000 })}")`,
+      `createClient(u,"${["sb", "publishable", `${scramble(22, 206)}_${scramble(8, 207)}`].join("_")}")`,
+      `Sentry.init({dsn:"https://${scramble(32, 208, "0123456789abcdef")}@o4501.ingest.sentry.io/4502"})`,
+      `GenClass.init({token:"gc_${scramble(22, 209)}"})`,
+      `mapboxgl.accessToken="pk.${Buffer.from('{"u":"shop","a":"ckz3v9q2x0h1"}').toString("base64url")}.${scramble(22, 210)}"`,
+      `posthog.init("phc_${scramble(43, 211)}")`,
+    ];
+    const r = await read(page(["/app.js", `https://maps.googleapis.com/maps/api/js?key=${maps}`], `<script>window.GENCLASS_CONFIG={token:"gc_${scramble(22, 212)}"};${code.join(";")}</script>`), { "/app.js": js(code.join(";")) });
+    expect(r.bundle).toEqual({ read: 1, unread: 0, cut: [], pageCut: false, elsewhere: 1, found: [] });
+    expect(r.check).toMatchObject({ status: "pass", evidence: ["no secret key in the home page's own scripts (1 read)"] });
+  });
+
+  it("only the page's own scripts are asked for: not other sites', not old browsers' copies, not the ones the host adds", async () => {
+    const html = page(
+      ["/assets/a.js", "https://cdn.other.example/lib.js", "//www.googletagmanager.com/gtag/js?id=G-1", "https://assets.shop.example/b.js", "data:text/javascript,1", "blob:https://shop.example/1"],
+      `<script nomodule src="/assets/a-legacy.js"></script><script src="/cdn-cgi/scripts/x/email-decode.min.js"></script><script src="/_vercel/insights/script.js"></script><!-- <script src="/old.js"></script> --><link rel="modulepreload" href="/assets/c.js"><link rel="preload" as="style" href="/d.css">`,
+    );
+    const r = await read(html, { "/assets/a.js": js("a()"), "/assets/c.js": js("c()") });
+    expect(r.asked.filter((u) => /\.js|gtag|\.css/.test(u)).sort()).toEqual([`${ORIGIN}/assets/a.js`, `${ORIGIN}/assets/c.js`]);
+    for (const c of r.calls) expect([c.method, c.redirect, c.agent]).toEqual(["GET", "manual", "genclass-cli (+https://genclass.dev)"]);
+    // the script on another host of the same site was not read, so this is no pass
+    expect(r.bundle).toEqual({ read: 2, unread: 1, cut: [], pageCut: false, elsewhere: 2, found: [] });
+    expect(r.check).toMatchObject({ status: "unknown", evidence: ["1 script of the site could not be read"] });
+  });
+
+  it("finds a page's scripts whatever loads them: tags, a base, inline imports, preloads, Astro's islands, Next.js's own code last", () => {
+    const own = (html: string, at = `${ORIGIN}/en/`) => scriptSources(html, at).own.map((u) => u.replace(ORIGIN, ""));
+    expect(own(`<base href="/app/"><script src=main.js></script>`)).toEqual(["/app/main.js"]);
+    expect(own(`<script type="module">import "/assets/manifest-1.js";import * as route0 from "/assets/root-2.js";import{a as b}from"./x.mjs?v=1";Promise.all([import("../_app/start.3.js")]);import y from "react";</script>`)).toEqual(["/assets/manifest-1.js", "/assets/root-2.js", "/en/x.mjs?v=1", "/_app/start.3.js"]);
+    // code that a page only shows, or holds as data, loads nothing
+    expect(own(`<script type="application/json">{"code":"import x from '/a.js'"}</script><pre>&lt;script src="/b.js"></pre>`)).toEqual([]);
+    expect(own(`<astro-island component-url="/_astro/Cart.1.js" renderer-url="/_astro/client.2.js"></astro-island>`)).toEqual(["/_astro/Cart.1.js", "/_astro/client.2.js"]);
+    // "<!--" inside a script hides nothing that comes after it
+    expect(own(`<script>var a="<!--";</script><script src="/a.js"></script><!-- x --><script src="/b.js"></script>`)).toEqual(["/a.js", "/b.js"]);
+    const next = (f: string) => `<script src="/_next/static/chunks/${f}" async></script>`;
+    expect(own([next("webpack-1a2b.js"), next("main-app-3c4d.js"), next("117-5e6f.js"), next("app/page-7a8b.js"), `<script>self.__next_f.push([1,"3:I[\\"static/chunks/941-9c0d.js\\"]"])</script>`, next("941-9c0d.js")].join(""))).toEqual(["app/page-7a8b.js", "941-9c0d.js", "117-5e6f.js", "webpack-1a2b.js", "main-app-3c4d.js"].map((f) => `/_next/static/chunks/${f}`));
+    expect(scriptSources("<script src=/a.js></script>", "not an address")).toEqual({ own: [], related: 0, elsewhere: 0 });
+    // a comment that never ends holds the rest of the page, as in a browser, and many of them cost no more than one
+    expect(own("<script src=/a.js></script><!-- <script src=/b.js></script>")).toEqual(["/a.js"]);
+    const open = "<!--".repeat(250_000);
+    const t0 = performance.now();
+    expect(own(open)).toEqual([]);
+    expect(parseHtml(open, ORIGIN).title).toBe(parseHtml("", ORIGIN).title);
+    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(own(null as never)).toEqual([]);
+  });
+
+  it("a script that could not be read is never a pass, whatever the reason; a key in another one still counts", async () => {
+    const never = () => new Promise<Response>(() => {});
+    const down = async () => {
+      throw new Error(`connect failed for ${K["openai-key"]}`);
+    };
+    const bad: Record<string, Page | (() => Promise<Response>)> = {
+      "not found": { status: 404, body: "no" },
+      "forbidden": { status: 403, body: "no" },
+      "a server error": { status: 500, body: "no" },
+      "the app's page in its place": { body: page([]) },
+      "a page called a script": js("\n<!doctype html><html></html>"),
+      "a redirect to another site": redirect("https://cdn.other.example/a.js"),
+      "a redirect to a government site": redirect("https://www.canada.ca/a.js"),
+      "a redirect that never ends": redirect("/a.js"),
+      "no answer": down,
+      "too slow": never,
+      "a body that breaks off": pieces(["a();"], "break"),
+      "a body that never ends": pieces(["a();"], "stall"),
+      "a part of it": { status: 206, body: "a()" },
+    };
+    for (const [name, answer] of Object.entries(bad)) {
+      const r = await read(page(["/a.js", "/b.js"]), { "/a.js": answer, "/b.js": js("b()") }, { timeoutMs: 40 });
+      expect(r.bundle, name).toMatchObject({ read: 1, unread: 1, found: [] });
+      expect(r.check, name).toMatchObject({ status: "unknown", evidence: ["1 script of the site could not be read"] });
+      expect(r.asked.filter((u) => !u.includes("shop.example")), name).toEqual([]);
+      expect(pieceOf(K["openai-key"]!, JSON.stringify(r.facts)), name).toBeNull();
+      const beside = await read(page(["/a.js", "/b.js"]), { "/a.js": answer, "/b.js": js(leak(K["groq-key"]!)) }, { timeoutMs: 40 });
+      expect(beside.check, name).toMatchObject({ status: "fail", evidence: ["a Groq key is in /b.js"] });
+    }
+    // a redirect on the site itself is followed
+    const moved = await read(page(["/a.js"]), { "/a.js": redirect("/assets/a.2.js"), "/assets/a.2.js": js(leak(K["groq-key"]!)) });
+    expect(moved.bundle).toMatchObject({ read: 1, unread: 0, found: [{ kind: "groq-key", path: "/a.js" }] });
+  });
+
+  it("what came of a script before it broke off, stalled or was cut is still looked at", async () => {
+    const start = leak(K["supabase-service-role"]!);
+    for (const end of ["break", "stall"] as const) {
+      const r = await read(page(["/a.js"]), { "/a.js": pieces([start, "more();"], end) }, { timeoutMs: 40 });
+      expect(r.bundle, end).toMatchObject({ read: 0, unread: 1, found: [{ kind: "supabase-service-role", path: "/a.js" }] });
+      expect(r.check.status, end).toBe("fail");
+      expect(r.facts.stopped, end).toBeNull();
+    }
+    const big = "x();".repeat((3 * MB) / 4);
+    const cut = await read(page(["/a.js"]), { "/a.js": js(big + start) });
+    expect(cut.bundle).toEqual({ read: 0, unread: 0, cut: ["/a.js"], pageCut: false, elsewhere: 0, found: [] });
+    expect(cut.check).toMatchObject({ status: "unknown", evidence: ["/a.js is too large to read to its end"] });
+    expect((await read(page(["/a.js"]), { "/a.js": js(start + big) })).check.status).toBe("fail");
+  });
+
+  it("a home page that was cut or broke off may load more than was seen: unknown", async () => {
+    const long = await read(page(["/a.js"]) + " ".repeat(MB), { "/a.js": js("a()") });
+    expect(long.bundle).toMatchObject({ read: 1, pageCut: true });
+    expect(long.check).toMatchObject({ status: "unknown", evidence: ["the home page itself could not be read to its end"] });
+    const w = fakeWeb({ [`${ORIGIN}/`]: pieces([page(["/a.js"])], "break") });
+    const broken = await collectSiteFacts(ORIGIN, { fetchFn: w.fetchFn, dns: dnsOf(), wait: noWait });
+    expect(broken.bundle).toMatchObject({ read: 0, pageCut: true });
+  });
+
+  it("at most 16 requests for scripts, 8 MB of them, inside the run's own limit, and last: they take nothing from the other checks", async () => {
+    expect(SCRIPT_LIMITS).toEqual({ count: 16, bytes: 3 * MB, total: 8 * MB, ms: 20_000 });
+    const many = Array.from({ length: 40 }, (_, i) => `/s${i}.js`);
+    const scripts = Object.fromEntries(many.map((s) => [s, js("a()")]));
+    const all = await read(page(many), scripts);
+    expect(all.asked.filter((u) => u.endsWith(".js"))).toHaveLength(16);
+    expect(all.bundle).toMatchObject({ read: 16, unread: 24 });
+    expect(all.check.status).toBe("unknown");
+    expect(all.facts).toMatchObject({ stopped: null });
+    expect(all.facts.requests).toBeLessThanOrEqual(SITE_LIMITS.maxRequests);
+    // a script's redirects count
+    const hops = await read(page(many.slice(0, 16)), { ...scripts, "/s0.js": redirect("/t.js"), "/t.js": js("a()") });
+    expect(hops.asked.filter((u) => u.endsWith(".js"))).toHaveLength(16);
+    expect(hops.bundle).toMatchObject({ read: 15, unread: 1 });
+    // the run's own limit holds, and what it left out is not a pass
+    const few = await read(page(many), scripts, { limits: { maxRequests: 12 } });
+    expect(few.facts.requests).toBe(12);
+    expect(few.asked).toHaveLength(12);
+    expect(few.check.status).toBe("unknown");
+    expect(few.facts).toMatchObject({ stopped: null, notFound: { status: null } });
+    const first = few.asked.findIndex((u) => u.endsWith(".js"));
+    expect(few.asked.slice(first).every((u) => u.endsWith(".js"))).toBe(true);
+    // 8 MB of all scripts together
+    const heavy = await read(page(many.slice(0, 6)), Object.fromEntries(many.map((s) => [s, js("x();".repeat(MB / 2))])));
+    expect(heavy.bundle.read).toBe(4);
+    expect(heavy.bundle.unread).toBe(2);
+  });
+
+  it("no script is asked for once 20 seconds have passed since the first", async () => {
+    let t = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => t);
+    try {
+      const slow = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`/s${i}.js`, async () => ((t += 4000), new Response("a()", { headers: { "content-type": "text/javascript" } }))]));
+      const r = await read(page(Object.keys(slow)), slow, { limits: { concurrency: 1 } });
+      expect(r.bundle).toMatchObject({ read: 6, unread: 4 });
+      expect(r.check.status).toBe("unknown");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("a site that asks us to slow down is asked nothing more, and the scripts left are unknown", async () => {
+    const many = Array.from({ length: 10 }, (_, i) => `/s${i}.js`);
+    const r = await read(page(many), { ...Object.fromEntries(many.map((s) => [s, js("a()")])), "/s0.js": { status: 429, headers: { "retry-after": "60" }, body: "slow down" } });
+    expect(r.asked.filter((u) => u.endsWith(".js")).length).toBeLessThanOrEqual(SITE_LIMITS.concurrency);
+    expect(r.facts.stopped).toBe("Stopped early: the site started to slow down or asked us to wait.");
+    expect(r.check.status).toBe("unknown");
+  });
+
+  it("no script is read when the home page is an error, a government site, or another site", async () => {
+    const shop = { "/a.js": js(leak(K["openai-key"]!)) };
+    const run = async (home: Page, more: Record<string, Page> = {}) => {
+      const w = fakeWeb({ [`${ORIGIN}/`]: home, [`${ORIGIN}/a.js`]: shop["/a.js"], ...more });
+      const facts = await collectSiteFacts(ORIGIN, { fetchFn: w.fetchFn, dns: dnsOf(), wait: noWait });
+      return { facts, asked: w.calls.map((c) => c.url), status: runChecks({ repo: null, site: facts }).find((r) => r.id === "secrets-in-bundle")!.status };
+    };
+    const error = await run({ status: 500, body: page(["/a.js"]) });
+    const gov = await run(redirect("https://www.canada.ca/"), { "https://www.canada.ca/": { body: page(["/a.js"]) } });
+    const other = await run(redirect("https://sign-in.other.example/"), { "https://sign-in.other.example/": { body: page(["/a.js"]) }, "https://sign-in.other.example/a.js": shop["/a.js"] });
+    for (const [name, r] of Object.entries({ error, gov, other })) {
+      expect(r.asked.filter((u) => u.endsWith(".js")), name).toEqual([]);
+      expect(r.facts.bundle, name).toEqual(emptySiteFacts(ORIGIN).bundle);
+      expect(r.status, name).toBe("unknown");
+    }
+    // the site's own www address is the same site
+    const www = await run(redirect("https://www.shop.example/"), { "https://www.shop.example/": { body: page(["/a.js"]) }, "https://www.shop.example/a.js": shop["/a.js"] });
+    expect(www.status).toBe("fail");
+  });
+
+  it("a page with no script passes, and one whose scripts are all on other sites is unknown", async () => {
+    expect((await read(page([]))).check).toMatchObject({ status: "pass", evidence: ["the home page loads no script, and there is no secret key in it"] });
+    expect((await read(page(["https://cdn.other.example/app.js"]))).check).toMatchObject({ status: "unknown", evidence: ["the home page loads its scripts from other sites, which are not read"] });
   });
 });
 

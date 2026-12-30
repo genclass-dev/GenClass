@@ -13,6 +13,9 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { DOCUMENTED_KEYS, isPlaceholder, PRIVATE_KEY, redactSecrets, SECRET_PATTERNS } from "./keys.mjs";
+
+export { redactSecrets };
 
 /**
  * @typedef {Object} RepoFacts
@@ -164,25 +167,10 @@ const SEO_DEPS = {
 
 const TEST_FILE = /(?:^|\/)(?:__tests__|tests?|e2e|specs?)\/.*\.(?:[cm]?[jt]sx?|py|go|rb)$|\.(?:test|spec|e2e|cy)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.(?:py|go)$|_spec\.rb$/;
 
-// Secret shapes. Each is tight on purpose: a prefix a provider documents, then a long run of key characters. The
-// first capture group is the part after the prefix, which is what the placeholder test looks at.
-const SECRET_PATTERNS = [
-  ["stripe-secret-live", /(?<![A-Za-z0-9_])[sr]k_live_([A-Za-z0-9]{16,})/g],
-  ["stripe-secret-test", /(?<![A-Za-z0-9_])[sr]k_test_([A-Za-z0-9]{16,})/g],
-  ["anthropic-key", /(?<![A-Za-z0-9_-])sk-ant-([A-Za-z0-9_-]{20,})/g],
-  ["openai-key", /(?<![A-Za-z0-9_-])sk-(?!ant-)([A-Za-z0-9_-]{20,})/g],
-  ["aws-access-key", /(?<![A-Za-z0-9])AKIA([0-9A-Z]{16})(?![0-9A-Z])/g],
-  ["github-token", /(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_)([A-Za-z0-9_]{36,})/g],
-  ["slack-token", /(?<![A-Za-z0-9])xox[baprs]-([A-Za-z0-9-]{10,})/g],
-];
-const PRIVATE_KEY = /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----(?:\\r|\\n|\s)*([A-Za-z0-9+/]{20,})/g;
+// The secret shapes, the placeholder test and redactSecrets are shared with the live site's reader: keys.mjs.
 const SECRET_HINT = /[sr]k_(?:live|test)_|sk-|AKIA|gh[pousr]_|github_pat_|xox[baprs]-|PRIVATE KEY-----/;
 const STRIPE_SECRET = /(?<![A-Za-z0-9_])sk_(?:live|test)_([A-Za-z0-9]{16,})/g;
 const STRIPE_TEST_KEY = /(?<![A-Za-z0-9_])[ps]k_test_([A-Za-z0-9]{10,})/g;
-// The sample secret key printed in Stripe's public documentation: it opens nothing.
-const DOCUMENTED_KEYS = new Set(["4eC39HqLyjWDarjtT1zdp7dc"]);
-
-const PLACEHOLDER = /your|example|placeholder|change[_-]?me|replace|dummy|fake|sample|redacted|secret[_-]?here|key[_-]?here|xxxx|\*\*\*|1234567|abcdefg|\.\.\.|[<>]|\$\{|\{\{/i;
 const PLACEHOLDER_VALUE = /^(?:null|undefined|none|true|false|todo|tbd|secret|password|passwd|pass|postgres|root|admin|test|testing|dev|development|local|localhost|token|key|api[_-]?key)$/i;
 const ENV_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/;
 const SECRET_NAME = /(?:SECRET|TOKEN|PASSWORD|API_?KEY)$/i;
@@ -190,28 +178,6 @@ const PUBLIC_NAME = /^(?:NEXT_PUBLIC_|VITE_|PUBLIC_|REACT_APP_|NUXT_PUBLIC_|EXPO
 
 const CODE_HOSTS = /^(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|npmjs\.com)$/i;
 const HOST_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
-
-/**
- * Replace anything that looks like a secret in a string with "[redacted]": provider keys, private key blocks, the
- * sign-in part of an address (https://user:token@host), NAME=value pairs and command flags whose name says secret,
- * token, password or API key, and bearer tokens. Never throws.
- * @param {unknown} value
- * @returns {string}
- */
-export function redactSecrets(value) {
-  try {
-    let s = String(value);
-    for (const [, re] of SECRET_PATTERNS) s = s.replace(re, "[redacted]");
-    s = s.replace(PRIVATE_KEY, "[redacted]");
-    s = s.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1");
-    s = s.replace(/\b([A-Za-z_][A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_?KEY))=("[^"]*"|'[^']*'|[^\s"']+)/gi, "$1=[redacted]");
-    s = s.replace(/(--[\w-]*(?:token|password|secret|api[-_]?key)[= ])(\S+)/gi, "$1[redacted]");
-    s = s.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, "$1[redacted]");
-    return s;
-  } catch {
-    return "";
-  }
-}
 
 /**
  * RepoFacts for a folder nothing is known about: every fact empty, false or null. `collectRepoFacts` starts from
@@ -774,13 +740,6 @@ function looksMinified(text) {
   let lines = 1;
   for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) lines++;
   return text.length / lines > 2000;
-}
-
-/** A value nobody could use as a key: empty, a word such as "your_key_here", or a few characters repeated. */
-function isPlaceholder(body) {
-  if (!body) return true;
-  if (PLACEHOLDER.test(body)) return true;
-  return new Set(body.toLowerCase()).size <= 4;
 }
 
 /**
