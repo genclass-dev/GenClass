@@ -241,12 +241,24 @@ A terminal never gets a recording itself, only the story and the numbers.
 ### The bugs your visitors meet, with their code
 
 `npx genclass brief` is where to start on a bug, for you or your coding agent: what goes wrong for visitors of the live
-site, the worst first, how many visits met it, and the file and line behind it in the folder you run it in. Your code is
-read on your machine and never sent.
+site, what costs you the most of them first, and the file and line behind it in the folder you run it in. For each one it
+says what the recordings show about the cause:
+
+- who met it and who did not ("all 9 on phones; of the 14 who did not meet it, 3"),
+- what they did just before, whether they then left, and what a failing request answered,
+- when it began, with the commits that changed those files in the three days before,
+- for a button that does nothing: what it runs, what that asks the server for, and where the server answers.
+
+Not only errors: a button that takes some people to the next page and leaves the others where they are, a notice that lies
+over a button, a page people load again because nothing came, pages that wait for the server. What no browser sees, such as
+a wrong amount on a page that works, it cannot find, and it says so.
+
+Your code is read on your machine and never sent. Words that are about one visitor, such as a name on a button, in an
+address like `/patients/…` or in an error's text, are left out: a brief gets pasted into chats and commits.
 
 ```bash
 npx genclass brief                                    # the five worst, each with its code
-npx genclass brief 1                                  # one in full: what visitors did just before, the usual fix
+npx genclass brief 1                                  # one in full: visits where it went wrong, next to one where it worked
 npx genclass brief /checkout                          # one page
 npx genclass brief --since HEAD~1                     # after a fix went live: gone, still there, or too early to say
 ```

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **`genclass brief` says what the recordings show about the cause, not only what went wrong.** Who met a problem against who
+  could have and did not (phones, one page, people who came by a link; said only when it is too clear to be chance), what
+  they did just before, whether they then left, when it began and which commits changed the files behind it in the three
+  days before. `genclass brief 1` also shows a visit to the same page where it worked, next to those where it did not.
+- **The line behind a JavaScript error**, from what the browser said, in the files the page uses. A button that does nothing
+  shows what it runs, what that asks the server for and where that is answered.
+- **Faults that throw no error.** A button people press again and again without getting any further, or one that takes some
+  people to the next page and leaves the others where they are; something that lies over a button and takes the taps meant
+  for it, with the button it covers; people who fill in a page and end up on another one by a link in a bar or a header, with
+  the button they did not press; people who fill in all of a form, wait, and leave without pressing its button (said as worth
+  a look: they may have changed their mind); people who load a page again because nothing came.
+- **What a failing request answered** ("HTTP 500 (28 times)"), and whether trying again helped anybody. Slow pages of one
+  kind are one problem, with how much of the wait is the server's, and the server code behind the page. Something that goes
+  wrong only on some products, rooms or articles says on which.
+- **The order is what a problem costs:** what stops people comes before what is slow, however often that happens, unless the
+  slow page loses more of them. Then how many visits met it and how many more of them left than of the others, more on pages
+  where people pay or sign up. A press, its request and its error are one problem now, not three.
+- When the visits show nothing wrong, it says what it cannot see: a wrong amount on a page that works leaves no trace.
+- **Words about one visitor stay out of a brief.** A name the page shows on a button, in an address such as `/patients/…`
+  or in your app's own error text is left out, unless those words stand in your code or people in three different places
+  saw them.
 - **Grok Build is one of the agents the command starts** (`grok`, the terminal agent of the product that was Cursor):
   `genclass fix`, `fix <address>` and `suggest` start it when its command is installed, and `--agent grok` picks it,
   with the prompt as its one argument, as its docs show (docs.grok.com/build, read 2026-12-17; not run: there was no
