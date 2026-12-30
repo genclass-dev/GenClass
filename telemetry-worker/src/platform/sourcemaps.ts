@@ -97,8 +97,10 @@ export const MAPS_PER_CALL = 4;
 /** Decoded maps kept in memory per isolate, and the largest map (decoded bytes) that is kept. */
 export const CACHE_MAPS = 2;
 export const CACHE_RAW_MAX = 8 * 1024 * 1024;
-/** The same for an Android build's names, which are two strings in memory and nothing more: two of these fit. */
-export const CACHE_R8_RAW_MAX = 16 * 1024 * 1024;
+/** The largest map of an Android build's names (decoded bytes). It is kept, though larger than others are: it is two strings. */
+export const R8_MAX_BYTES = 16 * 1024 * 1024;
+/** Such maps over CACHE_RAW_MAX that are read for one report: a phone's has one build, and reading one takes much of the memory there is. */
+const LARGE_PER_CALL = 3;
 /** Lines of source shown before and after a mapped frame's line, and the characters kept of each. */
 export const CONTEXT_LINES = 5;
 export const CONTEXT_LINE_MAX = 200;
@@ -678,7 +680,7 @@ function cached(key: string): SourceMapIndex | null | undefined {
 }
 
 function remember(key: string, v: SourceMapIndex | null, rawBytes: number): void {
-  if (rawBytes > (v?.r8 ? CACHE_R8_RAW_MAX : CACHE_RAW_MAX)) return;
+  if (rawBytes > (v?.r8 ? R8_MAX_BYTES : CACHE_RAW_MAX)) return;
   cache.delete(key);
   cache.set(key, v);
   while (cache.size > CACHE_MAPS) cache.delete(cache.keys().next().value!);
@@ -727,6 +729,7 @@ export async function putSourceMap(db: D1Like, bucket: BucketLike, token: string
     }
     const parsed = parseSourceMap(textOf(raw));
     if (!parsed.ok) return fail(`not a source map: ${parsed.error}`);
+    if (parsed.index.r8 && raw.byteLength > R8_MAX_BYTES) return fail("the names of an Android build are over 16 MiB");
     let debugId: string | undefined;
     if (up.debugId !== undefined && up.debugId !== null && up.debugId !== "") {
       debugId = debugIdOf(up.debugId);
@@ -960,6 +963,7 @@ interface MapRow {
 interface Held {
   key?: string;
   index?: SourceMapIndex;
+  large?: number;
 }
 
 /** The decoded map of a row: from this isolate's cache, else read from R2. null when it is missing or broken. */
@@ -969,6 +973,14 @@ async function loadMap(bucket: BucketLike, token: string, row: MapRow, held: Hel
   const hit = cached(key);
   if (hit !== undefined) return hit;
   if (!bucket.get) return null;
+  if (row.raw > CACHE_RAW_MAX && DEX.test(row.base ?? "")) {
+    held.large = (held.large ?? 0) + 1;
+    if (held.large > LARGE_PER_CALL) return null;
+    // room for it: a large one and what is kept of others may be more than there is
+    cache.clear();
+    delete held.key;
+    delete held.index;
+  }
   const o = await bucket.get(sourceMapKey(token, row.id));
   if (!o) return null;
   const bytes = new Uint8Array(await o.arrayBuffer());
@@ -1045,12 +1057,15 @@ export async function symbolicate(
     // a map per frame, the frames nearest the raise first; at most MAPS_PER_CALL maps. A frame whose debug id is known
     // is never given a map of another debug id: that map is another build's or another file's, whatever its name
     const chosen = new Map<string, { row: MapRow; frames: number[] }>();
+    // an Android error is of one build
+    let build: string | undefined;
     for (const w of want) {
       const only = byBase.get(w.base);
       const row = w.debugId
         ? (byDebug.get(w.debugId) ?? byReleasePlain.get(w.base) ?? (only && !only.debug_id ? only : undefined))
         : (byRelease.get(w.base) ?? only);
       if (!row) continue;
+      if (DEX.test(w.base) && (build ??= row.id) !== row.id) continue;
       let c = chosen.get(row.id);
       if (!c) {
         if (chosen.size >= MAPS_PER_CALL) continue;

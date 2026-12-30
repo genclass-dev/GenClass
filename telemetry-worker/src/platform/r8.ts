@@ -40,7 +40,26 @@ interface Group {
   frames: { cls: number; method: string; line: number; end: number }[];
 }
 
-const LINE_MAX = 200_000;
+/** Functions written into one place: a build has a few, a map made to be slow has thousands. */
+const FRAMES_MAX = 200;
+/** Characters of a map read for one stack's functions, and for one name in a message. */
+const STACK_MAX = 2_000_000;
+const NAME_MAX = 200_000;
+
+/** The entries of a class's line that are about one name, at most `max` characters of them. The line is never split whole. */
+function entries(row: string, name: string, max: { left: number }): string[] {
+  const out: string[] = [];
+  const want = `\t${name} `;
+  for (let at = row.indexOf(want); at >= 0; ) {
+    const end = row.indexOf("\t", at + 1);
+    const s = row.slice(at + 1, end < 0 ? row.length : end);
+    max.left -= s.length;
+    if (max.left < 0) return [];
+    out.push(s);
+    at = end < 0 ? -1 : row.indexOf(want, end);
+  }
+  return out;
+}
 
 export class R8Index {
   private readonly places: readonly unknown[];
@@ -51,8 +70,8 @@ export class R8Index {
     this.classes = classes;
   }
 
-  /** What is written about a class of the build: its line, split. */
-  private row(cls: string): string[] | null {
+  /** What is written about a class of the build: its line. */
+  private row(cls: string): string | null {
     const s = this.classes;
     let lo = 0;
     let hi = s.length;
@@ -63,11 +82,18 @@ export class R8Index {
       const name = tab < 0 ? "" : s.slice(at, tab);
       let end = s.indexOf("\n", mid);
       if (end < 0) end = s.length;
-      if (name === cls) return end - at > LINE_MAX * 50 ? null : s.slice(at, end).split("\t");
+      if (name === cls) return s.slice(at, end);
       if (name < cls) lo = end + 1;
       else hi = at;
     }
     return null;
+  }
+
+  /** The number of the place a class's line says it is. */
+  private own(row: string): number {
+    const at = row.indexOf("\t") + 1;
+    const end = row.indexOf("\t", at);
+    return parseInt(row.slice(at, end < 0 ? row.length : end), 36);
   }
 
   private place(i: number): { cls: string; file?: string; app: boolean } | null {
@@ -80,7 +106,7 @@ export class R8Index {
   /** A class's own name, by the name the build gave it. */
   className(cls: string): string | undefined {
     const r = this.row(cls);
-    return r ? this.place(parseInt(r[1] ?? "", 36))?.cls : undefined;
+    return r ? this.place(this.own(r))?.cls : undefined;
   }
 
   /** A field's or method's own name when only one of the class's has that name in the build. */
@@ -88,18 +114,14 @@ export class R8Index {
     const r = this.row(cls);
     if (!r) return undefined;
     const names = new Set<string>();
-    for (const x of r.slice(2)) {
-      const [to, a] = x.split(" ", 2);
-      if (field ? to === `.${name}` : to === name) names.add(field ? a! : (groupOf(x)?.frames.at(-1)?.method ?? ""));
-    }
+    for (const x of entries(r, field ? `.${name}` : name, { left: NAME_MAX })) names.add(field ? x.slice(name.length + 2) : (groupOf(x)?.frames.at(-1)?.method ?? ""));
     if (names.size !== 1) return undefined;
     return [...names][0] || undefined;
   }
 
-  private groups(row: string[], method: string): Group[] {
+  private groups(row: string, method: string, max: { left: number }): Group[] {
     const out: Group[] = [];
-    for (const x of row.slice(2)) {
-      if (!x.startsWith(`${method} `)) continue;
+    for (const x of entries(row, method, max)) {
       const g = groupOf(x);
       if (g) out.push(g);
     }
@@ -118,6 +140,7 @@ export class R8Index {
     // from the raise out: shared code tells the frame below it where to go on from
     let carry = -1;
     let top = true;
+    const max = { left: STACK_MAX };
     for (let i = raw.length - 1; i >= 0; i--) {
       const f = raw[i];
       const first = top;
@@ -128,8 +151,8 @@ export class R8Index {
       if (!f?.fn || dot <= 0) continue;
       const row = this.row(f.fn.slice(0, dot));
       if (!row) continue;
-      const own = parseInt(row[1] ?? "", 36);
-      const groups = this.groups(row, f.fn.slice(dot + 1));
+      const own = this.own(row);
+      const groups = this.groups(row, f.fn.slice(dot + 1), max);
       let line = f.line ?? 0;
       const find = (): Group | undefined => groups.find((g) => g.from >= 0 && line >= g.from && line <= g.to);
       let g = find();
@@ -168,9 +191,9 @@ export class R8Index {
         if (!p) continue;
         // a method the build kept no lines of has the ones it always had
         const n = !known ? 0 : g.from < 0 ? x.line || line : x.end > x.line ? Math.min(x.end, x.line + line - g.from) : x.line;
-        places.unshift({ cls: p.cls, method: x.method, ...(p.file ? { file: p.file } : {}), ...(n > 0 ? { line: n } : {}), app: p.app });
+        places.push({ cls: p.cls, method: x.method, ...(p.file ? { file: p.file } : {}), ...(n > 0 ? { line: n } : {}), app: p.app });
       }
-      out[i] = places;
+      out[i] = places.reverse();
       // code the compiler added is no place at all: the one below it is where this was raised
       if (!places.length) top = first;
       if (first && type) {
@@ -185,7 +208,8 @@ export class R8Index {
 
 /** One method of a class's line. */
 function groupOf(s: string): Group | null {
-  const [, from, to, flags = "-", ...frames] = s.split(" ");
+  const [, from, to, flags = "-", ...frames] = s.split(" ", FRAMES_MAX + 5);
+  if (frames.length > FRAMES_MAX) return null;
   const g: Group = { from: Number(from), to: Number(to), made: flags.includes("s"), outline: flags.includes("o"), skip: Number(/n(\d+)/.exec(flags)?.[1] ?? 0), frames: [] };
   const sites = /p([\d=,]+)/.exec(flags)?.[1];
   if (sites) g.sites = new Map(sites.split(",").map((x) => x.split("=").map(Number) as [number, number]));

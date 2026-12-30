@@ -23,8 +23,8 @@ import { closeSync, createReadStream, openSync, readdirSync, readFileSync, readS
 import { basename, dirname, join, relative, sep } from "node:path";
 import { createInterface } from "node:readline";
 
-/** The most characters a map may have, a little under what the collector takes (32 MiB decoded). */
-const MAP_MAX = 31 * 1024 * 1024;
+/** The most bytes a map may have: what the collector takes of an Android build (sourcemaps.ts R8_MAX_BYTES). */
+const MAP_MAX = 16 * 1024 * 1024;
 const LIBRARY = /^(?:android|androidx|java|javax|jdk|kotlin|kotlinx|dalvik|okhttp3|okio|retrofit2|dagger|coil3?|org)\.|^com\.(?:android|google|squareup|bumptech|facebook)\.|^io\.(?:ktor|reactivex)\.|^j\$\.|^dev\.genclass\.[A-Z]/;
 const SKIP = new Set(["node_modules", "build", ".git", ".gradle", ".idea", ".cxx", "Pods", "DerivedData"]);
 
@@ -179,14 +179,14 @@ const b36 = (n) => n.toString(36);
  * The map of a build.
  * @param {{ id: string, classes: any[], files: Map<string, string> }} read
  * @param {{ sources?: ReturnType<typeof sourcesOf>, max?: number }} o `sources`: sourcesOf the project.
+ * @returns {{ map: any, lean: boolean, bare: boolean, fits: boolean }} of a build too large for `max`, `lean` has a
+ *   library's functions without their lines, `bare` has no class with only a library's code; `fits` when that was enough.
  */
 export function mapOfBuild({ id, classes, files }, { sources = { ends: new Map(), classes: new Map(), packages: new Set() }, max = MAP_MAX } = {}) {
   const known = new Set(classes.map((c) => c.from));
-  const places = [];
-  const index = new Map();
-  const place = (cls) => {
-    let i = index.get(cls);
-    if (i !== undefined) return i;
+  let places = [];
+  let index = new Map();
+  const lineOf = (cls) => {
     const dot = cls.lastIndexOf(".");
     const pkg = dot < 0 ? "" : `${cls.slice(0, dot).replace(/\./g, "/")}/`;
     let file = files.get(cls) ?? files.get(cls.replace(/\$.*$/, ""));
@@ -199,8 +199,11 @@ export function mapOfBuild({ id, classes, files }, { sources = { ends: new Map()
     const own = mine ? (declared ?? (file ? (sources.ends.get(pkg + file) ?? (ours ? sources.ends.get(file) : undefined)) : undefined)) : undefined;
     // generated code has no file here, but its package is the project's
     const app = own || (mine && (!sources.packages.size || ours));
-    i = places.push(`${cls}\t${own ?? (file ? pkg + file : "")}\t${app ? 1 : ""}`) - 1;
-    index.set(cls, i);
+    return `${cls}\t${own ?? (file ? pkg + file : "")}\t${app ? 1 : ""}`;
+  };
+  const place = (cls) => {
+    let i = index.get(cls);
+    if (i === undefined) index.set(cls, (i = places.push(lineOf(cls)) - 1));
     return i;
   };
   /** The class a frame is in: "<class>.<method>" names it when it is another one's; R8 writes this class's own shorter. */
@@ -208,19 +211,26 @@ export function mapOfBuild({ id, classes, files }, { sources = { ends: new Map()
     const holder = name.slice(0, Math.max(0, name.lastIndexOf(".")));
     return !holder || holder === c.from || (!known.has(holder) && c.from.endsWith(`.${holder}`)) ? null : holder;
   };
-  const library = (cls) => LIBRARY.test(cls) && !places[place(cls)].endsWith("\t1");
-  const build = (lean) => {
+  const kinds = new Map();
+  /** Asked before a place is given a number: a class that is left out has none. */
+  const library = (cls) => {
+    let is = kinds.get(cls);
+    if (is === undefined) kinds.set(cls, (is = LIBRARY.test(cls) && !lineOf(cls).endsWith("\t1")));
+    return is;
+  };
+  const build = (lean, bare) => {
     const out = [];
     for (const c of classes) {
       if (c.to.startsWith("R8$$REMOVED$$")) continue;
+      // the app's own code written into a library's class is what a crash is about: such a class stays whole
+      const plain = lean && library(c.from) && c.groups.every((g) => !g.o && g.frames.every((f) => library(holderOf(c, f.name) ?? c.from)));
+      if (plain && bare) continue;
       const at = place(c.from);
       const parts = [c.to, b36(at)];
       for (const [to, name] of c.fields) {
         const own = name.slice(name.lastIndexOf(".") + 1);
         if (to !== own) parts.push(`.${to} ${own}`);
       }
-      // the app's own code written into a library's class is what a crash is about: such a class stays whole
-      const plain = lean && library(c.from) && c.groups.every((g) => !g.o && g.frames.every((f) => library(holderOf(c, f.name) ?? c.from)));
       const had = new Set();
       for (const g of c.groups) {
         if (plain) {
@@ -245,13 +255,16 @@ export function mapOfBuild({ id, classes, files }, { sources = { ends: new Map()
     out.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     return out.map((x) => x[1]).join("\n");
   };
-  let text = build(false);
-  let lean = false;
-  if (text.length > max * 0.9) {
-    lean = true;
-    text = build(true);
+  let last;
+  for (const [lean, bare] of [[false, false], [true, false], [true, true]]) {
+    places = [];
+    index = new Map();
+    const text = build(lean, bare);
+    const map = { version: 3, file: "classes.dex", debugId: uuidOf(id), x_genclass: "r8", sources: [], names: [], mappings: "", r8: { places, classes: text } };
+    last = { map, lean, bare, fits: Buffer.byteLength(JSON.stringify(map)) <= max };
+    if (last.fits) break;
   }
-  return { lean, map: { version: 3, file: "classes.dex", debugId: uuidOf(id), x_genclass: "r8", sources: [], names: [], mappings: "", r8: { places, classes: text } } };
+  return last;
 }
 
 /** An R8 map id as the UUID its map is kept under: the same as sdks/android Frames.java `uuid`. */
@@ -279,6 +292,7 @@ export function isMapping(path) {
 export async function mapOfMapping(path, { root, from = root } = {}) {
   const read = await readMapping(createInterface({ input: createReadStream(path, "utf8"), crlfDelay: Infinity }));
   if (!read.id) throw new Error(`${basename(path)} has no pg_map_id: it was not written by R8`);
-  const { map, lean } = mapOfBuild(read, { ...(root ? { sources: sourcesOf(root, from) } : {}) });
-  return { map, lean, classes: read.classes.length };
+  const { map, lean, bare, fits } = mapOfBuild(read, { ...(root ? { sources: sourcesOf(root, from) } : {}) });
+  if (!fits) throw new Error(`the names of its own code are over ${MAP_MAX / 1024 / 1024} MiB`);
+  return { map, lean, bare, classes: read.classes.length };
 }

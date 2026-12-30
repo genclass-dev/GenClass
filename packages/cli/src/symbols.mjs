@@ -21,7 +21,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { findMappings, isMapping, mapOfMapping, projectOf } from "./symbols-android.mjs";
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -310,11 +310,21 @@ export async function symbols(o, deps) {
   try {
     for (const m of mappings) {
       const root = projectOf(m, at && dirname(m) === at ? at : cwd);
-      const { map, lean } = await mapOfMapping(m, { root });
-      if (lean && !o.json) process.stderr.write("genclass symbols: this app is very large, so functions of its libraries are named without their lines.\n");
+      let read;
+      try {
+        read = await mapOfMapping(m, { root });
+      } catch (e) {
+        // one build that is no build must not keep the others back
+        if (mappings.length === 1 && !dsyms.length) throw e;
+        if (!o.json) process.stderr.write(`genclass symbols: ${relative(cwd, m)} is left out: ${e instanceof Error ? e.message : String(e)}\n`);
+        continue;
+      }
+      const { map, lean, bare } = read;
+      if (lean && !o.json) process.stderr.write(`genclass symbols: this app is very large, so ${bare ? "only its own functions get their names back" : "functions of its libraries are named without their lines"}.\n`);
       keep("classes.dex", map);
     }
     for (const d of dsyms) for (const m of await mapsOf(d, { root: cwd, ...(deps.exec ? { exec: deps.exec } : {}) })) keep(m.image, m.map);
+    if (!n && !archive) return fail("none of these builds could be read.");
     if (!n) return fail(`nothing in ${basename(archive)} has line numbers for a 64-bit Apple device.`);
     return await deps.send(dir);
   } catch (e) {

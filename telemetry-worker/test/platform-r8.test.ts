@@ -126,9 +126,13 @@ describe("a crash of a renamed Android build", () => {
   it("reads a very large map once for all the errors of a report", async () => {
     const b = bucket() as { get: (k: string) => Promise<unknown> };
     const big = map();
-    // over what is kept between reports
-    big.r8.classes += `\ne\t2${"\tq 1 9 - aMethodOfALibraryWithALongName:27".repeat(450_000)}`;
-    expect(JSON.stringify(big).length).toBeGreaterThan(16 * 1024 * 1024);
+    const more = (n: number) => `\ne\t2${"\tq 1 9 - aMethodOfALibraryWithALongName:27".repeat(n)}`;
+    // more than the memory has room for
+    const larger = map();
+    larger.r8.classes += more(450_000);
+    expect(await putSourceMap(sql.api, b as never, TOKEN, { map: new Uint8Array(gzipSync(JSON.stringify(larger))) }, T0)).toEqual({ ok: false, error: "the names of an Android build are over 16 MiB" });
+    big.r8.classes += more(300_000);
+    expect(JSON.stringify(big).length).toBeGreaterThan(8 * 1024 * 1024);
     expect(await putSourceMap(sql.api, b as never, TOKEN, { map: new Uint8Array(gzipSync(JSON.stringify(big))) }, T0)).toMatchObject({ ok: true });
     clearSourceMapCache();
     let reads = 0;
@@ -137,6 +141,26 @@ describe("a crash of a renamed Android build", () => {
     const r = await resolveNative(sql.api, counted, TOKEN, { ...one, errors: Array.from({ length: 5 }, () => one.errors[0]!) }, T0);
     expect(r.errors.map((e) => e.type)).toEqual(Array(5).fill("NoSlot"));
     expect(reads).toBe(1);
+    // errors that name one build after another, as no phone does: not one read for each
+    const other = "ab12ab12-ab12-ab12-ab12-ab12ab12ab12";
+    expect(await putSourceMap(sql.api, b as never, TOKEN, { map: new Uint8Array(gzipSync(JSON.stringify({ ...big, debugId: other }))) }, T0)).toMatchObject({ ok: true });
+    clearSourceMapCache();
+    reads = 0;
+    const two = body({ debugIds: { "classes.dex": other } }).errors[0]!;
+    await resolveNative(sql.api, counted, TOKEN, { ...one, errors: Array.from({ length: 20 }, (_, i) => (i % 2 ? two : one.errors[0]!)) }, T0);
+    expect(reads).toBe(3);
+  });
+  it("is not kept busy by a map made to be slow", () => {
+    const at = (classes: string) => {
+      const x = r8Of({ places, classes });
+      if (typeof x === "string") throw new Error(x);
+      const from = performance.now();
+      const r = x.frames(Array.from({ length: 50 }, () => ({ fn: "a.b.a", line: 3 })));
+      return { r, ms: performance.now() - from };
+    };
+    // thousands of functions in one place, a class of ten megabytes, and one with endless ways to be called
+    for (const c of [`a.b\t0\ta 1 9 -${" c:1".repeat(400_000)}`, `a.b\t0${"\tz 1 9 - c:1".repeat(800_000)}\ta 1 9 - saveCard:27`, `a.b\t0${"\ta 1 9 - c:1".repeat(800_000)}`]) expect(at(c).ms).toBeLessThan(1500);
+    expect(at(`a.b\t0${"\tz 1 9 - c:1".repeat(1000)}\ta 1 9 - saveCard:27`).r[0]).toEqual([{ cls: "dev.harbor.Clinic", method: "saveCard", file: "dev/harbor/Clinic.kt", line: 27, app: true }]);
   });
   it("cuts no long name in half before it was looked up, and keeps every stored name short", async () => {
     const pkg = `com.${"verylongcompanyname.".repeat(6)}`;

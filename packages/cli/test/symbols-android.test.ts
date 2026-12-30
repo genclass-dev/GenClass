@@ -167,14 +167,19 @@ describe("genclass symbols, Android: the map", () => {
     4:8:void clean():103 -> b
 `;
     const make = async (max: number) => {
-      const { map, lean } = mapOfBuild((await readMapping(big.split("\n"))) as never, { sources: sourcesOf(project()), max });
+      const { map, lean, bare } = mapOfBuild((await readMapping(big.split("\n"))) as never, { sources: sourcesOf(project()), max });
       const r = parseSourceMap(JSON.stringify(map));
       if (!r.ok || !r.index.r8) throw new Error("no map");
-      return { r8: r.index.r8 as R8Index, lean };
+      return { r8: r.index.r8 as R8Index, lean, bare, size: JSON.stringify(map).length };
     };
     const whole = await make(1e6);
-    const small = await make(100);
-    expect([whole.lean, small.lean]).toEqual([false, true]);
+    const small = await make(whole.size - 1);
+    expect([whole.lean, small.lean, small.bare]).toEqual([false, true, false]);
+    // larger still: a library's class has the name the build gave it, the app's own code is as it was
+    const bare = await make(small.size - 1);
+    expect([bare.lean, bare.bare]).toEqual([true, true]);
+    expect(real(bare.r8, [["c.d.a", 12]])).toEqual(["?.?"]);
+    expect(real(bare.r8, [["b9.run", 3], ["dev.harbor.MainActivity.onCreate", 3]])).toEqual(real(whole.r8, [["b9.run", 3], ["dev.harbor.MainActivity.onCreate", 3]]));
     expect(real(whole.r8, [["c.d.a", 12]])).toEqual(["okhttp3.Call.cancel okhttp3/Call.kt:202"]);
     expect(real(small.r8, [["c.d.a", 12]])).toEqual(["okhttp3.Call.a okhttp3/Call.kt"]);
     expect(real(small.r8, [["c.d.b", 5]])).toEqual(["okhttp3.Call.clean okhttp3/Call.kt"]);
@@ -232,6 +237,17 @@ describe("genclass symbols, Android: the build", () => {
     expect(await symbols({ cwd: dir }, { send, platform: "linux" })).toBe(0);
     expect(sent.map((s) => s.map.debugId).sort()).toEqual(["ab12ab12-ab12-ab12-ab12-ab12ab12ab12", "e9e28016-d783-ebf5-b5aa-edfe9f0fab38"]);
     expect(sent.every((s) => s.name === "classes.dex.map")).toBe(true);
+  });
+  it("leaves out a build that is none and sends the others", async () => {
+    const dir = project();
+    const odd = join(dir, "app/build/outputs/mapping/oddRelease");
+    mkdirSync(odd, { recursive: true });
+    writeFileSync(join(odd, "mapping.txt"), mapping().replace(/^# pg_map_id.*\n/m, "").replace("# compiler: R8", "# compiler: D8"));
+    expect(await symbols({ cwd: dir }, { send, platform: "linux" })).toBe(0);
+    expect(sent).toHaveLength(1);
+    expect(say.err).toMatch(/oddRelease.mapping\.txt is left out: mapping\.txt has no pg_map_id/);
+    // by itself it is what the command was asked for
+    expect(await symbols({ cwd: dir, words: ["app/build/outputs/mapping/oddRelease"] }, { send, platform: "linux" })).toBe(1);
   });
   it("takes a build by its file or its folder", async () => {
     const dir = project();
