@@ -2,8 +2,8 @@
 // ({ file, rel, kind: "create" | "modify", before, after }) without writing anything.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { firstFile, isDir, isFile, moduleEntryOf, readText, walkSources, withExts } from "./detect.mjs";
 import { documentTags, headEnd, headStart } from "./html.mjs";
 import { isMail, mainPage, sitePages } from "./pages.mjs";
@@ -585,21 +585,12 @@ export const configFileChange = (file, cfg) => createFile(file, [CONFIG_COMMENT,
  */
 function outOfReach(ch, dir, sources) {
   const rel = posix(relative(dir, ch.file));
-  let at = ch.file;
-  while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
-  const real = posix(relative(realpathSync(dir), realpathSync(at)));
-  if (/^\.\.(?:\/|$)/.test(real) || isAbsolute(real)) return `${rel} is outside this folder, or a link that leads out of it`;
+  const real = posix(relative(realPathOf(dir), realPathOf(ch.file)));
+  if (!insideProject(dir, ch.file)) return `${rel} is outside this folder, or a link that leads out of it`;
   if (`${rel}/${real}`.split("/").includes("node_modules")) return `${rel} belongs to a package`;
   // package.json ("sideEffects") is put back by name, not found by its marker
   if (ch.kind !== "modify" || rel === "package.json" || sources().has(join(dir, real))) return null;
   return `${rel} is ${statSync(ch.file).size > maxSource(ch.file) ? "too large to edit" : "in a folder of generated files"}`;
-}
-
-/** Where a file is, or would be made, once every link on the way is followed. */
-function realPlace(file) {
-  let at = file;
-  while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
-  return join(realpathSync(at), relative(at, file));
 }
 
 /**
@@ -609,7 +600,7 @@ function realPlace(file) {
  */
 function movedApart(changes) {
   const made = changes.filter((ch) => ch.kind === "create");
-  return changes.find((ch) => made.some((m) => relative(dirname(realPlace(ch.file)), realPlace(m.file)) !== relative(dirname(ch.file), m.file)));
+  return changes.find((ch) => made.some((m) => relative(dirname(realPathOf(ch.file)), realPathOf(m.file)) !== relative(dirname(ch.file), m.file)));
 }
 
 /** The planner's answer, or the by-hand one when a file has no safe place for the line. */
@@ -667,4 +658,39 @@ export function planInit(project, opts, ctx) {
   if (apart) return { changes: [], manual: `${posix(relative(project.dir, apart.file))} and a file GenClass adds would not find each other, because of a link`, place: "page" };
   for (const ch of r.changes) ch.rel = posix(relative(project.dir, ch.file));
   return r;
+}
+
+/**
+ * The files init's planner picks for this project (its entry and the files it would edit beside it), wherever they
+ * are: planInit refuses one outside the project, but an init before that refusal edited
+ * it, and walkSources never finds it there. remove reads them so it never uninstalls the package under that import.
+ */
+export function plannedFiles(project, ctx) {
+  const planner = PLANNERS[project.framework];
+  if (!planner) return [];
+  try {
+    const r = planner(project, {}, ctx);
+    return [...new Set([r.entry, ...r.changes.map((ch) => ch.file)].filter((f) => f && isFile(f)))];
+  } catch {
+    return [];
+  }
+}
+
+/** The real path of p, or of its nearest existing parent joined with the rest (a file or folder init will create). */
+function realPathOf(p) {
+  const rest = [];
+  for (let d = p; ; d = dirname(d)) {
+    try {
+      return join(realpathSync(d), ...rest);
+    } catch {
+      if (dirname(d) === d) return p;
+      rest.unshift(basename(d));
+    }
+  }
+}
+
+/** The file's real place, all links followed, is under dir's. */
+export function insideProject(dir, file) {
+  const rel = relative(realPathOf(dir), realPathOf(file));
+  return rel !== "" && rel.split(sep)[0] !== ".." && !isAbsolute(rel);
 }

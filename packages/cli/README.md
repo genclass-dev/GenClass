@@ -7,24 +7,29 @@ answers questions about your app.
 npx genclass
 ```
 
-Run it in your web app's folder. It shows where the project stands and walks you through the next step: one Enter
-per step. Stop at any point and run it again: it continues from what is true now. Every command works with a free
-genclass.dev account; paid plans add apps, history, model runs and a team
+Run it in your web app's folder. The first time in an app, it shows where the project stands and walks you through
+the next step: one Enter per step. Stop at any point: `npx genclass setup` goes on from what is true now. Once
+GenClass is in the app and you are signed in, `npx genclass` opens the command's home, which names the steps left.
+Every command works with a free genclass.dev account; paid plans add apps, history, model runs and a team
 ([genclass.dev/pricing](https://genclass.dev/pricing)).
 
+`npx genclass setup` in an app that has GenClass, with the test workflow next:
+
 ```text
-  ╭─ GenClass ────────────────────────────────────────────── v0.3.7 ─╮
+  ╭─ GenClass ───────────────────────────────────────────── v0.3.32 ─╮
   │                                                                  │
-  │                        Welcome back, Ada!                        │
+  │                          Welcome back!                           │
   │                                                                  │
-  │                              ▄▄▄▄█▄                              │
-  │                           ▄█████████                             │
-  │                         ▄███▀▀  ▀▀                               │
-  │                         ███▀     ▄▄▄▄▄                           │
-  │                         ███▄     ▀█████                          │
-  │                         ▀███▄ ▄▄  ▄███▀                          │
-  │                           ▀▀▄████████▀                           │
-  │                              ▀▀█▀▀▀                              │
+  │                                ▄▄▄▟█▌                            │
+  │                          ▗▄▟███▛▀▀▀                              │
+  │                         ▗██▜▌                                    │
+  │                         ▟█▌▐▌                                    │
+  │                        ▗█▛ ▐▌     ▄▄▖                            │
+  │                        ██▘ ▐▙     ▝██▖                           │
+  │                       ▐█▛  ▐▛▜▙▄   ▝██▖                          │
+  │                       ▀██▄ ▐▌  ▝▀█▄▖▝▜█▖                         │
+  │                         ▀███▌      ▀▜███▖                        │
+  │                           ▀██████████████▖                       │
   │                                                                  │
   │                       shop • Vite + React                        │
   │                   ada@example.com • Free plan                    │
@@ -32,16 +37,17 @@ genclass.dev account; paid plans add apps, history, model runs and a team
   │                                                                  │
   ╰──────────────────────────────────────────────────────────────────╯
 
-  ✔  Done     Account • Runtime
+  ✔  Done     Account • Runtime • App plan
   ●  Next     Add the test workflow
   ◌  Waiting  Dashboard: deploy, then open your site once
   ○  Later    GitHub App • Coding agent • Suggestions
 
   ▎ Next  Add the test workflow
-  ▎ One new file, .github/workflows/genclass.yml.
+  ▎ One new file, .github/workflows/genclass.yml. Your tests are not
+  ▎ changed.
 
   ────────────────────────────────────────────────────────────────────
-  ❯ Enter to continue · d every part · s skip · q later
+  ❯ Enter to continue · d every part · s skip · q stop
 ```
 
 The view stays that short. Press `d` (or run `npx genclass status --all`) to see every part with what is known about
@@ -87,25 +93,27 @@ run `npx genclass setup`. A version or a script you wrote yourself is never repl
 warning, and a page without a `package.json` is left as it is. The project's copy changes only when you update it:
 when a newer one is out it says so, at most once a day, with the line to run (`npm install -D genclass@latest`).
 `npx genclass remove` takes both out again, and `GENCLASS_NO_INSTALL=1` keeps setup from adding them.
+`remove` also takes out the runtime, GenClass's entry in your MCP file, the skill, `.genclass/`, and the test workflow
+while it is exactly the file setup wrote. `.genclass.local` and the dashboard on genclass.dev stay.
 
-**Just `genclass`.** Outside a project that has it, `npx` runs the command without installing it, so the first run on a terminal installs it
-(`npm install -g genclass`, said on screen; `npm uninstall -g genclass` takes it out, `GENCLASS_NO_INSTALL=1` turns
-it off). After that you type `genclass`, and every screen says `genclass` instead of `npx genclass`. The installed
-command keeps itself current: after a command on a terminal it asks npm, at most once a day, and updates itself when a
-newer `genclass` is out (or says how to by hand, when it cannot); never with `--json`, in CI or with
-`GENCLASS_NO_INSTALL=1`.
+**Just `genclass`.** Outside a project that has it, `npx` runs the command without installing it, so the first
+`npx genclass` or `npx genclass setup` on a terminal installs it (`npm install -g genclass`, said on screen;
+`npm uninstall -g genclass` takes it out, `GENCLASS_NO_INSTALL=1` turns it off). After that you type `genclass`, and
+every screen says `genclass` instead of `npx genclass`. The installed command keeps itself current: after a command on
+a terminal it asks npm, at most once a day, and updates itself when a newer `genclass` is out (or says how to by hand,
+when it cannot); never with `--json`, in CI or with `GENCLASS_NO_INSTALL=1`.
 
 ## Every part, in order
 
 | Part | What the step does | What it changes |
 |---|---|---|
 | Account | Opens genclass.dev in your browser; you approve a short code there. | A session file in your user config folder. Nothing is typed in the terminal. |
-| Runtime | Adds GenClass to the app: one import (or script tag) and the package. It watches the page in your users' browsers for lost edits, double submits and old data shown over new, and only reports, to the console and your dashboard. Nothing is drawn on your pages. Visitor analytics are on too (`analytics: true` next to the app's token): page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, with no cookies and nothing from localhost. `npx genclass setup --no-analytics` leaves them off, `npx genclass analytics off` turns them off later. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and call `runtime.analytics.start()` once the visitor agrees. Live Watch is on too (`watch: true`): you can watch and replay each visit to your live site. What people type is dots, passwords and card fields are never read, and visits from the EU, the EEA, the UK, Switzerland and Quebec are not recorded. Say in your privacy page that visits are recorded. `npx genclass setup --no-watch` leaves it out, `npx genclass live off` turns it off later. | Your entry file and `package.json` (the runtime, and the `genclass` command as a dev dependency with a script); on Vite 7 and older also two settings in the Vite config (`vite.config`, `astro.config` or `nuxt.config`). You see every change first. `genclass remove` undoes it. |
+| Runtime | Adds GenClass to the app: one import (or script tag) and the package. It watches the page in your users' browsers for lost edits, double submits and old data shown over new, and only reports, to the console and your dashboard. Nothing is drawn on your pages. Visitor analytics are on too (`analytics: true` next to the app's token): page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, with no cookies and nothing from localhost. `npx genclass setup --no-analytics` leaves them off, `npx genclass analytics off` turns them off later. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and call `GenClass.runtime?.analytics?.start()` once the visitor agrees. Live Watch is on too (`watch: true`): you can watch and replay each visit to your live site. What people type is dots, passwords and card fields are never read, and visits from the EU, the EEA, the UK, Switzerland and Quebec are not recorded. Say in your privacy page that visits are recorded. `npx genclass setup --no-watch` leaves it out, `npx genclass live off` turns it off later. | Your entry file, a new `genclass.config.js` (or `.ts`) with the app's token and options, and `package.json` (the runtime, and the `genclass` command as a dev dependency with a script). On Vite 7 or earlier also two settings in the Vite config (`vite.config`, `astro.config` or `nuxt.config`). You see the code change first. `genclass remove` undoes it. |
 | App plan | Only for an app past the apps your plan covers: it waits on its plan page in your browser until a plan covers it. An app your plan covers has nothing to choose here. | Nothing in your project. |
 | Dashboard | Waits for your live site to be opened once. GenClass sends nothing from localhost. | Nothing. |
 | Test workflow | Runs your Playwright tests once more per pull request with slow and reordered responses. | One new file, `.github/workflows/genclass.yml`, which you commit. |
 | GitHub App | Comments on a pull request when a page ends up wrong, with the steps to see it. The command opens GitHub's install page and waits for the answer. A repository that was renamed on GitHub is looked up under its new name. | Nothing in your project. The app cannot read or change your code. |
-| Coding agent | Gives Claude Code, Cursor and other agents GenClass's tools and its skill: ask what went wrong, replay it, check the fix. | `.mcp.json` (or `.cursor/mcp.json`) and `.claude/skills/genclass/SKILL.md`. |
+| Coding agent | Gives Claude Code, Cursor and other agents GenClass's tools and its skill: ask what went wrong, replay it, check the fix. | `.mcp.json` (or `.cursor/mcp.json`), `.claude/skills/genclass/SKILL.md`, and three lines in your app's entry file that connect the running app in development. You see them first, and a production build drops them. |
 | Plan | Your plan. On Free it is optional: nothing waits for it, and a paid plan (more apps, history, model runs, a team) opens in your browser with `npx genclass upgrade`. | Nothing in your project. The payment is on Stripe's page; the command never sees a card. |
 | Suggestions | Tells you what your app is missing, most important first. | Nothing in your project. |
 
@@ -121,7 +129,7 @@ npx genclass fix shop.example.com
 
 The command under a report's score on [genclass.dev/scan](https://genclass.dev/scan). Run it in the app's folder: it
 reads that page's report (or checks the page, about a minute) and hands the findings to your coding agent: Claude
-Code, Codex, Cursor or Gemini CLI. No sign-in needed: signed out you get the three worst findings in full, as on the
+Code, Codex, Cursor, Gemini CLI or Grok Build. No sign-in needed: signed out you get the three worst findings in full, as on the
 website, and the screen says how many more there are; signed in to genclass.dev, on any plan, every finding.
 Enter starts the agent, `c` copies the prompt, `p` prints it; `--print` and `--json` print it for a script or an agent. Claude Code and Codex start with GenClass's MCP server attached for that session (nothing is installed), so they
 can also replay a problem and prove the fix.
@@ -189,7 +197,7 @@ Purchases, sign-ups and forms are counted once you say on the dashboard which pa
 side has nothing to show, one line says so. Problems only your recordings show are counted too; the dashboard lists
 them.
 
-`--range 24h`, `7d` or `30d` (a plan with more history: `90d`, `1y`) picks the period, `--all` shows every row,
+`--range 24h`, `7d` or `30d` (a plan with more history: `90d`, `180d`, `1y`) picks the period, `--all` shows every row,
 `--app <name>` another app of your account, `--open` the browser dashboard, `--json` the same as data. These are the
 numbers your dashboard on genclass.dev shows, cut by the same plan rules.
 
@@ -202,7 +210,7 @@ Each part of the browser dashboard has its own view, short first, `--all` for ev
 | `npx genclass events` | the latest events one per line: when, kind, how sure the model was, the page, and what GenClass did |
 | `npx genclass health` | how GenClass itself runs on your pages: model loads, where it ran, decision time, what was not checked, runtime versions |
 | `npx genclass report` | the period as Markdown, to paste or pipe (`--out report.md` writes a file) |
-| `npx genclass export` | every stored event as a file, JSON Lines or `--format csv`, `--from` and `--to` as days |
+| `npx genclass export` | every stored event of the last 7 days as a file, JSON Lines or `--format csv`; `--from` and `--to` pick other days, both included |
 
 ## Recordings, Live Watch and the heatmap
 
@@ -272,8 +280,8 @@ npx genclass fix
 
 It lists what GenClass found on your live site, you pick one (or Enter for all of them), and it starts your coding
 agent in the project with a prompt: what was found, where, how it is usually fixed, and the steps that reproduce it
-and prove the fix with GenClass's MCP server. Claude Code, Codex, Cursor's agent and Gemini CLI are started when
-their command is installed; otherwise the prompt is copied (`c`) or printed (`p`).
+and prove the fix with GenClass's MCP server. Claude Code, Codex, Cursor's agent, Gemini CLI and Grok Build
+(`grok`) are started when their command is installed; otherwise the prompt is copied (`c`) or printed (`p`).
 
 GenClass changes no code. The agent does, in your own session with it, where you see and approve what it does.
 Nothing starts without a key press. `npx genclass fix stale --print` prints the prompt for one kind and nothing
@@ -287,12 +295,12 @@ npx genclass ask "what is going wrong on my site?"
 
 A question in your own words, answered by GenClass's model from what the runtime found on your live site: pages,
 kinds of problem and counts, and with visitor analytics the sources and what people click. In the home, just type
-the question; a follow-up ("and on which page?") carries the turn before it.
+the question; a follow-up ("and on which page?") carries up to three turns before it.
 
-**What leaves your machine:** the question. The numbers are read on genclass.dev, where they already are, and go to
-the model (OpenAI's API) with it. No code, no file of your project. Neither the question nor the answer is stored.
-The command says this before the first question and waits for Enter. Ask and suggest share a plan's model runs a
-day (30 on Free; [pricing](https://genclass.dev/pricing)).
+**What leaves your machine:** the question, and in a follow-up the turns before it. The numbers are read on
+genclass.dev, where they already are, and go to the model (OpenAI's API) with it. No code, no file of your project.
+Neither the question nor the answer is stored. The command says this before the first question and waits for Enter. Ask
+and suggest share a plan's model runs a day (30 on Free; [pricing](https://genclass.dev/pricing)).
 
 ## Connections
 
@@ -318,16 +326,18 @@ App is doing on the repository, whether your coding agent is connected, and whet
 `npx genclass apps` lists your apps (`apps new "Name"` makes one). `npx genclass plan` shows your plan, its limits
 and what is used, and each app's plan. `npx genclass profile` shows your account and each app's plan with numbered
 choices (upgrade, billing, sign out). `npx genclass upgrade` opens a paid plan in your browser, its free trial
-first where it has one. On a paid plan it says where seats are added (Manage billing), and for an app past your
+first where it has one. On a plan sold per seat it says where seats are added (Manage billing), and for an app past your
 plan's apps that a bigger plan covers more, with the app's plan page. `npx genclass team` shows who is on the
-plan (`team invite` makes a single-use invite link).
+plan (`team invite` makes a single-use invite link, on a plan with seats).
 
-**What a terminal may do** is listed on the page where you approve its sign-in, and nothing else: read your apps'
-dashboards, analytics and stored events, read recorded visits as stories and the heatmap, ask the model, change where
-alerts go, funnels and the private link, show the plan and the team and make an invite link. It cannot change how you sign in, pay for anything, remove people,
-or delete an app or your account: those stay in the browser, and the command prints the address. A sign-in from
-before 0.3.0 was approved for less, so the first command that needs more asks you to sign in once more; so does a
-sign-in from before the page listed recordings, the first time `recordings`, `live` or `heatmap` is run.
+**What a terminal may do** is listed on the page where you approve its sign-in, and nothing else: list and
+create apps, add an app from its private link and write its key into your project, read your apps' dashboards, analytics
+and stored events, read recorded visits as stories and the heatmap, ask the model, change where alerts go, funnels and
+the private link, show the plan and the team and make an invite link. It cannot change how you sign in, pay for
+anything, remove people, or delete an app or your account: those stay in the browser, and the command prints the
+address. A sign-in from before 0.3.0 was approved for less, so the first command that needs more asks you to sign in
+once more; so does a sign-in from before the page listed recordings, the first time `recordings`, `live` or `heatmap`
+is run.
 
 ## Suggestions
 
@@ -355,10 +365,10 @@ answers 429 or 503. GenClass does not check government websites. What each GenCl
 [docs/runtime/SCANNING.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/SCANNING.md).
 
 **What leaves your machine.** Requests to your own site, and, to get the plan, the checks that failed with their
-evidence lines, plus your app's name, framework, address, payment provider and host. No source code, no file
-contents, no secrets. The command shows this before the first time it sends it for a project; `--no-model` sends
-nothing. genclass.dev passes it to the model that writes the plan, and keeps the plan it writes for your app, not
-what was sent.
+evidence lines and how many passed or could not be checked, plus your app's name, framework, address, payment provider
+and host, and the site's title and description. No source code, no file contents, no secrets. The command shows this
+before the first time it sends it for a project; `--no-model` sends nothing. genclass.dev passes it to the model that
+writes the plan, and keeps the plan it writes for your app, not what was sent.
 
 **What every plan shows.** Every check, with its evidence, and the plan for all of them: why it matters for your app, the
 first step and the agent prompt, with the model's own ideas and website designs.
@@ -379,12 +389,12 @@ Free, with no account. More: [genclass.dev/wrapped](https://genclass.dev/wrapped
 ## Commands
 
 Setup keeps the command in your project, so `npx genclass` and `npm run genclass` run it for everyone who installs it.
-The first run on a terminal also installs it on your machine, so you can type just `genclass` (by hand:
-`npm install -g genclass`).
+The first `npx genclass` or `npx genclass setup` on a terminal also installs it on your machine, so you can type just
+`genclass` (by hand: `npm install -g genclass`).
 
 | | |
 |---|---|
-| `npx genclass` | where the project stands; on a terminal, the next step, then the home |
+| `npx genclass` | where the project stands; on a terminal, the setup the first time in an app, then the home |
 | `npx genclass setup` | the guided setup (`--yes`: no questions; `--no-analytics`: without visitor analytics; `--no-watch`: without Live Watch) |
 | `npx genclass onboard <code>` | the whole setup in one go, with the code from Get started on genclass.dev, which shows each step as it runs (no browser sign-in: the code is it) |
 | `npx genclass status` | what is done and what is next (`--all`: every part; `--json`; `--url <address>`: look at the live site and say why nothing has arrived) |
@@ -402,11 +412,11 @@ The first run on a terminal also installs it on your machine, so you can type ju
 | `npx genclass heatmap [/page]` | where visitors click, every page's FCP and LCP, what to fix (`--device phone`, `--print`, `--copy`, `--agent <name>`) |
 | `npx genclass health` | how GenClass itself runs on your pages |
 | `npx genclass report` | the period as Markdown (`--out <file>`) |
-| `npx genclass export` | every stored event as a file (`--from`, `--to`, `--format csv`, `--out`) |
+| `npx genclass export` | every stored event of the last 7 days as a file (`--from`, `--to`: other days; `--format csv`, `--out`) |
 | `npx genclass fix [number, kind or all]` | hand a problem to your coding agent (`--print`, `--copy`, `--agent <name>`) |
 | `npx genclass ask "..."` | a question about your app, answered from its numbers |
 | `npx genclass suggest [url]` | what your app is missing, then one number hands the list to your coding agent (`--yes`, `--no-model`, `--all`) |
-| `npx genclass scan <url>` | 23 visual checks on one page (free, with no account: `npx @genclass/runtime scan <url>`) |
+| `npx genclass scan <url>` | one page on genclass.dev's page check: its score and the three worst problems, with no account (signed in: every finding; `--local`: the visual checks on your machine, with Playwright) |
 | `npx genclass site <address>` | the site check: your site's pages, links, buttons and accessibility, signed in with a test account if you like (`--user`, `--login-page`, `--out`) |
 | `npx genclass connections` | alerts, GitHub App, coding agent (`add`, `test`, `on`, `off`, `remove` a destination) |
 | `npx genclass agent` | your coding agent and what it did (`agent link`) |
@@ -417,7 +427,15 @@ The first run on a terminal also installs it on your machine, so you can type ju
 | `npx genclass remove` | take GenClass out of the app again, this command with it |
 | `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
-Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
+Options: `--app <name>`, `--range 24h|7d|30d|90d|180d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
+
+Recordings are kept 30 days, so `sessions` and `brief` take a range of up to `30d`.
+
+Exit codes: 0 when the command did its work, 1 when it failed (`scan`: when it found problems), 2 for a command, an
+option or a value it cannot use, and for a scan that could not run. Signed out, a command that needs the
+account exits 1; with `--json` it prints
+`{ "ok": false, "error": "not signed in", "signed_in": false, "run": "npx genclass login" }` (`genclass login` where the
+command is installed globally).
 
 ## For coding agents
 

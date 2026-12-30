@@ -338,6 +338,21 @@ export function pitchLines(plan: Plan): string[] {
  * with the plan's id (`?plan=team`, the links sent before 2026-11-13) still works (planFromParam).
  */
 export const planParam = (plan: Plan): string => plan.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+/**
+ * The checkout page on genclass.dev for a plan (src/billing.ts checkoutStart): ?plan= as links name it, and as given,
+ * the seats, yearly billing, an offer link's code, the app's plan page it was started from and the page check to go
+ * back to. The page itself checks each of them again.
+ */
+export function checkoutPath(plan: Plan, o: { seats?: number | null; yearly?: boolean; offer?: string | null; project?: string | null; next?: string | null } = {}): string {
+  const q = new URLSearchParams({ plan: planParam(plan) });
+  if (o.seats) q.set("seats", String(o.seats));
+  if (o.yearly) q.set("interval", "yearly");
+  if (o.offer) q.set("offer", o.offer);
+  if (o.project) q.set("project", o.project);
+  if (o.next) q.set("next", o.next);
+  return `/account/billing/start?${q}`;
+}
 /**
  * The names plans had before, as links name them (planParam): Pro is Solo Dev and Business is Startup since 2026-11-29
  * (the owner), so `?plan=pro` and `?plan=business` in links already sent still reach the same plan.
@@ -590,6 +605,13 @@ export function better(a: Access, b: Access): Access {
   return a.seats === null || (b.seats !== null && a.seats >= b.seats) ? a : b;
 }
 
+/**
+ * GenClass gave the account `plan` or one that includes more (a grant by hand or an event code's; a server with its
+ * plans open): nothing of `plan` is left to sell to it, so no page offers it and no checkout opens for it. A plan listed
+ * after the grant's is still for sale.
+ */
+export const givenPlan = (a: Access, plan: Plan): boolean => (a.source === "comp" || a.source === "open") && rank(a.plan) >= rank(plan);
+
 /** The columns a project's own plan is read from (migration 0016). */
 export const PROJECT_PLAN_COLUMNS = "id, token, created, plan, stripe_mode, subscription_status, comp_until, comp_plan";
 export interface ProjectPlanRow {
@@ -840,9 +862,9 @@ export function appLimitBody(lim: AppLimit, origin: string): { ok: false; error:
 // --------------------------------------------------------------------------------------------- dashboard history
 
 /** Dashboard ranges an owned app can show, shortest first, with the days each one reaches back. */
-export const ACCOUNT_RANGES: Range[] = ["24h", "7d", "30d", "90d", "1y"];
-export const RANGE_DAYS: Record<Range, number> = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365 };
-/** The ranges this plan's dashboard shows (by its history_days: Free 7 days, Team 90, Enterprise a year). */
+export const ACCOUNT_RANGES: Range[] = ["24h", "7d", "30d", "90d", "180d", "1y"];
+export const RANGE_DAYS: Record<Range, number> = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "180d": 180, "1y": 365 };
+/** The ranges this plan's dashboard shows (by its history_days: Free 90 days, Solo Dev 180, Startup and Enterprise a year). */
 export function viewRanges(plan: Plan): Range[] {
   const out = ACCOUNT_RANGES.filter((r) => RANGE_DAYS[r] <= plan.limits.history_days);
   return out.length ? out : ["24h"];
@@ -864,8 +886,14 @@ export const keepDays = (plan: Plan): number => Math.max(RETENTION_DAYS, plan.li
 /**
  * The apps kept longer than RETENTION_DAYS: those of accounts on a plan with more history, of accounts whose paid
  * period ended less than GRACE_DAYS ago, and of accounts in GenClass's own grant (the grant plan's history; no grace
- * after it). `days` is the longest such plan's history. With `mode` (the current key's, null without one), a plan
- * bought in test mode counts only under a test key.
+ * after it). An app of an account can have such a plan of its own too (projects.plan, projects.comp_until): it is every
+ * app's of that account (coverage shows the best plan to all of them). With no account only a store's app has one
+ * (storeOwnRow: its Shopify plan, its pilot), and only a plan with a year of history counts: the store's dashboard has
+ * no other range past 90 days (src/shopify/billing.ts linkRanges), so Grow keeps RETENTION_DAYS. A store's plan that
+ * ended has no grace: clearPlan (src/shopify/billing.ts) leaves nothing on the row to read it from. Any other app with
+ * no account is on Free, whatever an earlier account left on its row.
+ * `days` is the longest such plan's history. With `mode` (the current key's, null without one), a plan bought in test
+ * mode counts only under a test key; it is the last parameter.
  */
 export function longRetention(now: Date, mode?: StripeMode | null): { tokens: string; params: unknown[]; days: number } | undefined {
   const long = PLANS.filter((p) => p.limits.history_days > RETENTION_DAYS);
@@ -873,14 +901,25 @@ export function longRetention(now: Date, mode?: StripeMode | null): { tokens: st
   const grace = new Date(now.getTime() - GRACE_DAYS * DAY).toISOString();
   const iso = now.toISOString();
   const granted = GRANT_PLAN.limits.history_days > RETENTION_DAYS;
+  const marks = (list: Plan[]): string => list.map(() => "?").join(", ");
+  const ids = (list: Plan[]): string[] => list.map((p) => p.id);
+  // the same test on an account's row (a) and on an app's own (q)
+  const kept = (t: "a" | "q"): string =>
+    (granted ? `${t}.comp_until > ? OR ` : "") +
+    `((${t}.plan IN (${marks(long)}) OR (${t}.subscription_id IS NOT NULL AND ${t}.current_period_end > ?))` +
+    (mode !== undefined ? ` AND ${MODE_OK_SQL.replace(/\ba\./g, `${t}.`)}` : "") +
+    ")";
+  const params = [...(granted ? [iso] : []), ...ids(long), grace, ...(mode !== undefined ? [mode ?? ""] : [])];
+  // a store's app with no account; a pilot whose plan is not named gets GRANT_PLAN (grantPlan)
+  const year = long.filter((p) => viewRanges(p).includes("1y"));
+  const short = PLANS.filter((p) => p.id !== FREE.id && !year.includes(p));
+  const pilot = `p.comp_until > ? AND COALESCE(p.comp_plan, '') NOT IN (${marks(short)}) AND EXISTS (SELECT 1 FROM shopify_shops s WHERE s.token = p.token)`;
   return {
     tokens:
-      "SELECT p.token FROM projects p JOIN accounts a ON a.id = p.account_id WHERE " +
-      (granted ? "a.comp_until > ? OR " : "") +
-      `((a.plan IN (${long.map(() => "?").join(", ")}) OR (a.subscription_id IS NOT NULL AND a.current_period_end > ?))` +
-      (mode !== undefined ? ` AND ${MODE_OK_SQL}` : "") +
-      ")",
-    params: [...(granted ? [iso] : []), ...long.map((p) => p.id), grace, ...(mode !== undefined ? [mode ?? ""] : [])],
+      `SELECT p.token FROM projects p WHERE p.account_id IS NULL AND (${granted ? `(${pilot}) OR ` : ""}(p.stripe_mode = 'shopify' AND p.plan IN (${marks(year)})))` +
+      ` UNION SELECT p.token FROM projects p JOIN accounts a ON a.id = p.account_id WHERE ${kept("a")}` +
+      ` UNION SELECT p.token FROM projects p WHERE p.account_id IN (SELECT q.account_id FROM projects q WHERE q.account_id IS NOT NULL AND (${kept("q")}))`,
+    params: [...(granted ? [iso, ...ids(short)] : []), ...ids(year), ...params, ...params],
     days: Math.max(...long.map((p) => p.limits.history_days)),
   };
 }

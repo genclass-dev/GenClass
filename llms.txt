@@ -6,7 +6,8 @@ This file indexes the Markdown sources in the GenClass repository, for `@genclas
 
 ## Start here
 
-- [README](https://raw.githubusercontent.com/genclass-dev/GenClass/main/README.md): what GenClass Runtime is, the quick start, what it finds, how it compares with error trackers and tests, and the measured results
+- [README](https://raw.githubusercontent.com/genclass-dev/GenClass/main/README.md): what GenClass is, the quick start, what it catches and how well, the modes and what it sends
+- [Overview](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/OVERVIEW.md): everything in one page: every install path, what it finds, how it works, how it compares with error trackers and tests, the measured results, privacy and the repository's folders
 - [FAQ](https://raw.githubusercontent.com/genclass-dev/GenClass/main/FAQ.md): short answers to common questions (race conditions in React, stale responses, double submits, what it sends, what it costs), each with a link to the details
 - [Package README](https://raw.githubusercontent.com/genclass-dev/GenClass/main/packages/runtime/README.md): the guide published on npm: install, modes, configuration, model quality, costs, privacy and known limitations
 - [Docs index and glossary](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/README.md): which document answers which question, how current each one is, and the terms they use

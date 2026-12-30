@@ -20,6 +20,30 @@
 - **Shorter for a plain website.** A folder of pages without a repository is not asked about tests, pull requests and coding agents.
 - Without a terminal the screens name the command that works there (`npx genclass setup --yes`), and a run that did not finish says so
   last, with what to do.
+- **Grok Build is one of the agents the command starts** (`grok`, the terminal agent of the product that was Cursor):
+  `genclass fix`, `fix <address>` and `suggest` start it when its command is installed, and `--agent grok` picks it,
+  with the prompt as its one argument, as its docs show (docs.grok.com/build, read 2026-12-17; not run: there was no
+  `grok` on the development machine). It is looked for after the four agents there were, so a machine that had one of
+  them starts the same one. It gets no MCP server for the session, since its docs list no flag for one; it reads the
+  project's `.mcp.json` and `.cursor/mcp.json`, which the Coding agent step writes. `cursor-agent` stays: those docs
+  call it the legacy CLI and still name it. A project whose `.grok/config.toml` names GenClass's server (`grok mcp add
+  --scope project`) counts as connected in `status` and the Coding agent step; Claude Code and Codex, which do not
+  read that file, still start with the server for the session.
+- `genclass wrapped --import <export>` reads the ChatGPT or Claude export it names. Before, every imported export
+  (.zip, folder or conversations.json) was left out without a word, and the Wrapped came out empty. An export that is
+  also in Downloads is read once, and a file that is not an export is listed as failed with the reason.
+- From the runtime's CLI that `genclass init`, `genclass remove` and the setup run (bundled from
+  `packages/runtime/bin/lib`: `plan.mjs`, `init.mjs`):
+  - `init` on a plain HTML page whose `<head>` tag is wrapped over several lines (as Prettier prints one with a long
+    attribute) puts the script tag after it. Before, the tag went above `<!DOCTYPE html>`, which switched the page
+    to quirks mode.
+  - `init` no longer edits an entry file outside the project, also when a link leads there (for example `src` linked
+    to a folder elsewhere; a link inside the project is fine); it asks you to add the import by hand. `remove` reads
+    that entry too, so on a project an earlier `init` set up that way it keeps `@genclass/runtime` and names the file,
+    instead of uninstalling it under an import that stays.
+  - `remove` no longer uninstalls `@genclass/runtime` while `@genclass/playwright` (or another GenClass package that
+    lists it as a peer dependency) is in the project, and says which package needs it.
+- **`--range 180d`**, for the 180 days of history Solo Dev keeps. An app on a shorter history gets the longest it has, as before.
 
 ## 0.3.32
 
