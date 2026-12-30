@@ -267,7 +267,8 @@ const WARN_ICON =
 /**
  * The popups a cancellation goes through (the owner, 2026-11-18): a warning that the subscription will end, one offer
  * to stay for less (only when /api/billing/cancel says this subscription can have it), then a last confirmation. The
- * plan ends the day it is cancelled, trial or paid, and the popups say so before the last button.
+ * plan ends the day it is cancelled, trial or paid, or a paid yearly one with its year, and the popups say which before
+ * the last button.
  * Their words are filled in by gcCancel from what the server says about the plan; nothing changes before the last
  * button, or the offer's.
  */
@@ -276,7 +277,7 @@ function cancelDialogs(): string {
   ${WARN_ICON}
   <h2 id="cx1h">If you continue, your subscription will end today</h2>
   <p id="cx1p"></p>
-  <p>Your account goes back to ${esc(PLANS[0]?.name ?? "Free")}: ${esc((PLANS[0]?.summary ?? "").replace(/\.$/, "").replace(/^./, (ch) => ch.toLowerCase()))}.</p>
+  <p>Then your account goes back to ${esc(PLANS[0]?.name ?? "Free")}: ${esc((PLANS[0]?.summary ?? "").replace(/\.$/, "").replace(/^./, (ch) => ch.toLowerCase()))}.</p>
   <div class="cx-act"><button class="btn" type="button" data-cx-keep><span>Keep my plan</span></button><button class="btn ghost" type="button" id="cx1go"><span>Continue</span></button></div>
 </dialog>
 <dialog id="cx2" class="cx" aria-labelledby="cx2h">
@@ -317,14 +318,17 @@ function gcCancel(project){
       var plan = j.plan || "paid";
       var lost = j.discount ? " Your discount or free months end too and do not come back." : "";
       var back = j.refund ? " Your last payment (" + j.refund + ") is refunded." : "";
-      text("cx1p", (j.trial ? "Your " + plan + " trial ends as soon as you cancel. Nothing is charged." : plan + " ends as soon as you cancel.") + back + lost);
+      // a yearly plan already paid for: it goes on to the end of its year
+      var till = j.until ? new Date(j.until).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
+      if (till) text("cx1h", "If you continue, your plan will not renew");
+      text("cx1p", till ? "You keep " + plan + " until " + till + "." : (j.trial ? "Your " + plan + " trial ends as soon as you cancel. Nothing is charged." : plan + " ends as soon as you cancel.") + back + lost);
       if (j.offer) {
         text("cx2h", "Stay and pay " + j.offer.percent_off + "% less");
         text("cx2p", "Keep " + plan + " and get " + j.offer.percent_off + "% off your next " + j.offer.months + " months. Nothing else changes.");
         document.getElementById("cx2take").lastChild.textContent = "Take " + j.offer.percent_off + "% off";
       }
-      text("cx3h", "Cancel " + plan + " today?");
-      text("cx3p", j.trial ? "This is the last step. Your trial ends now." : "This is the last step. " + plan + " ends now.");
+      text("cx3h", "Cancel " + plan + (till ? "?" : " today?"));
+      text("cx3p", till ? "This is the last step. You keep " + plan + " until " + till + "." : j.trial ? "This is the last step. Your trial ends now." : "This is the last step. " + plan + " ends now.");
       show(d1);
     }, function(x){ err.textContent = gcWhy(x); gcBusy(open, false); });
   });
@@ -419,7 +423,7 @@ function statusLine(v: BillingView, plan: Plan): string {
     const n = v.access.seats;
     return `You are on the ${name} plan with <b>${n} seat${n === 1 ? "" : "s"}</b>${b.billing_interval ? `, billed ${b.billing_interval === "yearly" ? "yearly" : "monthly"}` : ""}. It renews on ${day(b.current_period_end)}. Add or remove seats in Manage billing.`;
   }
-  return `You are on the ${name} plan, ${esc(billedText(plan, b.billing_interval, v.country ?? null))}. It renews on ${day(b.current_period_end)}. If you cancel, it ends that day.`;
+  return `You are on the ${name} plan, ${esc(billedText(plan, b.billing_interval, v.country ?? null))}. It renews on ${day(b.current_period_end)}. ${b.billing_interval === "yearly" ? "If you cancel, you keep it until then." : "If you cancel, it ends that day."}`;
 }
 
 /** A seat total in US cents as the page's script writes it: "$395", "$10,270", "$1,027.50". */

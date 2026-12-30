@@ -48,7 +48,8 @@
 //   (RETENTION_COUPON: at most RETENTION_MAX, 15% off for 6 months, once per customer, never on top of another
 //   discount), then a last confirmation. A cancel ends the plan that day (the owner, 2026-11-18: "it should end on
 //   the same day as they cancel it"), a trial and a paid plan alike (cancelNow), and a discount or a promotion code's
-//   free months end with it. A cancel within CANCEL_REFUND_DAYS (3) days of a renewal gives that payment back to the
+//   free months end with it. A yearly plan that is paid for runs to the end of its year instead (the owner, 2026-12-29:
+//   runsOut, endAtPeriodEnd), unless its renewal is refunded. A cancel within CANCEL_REFUND_DAYS (3) days of a renewal gives that payment back to the
 //   card in full (the owner, 2026-11-18; refundableOnCancel); any later, nothing is refunded for the days left. A plan set to end later some other way (by
 //   hand in the Stripe dashboard, the portal before it lost cancelling) can be resumed until then. Each write is
 //   followed by the same database write the webhook makes (refreshSubscription).
@@ -607,6 +608,20 @@ export async function cancelNow(env: Env, f: Fetch, subscriptionId: string): Pro
 
 // --------------------------------------------------------------------------------------------- cancel, offer, resume
 
+/**
+ * A cancel lets this subscription run to the end of what is paid (the owner, 2026-12-29): a yearly one that is paid for.
+ * A monthly one, a trial and one whose payment is overdue end the day they are cancelled.
+ */
+export const runsOut = (sub: Obj): boolean => sub?.status === "active" && subscriptionState(sub).interval === "yearly";
+
+/**
+ * Set a subscription to end when its paid period does: it does not renew, and it can be resumed until then
+ * (resumeSubscription). In flexible billing mode Stripe answers with a cancel_at date; subscriptionState reads both.
+ */
+export async function endAtPeriodEnd(env: Env, f: Fetch, subscriptionId: string): Promise<void> {
+  await stripe(env, f, "POST", `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, { cancel_at_period_end: true });
+}
+
 /** The coupon offered once to someone about to cancel, by its id in each Stripe mode (scripts/stripe-setup.mjs makes it). */
 export const RETENTION_COUPON = "genclass_stay_15";
 /** The most an offer to stay may take off and for how long (the owner, 2026-11-18): a coupon beyond it is never offered. */
@@ -987,8 +1002,8 @@ export function cardOnFile(sub: Obj): boolean {
  * cancel_at_period_end. GenClass ends such a trial at once instead of letting it run out (the owner, 2026-11-15). A
  * cancel set for a later date (after a paid month, by hand in the Stripe dashboard) is left to Stripe, and so is any
  * subscription past its trial: a paid plan set to end later in Stripe itself (the dashboard; the portal no longer
- * offers cancelling) still runs to that day. A cancel on GenClass's own page never comes through here: it ends the
- * plan that day (billing.ts cancelPlan). Exported for tests.
+ * offers cancelling) still runs to that day. A trial cancelled on GenClass's own page never comes through here: it
+ * ends that day (billing.ts cancelPlan). Exported for tests.
  */
 export function trialCancelled(sub: Obj): boolean {
   if (sub?.status !== "trialing") return false;

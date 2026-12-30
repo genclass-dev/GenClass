@@ -19,7 +19,8 @@
 //   POST /api/billing/cancel/offer {project_id?}       browser session + Origin; takes the offer to stay (15% off for
 //                                                       6 months, once per customer; src/stripe.ts retentionOffer)
 //   POST /api/billing/cancel {project_id?}             browser session + Origin; the plan ends that day, trial or
-//                                                       paid; refunded within 3 days of a renewal
+//                                                       paid; refunded within 3 days of a renewal. A paid yearly plan
+//                                                       runs to the end of its year instead
 //   POST /api/billing/resume {project_id?}             browser session + Origin; a plan set to end goes on
 //   GET  /api/billing                                  browser session; the plan and the subscription
 //   GET  /account/billing                              the plan page (src/billing-pages.ts); ?next=/scan?url=... goes
@@ -99,6 +100,7 @@ import {
   checkoutJson,
   checkoutSession,
   embeddedCheckout,
+  endAtPeriodEnd,
   ensureCustomer,
   foreignInvoice,
   HOLDING_STATUSES,
@@ -116,6 +118,7 @@ import {
   money,
   refundOnCancel,
   resumeSubscription,
+  runsOut,
   retentionOffer,
   sharedCustomer,
   StripeError,
@@ -843,7 +846,8 @@ const cancelWho = (t: CancelTarget): string =>
   `${t.auth.account.email ?? t.auth.account.github_login ?? t.auth.account.id}${t.project ? `, app "${t.project.name}"` : ""}`;
 
 /**
- * GET /api/billing/cancel: what the cancel popups say before anything changes. The plan ends the day it is cancelled.
+ * GET /api/billing/cancel: what the cancel popups say before anything changes. The plan ends the day it is cancelled,
+ * but a yearly plan that is paid for runs to the end of its year: `until` is that day, and null when it ends at once.
  * `trial`: it is in its free trial, so nothing was charged; else `ends` is the day the paid month (or year) would have run to
  * (the days up to it are lost). `refund`: the last payment, as text, when the cancel is within 3 days of a renewal and
  * gives it back (src/stripe.ts refundableOnCancel), else null. `discount`: the subscription has a discount (a promotion code's free
@@ -861,7 +865,7 @@ async function cancelInfo(c: C, f: Fetch, projectId: string | null): Promise<Res
     if (st.cancelAtPeriodEnd) return fail(409, `your ${t.name} plan is already cancelled and will not renew`);
     const offer = await retentionOffer(c.env, f, t.sub, t.subs).catch(() => null);
     const due = await cancelRefundDue({ env: c.env, db: c.db, fetch: f, now: c.now }, t.sub).catch(() => null);
-    return json(200, { ok: true, plan: t.name, trial: st.status === "trialing", ends: st.periodEnd, refund: due ? money(due.amount, due.currency) : null, discount: discounted(t.sub), offer: offer ? { percent_off: offer.percent, months: offer.months } : null });
+    return json(200, { ok: true, plan: t.name, trial: st.status === "trialing", ends: st.periodEnd, until: runsOut(t.sub) && !due ? st.periodEnd : null, refund: due ? money(due.amount, due.currency) : null, discount: discounted(t.sub), offer: offer ? { percent_off: offer.percent, months: offer.months } : null });
   } catch (e) {
     return stripeFail(e);
   }
@@ -896,7 +900,9 @@ async function cancelOffer(c: C, f: Fetch): Promise<Response> {
  * POST /api/billing/cancel: the last popup's button. The plan ends now, the day it is cancelled (the owner,
  * 2026-11-18), a trial and a paid plan alike: nothing more is charged, and a discount or free months on it end too. A
  * cancel within 3 days of a renewal first gives that payment back to the card (refundOnCancel); a refund that fails
- * never stops the cancel, and the owner's notice says to make it by hand. The database is written from the subscription as Stripe has it after (the webhook's own
+ * never stops the cancel, and the owner's notice says to make it by hand. A yearly plan that is paid for (runsOut) is
+ * not ended but set to end with its year (the owner, 2026-12-29), unless that payment was just given back; it can be
+ * resumed until then, and a second press changes nothing. The database is written from the subscription as Stripe has it after (the webhook's own
  * write; if that read fails, Stripe's event does it a moment later). The owner is told.
  */
 async function cancelPlan(c: C, f: Fetch): Promise<Response> {
@@ -914,6 +920,20 @@ async function cancelPlan(c: C, f: Fetch): Promise<Response> {
     // the refund first (a second try finds it made); its failure is the owner's to settle, never a reason to keep billing
     const back = trial ? null : await refundOnCancel(x, a.account, t.sub).catch((e) => ({ refund: null, amount: 0, currency: null, note: `the refund failed (${e instanceof Error ? e.message : String(e)}); refund by hand if one is due` }));
     const refunded = back?.refund ? money(back.amount, back.currency ?? "usd") : null;
+    if (runsOut(t.sub) && !refunded) {
+      const until = st.periodEnd;
+      if (!st.cancelAtPeriodEnd) {
+        await endAtPeriodEnd(c.env, f, t.sub.id as string);
+        await refreshSubscription(x, t.sub.id as string).catch(() => null);
+        await notifyOwner(x, {
+          event: "plan_cancelled",
+          text: `${modeNote(c.env)}${t.name} cancelled (yearly: it runs to ${until ? until.slice(0, 10) : "the end of its year"} and does not renew; not refunded: ${back?.note ?? "nothing was due"}): ${cancelWho(t)}.`,
+          account_id: a.account.id,
+          subscription_id: t.sub.id,
+        }).catch(() => false);
+      }
+      return json(200, { ok: true, ended: false, ends: until, refunded: null });
+    }
     await cancelNow(c.env, f, t.sub.id as string);
     await refreshSubscription(x, t.sub.id as string).catch(() => null);
     await notifyOwner(
