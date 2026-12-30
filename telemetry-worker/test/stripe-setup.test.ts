@@ -282,7 +282,8 @@ describe("scripts/stripe-setup.mjs on the shared Stripe account (shared with ano
     expect(r.out).toMatch(/Settings, Branding/);
     expect(r.out).toMatch(/Stripe Tax: the head office address, and threshold monitoring on/);
     expect(r.out).toMatch(/choose Upgrade to Individual and pay with card 4242 4242 4242 4242/);
-    expect(r.out).not.toMatch(/\bPro\b|Custom\b|trial/);
+    // (the reminder event, customer.subscription.trial_will_end, is the endpoint's own and names no plan)
+    expect(r.out.replaceAll("customer.subscription.trial_will_end", "")).not.toMatch(/\bPro\b|Custom\b|trial/);
     expect(r.out).not.toMatch(/the other business/);
     expect(r.out).toMatch(/SELECT COUNT\(\*\) AS n FROM accounts WHERE stripe_customer_id IS NOT NULL OR subscription_id IS NOT NULL/);
   });

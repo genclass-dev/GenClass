@@ -35,7 +35,7 @@ export interface ScheduleSpec {
   delay?: { minMs: number; maxMs: number };
   /** A response is never held longer than this; then it is delivered and the run is marked forced. Default 1500. */
   maxHoldMs?: number;
-  /** Time between two releases, so one response's handlers run before the next arrives. Default 30. */
+  /** Time between two releases, so one response's handlers run before the next arrives (never past `maxHoldMs`). Default 30. */
   gapMs?: number;
   /** Set by the MCP server: the explore session or finding this run belongs to. */
   id?: string;
@@ -368,7 +368,24 @@ export class Scheduler {
     return arrived + d > now ? arrived + d : arrived + d + this.holdOf();
   }
 
-  /** Release what may go, one at a time, `gapMs` apart; re-arm a wake-up for what still waits. */
+  /** The latest this held response may be released: its delay plus the hold limit after it arrived. */
+  private limitOf(s: Slot, now: number): number {
+    return (s.arrived ?? now) + this.delayOf(s.key) + this.holdOf();
+  }
+
+  private armGap(ms: number): void {
+    if (this.gapTimer !== null) this.clock.clearTimeout(this.gapTimer);
+    this.gapTimer = this.clock.setTimeout(() => {
+      this.gapTimer = null;
+      this.pump();
+    }, Math.max(1, ms));
+  }
+
+  /**
+   * Release what may go, one at a time, `gapMs` apart; re-arm a wake-up for what still waits. The gap never stretches a
+   * hold past its limit: once a ready response's limit has come, it and every ready response the schedule puts before
+   * it go at once, in order, and it counts as forced.
+   */
   private pump(): void {
     if (this.pumping) {
       this.again = true;
@@ -386,7 +403,6 @@ export class Scheduler {
   }
 
   private pumpOnce(): void {
-    if (this.gapTimer !== null) return;
     const now = this.clock.now();
     const held = this.held();
     if (!held.length) return;
@@ -414,24 +430,25 @@ export class Scheduler {
       return (a.s.arrived ?? 0) - (b.s.arrived ?? 0);
     });
     const gap = this.disposed || !spec || spec.order === "natural" ? 0 : spec.gapMs ?? DEFAULT_GAP_MS;
-    const wait = this.lastRelease + gap - now;
-    if (gap > 0 && wait > 0) {
-      this.gapTimer = this.clock.setTimeout(() => {
-        this.gapTimer = null;
-        this.pump();
-      }, wait);
-      return;
-    }
     if (gap === 0) {
       for (const r of ready) if (r.s.released === undefined) this.release(r.s, r.forced);
       return;
     }
-    this.release(ready[0].s, ready[0].forced);
-    if (this.held().length && this.gapTimer === null)
-      this.gapTimer = this.clock.setTimeout(() => {
-        this.gapTimer = null;
-        this.pump();
-      }, gap);
+    const limits = ready.map((r) => this.limitOf(r.s, now));
+    let last = -1;
+    limits.forEach((l, i) => {
+      if (l <= now) last = i;
+    });
+    for (let i = 0; i <= last; i++) this.release(ready[i].s, ready[i].forced || limits[i] <= now);
+    let next = last + 1;
+    if (next >= ready.length) return;
+    if (this.lastRelease + gap <= now) {
+      this.release(ready[next].s, ready[next].forced);
+      next++;
+    }
+    // the next look comes after the gap, or at the next limit of a response still ready, whichever is first
+    const soonest = Math.min(...limits.slice(next));
+    if (this.held().length) this.armGap(Math.min(this.lastRelease + gap, soonest) - now);
   }
 
   private release(s: Slot, forced: boolean): void {

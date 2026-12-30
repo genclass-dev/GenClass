@@ -28,7 +28,7 @@ Svelte + Vite project it stops with "Requires SvelteKit".
 
 | file | change |
 |---|---|
-| `package.json` | adds `@genclass/runtime` `^1.0.0` to `dependencies` (the release the GenClass README documents; the range takes later 1.x) |
+| `package.json` | adds `@genclass/runtime` `^1.0.0` to `dependencies` (what `npm install @genclass/runtime` writes today; the range takes later 1.x) |
 | `src/hooks.client.ts` (or `.js`) | `import "@genclass/runtime/auto";` as the first line. Creates the file if the app has none; an existing file keeps all its code |
 | `src/app.html` | with telemetry off (the default): `<meta name="genclass" content="telemetry=off" />` in `<head>` |
 
@@ -44,7 +44,7 @@ with other answers switches the mode or the telemetry line in place.
 
 | option | values | default |
 |---|---|---|
-| `mode` | `observe`: reports what it finds and never holds, drops or changes a request. `guard`: also prevents some failures with small, reversible actions (reuse a duplicate's result, back off) when its model is confident; every action is logged with its evidence | `observe` |
+| `mode` | `observe`: reports what it finds and never holds, drops or changes a request. `guard`: also prevents some failures with small, reversible actions (drop a stale response, reuse a duplicate's result) when its model is confident; every action is logged with its evidence | `observe` |
 | `telemetry` | `yes`: GenClass's default, anonymous diagnostics from your deployed site. `no`: writes the opt-out | `no` |
 
 ```sh
@@ -57,10 +57,10 @@ yourself.
 
 ## What happens in the browser
 
-- **The model download.** On a browser's first visit, GenClass downloads its model from jsDelivr: about 13 MB on
-  WASM (the model plus ONNX Runtime's wasm) or 18 MB on WebGPU, cached afterwards, and run in a Web Worker
-  (190 to 280 MB of memory while loaded). Devices that report 2 GB of memory or less and Save-Data connections do
-  not load it and observe without it. For a strict Content-Security-Policy or to serve the model yourself, see
+- **What a page loads.** After the start, GenClass loads two files of the package from your own site: about 0.7 MB,
+  0.4 MB compressed. There is no worker, no WebAssembly and no download from another host. The larger text model
+  (about 13 MB from jsDelivr) loads only when your code needs it (for example `rt.ask()`). For a strict
+  Content-Security-Policy or to serve that model yourself, see
   [self-hosting](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#content-security-policy-and-self-hosting).
 - **The console.** One line when the model is ready (`[GenClass] Model ready (...). Mode: observe.`), then one
   plain-English line per finding. Nothing is drawn on the page.
