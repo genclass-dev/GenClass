@@ -1403,7 +1403,7 @@ Every batch from an app whose account's plan includes export (every plan since v
 known only by a private link) gets an object under `export/<token>/t=<time received>/`: a copy, `<uuid>.jsonl.gz`, when
 the plan keeps more than 90 days, else an empty one, `ref/<the rest of the batch's name>`, which says which object under
 `events/` it is. An export lists that prefix, in order of time, and streams the lines of those batches (each line is
-checked against the app's token), so it covers the batches received while the account's plan included export: for an
+checked against the app's token and its extra keys, `app_keys`), so it covers the batches received while the account's plan included export: for an
 account on Free before version 10, from the day version 10 was deployed. That is one more R2 write per batch than for an
 app without export. D1 has one `event_batches` row an app and day (key `export/<token>/t=<day>`), never one per batch, so
 the table does not grow with the number of batches
@@ -1852,7 +1852,8 @@ When an onboarding left one person with two apps for one site (one with the data
 into one app and the key of the app that goes away keeps working: `app_keys` (migration 0022) maps that key to the
 remaining app's own key, and a batch that carries it is aggregated, exported and forwarded under the app's key
 (`src/dashboard.ts` `canonicalToken`; the raw batch in R2 keeps the key the page sent). An app's own key always wins;
-deleting the app deletes its extra keys. No route writes the table; add a key by hand:
+deleting the app deletes its extra keys. Both apps have to be in one account: a deleted app's key stops counting on
+another account's app. No route writes the table; add a key by hand:
 
 ```bash
 CLOUDFLARE_ACCOUNT_ID=144bd5f5270b51dbe7faf46227a154f0 npx --yes wrangler@4 d1 execute genclass-dashboard --remote \

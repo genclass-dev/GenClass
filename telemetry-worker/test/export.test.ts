@@ -134,6 +134,27 @@ describe("export: GET /api/account/projects/<id>/events", () => {
     expect(await lines(r)).toEqual([]);
   });
 
+  it("an app's extra key (migration 0022, a merged app): its batches are exported with the app's own; a key that is still another app's is not", async () => {
+    const t = await proApp();
+    const OLD = "gc_OLDKEYOLDKEYOLDKEYOLDK";
+    t.sql.db.prepare("INSERT INTO app_keys (token, project_token, created) VALUES (?, ?, ?)").run(OLD, t.app.token, now().toISOString());
+    await sendBatch(t.env, t.app.token, [{ t: "session", seq: 0, host: "shop.example", route: "/" }]);
+    await sendBatch(t.env, OLD, [{ t: "session", seq: 0, host: "shop.example", route: "/pricing" }], { sid: "dddddddddddd" });
+    const r = await call(t.env, "GET", `/api/account/projects/${t.app.id}/events`, { cookie: t.cookie });
+    expect(r.headers.get("x-genclass-batches")).toBe("2");
+    const got = (await lines(r)).map((l) => JSON.parse(l));
+    expect(got.map((x) => [x.token, x.event.route])).toEqual([[t.app.token, "/"], [OLD, "/pricing"]]);
+    // an extra key that is another app's own key counts on that app (canonicalToken), so its events never come here,
+    // even when an index row points at its batch
+    const other = await createApp(t.env, t.cookie, "Other");
+    t.sql.db.prepare("INSERT INTO app_keys (token, project_token, created) VALUES (?, ?, ?)").run(other.token, t.app.token, now().toISOString());
+    await sendBatch(t.env, other.token, [{ t: "session", seq: 0, host: "other.example", route: "/other" }], { sid: "eeeeeeeeeeee" });
+    const [row] = t.sql.rows("SELECT key FROM event_batches WHERE token = ?", other.token);
+    t.sql.db.prepare("INSERT INTO event_batches (token, received, key, events) VALUES (?, ?, ?, 1)").run(t.app.token, now().toISOString(), String(row!.key));
+    const again = (await lines(await call(t.env, "GET", `/api/account/projects/${t.app.id}/events`, { cookie: t.cookie }))).map((l) => JSON.parse(l));
+    expect(again.map((x) => x.event.route)).toEqual(["/", "/pricing"]);
+  });
+
   it("batches stored before they were listed (a D1 row each) and after come in the order they were received, page by page", async () => {
     const t = await proApp();
     const at = (min: number) => new Date(Date.parse("2026-10-13T10:00:00.000Z") + min * 60_000);

@@ -84,6 +84,7 @@ import {
   lockPrompts,
   stripProblems,
   type D1Like,
+  type D1Stmt,
   type Project,
 } from "./dashboard.js";
 import { appExtrasData, appExtrasHtml } from "./billing-pages.js";
@@ -1877,14 +1878,16 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   if (paid?.subscription_status && ["active", "trialing", "past_due", "unpaid"].includes(paid.subscription_status)) {
     return fail(409, `${p.name} has a paid plan: cancel it on its plan page (${c.cfg.origin}/account/billing?project=${p.id}) first, then delete the project`);
   }
-  await c.db.batch([
+  // its extra keys go with it. Its own key stays only as an extra key of another app of this account: two apps merged into one
+  const keys = c.db
+    .prepare("DELETE FROM app_keys WHERE project_token = ?1 OR (token = ?1 AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.token = app_keys.project_token AND p.account_id = ?2))")
+    .bind(p.token, a.account.id);
+  await deleteWithKeys(c.db, keys, [
     c.db.prepare("DELETE FROM integrations WHERE project_id = ?").bind(id),
     c.db.prepare("DELETE FROM forward_log WHERE project_id = ?").bind(id),
     ...["daily", "hourly", "recent", "sessions", "visits", "agent_reports", "agent_log"].map((t) => c.db.prepare(`DELETE FROM ${t} WHERE token = ?`).bind(p.token)),
     c.db.prepare("DELETE FROM projects WHERE id = ? AND account_id = ?").bind(id, a.account.id),
   ]);
-  // its extra keys (migration 0022) go with it; before that migration the table is missing and there is nothing to delete
-  await c.db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
   // and the errors it reported through a Sentry SDK (migration 0026, src/sentry.ts), on their own for the same reason
   await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
   // and what init reported of its install (migration 0043, src/installs.ts)
@@ -2015,7 +2018,10 @@ async function deleteAccount(c: C): Promise<Response> {
   await c.db.prepare(`DELETE FROM milestones WHERE project_id IN (${owned} AND private_link = 0)`).bind(id).run().catch(() => undefined);
   // and what Cyber Safe kept for them (migration 0032, src/cyber.ts)
   await c.db.prepare(`DELETE FROM cyber_stacks WHERE project_id IN (${owned})`).bind(id).run().catch(() => undefined);
-  await c.db.batch([
+  const keys = c.db
+    .prepare("DELETE FROM app_keys WHERE project_token IN (SELECT token FROM projects WHERE account_id = ?1 AND private_link = 0) OR token IN (SELECT token FROM projects WHERE account_id = ?1 AND private_link = 0)")
+    .bind(id);
+  await deleteWithKeys(c.db, keys, [
     // paid features of every app in the account (apps that keep a private link leave without them)
     c.db.prepare(`DELETE FROM integrations WHERE project_id IN (${owned})`).bind(id),
     c.db.prepare(`DELETE FROM forward_log WHERE project_id IN (${owned})`).bind(id),
@@ -2048,6 +2054,20 @@ async function deleteAccount(c: C): Promise<Response> {
   // requests to move a project from or to it (migration 0027, src/move.ts)
   await c.db.prepare("DELETE FROM project_moves WHERE from_account = ? OR to_account = ?").bind(id, id).run().catch(() => undefined);
   return withCookies(noContent(), [clearCookie(c, c.cfg.session)]);
+}
+
+/**
+ * Delete apps and their extra keys (migration 0022) in one batch: all of it or nothing. Before that migration the table
+ * is missing and there are no keys. A deleted app's own key goes too where it is kept as an extra key of an app in
+ * another account: while the app was there its own key won, and without the app its site would count on that account.
+ */
+async function deleteWithKeys(db: D1Like, keys: D1Stmt, rest: D1Stmt[]): Promise<void> {
+  try {
+    await db.batch([keys, ...rest]);
+  } catch (e) {
+    if (!/no such table: app_keys/i.test(String((e as { message?: unknown } | null)?.message ?? e))) throw e;
+    await db.batch(rest);
+  }
 }
 
 /** The sidebar's plan card and the Get started steps, in the server's words (GET /api/account/glance, /account/get-started). */
