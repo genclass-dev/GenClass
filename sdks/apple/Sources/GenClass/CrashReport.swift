@@ -83,6 +83,9 @@ struct EndedRun {
     hang = left("hang")
   }
 
+  /// Somebody opened the app. Started in the background it is no visit, however it ended; when it crashed as it opened,
+  /// nothing had said yet which of the two it was, and the second is by far the rarer.
+  var visited: Bool { run.visited != 0 || (crash.map { $0.ts < run.started + 5000 } ?? false) }
   var sid: String { withUnsafePointer(to: run) { String(cString: gcc_run_sid($0)) } }
   var release: String { withUnsafePointer(to: run) { String(cString: gcc_run_release($0)) } }
   var environment: String { withUnsafePointer(to: run) { String(cString: gcc_run_environment($0)) } }

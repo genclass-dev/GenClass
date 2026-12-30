@@ -50,7 +50,7 @@ typedef struct {
   uint32_t debugger;  // a debugger was attached at start
   uint32_t errored;   // an error was reported in this session
   uint32_t crumb_next;
-  uint32_t pad;
+  uint32_t visited;   // it was on screen, or has none and was started by somebody
   gcc_crumb crumbs[GCC_CRUMBS_MAX];
 } gcc_run;
 

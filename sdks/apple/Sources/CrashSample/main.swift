@@ -56,6 +56,20 @@ case "typed":
   Thread.sleep(forTimeInterval: 1)
   GenClass.stop()
   Thread.sleep(forTimeInterval: 1)
+case "odd":
+  // times that are none, from an app that measured them itself, and work that ends after everything was stopped
+  for ms in [Double.nan, .infinity, -.infinity, -5, 1e300] { GenClass.request("GET", URL(string: "https://example.com/times")!, status: 200, ms: ms) }
+  let t = GenClass.begin("Export the week")
+  GenClass.stop()
+  Thread.sleep(forTimeInterval: 1)
+  t.end()
+  o.freezeSeconds = .infinity
+  GenClass.start(key: a[1], options: o)
+  Thread.sleep(forTimeInterval: 1)
+  GenClass.log("started again")
+  Thread.sleep(forTimeInterval: 0.2)
+  GenClass.stop()
+  Thread.sleep(forTimeInterval: 1)
 case "long": fatalError(String(repeating: "予約が見つかりません。", count: 60))
 case "waiting":
   GenClass.log("chose a time")

@@ -85,6 +85,7 @@
     ["Invalid API key: sk_example_12ab", "Invalid API key: [hidden]"],
     ["the private key: abc123 was refused", "the private key: [hidden] was refused"],
     ["sent Bearer abcdef0123456789 to it", "sent Bearer [hidden] to it"],
+    ["Authorization: Token abc123 was refused", "Authorization: [hidden] was refused"],
     ["bearer authentication is off", "bearer authentication is off"],
     ["GenClass 1.2.3.4 for com.android.internal.os", "GenClass 1.2.3.4 for com.android.internal.os"]
   ],
@@ -102,6 +103,11 @@
     ["/v1.2/index.html", "/v1.2/index.html"],
     ["", "/"],
     ["/invite/dQw4w9WgXcQ", "/invite/:id"],
+    ["/reset/kPwqLmZ7xYtRvBnHsDfGjKcAeU", "/reset/:id"],
+    ["/reset/kPwqLmZxYtRvBnHsDfGjKcAeUoIq2w", "/reset/:id"],
+    ["/files/caf%E9/open", "/files/:id/open"],
+    ["/files/50%/open", "/files/:id/open"],
+    ["/home;sid=abcdef/open", "/:id/open"],
     ["/auth/oauth2Callback", "/auth/oauth2Callback"],
     ["/step2Confirm/getUserById", "/step2Confirm/getUserById"]
   ],

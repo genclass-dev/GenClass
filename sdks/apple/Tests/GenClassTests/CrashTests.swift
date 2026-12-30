@@ -211,9 +211,47 @@ final class CrashTests: XCTestCase {
       tried.fulfill()
     }
     wait(for: [tried], timeout: 10)
-    let left = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+    let left = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".gz") }
     XCTAssertEqual(left.count, 40)
     XCTAssertEqual(left.filter { $0.hasSuffix("-end.gz") }.count, 1)
+  }
+
+  func testTwoThatSendAtOnceSendEachFileOnce() throws {
+    let c = try Collector(), dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let both = (0..<2).map { _ in Transport(key: "gc_x", endpoint: URL(string: c.origin + "/api")!, dir: dir, debug: false) }
+    for i in 0..<20 { XCTAssertTrue(both[0].keep(["logs": [["n": i]]])) }
+    let over = both.map { t in
+      let e = expectation(description: "over")
+      t.send { _ in e.fulfill() }
+      return e
+    }
+    wait(for: over, timeout: 10)
+    XCTAssertEqual(c.all("logs").compactMap { $0["n"] as? Int }.sorted(), Array(0..<20))
+  }
+
+  func testWhatCannotBeWrittenDownIsNotThrownAway() throws {
+    let c = try Collector(), key = Self.key
+    XCTAssertTrue(try Self.run(key, c, "nil").signalled)
+    let all = try XCTUnwrap(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first).appendingPathComponent("dev.genclass")
+    let own = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: all, includingPropertiesForKeys: nil).map { $0.appendingPathComponent(String(key.suffix(8))) }.first { FileManager.default.fileExists(atPath: $0.path) })
+    let queue = own.appendingPathComponent("queue").path
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: queue)
+    try Self.run(key, c, "nothing")
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: queue)
+    XCTAssertEqual(c.all("errors").count, 0)
+    try Self.run(key, c, "nothing")
+    XCTAssertEqual(c.all("errors").compactMap { $0["type"] as? String }, ["Fatal error"])
+  }
+
+  func testOddTimesAndAStartAfterAStop() throws {
+    let c = try Collector()
+    let r = try Self.run(Self.key, c, "odd")
+    XCTAssertEqual(r.status, 0, r.out)
+    XCTAssertFalse(r.signalled, r.out)
+    XCTAssertEqual(c.all("logs").compactMap { $0["body"] as? String }, ["started again"])
+    // the two that are times, and nothing that ended after the stop
+    XCTAssertEqual(c.all("spans").compactMap { $0["name"] as? String }, ["GET /times", "GET /times"])
   }
 
   func testAnErrorTheAppCaught() throws {

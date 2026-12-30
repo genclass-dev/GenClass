@@ -66,17 +66,39 @@ final class Transport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
   /// Writes a body to its file. Called before anything is sent, so what is in it is not lost with the process. `end`: how
   /// a run ended is in it. It is sent before anything else, and kept when others have to go.
-  func keep(_ body: [String: Any], end: Bool = false) {
+  /// False when there was no room for it, or no place that can be written to now; one that never can be is done with.
+  @discardableResult
+  func keep(_ body: [String: Any], end: Bool = false) -> Bool {
     guard let zipped = Transport.zip(body) else {
       if debug { print("GenClass: a report could not be written down") }
-      return
+      return true
     }
-    q.sync { try? zipped.write(to: name(end: end), options: .atomic) }
+    return q.sync { tried { try zipped.write(to: name(end: end), options: Transport.writing) } }
   }
 
-  /// Takes a file a run that is over had ready.
-  func adopt(_ file: URL) {
-    q.sync { try? FileManager.default.moveItem(at: file, to: name(end: false)) }
+  /// Takes a file a run that is over had ready, when it had one.
+  func adopt(_ file: URL) -> Bool {
+    if !FileManager.default.fileExists(atPath: file.path) { return true }
+    return q.sync { tried { try FileManager.default.moveItem(at: file, to: name(end: false)) } }
+  }
+
+  private func tried(_ f: () throws -> Void) -> Bool {
+    do {
+      try f()
+      return true
+    } catch {
+      if debug { print("GenClass: a report could not be written down: \(error.localizedDescription)") }
+      return false
+    }
+  }
+
+  /// As the folder is: the file is made elsewhere first, where an app's own rule for its files may hold.
+  static var writing: Data.WritingOptions {
+    #if os(iOS) || os(tvOS) || os(visionOS)
+      return [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+    #else
+      return .atomic
+    #endif
   }
 
   private func name(end: Bool) -> URL {
@@ -112,11 +134,25 @@ final class Transport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
   }
 
+  /// Held while files are being sent: another process of the app, or one that was stopped a moment ago, may be at them.
+  private var lock: Int32 = -1
+
   private func next() {
+    let at = dir.appendingPathComponent("lock").path
+    if lock < 0 { lock = gcc_lock(at) }
+    if lock < 0, access(at, W_OK) == 0 {
+      all = false
+      let w = waiting
+      waiting = []
+      w.forEach { $0(5) }
+      return
+    }
     let left = files(), now = Transport.now()
     guard now >= notBefore, let f = left.first, all || f.lastPathComponent.hasSuffix(Transport.end), let body = try? Data(contentsOf: f) else {
       busy = false
       all = false
+      if lock >= 0 { gcc_unlock(lock) }
+      lock = -1
       let w = waiting, wait = left.isEmpty || now >= notBefore ? 0 : Double(notBefore - now) / 1e9
       waiting = []
       w.forEach { $0(wait) }

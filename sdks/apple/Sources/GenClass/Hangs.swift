@@ -19,7 +19,8 @@ final class Hangs: @unchecked Sendable {
   private var ts: UInt64 = 0
 
   init(seconds: Double, file: URL) {
-    limit = UInt64(max(0.5, seconds) * 1e9)
+    // "never" may be written as an endless time
+    limit = UInt64(min(max(0.5, seconds), 86_400) * 1e9)
     self.file = file
     let busy: CFRunLoopActivity = [.entry, .afterWaiting]
     // the last of all to hear that the main thread is about to rest: layout and drawing are done by one before

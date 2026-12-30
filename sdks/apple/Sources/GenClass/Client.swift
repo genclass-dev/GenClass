@@ -62,6 +62,9 @@ final class Client: @unchecked Sendable {
   private var leftAt: UInt64 = 0
   private var visited = false
   private var saving = false
+  private var unkept = false
+  /// `stop` was called, and what was waiting then has been handed on: nothing goes out any more.
+  private var stopped = false
   private var told: [String: (minute: UInt64, count: Int)] = [:]
   private let toldLock = NSLock()
 
@@ -157,6 +160,8 @@ final class Client: @unchecked Sendable {
     // looking for a crash just after the last start is only names and sizes of files; reading it is done on q
     if let last = lastRuns().first, let r = EndedRun(dir: last), let c = r.crash, c.ts >= r.run.started, c.ts - r.run.started < 10_000 { early = true }
     q.async { [self] in
+      // the patterns are made here and not by the first screen: that takes milliseconds
+      _ = Scrub.message("")
       // nothing of ours goes into the person's backup
       var top = dir.deletingLastPathComponent().deletingLastPathComponent(), v = URLResourceValues()
       v.isExcludedFromBackup = true
@@ -169,12 +174,16 @@ final class Client: @unchecked Sendable {
       // making a session to look at takes 10 ms: what the app asks for in its first moments is not timed
       if options.requests { Requests.install() }
       collectEnded()
-      transport.send(ended: true) { _ in sent.signal() }
       // a start for a push message in the background is no visit: that one begins when the app is first on screen
       #if !canImport(UIKit)
         visit(sid)
       #endif
-      flush()
+      take()
+      // how the last run ended goes first and alone: the app's start may be waiting for it
+      transport.send(ended: true) { _ in
+        sent.signal()
+        self.q.async { self.flush() }
+      }
     }
     atexit { Client.shared?.run.pointee.ended = 1 }
     Lifecycle.install()
@@ -189,7 +198,8 @@ final class Client: @unchecked Sendable {
   private func visit(_ sid: String) {
     if visited { return }
     visited = true
-    sessions.append(["sid": sid, "status": "ok", "ts": nowMs()])
+    run.pointee.visited = 1
+    sessions.append(["sid": sid, "status": run.pointee.errored != 0 ? "errored" : "ok", "ts": nowMs()])
   }
 
   private func end() {
@@ -198,6 +208,7 @@ final class Client: @unchecked Sendable {
     run.pointee.ended = 1
     q.async { [self] in
       flush()
+      stopped = true
       gcc_unlock(lockFd)
       try? FileManager.default.removeItem(at: runDir)
     }
@@ -218,16 +229,17 @@ final class Client: @unchecked Sendable {
       // a lock that can be taken belongs to nobody: that process is gone
       let fd = gcc_lock(d.appendingPathComponent("lock").path)
       guard fd >= 0 else { continue }
-      if i < 10, let e = EndedRun(dir: d) {
+      // what cannot be written down now, because the device is full or locked, stays for the next start
+      var done = transport.adopt(d.appendingPathComponent("waiting.gz"))
+      if done, i < 10, let e = EndedRun(dir: d) {
         let how = e.ending(release: release, os: Client.os, boot: run.pointee.boot)
         var body = head(release: e.release, environment: e.environment)
         if let x = how.error { body["errors"] = [x] }
-        if let s = how.status { body["sessions"] = [["sid": e.sid, "status": s, "ts": e.crash?.ts ?? max(e.run.beat, e.run.started)] as [String: Any]] }
-        if how.error != nil || how.status != nil { transport.keep(body, end: how.error != nil) }
+        if let s = how.status, e.visited { body["sessions"] = [["sid": e.sid, "status": s, "ts": e.crash?.ts ?? max(e.run.beat, e.run.started)] as [String: Any]] }
+        if body["errors"] != nil || body["sessions"] != nil { done = transport.keep(body, end: how.error != nil) }
         if let x = how.error { say("the last run ended with: \(x["type"] ?? ""), \(x["message"] ?? "")") }
       }
-      transport.adopt(d.appendingPathComponent("waiting.gz"))
-      try? FileManager.default.removeItem(at: d)
+      if done { try? FileManager.default.removeItem(at: d) }
       gcc_unlock(fd)
     }
   }
@@ -240,7 +252,7 @@ final class Client: @unchecked Sendable {
 
   func crumb(_ kind: Int, _ label: String, status: Int = 0, ms: Double? = nil) {
     let t = Scrub.text(label, max: 110)
-    gcc_run_crumb(run, UInt8(kind), t, UInt16(clamping: status), ms.map { UInt32(clamping: Int($0)) } ?? UInt32.max, nowMs())
+    gcc_run_crumb(run, UInt8(kind), t, UInt16(clamping: status), ms.map { $0.isFinite ? UInt32(max(0, min($0, 4e9))) : UInt32.max } ?? UInt32.max, nowMs())
   }
 
   func screen(_ name: String) {
@@ -269,9 +281,11 @@ final class Client: @unchecked Sendable {
     let swift = !(type(of: error) is NSError.Type)
     let type = swift ? String(describing: Swift.type(of: error)) : ns.domain
     let message = error is LocalizedError || !swift ? "\(ns.localizedDescription)\(swift ? "" : " (\(ns.code))")" : String(describing: error)
-    var e: [String: Any] = ["type": Scrub.text(type, max: 60), "message": Scrub.message(message), "level": level.rawValue, "handled": true]
+    var e: [String: Any] = ["type": Scrub.text(type, max: 60), "level": level.rawValue, "handled": true]
     let at = frames.map(Address.init)
     add(e: &e) { e in
+      // not on the app's thread: a long text takes milliseconds
+      e["message"] = Scrub.message(message)
       var (f, ids) = Symbols().frames(at, exact: false)
       // the place Swift told us, instead of an address
       let here: [String: Any] = ["fn": function, "file": file, "line": line, "app": true]
@@ -303,7 +317,7 @@ final class Client: @unchecked Sendable {
       if run.pointee.errored == 0 {
         run.pointee.errored = 1
         e["first"] = true
-        sessions.append(["sid": String(cString: gcc_run_sid(run)), "status": "errored", "ts": ts])
+        if visited { sessions.append(["sid": String(cString: gcc_run_sid(run)), "status": "errored", "ts": ts]) }
       }
       errors.append(e)
       flush(within: 1)
@@ -382,6 +396,8 @@ final class Client: @unchecked Sendable {
 
   /// A request the app made with URLSession, when it is over.
   func request(_ method: String, _ url: URL, status: Int, error: (any Error)?, ms: Double, server: (trace: String, span: String)?) {
+    // the app may have measured it itself: a time that is none cannot be sent
+    guard ms.isFinite else { return }
     let route = Scrub.route(URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? url.path)
     let what = "\(method) \(route)"
     crumb(GCC_REQUEST, what, status: status, ms: ms)
@@ -488,11 +504,13 @@ final class Client: @unchecked Sendable {
   // ---- sending (on q)
 
   private func flush(within seconds: Double) {
+    // a piece of work that began before `stop` can end long after it
+    if stopped { return }
     if !saving {
       saving = true
       q.asyncAfter(deadline: .now() + 2) { [self] in
         saving = false
-        if let b = body(), let z = Transport.zip(b) { try? z.write(to: saved, options: .atomic) }
+        if let b = body(), let z = Transport.zip(b) { try? z.write(to: saved, options: Transport.writing) }
       }
     }
     let at = DispatchTime.now() + seconds
@@ -520,8 +538,12 @@ final class Client: @unchecked Sendable {
 
   /// Puts what waits with the files to send.
   private func take() {
+    unkept = false
     guard let b = body() else { return }
-    transport.keep(b)
+    guard transport.keep(b) else {
+      unkept = true
+      return
+    }
     try? FileManager.default.removeItem(at: saved)
     (errors, spans, logs, metrics, sessions) = ([], [], [], [:], [])
   }
@@ -536,6 +558,8 @@ final class Client: @unchecked Sendable {
       // while nobody uses the app, what could not be sent waits in its file: trying costs the battery
       q.async { if !Client.hasScreens || self.run.pointee.active != 0 { self.flush(within: max(1, wait)) } }
     }
+    // no room for it: what was sent just now may have made some
+    if unkept { flush(within: 60) }
   }
 
   // ---- what this is

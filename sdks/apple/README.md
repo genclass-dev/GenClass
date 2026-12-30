@@ -76,9 +76,10 @@ Work that begins in one place and ends in another: `let t = GenClass.begin("Find
 - It does not record the screen, what people type, or request and response bodies. Of a request it keeps the method, the
   host and the path, with the parts that look like an id left out. A name in plain letters, as in `/users/jane-smith`,
   cannot be told from the name of a page: it is kept.
-- In messages it leaves out, on the device, everything in quotes, e-mail and web addresses, tokens, long numbers and
-  home folders, because an error often repeats what somebody typed. Beyond that, your own messages, log values and
-  screen names are sent as you wrote them: keep names out of them.
+- In messages it leaves out, on the device, everything in quotes (but one word after `class`, `library` or `of type`),
+  e-mail, web and network addresses, sign-in tokens, what follows words like `password:` or `api key:`, long numbers and
+  home folders, because an error often repeats what somebody typed. A key without such a word before it is not known for one,
+  and your own messages, log values and screen names are sent as you wrote them: keep names out of them.
 
 ## What it costs
 

@@ -30,9 +30,10 @@ enum Lifecycle {
   private static var on = false
 
   static func install() {
+    // after `stop` and `start` too: the app is on screen, and nothing will say so
+    DispatchQueue.main.async { begin() }
     guard !on else { return }
     on = true
-    DispatchQueue.main.async { begin() }
     let n = NotificationCenter.default
     func when(_ name: Notification.Name, _ f: @escaping @Sendable (Client) -> Void) {
       n.addObserver(forName: name, object: nil, queue: nil) { _ in if let c = Client.shared { f(c) } }
@@ -61,15 +62,23 @@ enum Lifecycle {
   /// The main thread's first free moment. When GenClass was started later than that, after a question about consent for
   /// one, the app is on screen already and no notification will say so.
   @MainActor private static func begin() {
-    ready = nowMs()
+    if ready == 0 { ready = nowMs() }
     #if canImport(UIKit)
       // not by its name: an extension may not ask for it, and has none
       if Bundle.main.bundlePath.hasSuffix(".appex") { return }
       let app = (UIApplication.self as AnyObject).perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? UIApplication
-      if app?.applicationState == .active, let c = Client.shared, c.run.pointee.active == 0 { c.active() }
+      if app?.applicationState == .active, late() { measured = true }
     #elseif canImport(AppKit)
-      if Client.hasScreens, NSApplication.shared.isActive, let c = Client.shared, c.run.pointee.active == 0 { c.active() }
+      // NSApplication.shared would make one, and take the place of the app's own kind
+      if Client.hasScreens, let app = NSApp, app.isActive { _ = late() }
     #endif
+  }
+
+  /// The app was on screen before GenClass was started: the next time it comes to the front is not the app opening.
+  private static func late() -> Bool {
+    guard let c = Client.shared, c.run.pointee.active == 0 else { return false }
+    c.active()
+    return true
   }
 
   /// From the start of the process to the first screen. Not when the system started the app ahead of time.

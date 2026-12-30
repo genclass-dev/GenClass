@@ -14,7 +14,7 @@ final class Scrub {
 
   private static final Object[][] STEPS = {
     {re("\\beyJ[A-Z0-9_-]{8,2000}\\.eyJ[A-Z0-9_-]{8,2000}(?:\\.[A-Z0-9_-]{0,2000})?"), "[token]"},
-    {re("((?:password|passwd|pwd|secret|token|api[ _-]?key|(?:private|access|signing|encryption)[ _-]?key|authorization|signature|credentials?|cookie|session[ _-]?id)[a-z0-9_-]{0,24}[\"'`]?\\s{0,3}[=:]\\s{0,3}[\"'`]?)(?:(?:bearer|basic)\\s{1,3})?[^\\s'\"`<>&,;]{1,2000}"), "$1[hidden]"},
+    {re("((?:password|passwd|pwd|secret|token|api[ _-]?key|(?:private|access|signing|encryption)[ _-]?key|authorization|signature|credentials?|cookie|session[ _-]?id)[a-z0-9_-]{0,24}[\"'`]?\\s{0,3}[=:]\\s{0,3}[\"'`]?)(?:(?:bearer|basic|token|digest|apikey)\\s{1,3})?[^\\s'\"`<>&,;]{1,2000}"), "$1[hidden]"},
     // a key by itself, which has a digit; "bearer authentication" has none
     {re("\\b(bearer\\s{1,3})(?=[\\w.~+/=-]{0,200}\\d)[\\w.~+/=-]{8,2000}"), "$1[hidden]"},
     {re("[a-z][a-z0-9+.-]{0,30}://[^\\s'\"`<>]{0,2000}"), "[address]"},
@@ -150,7 +150,7 @@ final class Scrub {
         // as it was
       }
       // a part that had to be escaped was put in, and is no name of the app's own
-      out.append('/').append(!s.equals(p) || isId(s) ? ":id" : cut(p, 60));
+      out.append('/').append(!s.equals(p) || p.matches(".*[%;=].*") || isId(s) ? ":id" : cut(p, 60));
     }
     return out.length() == 0 ? "/" : out.toString();
   }
@@ -177,7 +177,8 @@ final class Scrub {
       if (c > 127 || "@+, ".indexOf(c) >= 0) return true;
       if (c >= '0' && c <= '9') digits++;
     }
-    if (digits == 0) return s.length() >= 28 && s.indexOf('-') < 0 && s.indexOf('_') < 0;
+    if (s.length() >= 28 && s.indexOf('-') < 0 && s.indexOf('_') < 0) return true;
+    if (digits == 0) return false;
     if (VERSION.matcher(s).matches()) return false;
     if (digits == s.length()) return true;
     return digits >= 3 || (s.length() >= 8 && (HEX.matcher(s).matches() || mixed(s)));
