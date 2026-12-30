@@ -53,6 +53,6 @@ export default [
     result: async (_p, st) => ({ server: st.list.map((x) => x.name), writes: st.n }),
     ok: (r) => r.server.join() === "Milk" && r.writes === 1,
   },
-  order("the server's code dies after the mail and before it saves, behind a gateway that says 502", (st, json) => (st.mails++, json(502, {}, 30)), { limit: true }),
+  order("the server's code dies after the mail and before it saves, behind a gateway that says 502", (st, json) => (st.mails++, json(502, {}, 30)), { limit: true, ok: (r) => r.mails === 1 }),
   order("the list is read from a copy of the database that is two seconds behind", (st, json) => { st.mails++; setTimeout(() => (st.status = "shipped"), 2000); json(502, {}, 30); }, { limit: true, visit: async (p) => { await p.click("#b"); await W(6000); }, ok: (r) => r.mails === 1 }),
 ];

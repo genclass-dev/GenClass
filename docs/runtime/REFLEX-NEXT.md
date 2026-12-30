@@ -6,6 +6,10 @@ network is never asked, and in others it has no action that would help. This pag
 each could reach. The ranking and the exam's rules were written on 2026-12-29, before
 anything was trained; "What is built" was brought up to date on 2026-12-30, before the exam was opened.
 
+**Result (2026-12-30): not shown to be better than 1.0.0.** 51 of 1,064 wrong visits put right (1.0.0: 50), 12 of 756 good ones
+broken (12), no harm in the lab. All numbers: [`RESULTS.md`](RESULTS.md) section 36. The ceilings below say why: most wrong visits have more than
+one cause, and what is built reaches one of them.
+
 ## How it was measured
 
 1,175 visits to the 168 training apps (seeds 104000000 and 105000000), one line installed, `heal`, with the network of 1.0.0.

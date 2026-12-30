@@ -5,7 +5,8 @@
 - **A failed save is looked up before it is sent again** (`heal`). After a broken line, a 502, 503 or 520 to 523 nobody knows
   whether a PUT, PATCH or DELETE was done, so 1.0.0 left it alone. Now GenClass reads the thing again, from where the app had
   read it, and sends the write only when it still is as it was. Otherwise the app gets its failure as before. Never a POST, never
-  after a 500 or a time limit. Your server sees one more GET before each such send.
+  after a 500 or a time limit. Your server sees one more GET before each such send. Small in effect: in 1,820 whole visits 87 saves
+  were sent again instead of 19, 51 visits put right instead of 50, 12 broken as before (`docs/runtime/RESULTS.md` section 36).
 - **The network of GenClass 1 reads one number more** (its version is 1.2.0 now): whether a failed save has to be looked up first. What
   it says about everything else is the same as in 1.0.0.
 - **`GenClass.init({ telemetry: false })` turns the diagnostics off while GenClass runs.** The console notice names it,
