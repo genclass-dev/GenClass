@@ -198,8 +198,9 @@ table.cmp .cur{background:var(--accent-t)}
 table.cmp thead th.cur{box-shadow:inset 0 2px 0 var(--accent)}
 .cmp-n{display:flex;align-items:center;gap:8px;font:500 16px/1.2 var(--sans);color:var(--ink)}
 .cmp .tag{border-radius:0;height:18px;padding:0 6px;font-size:10px}
-.cmp-pr{margin-top:10px;font:400 26px/1 var(--mono);color:var(--ink);white-space:nowrap}
-.cmp-pr small{font:13px var(--sans);color:var(--ink3);margin-left:6px}
+/* the words sit under the number, on one line or two (billed yearly), and the row keeps its height when the switch turns */
+.cmp-pr{margin-top:10px;min-height:66px;font:400 26px/1 var(--mono);color:var(--ink);white-space:nowrap}
+.cmp-pr small{display:block;margin-top:6px;font:13px/17px var(--sans);color:var(--ink3)}
 .cmp-pr.words{font-size:17px;line-height:26px}
 .cmp-sum{margin-top:10px;color:var(--ink2);font-size:13px;line-height:1.45;min-height:3.9em}
 .cmp-act{margin-top:14px;min-height:34px;display:flex;align-items:center}
@@ -564,7 +565,7 @@ function plansTable(v: BillingView, current: Plan): string {
       const price =
         c === null
           ? '<div class="cmp-pr words">By agreement</div>'
-          : `<div class="cmp-pr">${both(`${esc(dollars(c))}<small>${c ? `${per} a month` : "forever"}</small>`, y === null ? null : `${esc(dollars(Math.round(y / 12)))}<small>${per} a month, billed yearly</small>`)}</div>`;
+          : `<div class="cmp-pr">${both(`${esc(dollars(c))}<small>${c ? `${per} a month` : "forever"}</small>`, y === null ? null : `${esc(dollars(Math.round(y / 12)))}<small>${per} a month<br>billed yearly</small>`)}</div>`;
       const tag = cur ? ` <span class="tag">${v.access.source === "comp" ? "Set up by GenClass" : v.access.source === "open" ? "This server" : "Your plan"}</span>` : "";
       return `<th scope="col" class="${[cur ? "cur" : "", pick ? "pick" : ""].filter(Boolean).join(" ")}" data-col="${esc(p.id)}"><div class="cmp-n">${esc(p.name)}${tag}</div>${price}<div class="cmp-sum">${esc(p.summary)}</div><div class="cmp-act">${act}</div>${note ? `<div class="cmp-note">${note}</div>` : ""}</th>`;
     })

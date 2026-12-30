@@ -595,8 +595,8 @@ describe("Pro (id team) and Business are the plans sold on the site, Pro flat an
       expect(page).toContain('<section class="blk" id="plans" data-bill="yearly">');
       expect(page).toContain('<button type="button" data-bill-set="monthly" aria-pressed="false">Monthly</button><button type="button" data-bill-set="yearly" aria-pressed="true">Yearly <em>Save 17%</em></button>');
       expect(page.match(/data-bill-set="yearly"/g)).toHaveLength(1);
-      expect(page).toContain('<div class="cmp-pr"><span class="pm">$25<small> a month</small></span><span class="py">$20.83<small> a month, billed yearly</small></span></div>');
-      expect(page).toContain('<span class="py">$65.83<small> a seat a month, billed yearly</small></span>');
+      expect(page).toContain('<div class="cmp-pr"><span class="pm">$25<small> a month</small></span><span class="py">$20.83<small> a month<br>billed yearly</small></span></div>');
+      expect(page).toContain('<span class="py">$65.83<small> a seat a month<br>billed yearly</small></span>');
       if (live) {
         expect(page).toContain('<input id="seats-business" type="number" inputmode="numeric" min="5" max="200" step="1" value="5" data-seats="business" data-min="5">');
         // the seats with - and +, the total, then the button, one under the other (the owner, 2026-11-29)
