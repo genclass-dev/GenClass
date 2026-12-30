@@ -261,8 +261,9 @@ GenClass.init({ token: "gc_…", analytics: true });
 - **Needs telemetry and a token.** Analytics only feed a dashboard, so they are sent only on batches that carry the
   app's token, or to a custom `telemetry.endpoint`. Without either, `analytics: true` warns once and stays off.
 - **After consent.** `rt.analytics.start()` turns it on later, `rt.analytics.stop()` turns it off and drops the
-  counts not sent yet. `rt.analytics` reports `{ enabled, reason? }` (`option`, `telemetry-off`, `no-token`,
-  `stopped`).
+  counts not sent yet, also the `interactions` events already queued for the next batch (a request already on its way
+  is not recalled, and goes again if the collector asks the page to wait). `rt.analytics` reports `{ enabled, reason? }`
+  (`option`, `telemetry-off`, `no-token`, `stopped`).
 - `telemetry.sample` below 1 samples analytics with the page load; the dashboard does not scale counts up.
 
 ### 4.1 Which runtime: loud, never silent

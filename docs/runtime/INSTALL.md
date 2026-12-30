@@ -72,7 +72,7 @@ the default engine comes with your own bundle and needs no CSP change)
 | `--cdn <url>` | init | plain HTML: the script URL (default: jsDelivr, this version, with an SRI hash; this version's unpkg URL gets one too; other URLs get no hash) |
 | `--no-sri` | init | plain HTML: no integrity attribute |
 | `--strategy instrumentation\|layout\|pages` | init | Next.js only: where the import goes. By default `instrumentation-client` on Next.js 15.3 and later, else `layout` (App Router) or `pages` (Pages Router) |
-| `--keep-package` | remove | leave `@genclass/runtime` installed (by default `remove` uninstalls it if nothing else imports it) |
+| `--keep-package` | remove | leave `@genclass/runtime` installed (by default `remove` uninstalls it if nothing else imports it and no other GenClass package needs it) |
 
 `npx @genclass/runtime init --help` prints the same list except `--strategy` (Next.js only). The account
 commands (`login`, `connect`, `whoami`, `logout`, `dashboard`) and their flags are in [DASHBOARD.md](DASHBOARD.md); `fetch-model`

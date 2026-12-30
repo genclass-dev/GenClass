@@ -108,10 +108,10 @@ describe("visual fixes: owned rule (VISUAL.md 11.2, 11.3)", () => {
     let fits = true;
     f.fix = fx.apply({ type: "color", kind: "text-invisible", el: p, color: "rgb(17, 24, 39)", fill: false, target: 4.5, bg: "#ffffff" }, f, "k", () => true, () => fits);
     expect(fx.colour).toBe(1);
-    fx.reverify();
+    [...fx.reverify()];
     expect(p.hasAttribute("data-genclass-fix")).toBe(true);
     fits = false; // the background it was computed for is gone
-    fx.reverify();
+    [...fx.reverify()];
     expect(p.hasAttribute("data-genclass-fix")).toBe(false);
     expect(f.fix.applied).toBe(false);
     expect(f.fix.reason).toBe(CONTEXT_CHANGED);
@@ -279,7 +279,7 @@ describe("the fix gate (VISUAL.md 11.1)", () => {
     expect(reports[0].fix?.applied).toBe(true);
     // the banner scrolled above the viewport: the periodic re-measure must not read that as a changed background
     p.getBoundingClientRect = () => ({ width: 300, height: 20, top: -400, left: 0, right: 300, bottom: -380, x: 0, y: -400, toJSON: () => ({}) }) as DOMRect;
-    (v as unknown as { fixer: { reverify(): void } }).fixer.reverify();
+    [...(v as unknown as { fixer: Fixer }).fixer.reverify()];
     expect(reports[0].fix?.applied).toBe(true);
     expect(p.hasAttribute("data-genclass-fix")).toBe(true);
     v.stop();
@@ -294,7 +294,7 @@ describe("the fix gate (VISUAL.md 11.1)", () => {
     p.getBoundingClientRect = () => ({ width: 300, height: 20, top: 40, left: 0, right: 300, bottom: 60, x: 0, y: 40, toJSON: () => ({}) }) as DOMRect;
     document.body.style.pointerEvents = "none";
     p.style.pointerEvents = "none"; // what a browser computes for p from body (jsdom does not inherit it)
-    (v as unknown as { fixer: { reverify(): void } }).fixer.reverify();
+    [...(v as unknown as { fixer: Fixer }).fixer.reverify()];
     expect(reports[0].fix?.applied).toBe(true);
     expect(p.hasAttribute("data-genclass-fix")).toBe(true);
     document.body.style.pointerEvents = "";

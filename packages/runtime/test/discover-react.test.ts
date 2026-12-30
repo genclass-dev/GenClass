@@ -425,6 +425,67 @@ describe("autoState React (CONTRACT §4: observed-only stores)", () => {
     expect(JSON.stringify(e.rt.history())).not.toContain("hunter2");
   });
 
+  it("redacts a password typed into an input React reused after it held an e-mail (identifier-first login)", async () => {
+    const e = start();
+    const { createElement: h, useState } = e.R.React;
+    const set: Record<string, (v: unknown) => void> = {};
+    function Login() {
+      const [step, s0] = useState("email");
+      const [email, s1] = useState("");
+      const [password, s2] = useState("");
+      Object.assign(set, { step: s0, email: s1, password: s2 });
+      return step === "email" ? h("input", { type: "email", value: email, onChange: () => {} }) : h("input", { type: "password", value: password, onChange: () => {} });
+    }
+    e.root.render(h(Login));
+    await settle();
+    const input = e.container.querySelector("input");
+    set.email("jane@example.com");
+    await settle();
+    set.step("password");
+    await settle();
+    set.password("hunter2-secret");
+    await settle();
+    // React patched the same node: it holds the password now
+    expect(e.container.querySelector("input")).toBe(input);
+    expect(input?.type).toBe("password");
+    const hub = e.rt.internals.hub;
+    expect(hub.valueAt("Login.state1")).toBe("jane@example.com");
+    expect(hub.valueAt("Login.state2")).toBe("[redacted]");
+    expect(JSON.stringify(e.rt.history())).not.toContain("hunter2");
+  });
+
+  it("redacts a PIN typed into an input React reused whose id (or placeholder, aria-label, label) became a secret one", async () => {
+    const e = start();
+    const { createElement: h, useState } = e.R.React;
+    const set: Record<string, (v: unknown) => void> = {};
+    // the same type="tel" input, first for a phone number, then for a PIN: only what names it changes
+    const names: Record<string, [string, string]> = { id: ["phone", "pin"], placeholder: ["Phone number", "PIN"], "aria-label": ["Phone number", "PIN"], label: ["Phone number", "PIN"] };
+    function Verify({ what }: { what: string }) {
+      const [step, s0] = useState("phone");
+      const [phone, s1] = useState("");
+      const [pin, s2] = useState("");
+      Object.assign(set, { step: s0, phone: s1, pin: s2 });
+      const name = names[what][step === "phone" ? 0 : 1];
+      const input = h("input", { type: "tel", ...(what === "label" ? {} : { [what]: name }), value: step === "phone" ? phone : pin, onChange: () => {} });
+      return what === "label" ? h("label", null, name, input) : input;
+    }
+    for (const what of Object.keys(names)) {
+      e.root.render(h("div", { key: what }, h(Verify, { what })));
+      await settle();
+      const input = e.container.querySelector("input");
+      set.phone("4165550199");
+      await settle();
+      set.step("pin");
+      await settle();
+      set.pin("8812");
+      await settle();
+      expect(e.container.querySelector("input"), what).toBe(input); // React patched the same node
+      expect(e.rt.internals.hub.valueAt("Verify.state1"), what).toBe("4165550199");
+      expect(e.rt.internals.hub.valueAt("Verify.state2"), what).toBe("[redacted]");
+    }
+    expect(JSON.stringify(e.rt.history())).not.toContain("8812");
+  });
+
   it("remembers what held a secret before the first change it records", async () => {
     const e = start();
     const { createElement: h, useState } = e.R.React;

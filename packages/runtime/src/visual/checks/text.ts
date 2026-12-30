@@ -129,12 +129,18 @@ function excluded(el: Element): boolean {
   return EXCLUDED.has(el.tagName.toUpperCase()) || el.hasAttribute("data-genclass-ignore") || (el as HTMLElement).isContentEditable === true;
 }
 
+/** A root of a partial pass may itself be inside an editor or a code block, which a full pass never enters. */
+function insideExcluded(root: Element): boolean {
+  for (let x: Element | null = root; x; x = parentOf(x)) if (excluded(x)) return true;
+  return false;
+}
+
 /** One walk over text nodes under `roots` (at most `limit`): patterns and text-invisible candidates. */
 export function* walkText(ctx: Ctx, roots: Element[], scan: TextScan, limit: number, wantCands: boolean): Generator<void> {
   const doc = ctx.r.doc;
   const SHOW = 0x1 | 0x4; // elements and text
   for (const root of roots) {
-    if (!root.isConnected) continue;
+    if (!root.isConnected || insideExcluded(root)) continue;
     const tw = doc.createTreeWalker(root, SHOW, {
       acceptNode: (n: Node) => (n.nodeType === 1 ? (excluded(n as Element) ? 2 : 3) : 1), // REJECT, SKIP, ACCEPT
     });
@@ -344,7 +350,10 @@ export interface ContrastRead {
 export function readContrast(ctx: Ctx, r: Reader, el: Element, rootI: RootInfo): ContrastRead | null {
   if (!el.isConnected || skipText(el) || !r.visible(el)) return null;
   const input = contrastInput(r, el, rootI);
-  if (!input) return null;
+  if (!input) {
+    ctx.covered?.(el);
+    return null;
+  }
   const v = judgeContrast(input);
   if (v.verdict === "unknown") {
     ctx.abstain(`text-invisible:${v.reason}`);

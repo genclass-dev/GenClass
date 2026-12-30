@@ -1023,6 +1023,8 @@ export interface BuildOptions {
   /** Ask the model for the summary (an hourly report does so at most every MODEL_EVERY_MS). */
   model: boolean;
   fetch: Fetch;
+  /** Apps (project ids) that must be in it, whatever their age: an alert's own, when the account has more than MAX_APPS. */
+  must?: ReadonlySet<string>;
 }
 
 /**
@@ -1036,7 +1038,9 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
   const origin = originOf(env);
   const every = everyOf(a.report_every);
   const now = o.now;
-  const access = (await accountProjectsAccess(db, a.id, env, now)).slice(0, MAX_APPS);
+  const all = await accountProjectsAccess(db, a.id, env, now);
+  const must = (x: (typeof all)[number]): boolean => !!x.row.id && !!o.must?.has(x.row.id);
+  const access = (all.length > MAX_APPS && o.must ? [...all.filter(must), ...all.filter((x) => !must(x))] : all).slice(0, MAX_APPS);
   const ids = access.map((x) => x.row.id);
   const projects = ids.length ? await rowsOf<Project>(db, `SELECT ${PROJECT_COLUMNS} FROM projects WHERE id IN (${ids.map(() => "?").join(", ")})`, ...ids) : [];
   const byId = new Map(projects.map((p) => [p.id, p]));
