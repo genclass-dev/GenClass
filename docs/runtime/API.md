@@ -90,6 +90,14 @@ is on. `token` and `scope` are fixed when GenClass starts: on a runtime already 
 `GenClass.init({ token, scope })` is ignored with one console warning (set them in `window.GENCLASS_CONFIG`, the meta
 tag or `data-token` / `data-scope`).
 
+**When `window.GENCLASS_CONFIG` is read.** When `/auto` runs. From the release after `1.0.0` also when it is set right after
+that, while the page's modules are still starting: a build that puts `node_modules` in a chunk of its own (a "vendor"
+chunk) runs `/auto` before your `genclass.config`, although you import that file first. The running runtime then takes all
+of its options in place, before any of your own code runs; `GenClass.runtime` stays the same object, and what packages kept
+at import (a `fetch`, a `WebSocket`, React's hook) stays watched. Only the first value is taken, and one that is set after
+the page's start is not read. Until a value is set, `window.GENCLASS_CONFIG` reads `undefined`, but `"GENCLASS_CONFIG" in window`
+is true for that moment. `historySize` is the one option that keeps its first value. The kill switch and the precedence are unchanged.
+
 **Interaction analytics** (0.3.0-beta.1; [ANALYTICS.md](ANALYTICS.md)). Off by default. `analytics: true` with a
 `token` (or a custom `telemetry.endpoint`) also sends `interactions` telemetry events for the app's dashboard: per
 page view the route, engaged time, scroll milestones, and clicks, rage clicks and dead clicks per element key (built

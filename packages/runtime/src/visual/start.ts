@@ -32,6 +32,8 @@ export interface VisualStub {
   now(): Promise<CheckFinding[]>;
   /** Load the chunk if needed (the devtools overlay mounted). */
   start(): unknown;
+  /** The runtime was destroyed, or its settings changed before anything ran: nothing starts any more. */
+  off(): void;
 }
 
 type Loc = { protocol?: string; hostname?: string; port?: string };
@@ -80,11 +82,12 @@ export function startVisual(rt: RuntimeImpl, opt: InitOptions["visual"], init: b
     b: [],
     now: () => load().then((c) => c?.now() ?? []),
     start: load,
+    off: () => {
+      dead = true;
+      doc.removeEventListener("securitypolicyviolation", csp, true);
+    },
   };
-  rt.addTeardown(() => {
-    dead = true;
-    doc.removeEventListener("securitypolicyviolation", csp, true);
-  });
+  rt.addTeardown(v.off);
   if (v.setting != "local") {
     doc.addEventListener("securitypolicyviolation", csp, true);
     // enabled false or pending (effective mode "off"), a hidden tab or a prerendered page: no download until that

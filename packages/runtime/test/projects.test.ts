@@ -92,13 +92,14 @@ describe("token from every config source", () => {
     expect(() => createRuntime({ token: 12 as unknown as string, report: "silent", observe: {} })).not.toThrow();
   });
 
-  it("GenClass.init({ token }) with telemetry off: nothing is sent; one info line in debug only", () => {
+  it("GenClass.init({ token }) with telemetry off: nothing is sent; one info line in debug only", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const quiet = createRuntime({ token: TOKEN, report: "silent", observe: {} });
     expect(quiet.telemetry).toMatchObject({ enabled: false });
+    await import("../src/sentences.js").then(() => new Promise((r) => setTimeout(r, 0))); // (the line is a lazy chunk)
     expect(info).not.toHaveBeenCalled();
     const loud = createRuntime({ token: TOKEN, debug: true, report: "silent", observe: {}, telemetry: false });
-    expect(info.mock.calls.filter((c) => String(c[0]).includes("telemetry is off"))).toHaveLength(1);
+    await vi.waitFor(() => expect(info.mock.calls.filter((c) => String(c[0]).includes("telemetry is off"))).toHaveLength(1));
     quiet.destroy();
     loud.destroy();
   });
@@ -280,12 +281,14 @@ describe("protect(): the same situation as runtime.op() (README: each call is tr
 describe("GenClass.init on a running runtime: a different token or scope is ignored, with one warning", () => {
   const quiet = { model: false as const, report: "silent" as const, telemetry: false as const };
 
-  it("says once where token and scope must be set (the zero-code entries start before app code)", () => {
+  it("says once where token and scope must be set (the zero-code entries start before app code)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const rt = GenClass.init(quiet);
     expect(GenClass.init({ token: TOKEN, scope: "functions" })).toBe(rt);
     expect(GenClass.init({ token: TOKEN, scope: "functions" })).toBe(rt);
-    const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("Already running"));
+    const said = () => warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("Already running"));
+    await vi.waitFor(() => expect(said()).not.toHaveLength(0)); // (its sentences are a lazy chunk)
+    const lines = said();
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain('The token and scope "functions" must be set where GenClass starts');
     expect(lines[0]).toContain('GENCLASS_CONFIG = { token: "gc_...", scope: "functions" }');
@@ -294,11 +297,12 @@ describe("GenClass.init on a running runtime: a different token or scope is igno
     expect((rt as RuntimeImpl).scope).toBe("app");
   });
 
-  it("the same token and scope again: no warning", () => {
+  it("the same token and scope again: no warning", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     GenClass.init({ ...quiet, token: TOKEN, scope: "functions" });
     GenClass.init({ token: TOKEN, scope: "functions" });
     GenClass.init({ token: ` ${TOKEN} ` });
+    await import("../src/sentences.js").then(() => new Promise((r) => setTimeout(r, 0)));
     expect(warn.mock.calls.filter((c) => String(c[0]).includes("Already running"))).toHaveLength(0);
   });
 });
@@ -467,12 +471,13 @@ describe("GenClass.init on a local host (TELEMETRY.md: off by default on local a
     // GenClass.init leaves the option unset (it used to pass `telemetry: true`, which reads as an explicit opt-in)
     const rt = m.GenClass.init({ ...quiet, token: TOKEN });
     expect(rt.telemetry).toMatchObject({ enabled: false, reason: "local" });
-    expect(lines("telemetry is off on local hosts")).toBe(1);
+    await vi.waitFor(() => expect(lines("telemetry is off on local hosts")).toBe(1)); // (the line is a lazy chunk)
     expect(lines("Sends anonymous diagnostics")).toBe(0);
     m.GenClass.destroy();
     // no token: off and silent
     const rt2 = m.GenClass.init(quiet);
     expect(rt2.telemetry).toMatchObject({ enabled: false, reason: "local" });
+    await new Promise((r) => setTimeout(r, 0));
     expect(lines("telemetry is off on local hosts")).toBe(1);
     m.GenClass.destroy();
     // an explicit opt-in still sends from a local host (tests, dogfooding)

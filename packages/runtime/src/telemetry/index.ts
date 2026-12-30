@@ -1,6 +1,7 @@
 // Anonymous diagnostics (InitOptions.telemetry; packages/runtime/TELEMETRY.md). startTelemetry is called by
 // createRuntime (src/index.ts) after the runtime is built.
 
+import { late } from "../late.js";
 import type { RuntimeImpl } from "../runtime.js";
 import type { TelemetryOptions, TelemetryStatus } from "../types.js";
 import { TelemetryClient, telemetryOff, type TelemetrySessionInfo } from "./client.js";
@@ -29,7 +30,8 @@ export function startTelemetry(
     if (!res.on) return telemetryOff(res.reason);
     if (token) res.config.token = token;
     const client = new TelemetryClient(rt, res.config, rt.global, info);
-    if (!noticeShown) {
+    const say = () => {
+      if (noticeShown || client.stopped) return;
       noticeShown = true;
       try {
         const con = (rt.global.console as Console | undefined) ?? (globalThis as { console?: Console }).console;
@@ -40,7 +42,10 @@ export function startTelemetry(
       } catch {
         /* ignore */
       }
-    }
+    };
+    // an opt-out in the page's settings may still come (late.ts): nothing is said before that, and nothing is sent
+    if (late.said) late.said.push(say);
+    else say();
     return client;
   } catch {
     return telemetryOff("error");
