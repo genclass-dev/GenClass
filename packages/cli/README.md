@@ -135,6 +135,51 @@ Enter starts the agent, `c` copies the prompt, `p` prints it; `--print` and `--j
 can also replay a problem and prove the fix.
 GenClass changes no code: the agent does, and you approve each change.
 
+## Find the holes in your code
+
+```bash
+npx genclass cyber
+```
+
+Cyber Safe on the whole repository, in under a minute for most. It finds:
+
+- **the ways into your app** (routes, server actions, webhooks, scheduled jobs), what each does, and in which of them it
+  saw no check of who is asking. About fifty frameworks (Symfony, Sinatra, Tornado, gRPC and more) are [not read
+  yet](https://github.com/genclass-dev/GenClass/blob/main/docs/cyber-safe/README.md#the-sets-of-rules), or only in part;
+  the screen names the ones your app uses;
+- **holes in your code**: a visitor's words that reach a script tag, a database query, a shell, a file or an address the
+  server opens; prices taken from the browser, records anybody can read by changing a number, keys in the code, and
+  more, in JavaScript and TypeScript, Python, PHP, Ruby, Go, Java and Kotlin (C# in part), and in your workflows,
+  containers, hosting settings and database rules;
+- **packages with a known flaw**, now and in your git history: malicious releases, flaws attackers are using, the
+  version that ends each one (asked about again before it is recommended), and which file of yours uses it. It reads the
+  lockfiles of npm, pnpm, yarn, bun, Python, Rust, PHP, Ruby and Go; Maven, Gradle and NuGet lists are not read yet, nor
+  is a list with no lockfile beside it (npm's is, by the lowest versions it allows), and it says so;
+- **the shields that are up, and the ones that are not**, with the exact text to put each one up.
+
+Next to a hole it says how many published flaws are of its kind and how many of those were used in real attacks, from
+CISA's list, where that list has any. What it knows it could not check is under "Not checked".
+
+| | |
+|---|---|
+| `npx genclass cyber` | what to fix now in full, the rest in a line each, then Enter hands it to your coding agent |
+| `--all` | everything, with each rule's name and the text for every shield |
+| `--review` | your coding agent goes through the ways in one by one, the riskiest first, for what no rule can see. With `--print`: the exit code is 2 when there was no code to go through, else 0 |
+| `--logs access.log` | attacks somebody already tried on your site, from the access log of a web server (Apache, nginx, Caddy), Cloudflare or Vercel (`.gz` too; the file stays on your computer) |
+| `--print`, `--json` | the prompt, or everything as data. For scripts: exit code 1 when something is to be fixed now, 2 when nothing was and the check could not run in full (OSV or CISA's list did not answer, a list of packages could not be read, a wrong folder, not signed in), else 0 |
+| `--copy` | puts the prompt on your clipboard |
+
+It needs the free sign-in most commands ask for once. Your code is read on your computer, and GenClass sends it nowhere.
+If you hand the findings to your coding agent, it gets the lines they are about. Package names and versions are looked
+up at OSV and the package registries, flaw numbers at FIRST and the CVE Program. A place that is meant to be as it is:
+write `genclass-ignore <rule>` and the reason in a comment on the line or right above it (`--all` shows the rule's
+name). Rules see only part of the holes, so run `--review` too ([what we
+measured](https://github.com/genclass-dev/GenClass/blob/main/docs/cyber-safe/README.md#measured)). Neither replaces
+somebody trying to break in with your permission.
+
+Nothing of the project is started or changed. For a repository that is not yours, start it from a folder of your own, so
+that `npx` does not take a program from that repository: `npx genclass@latest cyber --cwd path/to/repository`.
+
 ## Check your whole site
 
 ```bash
@@ -416,6 +461,7 @@ The first `npx genclass` or `npx genclass setup` on a terminal also installs it 
 | `npx genclass fix [number, kind or all]` | hand a problem to your coding agent (`--print`, `--copy`, `--agent <name>`) |
 | `npx genclass ask "..."` | a question about your app, answered from its numbers |
 | `npx genclass suggest [url]` | what your app is missing, then one number hands the list to your coding agent (`--yes`, `--no-model`, `--all`) |
+| `npx genclass cyber` | the holes in your code, settings, workflows and packages, which are used in real attacks, and how to close them (`--all`, `--review`, `--logs <file>`) |
 | `npx genclass scan <url>` | one page on genclass.dev's page check: its score and the three worst problems, with no account (signed in: every finding; `--local`: the visual checks on your machine, with Playwright) |
 | `npx genclass site <address>` | the site check: your site's pages, links, buttons and accessibility, signed in with a test account if you like (`--user`, `--login-page`, `--out`) |
 | `npx genclass connections` | alerts, GitHub App, coding agent (`add`, `test`, `on`, `off`, `remove` a destination) |

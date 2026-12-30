@@ -171,7 +171,7 @@ export function detectPackageManager(cwd, pkg) {
 /** Major/minor of an installed package (node_modules) or of the declared range; null when unknown. */
 export function versionOf(cwd, name, declared) {
   const installed = readJson(join(cwd, "node_modules", name, "package.json"))?.version;
-  const v = installed || declared || "";
+  const v = String(installed || declared || "").slice(0, 100);
   const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(v)) ?? /(\d+)/.exec(String(v));
   if (!m) return null;
   return { major: Number(m[1]), minor: Number(m[2] ?? 0), patch: Number(m[3] ?? 0), raw: v };

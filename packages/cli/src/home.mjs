@@ -33,6 +33,7 @@ export const COMMANDS = [
   ["ask", "ask about your app (or just type it)", true],
   ["connections", "alerts, GitHub, your coding agent", true],
   ["suggest", "what your app is missing", true],
+  ["cyber", "holes in your code, how to close them", false],
   ["profile", "your account and plan, and upgrade", true],
   ["recordings", "visits, each one as a story", false],
   ["brief", "what goes wrong, with its code", false],

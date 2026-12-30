@@ -25,14 +25,19 @@ const MAX_ALL = 80_000_000;
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The folder's files as git sees them (tracked, and new ones it does not ignore), else a walk. Paths with "/". */
-function listed(cwd) {
+/** The folder's files as git sees them (tracked, and new ones it does not ignore), else a walk past `skip`. Paths with "/". */
+export function listed(cwd, skip = SKIP_DIR) {
   try {
     const r = spawnSync("git", ["ls-files", "-z", "-co", "--exclude-standard"], { cwd, encoding: "utf8", timeout: 8000, maxBuffer: 64_000_000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
     if (r.status === 0 && r.stdout) return [...new Set(r.stdout.split("\0").filter(Boolean))];
   } catch {
     /* no git: walk */
   }
+  return walked(cwd, skip);
+}
+
+/** Every file of a folder by walking it, past `skip`; links are left out. */
+export function walked(cwd, skip = SKIP_DIR) {
   const out = [];
   const walk = (dir, depth) => {
     if (depth > 12 || out.length > MAX_FILES * 4) return;
@@ -45,7 +50,7 @@ function listed(cwd) {
     for (const e of names) {
       const p = dir ? `${dir}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (!SKIP_DIR.test(`${p}/`)) walk(p, depth + 1);
+        if (!skip.test(`${p}/`)) walk(p, depth + 1);
       } else if (e.isFile()) out.push(p);
     }
   };
@@ -53,15 +58,19 @@ function listed(cwd) {
   return out;
 }
 
-/** Every source file of a folder: { files: Map(path -> text), words: Map(path -> text), alias: [[prefix, folder]] }. */
-export function readCode(cwd) {
+/** Every source file of a folder (of `paths` in it, when they are known already): { files: Map(path -> text), words: Map(path -> text), alias: [[prefix, folder]], left: how many source files were past the limits }. */
+export function readCode(cwd, paths = listed(cwd)) {
   const files = new Map();
   const words = new Map();
   let bytes = 0;
-  for (const p of listed(cwd)) {
+  let left = 0;
+  for (const p of paths) {
     const isWords = WORDS_FILE.test(p);
     if ((!SOURCE.test(p) && !isWords) || SKIP_DIR.test(p) || SKIP_FILE.test(p)) continue;
-    if (files.size >= MAX_FILES || bytes > MAX_ALL) break;
+    if (files.size >= MAX_FILES || bytes > MAX_ALL) {
+      if (!isWords) left++;
+      continue;
+    }
     try {
       const st = statSync(join(cwd, p));
       if (!st.isFile() || st.size > MAX_FILE) continue;
@@ -71,14 +80,16 @@ export function readCode(cwd) {
       /* gone, or not ours to read */
     }
   }
-  return { cwd, files, words, alias: aliases(cwd), graph: new Map() };
+  return { cwd, files, words, alias: aliases(cwd), graph: new Map(), left };
 }
 
 /** The import prefixes tsconfig.json or jsconfig.json names ("@/*" -> "src/*"), then the usual ones. */
-function aliases(cwd) {
+export function aliases(cwd) {
   const list = [];
   for (const f of ["tsconfig.json", "jsconfig.json", "tsconfig.app.json"]) {
     try {
+      const st = statSync(join(cwd, f));
+      if (!st.isFile() || st.size > MAX_FILE) continue;
       const t = readFileSync(join(cwd, f), "utf8");
       for (const m of t.matchAll(/"([^"*\s]+)\*"\s*:\s*\[\s*"([^"*]*)\*"/g)) list.push([m[1], m[2].replace(/^\.\//, "")]);
     } catch {
@@ -206,12 +217,14 @@ export function pageFiles(code, route) {
 // ------------------------------------------------------------------------------------------------ what a page uses
 
 const TRY = ["", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".vue", ".svelte", ".astro", "/index.tsx", "/index.ts", "/index.jsx", "/index.js", "/index.vue"];
-function resolveImport(code, from, spec) {
-  const bases = spec.startsWith(".") ? [posix.join(posix.dirname(from), spec)] : code.alias.filter(([a]) => spec.startsWith(a)).map(([a, to]) => posix.join(to, spec.slice(a.length)));
+export function resolveImport(code, from, spec) {
+  // (`apps`: a repository of several apps, each with prefixes of its own; the innermost folder counts first)
+  const alias = spec.startsWith(".") ? [] : [...(code.apps ?? []).filter((a) => from.startsWith(`${a.dir}/`)).flatMap((a) => a.alias), ...code.alias];
+  const bases = spec.startsWith(".") ? [posix.join(posix.dirname(from), spec)] : alias.filter(([a]) => spec.startsWith(a)).map(([a, to]) => posix.join(to, spec.slice(a.length)));
   for (const b of bases) for (const base of [b, b.replace(/\.[cm]?js$/, "")]) for (const t of TRY) if (code.files.has(base + t)) return base + t;
   return null;
 }
-function importsOf(code, file) {
+export function importsOf(code, file) {
   if (!code.graph.has(file)) {
     const list = new Set();
     for (const m of (code.files.get(file) ?? "").matchAll(/(?:\bfrom|\bimport|\brequire|<script[^>]*\bsrc=)\s*\(?\s*["']([^"'\n]+)["']/g)) {

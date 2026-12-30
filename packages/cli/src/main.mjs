@@ -12,6 +12,13 @@ import { BUILD } from "./assets.mjs";
 
 globalThis.__GENCLASS_CLI__ = { name: "genclass", brand: "GenClass", cmd: "npx genclass", version: BUILD.version, runtimeVersion: BUILD.runtimeVersion, mcpVersion: BUILD.mcpVersion };
 
+// a reader that stops early (`| head`) ends the reading, not the command: no stack trace, and the exit code stays its own
+for (const s of [process.stdout, process.stderr]) {
+  s.on("error", (e) => {
+    if (e?.code !== "EPIPE") throw e;
+  });
+}
+
 try {
   // once `genclass` is installed, every screen says `genclass`; until then, `npx genclass` (name.mjs)
   const { shortNameWorks, useShortName } = await import("./name.mjs");
@@ -20,8 +27,9 @@ try {
   const argv = process.argv.slice(2);
   process.exitCode = await run(argv);
   // after the command (never before it, so its answer is not held up): an installed copy stays current, once a day
-  // (home.mjs keepCurrent: only on a terminal, never in CI); not for output a program reads, nor after remove
-  if (!argv.some((a) => ["--json", "--print", "--yes", "-y", "--help", "-h", "--version", "-v"].includes(a)) && argv[0] !== "remove" && process.stdout.isTTY) {
+  // (home.mjs keepCurrent: only on a terminal, never in CI); not for output a program reads, nor after remove or
+  // `cyber`
+  if (!argv.some((a) => ["--json", "--print", "--yes", "-y", "--help", "-h", "--version", "-v"].includes(a)) && argv[0] !== "remove" && argv[0] !== "cyber" && process.stdout.isTTY) {
     await (await import("./home.mjs")).keepCurrent().catch(() => "skipped");
   }
 } catch (e) {

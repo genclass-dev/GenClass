@@ -29,6 +29,9 @@
 // - Nothing here reads the network but that gate, and nothing reads a file but the two checks before it (whether
 //   the app has GenClass, for the opt-out; its private dashboard link, signed out): it parses and dispatches.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { hostConfig } from "../../runtime/bin/lib/host.mjs";
 import { c, err, interactive, out } from "../../runtime/bin/lib/ui.mjs";
 import { BUILD } from "./assets.mjs";
@@ -61,6 +64,7 @@ const HELP = [
     ["npx genclass fix <address>", "the page check's findings for one page, to your coding agent: no account needed, the three worst in full (signed in: all of them)"],
     ['npx genclass ask "..."', "ask about your app in plain words; the model answers from its numbers"],
     ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all; the site read's limits: --max-requests, --concurrency, --gap-ms)"],
+    ["npx genclass cyber", "find the holes in your code, settings, workflows and packages, see which are used in real attacks, and how to close them (--all, --review: your coding agent goes through the ways in; --logs <file>: attacks in an access log; --print, --copy, --json)"],
     ["npx genclass scan <url>", "check one page on genclass.dev's page check: its score and the three worst problems, no account needed (signed in: all of them; --local: on this machine)"],
     ["npx genclass site <address>", "the site check: your site's pages from that address, their links, buttons and accessibility, signed in with a test account if you like (--user, --login-page, --out; --allow-writes=test-environment for a copy you marked a test environment)"],
   ]],
@@ -135,10 +139,10 @@ export function usageOf(cmd, cols = width()) {
   return [...rows.flatMap(([line, what]) => [`  ${line}`, ...wrap(what, w - 6).map((l) => `      ${l}`)]), "", ...wrap("Options: --app <name>  --range 24h|7d|30d|90d|180d|1y  --all  --json  --cwd <dir>. Every command: npx genclass help", w - 2).map((l) => `  ${l}`)].join("\n");
 }
 
-const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", "no-watch": "noWatch", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
-const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device", "max-requests": "maxRequests", concurrency: "concurrency", "gap-ms": "gapMs", "allow-writes": "allowWrites", page: "page", place: "place", clicked: "clicked", with: "with", "min-clicks": "minClicks", only: "only", skip: "skip", since: "since" };
+const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", "no-watch": "noWatch", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy", review: "review" };
+const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device", "max-requests": "maxRequests", concurrency: "concurrency", "gap-ms": "gapMs", "allow-writes": "allowWrites", logs: "logs", page: "page", place: "place", clicked: "clicked", with: "with", "min-clicks": "minClicks", only: "only", skip: "skip", since: "since" };
 /** Flags only one command takes: given to another, they are an unknown option there. */
-const ONLY = { maxRequests: ["suggest", "--max-requests"], concurrency: ["suggest", "--concurrency"], gapMs: ["suggest", "--gap-ms"], allowWrites: ["site", "--allow-writes"], page: ["sessions", "--page"], place: ["sessions", "--place"], clicked: ["sessions", "--clicked"], with: ["sessions", "--with"], minClicks: ["sessions", "--min-clicks"], only: ["sessions", "--only"], skip: ["sessions brief", "--skip"], since: ["brief", "--since"] };
+const ONLY = { maxRequests: ["suggest", "--max-requests"], concurrency: ["suggest", "--concurrency"], gapMs: ["suggest", "--gap-ms"], allowWrites: ["site", "--allow-writes"], page: ["sessions", "--page"], place: ["sessions", "--place"], clicked: ["sessions", "--clicked"], with: ["sessions", "--with"], minClicks: ["sessions", "--min-clicks"], only: ["sessions", "--only"], skip: ["sessions brief", "--skip"], since: ["brief", "--since"], logs: ["cyber", "--logs"], review: ["cyber", "--review"] };
 
 /** The flags this file knows, and what is left ({ o, rest }); an unknown flag stays in `rest` for the command it is for. */
 export function parseArgs(argv) {
@@ -165,6 +169,8 @@ export function parseArgs(argv) {
 export async function run(argv, ctx = {}) {
   const cmd = argv[0] && !argv[0].startsWith("-") ? argv[0] : null;
   const args = cmd ? argv.slice(1) : argv;
+  // (cyber/program.mjs: how it finds git and the coding agent)
+  if (cmd === "cyber") (await import("./cyber/program.mjs")).leaveFolder(parseArgs(args).o.cwd);
 
   // a command asks genclass.dev first whether it runs for the account (paywall.mjs requirePro: every plan's since
   // plans.json version 10), once its words are known to be right. Not: signing in and out, the plan, help, the
@@ -309,14 +315,18 @@ export async function run(argv, ctx = {}) {
   }
   const runSuggest = async (so) => (await import("./suggest/index.mjs")).suggest(so);
   // on Free, a command run on its own ends with one line saying so, and the way up (the home says it after each)
-  const upsold = async (code, line = true) => {
+  // (`apart`: the line is about the account alone, asked from an empty folder, so that genclass.dev hears nothing of this one)
+  const upsold = async (code, line = true, apart = false) => {
     const c0 = await code;
     if (line && !ctx.nested && !o.json && !o.yes && interactive()) {
+      let empty = null;
       try {
-        await (await import("./manage.mjs")).freeLine(o);
+        if (apart) empty = mkdtempSync(join(tmpdir(), "genclass-"));
+        await (await import("./manage.mjs")).freeLine({ ...o, ...(empty ? { cwd: empty } : {}) });
       } catch {
         /* best effort */
       }
+      if (empty) rmSync(empty, { recursive: true, force: true });
     }
     return c0;
   };
@@ -408,6 +418,13 @@ export async function run(argv, ctx = {}) {
       return 2;
     }
   }
+  if (cmd === "cyber") {
+    const wrong = (await import("./cyber/index.mjs")).cyberWordsError(o);
+    if (wrong) {
+      err(`genclass cyber: ${wrong}`);
+      return 2;
+    }
+  }
   if (cmd === "brief") {
     const wrong = (await import("./brief.mjs")).briefWordsError(o, words);
     if (wrong) {
@@ -433,12 +450,14 @@ export async function run(argv, ctx = {}) {
   const pageFix = cmd === "fix" && words.length === 1 && (await import("./fix-page.mjs").then((m) => m.isAddress(words[0]) || m.isLocalPage(words[0])));
   if (cmd !== null && !["setup", "status"].includes(cmd) && !pageFix) {
     const gate = await paid();
-    if (gate !== 0) return gate;
+    // (for `cyber` 1 means "something to fix now", so a check that did not run is a 2)
+    if (gate !== 0) return cmd === "cyber" ? 2 : gate;
   }
   if (cmd === "dashboard") return upsold((await import("./app.mjs")).dashboard(o, { fallback }));
   if (["problems", "events", "health", "report"].includes(cmd)) return upsold((await import("./views.mjs"))[cmd](o), cmd !== "report");
   if (cmd === "analytics") return upsold((await import("./views.mjs")).analytics({ ...o, section: words[0] ?? null }));
   if (cmd === "brief") return upsold((await import("./brief.mjs")).brief({ ...o, words }));
+  if (cmd === "cyber") return upsold((await import("./cyber/index.mjs")).cyber(o), !o.print, true);
   if (cmd === "sessions") return upsold((await import("./sessions.mjs")).sessions({ ...o, words }));
   if (["recordings", "recording", "live", "heatmap"].includes(cmd)) return upsold((await import("./watch.mjs"))[cmd]({ ...o, what: words[0] ?? null }), !o.print);
   if (cmd === "agent") {
@@ -597,7 +616,7 @@ export const SETUP_COMMANDS = ["setup", "init", "connect", "apps", "onboard"];
 
 /** Every command, for the "did you mean" of a mistyped one. */
 export const COMMANDS = [
-  "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "sessions", "brief", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
+  "setup", "onboard", "status", "suggest", "cyber", "dashboard", "problems", "analytics", "events", "recordings", "recording", "sessions", "brief", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
   "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version", "wrapped",
 ];
 

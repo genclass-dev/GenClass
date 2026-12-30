@@ -325,7 +325,7 @@ export async function handOff(prompt, count, o, deps, words) {
   const agents = (deps.agents ?? findAgents)(o.agent ?? null);
   if (!agents.length) note(o.agent ? `No ${clean(o.agent, 20)} command on this machine.` : "No coding agent's command found on this machine (claude, codex, cursor-agent, gemini, grok).");
   out(`  ${c.bold(`A prompt for ${count === 1 ? "it" : `all ${count}`} is ready.`)}`);
-  note(`It gives the agent what ${words.check} measured, where, and the suggested fix. GenClass changes no code: the agent does, with you watching. Run this in the app's folder.`);
+  note(`${words.gives ?? `It gives the agent what ${words.check} measured, where, and the suggested fix.`} GenClass changes no code: the agent does, with you watching. Run this in the app's folder.`);
   const agentLine = agents.length ? `${c.bold("Enter")} ${c.gray(`start ${agents[0].name} ·`)} ` : "";
   const a = await typed(`  ${PROMPT()} ${agentLine}${c.bold("c")} ${c.gray("copy ·")} ${c.bold("p")} ${c.gray("print ·")} ${c.bold("q")} ${c.gray("stop")} `);
   if (a === null || /^q/i.test(a)) return 0;
@@ -362,7 +362,7 @@ export async function handOff(prompt, count, o, deps, words) {
     return 1;
   }
   good(`Back from ${agents[0].name}.`);
-  note(`Deploy the changes, then ${words.again}:`);
+  note(words.local ? "Then check again:" : `Deploy the changes, then ${words.again}:`);
   out(`  ${c.cyan(words.command)}`);
   out();
   return 0;
