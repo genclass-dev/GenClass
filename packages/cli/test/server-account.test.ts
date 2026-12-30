@@ -106,7 +106,7 @@ describe("genclass plan, team and apps (src/manage.mjs)", () => {
     expect(f).toContain("Apps and their plans Shop Free");
     expect(f).not.toMatch(/no plan chosen|S O L O\s+D E V|The genclass command comes with|free trial at|\(limited\)/);
     // the plan it can move to, in the server's words, in one line
-    expect(f).toContain("Solo Dev, $25 / month: npx genclass upgrade");
+    expect(f).toContain("Solo Dev, $250/year or $25/month: npx genclass upgrade");
     expect(JSON.parse((await said(() => plan({ ...me.o, json: true }, me.deps))).text)).toMatchObject({ ok: true, plan: { id: "free" }, limits: { apps: 3, historyDays: 90, suggestionsPerDay: 30 }, offer: { plan: { id: "team", name: "Solo Dev" } }, cli: { paid: true, via: "plan" }, apps: [{ name: "Shop", plan: { id: "free" }, needs_plan: false }] });
   });
 
@@ -127,7 +127,7 @@ describe("genclass plan, team and apps (src/manage.mjs)", () => {
     expect(f).toContain("Plan Free");
     expect(f).not.toMatch(/website only|\(limited\)|no plan chosen|free trial/);
     expect(f).toContain("Apps and their plans Shop Free");
-    expect(f).toContain("Upgrade Shop to Solo Dev $25 / month npx genclass upgrade");
+    expect(f).toContain("Upgrade Shop to Solo Dev $250/year or $25/month npx genclass upgrade");
     expect(f).toContain("Sign out npx genclass logout");
     expect(JSON.parse((await said(() => profile({ ...me.o, json: true }, me.deps))).text)).toMatchObject({ ok: true, plan: { id: "free" }, apps: [{ name: "Shop", plan: { id: "free" }, needs_plan: false }], upgrade_url: `${HOST}/account/billing?project=${me.app.id}&from=cli`, cli: { paid: true } });
     // upgrade: Solo Dev for the app, on its plan page; nobody at a terminal, so the page is named and nothing waits.
@@ -136,18 +136,18 @@ describe("genclass plan, team and apps (src/manage.mjs)", () => {
     expect(u.code).toBe(0);
     expect(tooWide(u.text)).toEqual([]);
     expect(flat(u.text)).toMatch(/S O L O\s+D E V/);
-    expect(flat(u.text)).toContain("Solo Dev is $25 / month, on the plan page. Shop stays on Free until then.");
+    expect(flat(u.text)).toContain("Solo Dev is $250/year or $25/month, on the plan page. Shop stays on Free until then.");
     expect(flat(u.text)).toContain(`${HOST}/account/billing?project=${me.app.id}&from=cli`);
     expect(flat(u.text)).not.toMatch(/nothing to upgrade|needs_pro|\(limited\)/);
     const uj = await said(() => upgrade({ ...me.o, json: true }, me.deps));
     expect(uj.code).toBe(0);
-    expect(JSON.parse(uj.text)).toMatchObject({ ok: true, app: "Shop", plan: { id: "team", name: "Solo Dev" }, price: "$25 / month", url: `${HOST}/account/billing?project=${me.app.id}&from=cli` });
+    expect(JSON.parse(uj.text)).toMatchObject({ ok: true, app: "Shop", plan: { id: "team", name: "Solo Dev" }, price: "$250/year or $25/month", url: `${HOST}/account/billing?project=${me.app.id}&from=cli` });
     // an app past Free's 3 (the server's needs_plan): the line after a command names it, with Free's own number
     for (const name of ["Blog", "Docs", "Fourth"]) await createApp(env, me.cookie, name);
     const over = await said(async () => ((await freeLine(me.o, me.deps)) ? 0 : 1));
     expect(over.code).toBe(0);
     expect(tooWide(over.text)).toEqual([]);
-    expect(flat(over.text)).toContain("Free covers 3 apps, and Fourth is past them: Solo Dev, $25 / month. npx genclass upgrade");
+    expect(flat(over.text)).toContain("Free covers 3 apps, and Fourth is past them: Solo Dev, $250/year or $25/month. npx genclass upgrade");
     // on Solo Dev (bought for the app, per project): no line, and upgrade names no other plan
     sql.db.prepare("DELETE FROM projects WHERE name IN ('Blog', 'Docs', 'Fourth')").run();
     sql.db.prepare("UPDATE projects SET plan = 'team', stripe_mode = 'live', subscription_id = 'sub_s', subscription_status = 'active' WHERE id = ?").run(me.app.id);
