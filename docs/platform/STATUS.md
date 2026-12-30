@@ -132,6 +132,8 @@ already use those, is decision 11 below.
   It stops with them now and drops what it holds (`src/monitor/start.ts`, `test/telemetry-turned-off.test.ts`).
 - A third merge the same evening (`540c5052`), two conflicts, both in text. `genclass issue` names Grok Build among the
   agents it can start, as `genclass fix` does on `main`.
+- A fourth merge the same evening (`27dd9f40`), one conflict, in the comment at the top of `src/report.ts`. The new layout
+  of the setup reminder is for scheduled reports only: the platform's alerts keep theirs.
 
 ## Tested, and not tested (2026-12-29, on one Mac, Node 22.23.4)
 

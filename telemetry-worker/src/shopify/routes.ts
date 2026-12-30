@@ -623,7 +623,7 @@ async function redactShop(env: Env, db: D1Like, shop: string): Promise<void> {
       ...["daily", "hourly", "recent", "sessions", "visits", "agent_reports", "agent_log"].map((t) => db.prepare(`DELETE FROM ${t} WHERE token = ?`).bind(p.token)),
       db.prepare("DELETE FROM projects WHERE token = ? AND account_id IS NULL").bind(p.token),
     ]);
-    await db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
+    await db.prepare("DELETE FROM app_keys WHERE ?1 IN (project_token, token)").bind(p.token).run().catch(() => undefined);
     await db.prepare("DELETE FROM suggest_usage WHERE account_id IN (?, ?, ?)").bind(...["run", "wait", "tries"].map((x) => `insights-${x}:${p.token}`)).run().catch(() => undefined);
     await db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
     if (p.id) {

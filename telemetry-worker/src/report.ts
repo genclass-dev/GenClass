@@ -35,11 +35,12 @@
 //   alerts and good-news emails too, and the alerts setting covers both; stopped from an email's link, only a new
 //   confirmation from that mailbox starts them again. At most REPORT_DAILY_CAP emails an account a day, everything
 //   included; an alert is sent once a day per app and rule, a good-news email once a day per account.
-// - A scheduled report with nothing measured in it (no app has sent data yet, and every item is a setup step) is a
-//   setup reminder, and reminders taper off: at most three in the eight days after the account's last setup step
-//   (the account or its newest app was made), at least 60 hours apart, then none until an app sends data or another
-//   setup step is taken (setupOnly, setupReminderDue). The same email every day to someone who has not set up is what
-//   inboxes learn to file as spam, and that costs the accounts with real reports their inbox too (2026-12-11).
+// - A scheduled report with nothing measured in it (no app has sent data yet, and every item is a setup step or a new
+//   browser sign-in) is a setup reminder, laid out as one (src/report-email.ts), and reminders taper off: at most
+//   three in the eight days after the account's last setup step (the account or its newest app was made), at least
+//   60 hours apart, then none until an app sends data or another setup step is taken (setupOnly, setupReminderDue).
+//   The same email every day to someone who has not set up is what inboxes learn to file as spam, and that costs the
+//   accounts with real reports their inbox too (2026-12-11).
 // - The platform's alert engine (src/platform/alerts.ts) sends its alerts through the same path (alertReport,
 //   sendReport) under the same limits, with rule ids of its own ("platform:...").
 // - The sweep never throws into the cron: each account's report runs in its own try/catch. Without the EMAIL binding
@@ -1217,11 +1218,11 @@ export const measuredApps = (r: Report): AppReport[] => r.apps.filter((x) => !!x
 
 /**
  * Whether a report has nothing measured to say: no app has sent data, and every item is a setup step ("add your first
- * app", "no page has reported yet", "connect GitHub"). Such a report is a setup reminder. A sign-in or another account
- * event listed in it makes it a report again. Pure.
+ * app", "no page has reported yet", "connect GitHub") or a new browser sign-in, which signing up is itself. Such a
+ * report is a setup reminder. A new terminal, passkey or password makes it a report again, sent on its day. Pure.
  */
 export function setupOnly(r: Report): boolean {
-  return !measuredApps(r).length && r.items.every((i) => i.section === "setup");
+  return !measuredApps(r).length && r.items.every((i) => i.section === "setup" || i.rule === "account:web");
 }
 
 /**

@@ -33,13 +33,20 @@ export async function discover({ only = null } = {}) {
 /**
  * Reads `sources` (from discover) for `year`. onProgress({ phase, provider, label, files, filesTotal, bytes,
  * bytesTotal, tokens, prompts, replies, elapsedMs }). Returns WrappedData.
- * `extra`: functions (acc) => Promise that feed more records (an export file the person pointed at).
+ * `extra`: functions (acc) => Promise that feed more records. `imports`: paths of ChatGPT or Claude exports the person
+ * pointed at (`--import`), read like any other source; one also found by discover is read once.
  */
 export async function collect({ year = new Date().getFullYear(), sources, onProgress = () => {}, quotes = true, signal = null, extra = [], imports = [] } = {}) {
   if (imports.length) {
-    // ChatGPT and Claude data exports the person pointed at (a .zip or its conversations.json)
+    // ChatGPT and Claude data exports the person pointed at (a .zip, an unzipped folder or its conversations.json):
+    // each becomes a Source the export collectors read; a path that is no export is a failed source with the reason
     const { importPath } = await import("./providers/exports.mjs");
-    extra = [...extra, ...imports.map((p) => (acc) => importPath(p, acc))];
+    const got = [];
+    for (const p of imports) {
+      const s = await importPath(p).catch(() => null);
+      got.push(s ?? { provider: "import", label: String(p).split(/[\\/]/).pop() || "import", path: p, files: [], bytes: 0, error: "not a ChatGPT or Claude export" });
+    }
+    sources = [...sources.filter((s) => !got.some((g) => g.path === s.path)), ...got];
   }
   const acc = createAccumulator({ year, quotes });
   const t0 = Date.now();

@@ -45,7 +45,6 @@ import {
   everyOf,
   hourlyWorthSending,
   MAX_APPS,
-  measuredApps,
   MODEL_EVERY_MS,
   nextSlot,
   originOf,
@@ -127,10 +126,8 @@ export async function runReport(env: Env, a: AccountRow, now: Date, f: Fetch): P
   if (!built) return false;
   const r = built.report;
   if (every === "hourly" && !hourlyWorthSending(r)) return false;
-  // an account Karan writes to hears about its setup from him (src/founder.ts), not from a reminder too: nor from one
-  // that is a report only because signing up was itself a new browser sign-in. A new terminal, passkey or password is told
-  if (inFounderSeries(env, a.created) && !measuredApps(r).length && r.items.every((i) => i.section === "setup" || i.rule === "account:web")) return false;
-  if (setupOnly(r) && !setupReminderDue(r, a, now)) return false;
+  // an account Karan writes to hears about its setup from him (src/founder.ts), not from a reminder too
+  if (setupOnly(r) && (inFounderSeries(env, a.created) || !setupReminderDue(r, a, now))) return false;
   if (r.summary) await db.prepare("UPDATE accounts SET report_model = ? WHERE id = ?").bind(now.toISOString(), a.id).run().catch(() => undefined);
   const sent = await sendReport(env, r, renderReport(r), now);
   // a report covers the P0 items it lists: no alert for them for a day
