@@ -486,7 +486,7 @@ const utcDay = (iso: string): string => {
 /** The limit rows of the plans table, from each plan's limits (billing/plans.json): [what, the plan's value]. */
 const LIMIT_ROWS: readonly (readonly [string, (p: Plan) => string])[] = [
   ["Apps", (p) => (p.limits.apps === null ? "Any number" : count(p.limits.apps))],
-  ["History kept", (p) => historyWords(p.limits.history_days)],
+  ["History", (p) => historyWords(p.limits.history_days)],
   ["People", (p) => (p.per_seat === true ? `${count(minSeats(p))} to ${count(MAX_SEATS)} seats` : p.limits.seats === 1 ? "Just you" : p.limits.seats === null || p.limits.seats === undefined ? "Your whole team" : `Up to ${count(p.limits.seats)}`)],
   ["Problems listed a month", (p) => (p.limits.problems_per_month === null || p.limits.problems_per_month === undefined ? "Unlimited" : `${count(p.limits.problems_per_month)} per app`)],
   ["Live fixes a month", (p) => (p.limits.live_fixes_per_month === null || p.limits.live_fixes_per_month === undefined ? "Unlimited" : `${count(p.limits.live_fixes_per_month)} per app`)],

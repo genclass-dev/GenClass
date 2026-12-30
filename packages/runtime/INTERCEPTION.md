@@ -7,8 +7,8 @@ browser global, compares what changed with the inventory at the end of this page
 and counts the patch sites in `src/` (a new `addEventListener`, `defineProperty` or global assignment fails the test
 until this page is updated).
 
-> **Version.** Written for `@genclass/runtime` 0.3 as it is on GitHub `main`. The copy in an
-> npm package describes that package's version. `npm i @genclass/runtime` installs the newest 0.3 release (npm's `latest`;
+> **Version.** Written for `@genclass/runtime` 1.0 as it is on GitHub `main`. The copy in an
+> npm package describes that package's version. `npm i @genclass/runtime` installs the newest release (npm's `latest`, 1.0.0 since 2026-12-27;
 > 0.3.0 is from 2026-12-05, after 0.3.0-beta.0 to beta.11). The older 0.2.x has no measured visual checks, no `protect()`,
 > no webhook sink and no interaction analytics. Items marked 0.3.0 are not in 0.2.x; the interaction analytics rows
 > (`src/analytics/`) and the devtools overlay's `theme: "dark"` default are 0.3.0-beta.1, the `genclass.analytics.<token>`
@@ -49,7 +49,7 @@ an attacker could do with this surface),
 |---|---|---|---|
 | `?genclass=off`, `enabled: false` | nothing | never | never |
 | `observe` (default) | everything below | never | never |
-| `guard` (opt-in) | everything below | a salient request, response, failure or (with `policy.holdWrites`) store write, up to the hold budget (at most 800 ms by default; the default engine, Reflex, answers in the same task, so the time goes to the action, not to the decision) | only through guard-tier actions: `discard`, `defer`, `coalesce`, `delay` (not with Reflex), with Reflex `skip` |
+| `guard` (opt-in) | everything below | a salient request, response, failure or (with `policy.holdWrites`) store write, up to the hold budget (at most 800 ms by default; the default engine, GenClass 1 (Reflex in the code and on this page), answers in the same task, so the time goes to the action, not to the decision) | only through guard-tier actions: `discard`, `defer`, `coalesce`, `delay` (not with Reflex), with Reflex `skip` |
 | `heal` (experimental) | everything below | as guard | guard-tier plus `block`, `serve_cached`, `retry`, `hedge`, `rollback`, `resync`, with Reflex `again`, custom actions |
 | any mode + `connectAgent` (`@genclass/runtime/agent`, development hosts, imported by the app's dev build) | also the delivery gate and the request ignore list ([below](#the-coding-agent-link-development-only)) | only with a schedule the developer or their agent set: a response waits for others, at most `maxHoldMs` (1.5 s) | never what a response contains; only when it reaches the app |
 

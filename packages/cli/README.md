@@ -189,7 +189,7 @@ Purchases, sign-ups and forms are counted once you say on the dashboard which pa
 side has nothing to show, one line says so. Problems only your recordings show are counted too; the dashboard lists
 them.
 
-`--range 24h`, `7d` or `30d` (a plan with more history: `90d`, `1y`) picks the period, `--all` shows every row,
+`--range 24h`, `7d` or `30d` (a plan with more history: `90d`, `180d`, `1y`) picks the period, `--all` shows every row,
 `--app <name>` another app of your account, `--open` the browser dashboard, `--json` the same as data. These are the
 numbers your dashboard on genclass.dev shows, cut by the same plan rules.
 
@@ -417,7 +417,7 @@ The first run on a terminal also installs it on your machine, so you can type ju
 | `npx genclass remove` | take GenClass out of the app again, this command with it |
 | `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
-Options: `--app <name>`, `--range 24h|7d|30d|90d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
+Options: `--app <name>`, `--range 24h|7d|30d|90d|180d|1y`, `--all`, `--json`, `--cwd <dir>`, `--yes`, `--no-browser`.
 
 ## For coding agents
 

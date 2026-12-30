@@ -2081,8 +2081,8 @@ export interface Glance {
   apps: { used: number; of: number | null };
   note: string | null;
   action: { label: string; href: string; primary: boolean } | null;
-  /** The four that count for the sidebar's Get started (n/4): the account, the runtime in an app, its first page, a plan. */
-  steps: { key: "account" | "runtime" | "dashboard" | "plan"; done: boolean }[];
+  /** The three steps Get started draws (connect-ways.ts setupRail), which the sidebar counts (n/3): an app, GenClass in it, its first visit. */
+  steps: { key: "app" | "runtime" | "dashboard"; done: boolean }[];
   /** The genclass command's setup, step by step as `npx genclass` shows it (packages/cli/src/state.mjs), with what this
    *  server can see of each: Get started draws it and follows it live while the command runs in the visitor's terminal. */
   setup: SetupStep[];
@@ -2141,7 +2141,7 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
       return { repo: null, reviewed: false };
     }
   };
-  const [access, all, billing, of, owners, cliRow, oldest, ghRead, trialDays] = await Promise.all([
+  const [access, all, billing, of, owners, cliRow, oldest, ghRead, trialDays, installs] = await Promise.all([
     accountAccess(c.db, id, env, c.now),
     accountProjects(c, id),
     accountBilling(c.db, id, env),
@@ -2153,6 +2153,7 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
     c.db.prepare("SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL ORDER BY created, rowid LIMIT 1").bind(id).first<{ id: string }>(),
     gh(),
     sellable ? trialFor(c.db, id, plan!) : Promise.resolve(0),
+    installsOfAccount(c.db, id),
   ]);
   const every = all.filter((p) => p.id);
   const own = every.filter((p) => p.account_id === id);
@@ -2180,6 +2181,8 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   const paid = access.source !== null || !!team || hasCli(access);
   // the runtime is in an app once it sends pages, or once the command (signed in from a terminal) put an app in the account
   const runtime = live || (cli && mine.length > 0);
+  // "Add GenClass" on the Get started page: ticked there once init reported the install (setupRail), so counted the same
+  const added = live || (!!first && installs.has(first.token));
   const sold = plan && start && canBuy(env, a.account) ? { name: plan.name, price: priceText(plan, countryOf(c.req)), days, start } : null;
   const setup: SetupStep[] = [
     { key: "account", title: "Account", state: "done", detail: cli ? "signed in, here and in your terminal" : "signed in", link: null },
@@ -2226,10 +2229,9 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
     note: access.source === "open" || team ? null : apps,
     action: buy && plan && start ? { label: days ? `Start ${days}-day free trial` : `Upgrade to ${plan.name}`, href: start, primary: own.length > 0 && !paid } : { label: "Plans and billing", href: "/account/billing", primary: false },
     steps: [
-      { key: "account", done: true },
-      { key: "runtime", done: runtime },
+      { key: "app", done: mine.length > 0 },
+      { key: "runtime", done: added },
       { key: "dashboard", done: live },
-      { key: "plan", done: paid },
     ],
     setup,
     first: first ? { id: first.id!, name: first.name, token: first.token, live: !!first.first_event } : null,

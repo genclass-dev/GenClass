@@ -862,9 +862,9 @@ export function appLimitBody(lim: AppLimit, origin: string): { ok: false; error:
 // --------------------------------------------------------------------------------------------- dashboard history
 
 /** Dashboard ranges an owned app can show, shortest first, with the days each one reaches back. */
-export const ACCOUNT_RANGES: Range[] = ["24h", "7d", "30d", "90d", "1y"];
-export const RANGE_DAYS: Record<Range, number> = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365 };
-/** The ranges this plan's dashboard shows (by its history_days: Free 7 days, Team 90, Enterprise a year). */
+export const ACCOUNT_RANGES: Range[] = ["24h", "7d", "30d", "90d", "180d", "1y"];
+export const RANGE_DAYS: Record<Range, number> = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "180d": 180, "1y": 365 };
+/** The ranges this plan's dashboard shows (by its history_days: Free 90 days, Solo Dev 180, Startup and Enterprise a year). */
 export function viewRanges(plan: Plan): Range[] {
   const out = ACCOUNT_RANGES.filter((r) => RANGE_DAYS[r] <= plan.limits.history_days);
   return out.length ? out : ["24h"];

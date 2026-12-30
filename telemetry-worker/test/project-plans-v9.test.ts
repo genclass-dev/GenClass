@@ -440,7 +440,7 @@ describe("the website on version 9's plans (Free without the command): set up fi
     const shop = await createApp(t.env, t.cookie, "Shop");
     const made = await page();
     expect(made).toContain('<h2 id="wz-h" data-dev>Add GenClass to Shop</h2>');
-    expect(made).toContain('<span class="gs-prog" id="gs-prog"><b>1</b> of 4 done</span>');
+    expect(made).toContain('<span class="gs-prog" id="gs-prog"><b>1</b> of 3 done</span>');
     expect(made).toContain('<button class="ob-go gl-btn" type="button" id="ob-make"><span>Get my command</span></button>');
     expect(rows(made)).toEqual([
       ["account", "done", "✔", "Account"],
@@ -467,7 +467,7 @@ describe("the website on version 9's plans (Free without the command): set up fi
     // on Pro: four of four
     paidPro(t.sql, t.account.id);
     const pro = await page();
-    expect(pro).toContain('<span class="gs-prog" id="gs-prog"><b>4</b> of 4 done</span>');
+    expect(pro).toContain('<span class="gs-prog" id="gs-prog"><b>3</b> of 3 done</span>');
     expect(rows(pro).find((r) => r[0] === "plan")!.slice(1, 3)).toEqual(["done", "✔"]);
     // the script that draws the run the command reports
     expect(pro).toContain('fetch("/api/account/onboard"');
@@ -489,10 +489,9 @@ describe("GET /api/account/glance on version 9's plans (Free without the command
       note: "0 of 1 app",
       action: { label: "Start 7-day free trial", href: start, primary: false },
       steps: [
-        { key: "account", done: true },
+        { key: "app", done: false },
         { key: "runtime", done: false },
         { key: "dashboard", done: false },
-        { key: "plan", done: false },
       ],
       setup: expect.any(Array),
       first: null,
@@ -506,14 +505,14 @@ describe("GET /api/account/glance on version 9's plans (Free without the command
     const shop = await createApp(t.env, t.cookie, "Shop");
     const made = await glance(t.env, t.cookie);
     // an app made on the website, with no terminal signed in yet: the command still has to add GenClass to its code
-    expect(made.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: false }]);
+    expect(made.steps).toEqual([{ key: "app", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }]);
     expect(made.setup.find((x: any) => x.key === "runtime")).toMatchObject({ state: "next", detail: "Shop is in your account: the command adds GenClass to its code" });
     expect(made.first).toEqual({ id: shop.id, name: "Shop", token: shop.token, live: false });
     expect([made.apps, made.note, made.action.primary]).toEqual([{ used: 1, of: 1 }, "1 of 1 app", true]);
     // after the first event: connected
     await sendBatch(t.env, shop.token, [{ t: "session", host: "shop.example", route: "/" }]);
     const live = await glance(t.env, t.cookie);
-    expect(live.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }, { key: "plan", done: false }]);
+    expect(live.steps).toEqual([{ key: "app", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }]);
     expect(states(live)).toEqual([["account", "done"], ["runtime", "done"], ["dashboard", "done"], ["workflow", "auto"], ["github", "auto"], ["agent", "auto"], ["plan", "next"], ["suggestions", "later"]]);
     expect(live.setup.find((x: any) => x.key === "plan").link).toEqual({ label: "Start 7-day free trial", href: start });
     expect(live.first.live).toBe(true);

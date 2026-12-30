@@ -20,7 +20,7 @@ npx @genclass/runtime init --token gc_...   # use a token you already have (no c
 npx @genclass/runtime init --no-token       # no token, no call to genclass.dev
 ```
 
-`@genclass/runtime` 0.3 is the stable line (npm's `latest`). npm's `genclass-runtime` is still at `0.1.0-beta.3`, so
+`@genclass/runtime` 1.0 is the stable line (npm's `latest`). npm's `genclass-runtime` is still at `0.1.0-beta.3`, so
 `npx genclass-runtime init` runs that old CLI unless the project already has `@genclass/runtime` installed (see
 below).
 

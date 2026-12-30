@@ -25,6 +25,7 @@
     instead of uninstalling it under an import that stays.
   - `remove` no longer uninstalls `@genclass/runtime` while `@genclass/playwright` (or another GenClass package that
     lists it as a peer dependency) is in the project, and says which package needs it.
+- **`--range 180d`**, for the 180 days of history Solo Dev keeps. An app on a shorter history gets the longest it has, as before.
 
 ## 0.3.32
 

@@ -127,7 +127,7 @@ export const TOOLS: ToolDef[] = [
       "What GenClass measured about the app. local: per-endpoint request counts, median and p95 latency, error rates and failure streaks; per-page runs, errors and overwritten fields; learned relations between fields and learned flows, from pages on this machine. production: the GenClass dashboard's sessions, detections by diagnosis and page, and latest decisions (needs GENCLASS_DASHBOARD, the dashboard's private link; \"sample\" reads the public sample).",
     inputSchema: {
       type: "object",
-      properties: { source: { type: "string", enum: ["local", "production", "both"] }, route: { type: "string" }, range: { type: "string", enum: ["24h", "7d", "30d", "90d"] } },
+      properties: { source: { type: "string", enum: ["local", "production", "both"] }, route: { type: "string" }, range: { type: "string", enum: ["24h", "7d", "30d", "90d", "1y"] } },
       additionalProperties: false,
     },
     annotations: { title: "GenClass analytics", readOnlyHint: true, destructiveHint: false, openWorldHint: true },
@@ -177,7 +177,7 @@ export const TOOLS: ToolDef[] = [
     name: "genclass_scan",
     title: "Scan a page for visual bugs",
     description:
-      "Audit one page in one step with GenClass's 23 measured visual checks: text you cannot read against its background, images, fonts, stylesheets and media that failed to load, a page that scrolls sideways on a phone, controls stuck under fixed bars, layers that swallow clicks, covered dialogs, template leaks like {{name}} or [object Object]. It loads the URL headless at desktop and phone sizes in Playwright's Chromium on this machine (when that is missing it says how to install it); hosted: true runs it on the genclass.dev page check instead, which adds accessibility, speed and security audits, takes public pages only and is the one case where the URL leaves this machine and returns a score and each problem with its element, selector and a suggested CSS fix, worst first, plus the JSON report. Use it before you call a page or UI change done, after CSS or layout changes, and on your own site or one you have permission to check; GenClass does not check government websites. Works on any URL, including the dev server (http://localhost:5173/); no page needs GenClass installed.",
+      "Audit one page in one step with GenClass's 26 measured visual checks: text you cannot read against its background, images, fonts, stylesheets and media that failed to load, a page that scrolls sideways on a phone, controls stuck under fixed bars, layers that swallow clicks, covered dialogs, template leaks like {{name}} or [object Object]. It loads the URL headless at desktop and phone sizes in Playwright's Chromium on this machine (when that is missing it says how to install it); hosted: true runs it on the genclass.dev page check instead, which adds accessibility, speed and security audits, takes public pages only and is the one case where the URL leaves this machine and returns a score and each problem with its element, selector and a suggested CSS fix, worst first, plus the JSON report. Use it before you call a page or UI change done, after CSS or layout changes, and on your own site or one you have permission to check; GenClass does not check government websites. Works on any URL, including the dev server (http://localhost:5173/); no page needs GenClass installed.",
     inputSchema: {
       type: "object",
       properties: {
