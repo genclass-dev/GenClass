@@ -1,13 +1,8 @@
-// What GenClass does since it looks before it sends a failed write again (src/reflex/writes.ts), and since it is asked about
-// a second press while nothing seems to happen (src/reflex/second.ts), on correct apps. The first half: writes with a side
-// effect that must not come twice. The second: presses 0.3 to 2.5 s apart that are both meant.
+// What GenClass does since it looks before it sends a failed write again (src/reflex/writes.ts), on correct apps: writes with
+// a side effect that must not come twice, and reads that say nothing about them.
 import { W } from "../lab.mjs";
 
 const J = `const api = async (method, url, body, o = {}) => { const r = await fetch(url, { method, body: body === undefined ? undefined : JSON.stringify(body), ...o, headers: { "content-type": "application/json", ...o.headers } }); if (!r.ok) throw new Error("HTTP " + r.status); return r.status === 204 ? null : r.json(); }; const $ = (s) => document.querySelector(s); const say = (t) => { $("#msg").textContent = t; };`;
-/** Presses in the middle of one control, so many ms apart; the pointer stays where it is. */
-const skip = { press: ["skip"] };
-const press = (sel, ...gaps) => async (p) => { await W(300); const b = await p.locator(sel).first().boundingBox(); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down(); await p.mouse.up(); for (const g of gaps) { await W(g); await p.mouse.down(); await p.mouse.up(); } await W(3500); };
-
 /** An order that is marked as shipped, with a mail to the customer each time; how the first PATCH ends is `first`. */
 const order = (name, first, more = {}) => ({
   name: `order: a mail with every PATCH; ${name}`,
@@ -57,41 +52,6 @@ export default [
     visit: async (p) => { await p.click("#l button"); await W(5000); },
     result: async (_p, st) => ({ server: st.list.map((x) => x.name), writes: st.n }),
     ok: (r) => r.server.join() === "Milk" && r.writes === 1,
-  },
-  ...[600, 1200, 2000].flatMap((ms) => [
-    {
-      name: `presses ${ms} ms apart: "Publish", and the next post is there at once`, take: skip,
-      state: () => ({ done: [] }),
-      html: `<h1>Drafts</h1><p id="p"></p><button id="b">Publish</button><p id="msg"></p>`,
-      app: `${J} let n = 1; const show = () => ($("#p").textContent = "Post " + n); $("#b").onclick = () => { const id = n++; show(); void api("POST", "/api/posts/" + id + "/publish", {}); }; show(); window.__up = true;`,
-      routes: (st, q, json) => (st.done.push(q.path.split("/")[3]), json(200, {}, 2800)),
-      visit: press("#b", ms), result: async (_p, st) => st.done.join(), ok: (r) => r === "1,2",
-    },
-    {
-      name: `presses ${ms} ms apart: "+1" on a page that shows the count only when it is saved`, take: skip,
-      state: () => ({ n: 0 }),
-      html: `<p id="p">0</p><button id="b">+1</button><p id="msg"></p>`,
-      app: `${J} $("#b").onclick = async () => ($("#p").textContent = (await api("POST", "/api/claps", {})).n); window.__up = true;`,
-      routes: (st, _q, json) => json(200, { n: ++st.n }, 2800),
-      visit: press("#b", ms, ms), result: async (_p, st) => st.n, ok: (r) => r === 3,
-    },
-    {
-      name: `presses ${ms} ms apart: a time clock, "Book in", and then "Book out" on the same button`, take: skip,
-      state: () => ({ log: [] }),
-      html: `<h1>Time clock</h1><button id="b">Book in</button><p id="msg"></p>`,
-      app: `${J} let on = false; $("#b").onclick = () => { on = !on; $("#b").textContent = on ? "Book out" : "Book in"; void api("POST", "/api/clock", { on }); }; window.__up = true;`,
-      routes: (st, q, json) => (st.log.push(q.body.on), json(200, {}, 2800)),
-      visit: press("#b", ms), result: async (p, st) => ({ log: st.log, page: await p.textContent("#b") }), ok: (r) => r.log.join() === "true,false" && r.page === "Book in",
-    },
-  ]),
-  {
-    name: "presses 1 s apart: a coffee machine that beeps, two cups are wanted, and the page shows nothing until the first is done",
-    take: skip, limit: true,
-    state: () => ({ cups: 0 }),
-    html: `<h1>Machine 3</h1><button id="b">Order espresso</button><p id="msg"></p>`,
-    app: `${J} $("#b").onclick = async () => { const { cups } = await api("POST", "/api/machine/espresso", {}); say(cups + " cups"); }; window.__up = true;`,
-    routes: (st, _q, json) => json(200, { cups: ++st.cups }, 2800),
-    visit: press("#b", 1000), result: async (_p, st) => st.cups, ok: (r) => r === 2,
   },
   order("the list is read from a copy of the database that is two seconds behind", (st, json) => { st.mails++; setTimeout(() => (st.status = "shipped"), 2000); json(502, {}, 30); }, { limit: true, visit: async (p) => { await p.click("#b"); await W(6000); }, ok: (r) => r.mails === 1 }),
 ];

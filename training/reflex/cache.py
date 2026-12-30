@@ -41,15 +41,6 @@ def old_merges(x, adv, login):
     if not x.get("q.get") and not (login and x.get("t.sameRoot")): adv.pop("coalesce", None); x["can.coalesce"] = 0
 
 
-def late_press(x):
-    """Whether the runtime still asks about this press, and `k.slow` where it came 0.3 s or more after the first. The rows of
-    1.2.0 were made while it asked on every button that does not count, step or take back; now (second.ts, `settles`) only on
-    one that sends a form or says that it is done once."""
-    if "k.slow" in x or x.get("k.hold") or x.get("k.skips") or x.get("k.gap", 0) < np.log1p(300) - 1e-4: return True
-    x["k.slow"] = 1
-    return bool(x.get("k.submit") or (x.get("k.once") and not x.get("k.count"))) and not any(x.get(f"k.{k}") for k in ("plus", "minus", "digit", "step", "undo"))
-
-
 def ends(w0, w1):
     """How far the action breaks and repairs the visit. A visit whose end hangs on the server's mood ends right or wrong by
     luck, with the action as without: counted one future at a time, that looks like a break as often as like a repair. So
@@ -73,7 +64,7 @@ def parse(arg):
         r = json.loads(line)
         if "features" not in r: continue
         m = r["meta"]; t = m["trigger"]; x = r["features"]
-        if t not in PASSIVE or t in skip or (t == "press" and not late_press(x)): continue
+        if t not in PASSIVE or t in skip: continue
         cf = m.get("cost_futures"); adv = {}; end = {}; ew = m.get("ends_wrong")
         if cf:
             base = cf[PASSIVE[t]]; cp = m.get("cost_parts") or {}

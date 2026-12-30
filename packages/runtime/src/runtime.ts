@@ -2849,7 +2849,7 @@ export class RuntimeImpl implements Runtime {
     const h = this.senseHost();
     this.press ??= new s.Press(h);
     this.writes ??= new s.Writes(h, this);
-    this.second ??= new s.Second(h, this.press);
+    this.second ??= new s.Second(h);
     if (this.vis && !this.visit) {
       const v = (this.visit = new s.Visit(h, this, this.vis.o));
       this.addTeardown(() => v.off());

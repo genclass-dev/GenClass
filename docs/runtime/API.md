@@ -616,7 +616,7 @@ every observer and restores the globals it wrapped.
 | `inconsistency` | a learned relation between fields broke; or, with Reflex (1.0.0), a write failed after the page had already shown its change, and the page still shows it | `ignore`, `rollback`, `resync` |
 | `transition` | an operation changed state unlike it usually does | `ignore`, `rollback`, `resync` |
 | `error` | an uncaught error or unhandled rejection (reported as the fact it is in any case, without a decision: [below](#reports-explain-and-undo)); the question is only whether to roll back what it left half done | `ignore`, `rollback` |
-| `press` | Reflex only (1.0.0): the visitor presses the same control again within 0.3 s, or what stands in its place now, and the first press made the app send something; after 1.0.0 also up to 2.5 s later, on what sends a form or is done once, while nothing seems to happen | `hear`; Reflex only: `skip` |
+| `press` | Reflex only (1.0.0): the visitor presses the same control again within 0.3 s, or what stands in its place now, and the first press made the app send something | `hear`; Reflex only: `skip` |
 
 A slow request is asked about through `stall`, not `delivery`. A `delivery` decision is about a response overwriting
 newer, pending or typed state: a response with no such conflict is delivered without a decision however long it took
@@ -641,7 +641,7 @@ threshold is at least twice it.
 | `rollback` | heal | inconsistency: restore the involved stores to their last consistent snapshot; error/transition: restore only the fields the operation's own chain wrote to their earlier values (undo: restore the replaced values) |
 | `resync` | heal | call the store's `resync` handler, also for a change that was shown before it was saved, when the save failed (Reflex, 1.0.0) |
 | `again` | heal | Reflex only (1.0.0): let the older data through and, when the page falls back to it, show the newest once more |
-| `skip` | guard | Reflex only (1.0.0): keep the second press of a double click, or (after 1.0.0) of somebody who thinks that nothing happened, from the page, because it was not meant. See "Second presses" below |
+| `skip` | guard | Reflex only (1.0.0): keep the second press of a double click from the page, because it was not meant. See "Second presses" below |
 
 The two marked "Reflex only" need what its lazy files see on the page. `REFLEX_ACTIONS` lists them by trigger. The text
 model and a decider of your own are never offered them. `policy.allow`, `policy.deny`, `onBeforeAction`, the limits and
@@ -652,16 +652,9 @@ for: take the like back, or delete the row that moved up under the pointer. So R
 itself, before the page hears of it. A skipped press ends in GenClass's own listener on `window`: no listener of the page
 hears it, and the browser does not follow the link, tick the box or send the form.
 
-- *Within 0.3 s.* A press is asked about when it comes less than 0.3 s after the one before it, on the same control or
-  on what stands in its place now; for a checkbox or a switch, less than 0.2 s. A key that is held down is one press, however long.
-- *Later only while nothing seems to happen* (after 1.0.0). Up to 2.5 s after the press before it, a press is asked about
-  while all of this holds: the control sends a form or says that it is done once ("Order", "Send", "Save", also in other
-  languages); that press made the app write something, not all of what it sent is answered and nothing of it
-  has failed, and nothing the visitor can see has changed since: no text, class, style, row, message or dialog, and no
-  field that was emptied. On a page with a canvas or a component with a shadow root of its own GenClass cannot tell, and
-  hears it. A page that shows anything at a press ("Saving…", a disabled button, a new count) is never asked about later presses. Nor
-  is a checkbox, a switch, a stepper, a digit, "Next" or "Undo", nor a button that says anything else ("Scan", "Done"): there a
-  second press a second later is meant about as often as not. Every other later press is heard and nothing is asked.
+- *Only within 0.3 s.* A press is asked about when it comes less than 0.3 s after the one before it, on the same control or
+  on what stands in its place now; for a checkbox or a switch, less than 0.2 s. Every later press is heard and nothing is
+  asked, whatever the page shows by then. A key that is held down is one press, however long.
 - *Pressing again works.* Once 0.3 s have passed since a skipped press, the next one is heard. At most two in a row are
   skipped. When the visitor has pressed again after a skip, no control of that name is skipped any more on that page.
 - *A skipped press is gone.* GenClass never presses anything itself. When the write of the first press fails, the visitor
@@ -678,7 +671,7 @@ hears it, and the browser does not follow the link, tick the box or send the for
   pressing another button.
 - *What Reflex is told:* how the two presses came, what the first one sent, and what the control itself says and looks like
   (its words, its state, its class, whether it is marked busy). The page around it is not read.
-- *Browser tests* (Playwright, Selenium) see what a visitor would: a test that presses one control twice within 0.3 s, or later while the page shows nothing, may
+- *Browser tests* (Playwright, Selenium) see what a visitor would: a test that presses one control twice within 0.3 s may
   find that the page heard it once. Put `data-genclass-ignore` on a control whose presses all count, or on a part of the
   page, and no press in it is kept. Do the same for a button that counts clicks itself (`event.detail`). A `dblclick`
   listener needs nothing.

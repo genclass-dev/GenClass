@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 // The second press (src/reflex/second.ts), end to end on the real runtime: a real (happy-dom) page, a fake server, and a
-// decider that skips whenever that is possible. It is about presses less than 0.3 s apart, and about later ones only while
-// nothing seems to happen ("pressed again because nothing seems to happen"); every other later one is heard. Real
+// decider that skips whenever that is possible. It is about presses less than 0.3 s apart; every later one is heard. Real
 // browsers: test/browser/press/. Whole apps on which both presses are meant: test/reflex-meant.test.ts.
 import { afterEach, describe, expect, it } from "vitest";
 import { reflexFeatures } from "../src/reflex/features.js";
@@ -61,7 +60,6 @@ const on = (t: EventTarget | string, type: string, f: (e: Event) => void, how?: 
   undo.push(() => el.removeEventListener(type, f, how));
 };
 
-let later = 0;
 function page(html: string, o: Parameters<typeof setup>[0] = {}): Page {
   document.body.innerHTML = html;
   const d = new Skips();
@@ -72,7 +70,6 @@ function page(html: string, o: Parameters<typeof setup>[0] = {}): Page {
     observe: { fetch: true, xhr: false, user: true, untrustedEvents: true, errors: false, nav: false, storage: false, perf: false, websocket: false, timers: false, ...o.observe },
     extraGlobal: { document, MutationObserver, Event, addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window), ...o.extraGlobal },
   });
-  s.clock.t = later += 1_000_000; // (one document for all of them: what looking at it may cost is counted there)
   s.rt.useSenses(SENSES);
   for (const m of ["GET", "POST", "PUT", "DELETE", "PATCH"]) s.server.on(m, "/api/x", { body: { ok: true }, latency: 400 });
   return (open = { ...s, d });
@@ -201,9 +198,9 @@ describe("what is no second press: nothing is asked", () => {
   };
   const HTML = `<main><button id="b">Save</button><button id="c">Other</button><input id="t"><input type="checkbox" id="k"><p>text</p></main>`;
 
-  it("0.3 s later, when the first one is answered, also when the page was too busy to notice the time", async () => {
-    await twice({}, () => undefined, 450);
-    await twice({ after: () => ($("p").textContent += "!") }, (s) => void (s.clock.t += 160));
+  it("0.3 s later, also when the page was too busy to notice the time", async () => {
+    await twice({}, () => undefined, 300);
+    await twice({}, (s) => void (s.clock.t += 160));
     // (just before that it is asked)
     const { s, n } = button();
     expect(await presses(s, "#b", [100, 299], n)).toEqual([true, false]);
@@ -608,7 +605,7 @@ describe("where a second press surely means something", () => {
 });
 
 // (a double click is asked about whatever the page shows by then: nobody has read it)
-describe("whatever the page shows since: less than 0.3 s later it is asked about; any later press is heard and nothing is asked, unless nothing has changed", () => {
+describe("whatever the page shows since: less than 0.3 s later it is asked about, any later press is heard and nothing is asked", () => {
   const rows = ["Tea", "Milk"].map((x) => `<li>${x} <button class="b">Done</button></li>`).join("");
   const LATER: [string, string, () => void][] = [
     ["nothing", `<p>text</p><button class="b">Save</button>`, () => undefined],
@@ -616,10 +613,10 @@ describe("whatever the page shows since: less than 0.3 s later it is asked about
     ["the button says that it is busy", `<button class="b">Save</button>`, () => ($(".b").textContent = "Saving…")],
     ["the next post stands beside it", `<p>A cat on the sofa</p><button class="b">Approve</button>`, () => ($("p").textContent = "Who wants my bicycle")],
     ["the next row stands there", `<ul>${rows}</ul>`, () => $("li").remove()],
-    ["all of it is drawn anew", `<button class="b">Save</button>`, () => ($("main").innerHTML = `<button class="b">Save</button>`)],
+    ["all of it is drawn anew", `<button class="b">Add</button>`, () => ($("main").innerHTML = `<button class="b">Add</button>`)],
   ];
   it.each(LATER)("%s", async (_name, html, after) => {
-    for (const [gap, heard, asked] of [[140, 1, [null]], [299, 1, [null]], /nothing|anew/.test(_name) ? [300, 1, [null]] : [300, 2, []], [1500, 2, []]] as const) {
+    for (const [gap, heard, asked] of [[140, 1, [null]], [299, 1, [null]], [300, 2, []], [1500, 2, []]] as const) {
       const s = page(`<main>${html}</main>`);
       let n = 0;
       on("main", "click", () => void (n++, s.fetch("/api/x", { method: "POST", body: "{}" }), after()));
@@ -640,141 +637,6 @@ describe("whatever the page shows since: less than 0.3 s later it is asked about
       expect([ms, n(), why(s)]).toEqual([ms, heard, asked]);
       s.rt.destroy();
     }
-  });
-});
-
-describe("pressed again because nothing seems to happen: 0.3 to 2.5 s later, while the first one is not answered", () => {
-  /** A press, and another one `gap` ms later: how many the app heard, and what was asked. */
-  async function again(gap: number, o: Parameters<typeof button>[0] & { latency?: number; reply?: object; between?: (s: Page) => void } = {}) {
-    const { s, n } = button(o);
-    for (const m of ["GET", "POST"]) s.server.on(m, "/api/x", { body: { ok: true }, latency: o.latency ?? 4000, ...o.reply });
-    await presses(s, "#b", [100], n);
-    await s.clock.advance(gap / 2);
-    o.between?.(s);
-    await presses(s, "#b", [gap - gap / 2], n);
-    const out = [n(), why(s)];
-    s.rt.destroy();
-    return out;
-  }
-  const ASKED = [1, [null]];
-  const HEARD = [2, []];
-
-  it("it is asked about, and can be skipped", async () => {
-    for (const gap of [300, 700, 1500, 2499]) expect([gap, await again(gap)]).toEqual([gap, ASKED]);
-    for (const gap of [2500, 4000]) expect([gap, await again(gap, { latency: 9000 })]).toEqual([gap, HEARD]);
-  });
-  it("the model is told how long ago the first one was, and that it is still on its way", async () => {
-    const { s, n } = button();
-    s.server.on("POST", "/api/x", { body: {}, latency: 4000 });
-    await presses(s, "#b", [100, 1200], n);
-    expect(s.d.asked[0].x["k.gap"]).toBeCloseTo(Math.log1p(1200), 1);
-    expect(s.d.asked[0].x["k.flying"]).toBe(1);
-  });
-  it("not when the first one is answered, or failed", async () => {
-    expect(await again(900, { latency: 400 })).toEqual(HEARD);
-    expect(await again(900, { latency: 400, reply: { status: 500, body: {} } })).toEqual(HEARD);
-    expect(await again(900, { latency: 400, reply: { error: "network" } })).toEqual(HEARD);
-  });
-  it("but while the app still reads what it saved", async () => {
-    const s = page(`<main><button id="b">Save</button><p>text</p></main>`);
-    s.server.on("POST", "/api/x", { body: {}, latency: 200 });
-    s.server.on("GET", "/api/list", { body: [], latency: 3000 });
-    let n = 0;
-    on("#b", "click", () => void (n++, s.fetch("/api/x", { method: "POST", body: "{}" }).then(() => s.fetch("/api/list"))));
-    await presses(s, "#b", [100, 900], () => n);
-    expect([n, why(s)]).toEqual(ASKED);
-  });
-  it("not when the first one only read something: it does nothing twice", async () => {
-    expect(await again(900, { method: "GET" })).toEqual(HEARD);
-  });
-  it.each<[string, () => void]>([
-    ["a text elsewhere on the page", () => ($("p").textContent = "Who wants my bicycle")],
-    ["a message comes", () => $("main").insertAdjacentHTML("beforeend", `<div role="alert">Sorry</div>`)],
-    ["a question comes", () => $("main").insertAdjacentHTML("beforeend", `<div role="dialog">Sure? <button>Yes</button></div>`)],
-    ["the button says something else", () => ($("#b").textContent = "Saving…")],
-    ["the button looks different", () => ($("#b").className = "on")],
-    ["a part of the page opens", () => ($("p").hidden = true)],
-    ["by its style", () => ($("p").style.color = "green")],
-    ["it is marked as busy", () => $("main").setAttribute("aria-busy", "true")],
-    ["a bar goes on", () => $("main").insertAdjacentHTML("beforeend", `<progress max="9" value="1"></progress>`)],
-  ])("not when the visitor saw something change: %s", async (_name, f) => {
-    // at once, as the app draws it, and later
-    expect(await again(900, { after: f })).toEqual(HEARD);
-    expect(await again(900, { between: f })).toEqual(HEARD);
-  });
-  it("not when the app emptied the field that was filled in: it has taken it", async () => {
-    for (const after of [true, false]) {
-      const { s, n } = button({ html: `<main><input id="t"><button id="b">Post</button></main>`, after: () => void (after && (($("#t") as HTMLInputElement).value = "")) });
-      s.server.on("POST", "/api/x", { body: {}, latency: 4000 });
-      ($("#t") as HTMLInputElement).value = "Hello";
-      $("#t").dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-      await presses(s, "#b", [600, 900], n);
-      expect([after, n(), why(s)]).toEqual([after, ...(after ? HEARD : ASKED)]);
-      s.rt.destroy();
-    }
-  });
-  it("not where nobody can tell: a canvas, or a component with a shadow root of its own", async () => {
-    expect(await again(900, { html: `<main><button id="b">Fire</button><canvas></canvas></main>` })).toEqual(HEARD);
-    const { s, n } = button({ html: `<main><button id="b">Save</button><x-count></x-count></main>` });
-    s.server.on("POST", "/api/x", { body: {}, latency: 4000 });
-    $("x-count").attachShadow({ mode: "open" }).innerHTML = "<b>0</b>";
-    await presses(s, "#b", [100, 900], n);
-    expect([n(), why(s)]).toEqual(HEARD);
-  });
-  it("what the page did before the first press is no answer to it", async () => {
-    const { s, n } = button();
-    s.server.on("POST", "/api/x", { body: {}, latency: 4000 });
-    $("p").textContent = "other";
-    await presses(s, "#b", [100, 900], n);
-    expect(why(s)).toEqual([null]);
-  });
-  it.each(["+", "+1", "−", "7", "Next", "Undo", "Weiter"])("not on a button that counts, goes on or takes back: %s", async (label) => {
-    expect(await again(900, { html: `<main><button id="b">${label}</button><p>text</p></main>` })).toEqual(HEARD);
-  });
-  it.each(["Scan", "Re-run", "I'll bring it", "Done", "Add", "Add order", "Accept"])("not on a button that says neither that it is done once nor what it sends: %s", async (label) => {
-    expect(await again(900, { html: `<main><button id="b">${label}</button><p>text</p></main>` })).toEqual(HEARD);
-    // (a double click is asked about on any of them)
-    expect(await again(140, { html: `<main><button id="b">${label}</button><p>text</p></main>` })).toEqual(ASKED);
-  });
-  it.each([
-    ["Place order", `<button id="b">Place order</button>`, ASKED],
-    ["the button that sends a form, whatever it says", `<form><input><button id="b">Go</button></form>`, ASKED],
-    ["but not one that sends one more each time", `<form><input><button id="b">+1</button></form>`, HEARD],
-  ])("%s", async (_name, html, was) => {
-    on("main", "submit", (e) => e.preventDefault());
-    expect(await again(900, { html: `<main>${html}<p>text</p></main>` })).toEqual(was);
-  });
-  it("the model is told that it came late, and nothing of the kind of a quick one", async () => {
-    for (const [gap, slow] of [[140, undefined], [900, 1]] as const) {
-      const { s, n } = button();
-      s.server.on("POST", "/api/x", { body: {}, latency: 4000 });
-      await presses(s, "#b", [100, gap], n);
-      expect([gap, s.d.asked[0].x["k.slow"]]).toEqual([gap, slow]);
-      s.rt.destroy();
-    }
-  });
-  it("not on what is on or off", async () => {
-    for (const html of [`<input type="checkbox" id="b">`, `<button id="b" role="switch" aria-checked="false">Wifi</button>`]) expect(await again(900, { html: `<main>${html}<p>text</p></main>` })).toEqual(HEARD);
-  });
-  it("not after something else the visitor did, nor on another button", async () => {
-    expect(await again(900, { html: `<main><button id="b">Save</button><button id="c">Other</button><p>text</p></main>`, between: () => void at("#c") })).toEqual(HEARD);
-  });
-  it("once: whoever presses once more is heard, however soon it is answered", async () => {
-    const { s, n } = button();
-    s.server.on("POST", "/api/x", { body: {}, latency: 9000 });
-    expect(await presses(s, "#b", [100, 800, 800, 800], n)).toEqual([true, false, true, true]);
-    expect(why(s)).toEqual([null, "the visitor pressed again after an ignored press"]);
-  });
-  it("in observe mode it is seen, and changes nothing", async () => {
-    const { s, n } = button({ mode: "observe" });
-    s.server.on("POST", "/api/x", { body: {}, latency: 4000 });
-    expect(await presses(s, "#b", [100, 900], n)).toEqual([true, true]);
-  });
-  it("nobody knows what the page showed (too much changed, or looking takes too long): it is heard", async () => {
-    const rows = Array.from({ length: 1200 }, (_, i) => `<li>${i}</li>`).join("");
-    expect(await again(900, { after: () => ($("p").innerHTML = rows) })).toEqual(HEARD);
-    // a page without MutationObserver
-    expect(await again(900, { extraGlobal: { MutationObserver: undefined } })).toEqual(HEARD);
   });
 });
 
@@ -1177,7 +1039,7 @@ describe("the sense itself", () => {
     await presses(s, "#b", [100], n);
     const x = second(s) as unknown as { last: unknown };
     expect(x.last).not.toBeNull();
-    await s.clock.advance(2501);
+    await s.clock.advance(1501);
     expect(x.last).toBeNull();
   });
   it("on by keyboard to the next control: Tab and Enter are two presses", async () => {

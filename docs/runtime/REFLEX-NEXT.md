@@ -3,7 +3,8 @@
 Runtime 1.0.0 mends few of the visits that end wrong. On its exam (910 visits to 35 apps it was not made with, `heal`, one
 line installed) it made 21 of 511 right and broke 4 of 399 good ones. Two reasons are known: in many of these visits the
 network is never asked, and in others it has no action that would help. This page ranks what could be added, by the visits
-each could reach. It was written on 2026-12-29, before anything was trained.
+each could reach. The ranking and the exam's rules were written on 2026-12-29, before
+anything was trained; "What is built" was brought up to date on 2026-12-30, before the exam was opened.
 
 ## How it was measured
 
@@ -32,28 +33,49 @@ Taking the causes away shows how much no repair can reach. If no request ever fa
 every answer came at once, 67; with no failures, no broken streams and every press judged perfectly, 82 (503 visits). The rest
 are the apps' own mistakes. A "100x" is not there to be had.
 
-## What is built
+## What is built: look before sending again
 
-1. **The impatient press** (`press`, `skip`). 1.0.0 asks about a second press only within 0.3 s. People press again after a
-   second because nothing seems to happen, and the first write is still on its way. The network is now asked then too: up to
-   2.5 s after the press before, only while something that press made the app send has no answer, and only while nothing the
-   visitor can see has changed since it. (A page that shows the next post to approve, "Listening…" or a new count, or that emptied the field, has answered,
-   and a press after that is for what it shows.) Only on a button that sends a form or says that it is done once ("Order", "Send",
-   "Save"). The first plan was every button but checkboxes, switches, steppers, "+1", digits, "Next" and "Undo". The rows of the
-   training apps spoke against it before anything was scored: on "Scan", "Re-run" or "I'll bring it" 176 slow presses were
-   accidents and 156 were meant, and no number the network reads tells them apart. On the buttons that are left it is 68 to 10.
-   What 1.0.0 promises stays: a press after a failure is always heard, one slow press is skipped at most, and who presses
-   again after that is heard.
-2. **Look before sending again** (`failure`, `retry`). After a network error, 502, 503 or 520 to 523 nobody knows whether a write was
-   done, so 1.0.0 leaves it (of 658 such failures it sent 8 again). Now the address the app itself read the thing from is
-   read again first, no sooner than a second after the write left, or twice its usual time. Only where the whole
-   thing is still as it was is it sent. In any other case the app gets its failure, never an invented success. Only writes that set new values of fields the app had
-   read; never a POST. Not after a 500: the app's own server code ran and may have sent a mail before it broke, which no look can see.
+(`failure`, `retry`, `heal` only; `packages/runtime/src/reflex/writes.ts`.) After a network error, 502, 503 or 520 to 523 nobody
+knows whether a write was done, so 1.0.0 leaves it (of 658 such failures it sent 8 again). Now the address the app itself read the
+thing from is read again first, no sooner than a second after the write left, or twice its usual time. Only where the whole thing is
+still as it was is it sent. In any other case the app gets its failure, never an invented success. Only writes that set new values of
+fields the app had read; never a POST. Not after a 500: the app's own server code ran and may have sent a mail before it broke, which
+no look can see.
 
-Both are offers. The network chooses and the gate applies, as for every action. Two harms stay possible and are cases of the
-harm lab (`test/browser/harm/cases/look.mjs`): a list that is read from a copy of the database that lags behind says "not done"
-about a write that was done, and a button that shows nothing at all until the first answer looks the same to somebody who
-wants two of the thing.
+It is an offer: the network chooses and the gate applies, as for every action. One harm stays possible and is a case of the harm lab
+(`test/browser/harm/cases/look.mjs`): a list that is read from a copy of the database that lags behind says "not done" about a write
+that was done.
+
+**What was trained: 256 weights.** The network of 1.0.0 gets one number more, `w.look` (this write has to be looked up first), and
+only that number's row in the first layer is learned (`training/reflex/extend.py`, five seconds). Where the number is unknown the
+row adds nothing, so every other decision is the same as in 1.0.0, and its margins stay. 4,694 such moments, 3,386 of them with
+measured outcomes, from 634 kinds of training apps. On apps left out (five folds, `heal`, `balanced`, 1.0.0's margins):
+
+| | acts on | of the possible gain | ends 1+ worse, of the looks | of all failed requests (upper bound, limit 2%) | put right | broken |
+|---|---|---|---|---|---|---|
+| 1.0.0's network, not trained | 35.0% | 28.4% | 3.67% | 2.00% (2.13%) | 27 | 6 |
+| with the row | 13.7% | 12.0% | 1.67% | 1.81% (1.93%) | 8 | 4 |
+
+The row makes the network act less, not judge better: of 100 second sends 12 end worse with it and 10 without. It is there
+because without it the harm limit for failed requests is not kept.
+
+**A full retraining was tried first and dropped,** before the exam was opened. Three teachers and two students on 1.26 million rows were
+no better on apps left out than 1.0.0's recipe (visits put right 17.24 against 17.23 in 1,000), acted on only 2% of the looks, and
+let an order button pressed twice 0.28 s apart send two orders, which 1.0.0 does not.
+
+## Built and taken out again: the impatient press
+
+People press again after a second because nothing seems to happen, while the first write is still on its way: the largest ceiling in the
+table. The network was asked about a press up to 2.5 s after the one before it, while something that press sent had no answer and nothing
+the visitor can see had changed. The training apps spoke against it before the exam was opened:
+
+- On "Scan", "Re-run" or "I'll bring it" 176 such presses were accidents and 156 were meant, and no number the network reads tells them
+  apart. So it was asked only on buttons that send a form or say that they are done once ("Order", "Save").
+- There 86 of 593 were still meant. A press that is kept back is gone, so the gate asks for near certainty, and held back 21 of the 593: no visit
+  put right, 0.7 broken (a mean over three futures), one meant press lost.
+
+A part that adds code and risk and mends nothing does not ship. What would change that is a number that tells an impatient press from
+a second wish, not a bigger network.
 
 ## What is not built
 
@@ -77,6 +99,7 @@ wants two of the thing.
   broken than 1.0.0 breaks. Anything else is reported as "not shown to be better".
 - **Meant presses:** the same apps, 910 visits with people who count at a slower pace (`VISITOR_PACE=3 --seed 996000000`): the share of meant presses that
   are kept from the page, next to 1.0.0's.
-- **Once.** The network, the margins and the rules are frozen before. What the exam shows is not repaired and scored again.
+- **Once.** The network, the margins and the rules are frozen before. (Taking the impatient press out and choosing the one-row training
+  were decided on the training apps, before any visit of this exam was played with a new network.) What the exam shows is not repaired and scored again.
 - **Hand checks:** a real order button pressed twice on an empty page, a "+1" pressed five times, plain and GraphQL, and the
   same with a second between the presses.

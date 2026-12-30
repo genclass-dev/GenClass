@@ -27,8 +27,6 @@ export interface PressInfo {
 /** A press without a write is watched this long; one with a write until this long after the write left. */
 const IDLE_MS = 600;
 const RENDER_MS = 50;
-/** From then on, while the write has no answer, whether anything else changes is watched for as long as a press can be an impatient one (second.ts). */
-const STILL_MS = 2500;
 /** An app that heard of the failure gets this long to take the change back. */
 const SETTLE_MS = 120;
 /** One gesture tells several events: keydown and click, click and submit. */
@@ -43,8 +41,6 @@ const MAX_PAST = 200;
 /** Attributes a visitor sees the state of something by (not disabled, expanded, open: those belong to every press). */
 const SHOWS = ["class", "fill", "src", "href", "hidden", "checked", "title", "data-state", "aria-pressed", "aria-checked", "aria-selected", "aria-current", "aria-label"];
 const WATCH = { ...ALL, attributeFilter: SHOWS };
-/** And these: whether a press has shown anything at all (`still`). */
-const MORE = { subtree: true, attributes: true, attributeFilter: ["style", "value", "disabled", "open", "max", "transform", "viewBox", "d", "width", "height", "aria-busy", "aria-expanded", "aria-disabled", "aria-valuenow", "aria-hidden", "inert"] };
 const INERT = /^(SCRIPT|STYLE|LINK|TEMPLATE|NOSCRIPT)$/i;
 /** Opening and closing one of these claims nothing. */
 const POPUP = "dialog,[popover],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=tooltip]";
@@ -103,8 +99,8 @@ function matters(n: Node, on: Node): boolean {
   return false;
 }
 
-/** The records of a while as the few things that are different at its end; the first `mark` of them came early. `all`: also a popup that opened. */
-function compare(recs: MutationRecord[], mark = 0, all = false): Seen {
+/** The records of a while as the few things that are different at its end; the first `mark` of them came early. */
+function compare(recs: MutationRecord[], mark = 0): Seen {
   const seen = nothing();
   const { list, to } = seen;
   const old = new Map<Node, Map<string, [string | null, number]>>();
@@ -146,7 +142,7 @@ function compare(recs: MutationRecord[], mark = 0, all = false): Seen {
   };
   const put = (k: Change["k"], n: Node, on: Node, a: string | null, b: string | null, i: number, more?: Partial<Change>) => {
     // ("Saving…" claims nothing)
-    if (list.length < MAX_CHANGES && !WAIT.test(b ?? "") && (all || !(/[+-]/.test(k) && popup(n)))) list.push({ k, n, on, a, b, early: i < mark, ...more });
+    if (list.length < MAX_CHANGES && !WAIT.test(b ?? "") && !(/[+-]/.test(k) && popup(n))) list.push({ k, n, on, a, b, early: i < mark, ...more });
   };
   const value = (n: Node, name: string, a: string | null, i: number): void => {
     const b = name ? (n as Element).getAttribute(name) : (n as Text).data;
@@ -261,12 +257,6 @@ interface Hit {
   /** A control's own state, which no record tells. */
   state?: string;
   eye?: Watcher | undefined;
-  /** Nothing had changed when the first look ended: what has since. */
-  next?: Watcher | undefined;
-  /** Whether anything else that shows was touched since the press (`MORE`), and what stood in the fields the visitor had filled in. */
-  more?: Watcher | undefined;
-  touched?: boolean;
-  typed?: [HTMLInputElement, string][];
   /** Records there were when the write left. */
   mark?: number;
   timer?: unknown;
@@ -324,7 +314,7 @@ export class Press implements Sense {
     this.dead = true;
     this.stop();
     this.release();
-    for (const p of this.hits) p.eye?.end(), this.blind(p);
+    for (const p of this.hits) p.eye?.end();
     for (const e of this.eyes) e.end();
     this.eyes.clear();
     this.hits = [];
@@ -358,15 +348,10 @@ export class Press implements Sense {
   private open(name: string, t: number): Hit {
     const last = this.hits[0] as Hit | undefined;
     if (last && t - last.t <= GESTURE_MS) return last;
-    if (last) this.close(last), this.blind(last);
+    if (last) this.close(last);
     const p: Hit = { t, name, ids: new Set(), el: null, roots: [], list: [], saved: 0, asked: 0 };
     this.hits = [p, ...this.hits.slice(0, 7)];
-    if (!this.heavy.has(name) && debt(this.host) < 20) {
-      p.eye = this.eye();
-      p.typed = [...this.fields.keys()].map((f) => [f, f.value]);
-      const more = (p.more = new Watcher(this.host, () => ((p.touched = true), more.end())));
-      more.watch(MORE, (this.host.global.document as Document).body);
-    }
+    if (!this.heavy.has(name) && debt(this.host) < 20) p.eye = this.eye();
     p.timer = this.after(IDLE_MS, () => this.close(p));
     this.after(30_000, () => (this.hits = this.hits.filter((x) => x !== p)));
     return p;
@@ -427,34 +412,6 @@ export class Press implements Sense {
       p.list = seen.list;
       p.el &&= follow(p.el, seen.to) ?? p.el;
       if (p.state !== undefined && stateOf(p.el!) === p.state) p.list.push({ k: "state", n: p.el!, on: p.el!, a: null, b: p.state, early: true });
-      if (p.mark === undefined || compare(eye.recs, 0, true).list.length) return this.blind(p);
-      p.next = this.eye(p.roots);
-      this.after(STILL_MS, () => this.blind(p));
-    });
-  }
-
-  /** Nobody asks any more whether this press showed anything. */
-  private blind(p: Hit): void {
-    p.next?.end();
-    p.more?.end();
-    p.next = undefined;
-  }
-
-  /**
-   * Nothing the visitor could see has changed since the press that made the app send this. False too where nobody knows: too
-   * much changed, or the page has a canvas or a component of its own (an open shadow root) that is not watched.
-   */
-  still(op: OpRec): boolean {
-    const p = this.dead ? undefined : this.hitOf(op);
-    if (!p) return false;
-    this.close(p);
-    if (!p.next || p.list.length) return false;
-    p.next.take();
-    p.more!.take();
-    if (p.next.over || p.touched || p.typed!.some(([f, v]) => f.value !== v)) return false;
-    return paid(this.host, () => {
-      const { body } = this.host.global.document as Document;
-      return !compare(p.next!.recs, 0, true).list.length && !body.querySelector("canvas") && !Array.from(body.querySelectorAll("*")).some((e) => e.shadowRoot && !p.roots.includes(e.shadowRoot));
     });
   }
 
