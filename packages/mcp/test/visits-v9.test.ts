@@ -299,7 +299,7 @@ describe("what a recording's problems were (src/visits.ts; LIVE-WATCH.md section
     expect(story.text).toContain('|   0:02 JavaScript error: "TypeError: x is not a function (app.js:120)"');
     expect(story.text).toContain('|   0:03 GenClass finding: Stale response: "GET /api/search was answered."');
     const heat = await callTool("genclass_heatmap", {}, c);
-    expect(heat.text).toContain("Problems visitors ran into (rage clicks, JavaScript errors, GenClass findings; the most visits first):");
+    expect(heat.text).toContain("Problems visitors ran into (what stops them first, then rage clicks, then what slows them; in each, the most visits first):");
     expect(heat.text).toContain(`1. [error] "TypeError: x is not a function (app.js:120)" · on "/checkout" · 2 visits, 4 times · newest: genclass_sessions {id:"${REC(2)}"}`);
     expect(heat.text).toContain("[error] JavaScript errors (the recording does not say which)");
     expect(heat.text).toContain("Which error or finding it was is recorded from @genclass/runtime 0.3.0-beta.11 on; older visits say only that one happened.");
