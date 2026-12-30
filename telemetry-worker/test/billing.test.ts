@@ -420,7 +420,7 @@ describe("POST /api/billing/webhook: the plan follows the subscription", () => {
     expect(invoiceSubscription({})).toBeNull();
     // the subscription events, invoice.paid (a first payment that clears after "active") and the refund and dispute
     // notices; no Checkout or customer events, which bring buyers' details and nothing the worker needs
-    expect(WEBHOOK_EVENTS).toEqual(["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "invoice.paid", "charge.refunded", "charge.dispute.created"]);
+    expect(WEBHOOK_EVENTS).toEqual(["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "customer.subscription.trial_will_end", "invoice.paid", "charge.refunded", "charge.dispute.created"]);
   });
 
   it("an older subscription ending does not downgrade an account that has a newer live one", async () => {

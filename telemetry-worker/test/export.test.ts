@@ -331,6 +331,36 @@ describe("retention by plan (the daily sweep)", () => {
     expect(sql.rows("SELECT id FROM billing_events")).toEqual([{ id: "evt_new" }]);
   });
 
+  it("an app with a plan or a grant of its own keeps the history that plan shows: a store's Shopify plan, a store's pilot", async () => {
+    const { env, sql, r2 } = setup(LIVE);
+    const make = async (name: string) => ((await (await call(env, "POST", "/api/projects", { body: { name }, origin: null })).json()) as any).token as string;
+    const [scale, pilot, over, none] = [await make("Scale"), await make("Pilot"), await make("Pilot that ended"), await make("Free store")];
+    const at = (days: number) => new Date(now().getTime() + days * DAY).toISOString();
+    sql.db.prepare("UPDATE projects SET plan = 'pro', subscription_id = 'gid://shopify/AppSubscription/1', subscription_status = 'active', current_period_end = ?, stripe_mode = 'shopify' WHERE token = ?").run(at(12), scale);
+    sql.db.prepare("UPDATE projects SET comp_until = ?, comp_plan = 'custom' WHERE token = ?").run(at(30), pilot);
+    sql.db.prepare("UPDATE projects SET comp_until = ?, comp_plan = 'custom' WHERE token = ?").run(at(-1), over);
+    for (const [i, t] of [pilot, over].entries()) sql.db.prepare("INSERT INTO shopify_shops (shop, token, link, installed, updated) VALUES (?, ?, 'x', 'x', 'x')").run(`s${i}.myshopify.com`, t);
+    // what a deleted account left on an app that kept its private link: the app is on Free, and so is its history
+    const [left, given] = [await make("Left with a plan"), await make("Left with a grant")];
+    sql.db.prepare("UPDATE projects SET plan = 'pro', subscription_id = 'sub_1', subscription_status = 'active', current_period_end = ?, stripe_mode = 'live' WHERE token = ?").run(at(12), left);
+    sql.db.prepare("UPDATE projects SET comp_until = ?, comp_plan = 'custom' WHERE token = ?").run(at(30), given);
+    for (const t of [scale, pilot, over, none, left, given]) seed(sql, t, [1, 89, 91, 200, 364, 366]);
+    await planRetention(sql.api, now(), r2, "live");
+    for (const t of [scale, pilot]) expect(ages(sql, t)).toEqual([1, 89, 91, 200, 364]);
+    for (const t of [over, none, left, given]) expect(ages(sql, t)).toEqual([1, 89]);
+  });
+
+  it("a plan one app of an account has keeps the history of all its apps, as the dashboard shows it to all of them", async () => {
+    const { env, sql, r2 } = setup(LIVE);
+    const [one, two] = [await signedIn(env), await signedIn(env, "two@example.com")];
+    const [paid, sibling, other] = [await createApp(env, one.cookie, "Paid"), await createApp(env, one.cookie, "Sibling"), await createApp(env, two.cookie, "Other")];
+    sql.db.prepare("UPDATE projects SET plan = 'pro', subscription_id = 'sub_1', subscription_status = 'active', current_period_end = ?, stripe_mode = 'live' WHERE token = ?").run(new Date(now().getTime() + 12 * DAY).toISOString(), paid.token);
+    for (const a of [paid, sibling, other]) seed(sql, a.token, [1, 89, 91, 364, 366]);
+    await planRetention(sql.api, now(), r2, "live");
+    for (const a of [paid, sibling]) expect(ages(sql, a.token)).toEqual([1, 89, 91, 364]);
+    expect(ages(sql, other.token)).toEqual([1, 89]);
+  });
+
   it("a test-mode plan keeps data longer only while the key is a test key", () => {
     const at = now();
     for (const mode of ["live", null] as const) {
@@ -338,7 +368,8 @@ describe("retention by plan (the daily sweep)", () => {
       expect(l.tokens).toContain("(a.stripe_mode IS NULL OR a.stripe_mode <> 'test' OR ? = 'test')");
       expect(l.params[l.params.length - 1]).toBe(mode ?? "");
     }
-    expect(longRetention(at)!.tokens).not.toContain("stripe_mode");
+    // without a mode no plan is left out for being a test one; a store's own plan is still read by its 'shopify'
+    expect(longRetention(at)!.tokens).not.toContain("'test'");
   });
 
   it("export copies of a lapsed app go in rounds of 1000, and index rows past 367 days in one statement", async () => {

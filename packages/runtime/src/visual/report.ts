@@ -18,9 +18,10 @@ export function fold(drafts: Draft[]): (Draft & { folded?: number })[] {
     const k = d.key;
     const prev = byKey.get(k);
     if (!prev) {
-      byKey.set(k, { ...d, els: [...(d.els ?? (d.el ? [d.el] : []))] });
+      byKey.set(k, { ...d, els: [...(d.els ?? (d.el ? [d.el] : []))], ...(d.plan ? { plans: [d.plan] } : {}) });
       continue;
     }
+    if (d.plan) (prev.plans ??= []).push(d.plan);
     const els = prev.els ?? [];
     for (const e of d.els ?? (d.el ? [d.el] : [])) if (!els.includes(e)) els.push(e);
     prev.els = els;
