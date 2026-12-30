@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Fixed: a race's regression test counts page lines.** Explore compares page text as counts, so a product name the
+  page always shows once, on a card, and a stale search result showed a second time was "only in the failing run".
+  The test `genclass_explain` wrote then asserted that the page never shows that name, which the card alone broke:
+  the test stayed red after the fix. It now reads the counts the finding's evidence keeps (`textCounts`): a line the
+  page shows in both orders is asserted by how many times it is there (no more often than with responses in request
+  order; a line the failing order showed less often, no less often), and a line one side never shows is asserted by
+  presence as before. Found rehearsing the flow on the walkthrough's shop, covered by tests.
+- **Fixed: a race's title and report no longer say the baseline lacks a line it shows.** For the same reason the
+  finding read `it shows "Reading lamp", which the baseline does not` while the baseline showed that line once. The
+  title and the report's first line now name a line the other side never shows when there is one (`it shows "Real
+  wood desk", which the baseline does not`), and otherwise say how often each side shows it (`it shows "Reading lamp"
+  2 times, 1 in the baseline`). The lists under "page text only in this run" and in `genclass_explain` add the same
+  to such a line: `"Reading lamp" (2 times in this run, 1 in the baseline)`.
 - **Grok Build.** `genclass-mcp config grok`, the README's install section and `genclass_setup` (for a client whose
   name has "grok" in it) give the steps for Grok Build's terminal agent, the `grok` command: `grok mcp add genclass --
   npx -y @genclass/mcp@<version>`, or `[mcp_servers.genclass]` in `~/.grok/config.toml` (`.grok/config.toml` in a

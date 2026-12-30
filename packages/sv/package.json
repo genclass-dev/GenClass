@@ -20,9 +20,9 @@
     "stale-response",
     "duplicate-request"
   ],
+  "author": "GenClass, Inc. (https://genclass.dev)",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./package.json": "./package.json"
