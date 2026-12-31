@@ -23,6 +23,7 @@ export interface ShopRow {
   domain: string | null;
   settings: string;
   pushed: string | null;
+  /** What the app's old "Add to my GenClass account" link used (gone since 2026-12-30); cleared on an uninstall. */
   connect_hash: string | null;
   connect_expires: string | null;
   installed: string;
@@ -174,16 +175,4 @@ export async function markUninstalled(db: D1Like, shop: string, now: Date): Prom
  */
 export async function forgetShop(db: D1Like, shop: string): Promise<void> {
   await db.prepare("DELETE FROM shopify_shops WHERE shop = ?").bind(shop).run();
-}
-
-export async function setConnectCode(db: D1Like, shop: string, hash: string, expires: string, now: Date): Promise<void> {
-  await db.prepare("UPDATE shopify_shops SET connect_hash = ?, connect_expires = ?, updated = ? WHERE shop = ?").bind(hash, expires, now.toISOString(), shop).run();
-}
-
-export function shopByConnect(db: D1Like, hash: string): Promise<ShopRow | null> {
-  return db.prepare(`SELECT ${COLUMNS} FROM shopify_shops WHERE connect_hash = ?`).bind(hash).first<ShopRow>();
-}
-
-export async function clearConnect(db: D1Like, shop: string): Promise<void> {
-  await db.prepare("UPDATE shopify_shops SET connect_hash = NULL, connect_expires = NULL WHERE shop = ?").bind(shop).run();
 }

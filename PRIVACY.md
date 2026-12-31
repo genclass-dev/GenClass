@@ -379,12 +379,14 @@ comments on your own pull requests.
 
 GenClass for Shopify is an app a Shopify store installs from its Shopify admin. It puts the GenClass runtime on the
 store's pages through a theme app embed the store turns on, and shows the store's GenClass dashboard inside the admin.
-It needs no GenClass account and asks Shopify for no access scope.
+It needs no GenClass account and asks Shopify for one permission: to read products (`read_products`).
 
 **What we get from Shopify:** the store's myshopify.com address, its name and its primary domain, and an access token
-for the store's Admin API. With that token we only read the store's name and domain and write one setting of our own
-(an app metafield: the store's GenClass key and what the runtime should do). We cannot read the store's products,
-orders or customers. The token is encrypted at rest, expires within an hour (we renew it while the app is installed)
+for the store's Admin API. With that token we read the store's name and domain, read its products (title, address,
+status, picture, price and stock) to show them on the app's Home page beside what happened on each product's page, and
+write one setting of our own (an app metafield: the store's GenClass key and what the runtime should do). Products are
+read when the app is open and are not stored. We cannot change products, and we cannot read orders or customers. The
+token is encrypted at rest, expires within an hour (we renew it while the app is installed)
 and is deleted the moment the store uninstalls the app.
 
 **What the runtime sends from the store's pages** is what it sends from any site (sections above), to the store's own
@@ -399,9 +401,6 @@ it as text.
 **What we store:** for each store, its myshopify.com address, name and primary domain, the settings chosen in the app,
 the encrypted access token, and the store's GenClass app with its private dashboard link (encrypted). The store's
 dashboard data is kept like any app's (sections above).
-
-**Adding the store to a GenClass account** is optional: "Add to my GenClass account" opens genclass.dev with a link
-that works once, for 15 minutes. The store's app then belongs to that account, as when you claim any private dashboard.
 
 **Cluks in the app** is the same helper as on genclass.dev (section [Cluks](#cluks-the-dashboards-helper)), for the
 store. When the store's staff ask it something, their question, the earlier messages of that conversation (at most 10),

@@ -3,6 +3,7 @@
 // Customer Privacy API are fakes that record what was called.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { PRODUCT_SCOPE } from "../src/shopify/products.js";
 
 const ASSET = readFileSync(new URL("../../shopify-app/extensions/genclass/assets/genclass.js", import.meta.url), "utf8");
 const LIQUID = readFileSync(new URL("../../shopify-app/extensions/genclass/blocks/genclass.liquid", import.meta.url), "utf8");
@@ -88,9 +89,9 @@ describe("GenClass for Shopify: the embed and the app configuration", () => {
     expect(schema).toMatchObject({ name: "GenClass", target: "head" });
   });
 
-  it("declares genclass.dev as the storefront's only server, no scopes, and the compliance webhooks", () => {
+  it("declares genclass.dev as the storefront's only server, products as its one scope, and the compliance webhooks", () => {
     expect(TOML).toContain('allowed_sources = ["https://genclass.dev"]');
-    expect(TOML).toContain('scopes = ""');
+    expect(TOML).toContain(`scopes = "${PRODUCT_SCOPE}"`);
     expect(TOML).toContain('compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]');
     expect(TOML).toContain('application_url = "https://genclass.dev/shopify"');
     expect(TOML).toContain('api_version = "2026-10"');

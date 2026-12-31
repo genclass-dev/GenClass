@@ -65,7 +65,7 @@ describe("Cluks for Shopify stores (src/shopify/cluks.ts): the question", () => 
 });
 
 describe("Cluks for Shopify stores (src/shopify/cluks.ts): its proposals", () => {
-  const o = { shop: SHOP, settings: { ...SETTINGS }, recs: new Set(["r1"]), inAccount: false };
+  const o = { shop: SHOP, settings: { ...SETTINGS }, recs: new Set(["r1"]) };
   const calls = (...c: [string, unknown][]) => c.map(([name, a]) => ({ call_id: name, name, arguments: JSON.stringify(a) }));
 
   it("change_settings: only what changes, in words; nothing that is already so", () => {
@@ -88,10 +88,10 @@ describe("Cluks for Shopify stores (src/shopify/cluks.ts): its proposals", () =>
     expect(storeActionsFrom(calls(["open_shopify", { place: "checkout_settings" }]), o)[0]!.url).toBe(`https://${SHOP}/admin/settings/checkout`);
   });
 
-  it("developer_prompt, security_check, add_to_account; at most three; add_to_account not once the store is in an account", () => {
-    const out = storeActionsFrom(calls(["developer_prompt", { title: "Fix the double add", prompt: "In `assets/product-form.js` ..." }], ["developer_prompt", { title: "", prompt: "x" }], ["security_check", {}], ["add_to_account", {}], ["open_dashboard", { view: "problems" }]), o);
-    expect(out.map((a) => a.kind)).toEqual(["developer_prompt", "security_check", "add_to_account"]);
-    expect(storeActionsFrom(calls(["add_to_account", {}]), { ...o, inAccount: true })).toEqual([]);
+  it("developer_prompt, security_check; at most three; nothing that leads out of the app, even if the model asks", () => {
+    const out = storeActionsFrom(calls(["developer_prompt", { title: "Fix the double add", prompt: "In `assets/product-form.js` ..." }], ["developer_prompt", { title: "", prompt: "x" }], ["security_check", {}], ["add_to_account", {}], ["open_dashboard", { view: "problems" }], ["open_dashboard", { view: "heatmap" }]), o);
+    expect(out.map((a) => a.kind)).toEqual(["developer_prompt", "security_check", "open_dashboard"]);
+    expect(STORE_TOOLS.map((t) => t.name)).not.toContain("add_to_account");
   });
 });
 
@@ -138,6 +138,9 @@ describe("Cluks for Shopify stores (src/shopify/cluks.ts): the route", () => {
     expect(facts.genclass_plan.plans).toBeUndefined();
     expect(facts.genclass_plan.how_to_change).toBeUndefined();
     expect(system).toContain("GenClass for Shopify is free, unless genclass_plan shows this store");
+    // nothing is sold outside Shopify, not even a hint of it (App Store review of 2026-12-21)
+    expect(system).toContain("there is nothing to buy or upgrade");
+    expect(system).toContain("never offer an e-mail address for it");
     expect(system).not.toContain("the Plan page");
     expect(system).not.toContain("%PLAN%");
     // another store's token cannot ask about this one
@@ -247,9 +250,8 @@ describe("The account's Cluks knows which apps are Shopify stores (src/cluks.ts)
     const sh = fakeShopify();
     await open(w.env, sh);
     const a = await signedIn(w.env);
-    const j = (await (await api(w.env, sh, "POST", "/shopify/api/connect")).json()) as any;
-    const path = new URL(j.url).pathname;
-    expect((await call(w.env, "POST", `/api${path}`, { cookie: a.cookie, body: {} })).status).toBe(200);
+    // a store whose app joined an account while the app still offered it
+    w.sql.db.prepare("UPDATE projects SET account_id = ?, id = COALESCE(id, 'aaaaaaaaaaaaaaaa') WHERE token = (SELECT token FROM shopify_shops)").run(a.account.id);
     const m = model(sh);
     const r = await call(w.env, "POST", "/api/cluks", { cookie: a.cookie, body: { question: "What should I fix on my store?" }, fetch: m.f });
     expect(r.status).toBe(200);
@@ -279,7 +281,6 @@ describe("Cluks's panel in the Shopify admin (src/shopify/cluks-ui.ts)", () => {
     lastEvent: "2026-12-10T00:00:00.000Z",
     settings: { ...SETTINGS },
     activateUrl: `https://${SHOP}/admin/themes/current/editor?context=apps&activateAppId=k/genclass`,
-    accountUrl: null,
     origin: "https://genclass.dev",
     idToken: "tok",
     query: `?shop=${SHOP}&host=aG9zdA&embedded=1`,
