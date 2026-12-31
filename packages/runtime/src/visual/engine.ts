@@ -17,10 +17,10 @@
 
 import type { CheckFinding, CheckKind, Clock, VisualFixKind, VisualOptions, VisualSummary } from "../types.js";
 import type { VisualController, VisualHost } from "./host.js";
-import type { Ctx, Draft } from "./draft.js";
-import { DIALOG_SEL, fivePoints, INTERACTIVE_SEL, Reader, rootInfo, safeMatches, selectorOf, type Win } from "./measure.js";
+import type { Ctx, Draft, FixPlan } from "./draft.js";
+import { DIALOG_SEL, fivePoints, INTERACTIVE_SEL, parentOf, Reader, rootInfo, safeMatches, selectorOf, type Win } from "./measure.js";
 import { fold, toFinding } from "./report.js";
-import { CONTEXT_CHANGED, FIX_KINDS, Fixer } from "./fix.js";
+import { FIX_KINDS, Fixer, mayReturn } from "./fix.js";
 import { INVISIBLE_RATIO, parseColor } from "./math.js";
 import * as A from "./checks/assets.js";
 import * as T from "./checks/text.js";
@@ -90,6 +90,8 @@ const SESSION_WIDE = new Set<CheckKind>(["csp-blocked", "layout-shift"]);
 /** Resource timing entries the asset checks read (images, CSS-initiated requests, stylesheets). */
 const RES_TYPES = new Set(["img", "image", "input", "css", "link"]);
 const MO_OPTS: MutationObserverInit = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "src", "srcset", "width", "height", "open", "data-genclass-fix"] };
+/** Elements in view of one colour fix a re-measure hit-tests (in turn, all once one does not fit); the others get `behind`. */
+const REMEASURE = 5;
 /** Mutation records per second above which the observer rests for 5 s (an animation library writing styles every frame). */
 const MO_RATE = 3000;
 let engines = 0;
@@ -190,6 +192,9 @@ export class Visual implements VisualController {
   private chain: Promise<unknown> = Promise.resolve();
   private mo: MutationObserver | null = null;
   private dirty = new Set<Element>();
+  /** Text in view that something else was on top of when it was last read (at most 200), and whether a dialog went since. */
+  private covered = new Set<Element>();
+  private uncovered = false;
   private fullWanted = false;
   private dirtyTimer: unknown = null;
   private lastMut: number;
@@ -218,6 +223,9 @@ export class Visual implements VisualController {
   private mutWin = { start: 0, n: 0 };
   private moResting = false;
   private reverifyTimer: unknown = null;
+  private furtherTimer: unknown = null;
+  /** How often lookFurther had an element measured: text it cannot judge is not measured after every scroll. */
+  private looked = new WeakMap<Element, number>();
   private dialogSeen = new WeakSet<Element>();
   private dialogTries = new WeakMap<Element, number>();
   private dialogTimer: unknown = null;
@@ -259,7 +267,7 @@ export class Visual implements VisualController {
       note: (m, f, imp) => this.host.note(m, f, imp),
       warn: (m) => this.warn(m),
       quietly: (fn) => this.quietly(fn),
-      defer: (fn, ms) => void this.later(() => void this.idleWork(fn), ms),
+      defer: (work, ms) => void this.later(() => void this.slices(work()), ms),
       prefix: `${(hash32(`${host.seed}/${++engines}`) % 1679616).toString(36)}-`,
     });
     for (const e of early) this.onCsp(e as SecurityPolicyViolationEvent);
@@ -423,6 +431,8 @@ export class Visual implements VisualController {
       this.scrolls.push(e.timeStamp);
       this.onScroll();
     }, pas);
+    // capture: a container's own scroll event does not bubble
+    this.on(doc, "scroll", () => this.lookFurther(), cap);
     this.on(win, "hashchange", () => this.onAnchor(), pas);
     this.on(win, "popstate", () => this.checkRoute(), pas);
     this.on(win, "resize", () => this.onResize(), pas);
@@ -592,6 +602,20 @@ export class Visual implements VisualController {
     });
   }
 
+  /**
+   * Run a generator of page reads to its end in idle slices of budgetMs. For fix re-measures, which are never cut
+   * short: a pass that runs out of budget (`run`) may stop, a colour on the page must not stay unmeasured.
+   */
+  private async slices(gen: Generator<void>): Promise<void> {
+    let done = false;
+    while (!done && !this.dead)
+      await this.idleWork(() => {
+        const t0 = this.clock.now();
+        do done = !!gen.next().done;
+        while (!done && this.clock.now() - t0 < this.cfg.budgetMs);
+      });
+  }
+
   private visibleNow(): boolean {
     return this.doc.visibilityState !== "hidden" && !(this.doc as Document & { prerendering?: boolean }).prerendering;
   }
@@ -750,6 +774,9 @@ export class Visual implements VisualController {
       abstain: () => {
         this.stats.abstained++;
       },
+      covered: (el) => {
+        if (this.covered.size < 200) this.covered.add(el);
+      },
       on: (k) =>
         this.cfg.checks[k] && (this.tier === "full" || LIGHT.has(k)) && !ab.all && !(ab.colour && COLOUR.has(k)) && !(ab.text && TEXT.has(k)) && !(ab.layout && LAYOUT.has(k)),
       max: this.maxEl,
@@ -784,6 +811,7 @@ export class Visual implements VisualController {
     if (!body) return [];
     const full = !roots;
     const rts = roots ?? [body];
+    if (full) this.covered.clear();
     const r = this.reader();
     const ctx = this.ctx(r, ab);
     const drafts: Draft[] = [];
@@ -869,11 +897,14 @@ export class Visual implements VisualController {
       const key = SESSION_WIDE.has(d.kind) ? d.key : `${d.key}|${this.route}`;
       const known = this.reported.get(key);
       if (known) {
-        // a colour fix undone because its context changed (the item stopped being active, the scheme changed) may
-        // apply again when the same element is unreadable again (at most twice per finding and page)
-        if (d.plan && known.fix && !known.fix.applied && known.fix.reason === CONTEXT_CHANGED) {
+        // a colour fix that ended because its context changed (the item stopped being active, the scheme changed) or
+        // the app drew its elements again may apply again when they are unreadable (at most twice per finding and page)
+        if (d.plan?.type === "color" && known.fix && !known.fix.applied && mayReturn(known.fix.reason)) {
           this.maybeFix(d, known, key);
           if (known.fix?.applied) this.host.note(`[GenClass] Applied a CSS fix for check ${known.id} again: ${known.fix.css}.`, known, true);
+        } else if (known.fix?.applied && d.plan?.type === "color" && !this.fixGate(d.plan.kind, "")) {
+          // more elements of a repaired finding (scrolled into view, uncovered, added since): the same fix, no new report
+          this.fixer.cover(known, d.plans ?? []);
         }
         out.push(known);
         continue;
@@ -961,32 +992,43 @@ export class Visual implements VisualController {
       if (this.cfg.fix.has(plan.kind)) set(`Runtime fix: not applied (${why}).`);
       return;
     }
-    f.fix = this.fixer.apply(plan, f, key, () => this.verifyFix(d, true), plan.type === "color" ? () => this.verifyFix(d, false) : undefined);
+    const color = plan.type === "color";
+    f.fix = this.fixer.apply(plan, f, key, (p) => this.verifyFix(p, true), color ? (p, full) => this.verifyFix(p, false, full) : undefined);
+    if (color && f.fix.applied) {
+      this.fixer.cover(f, d.plans ?? []);
+      this.lookFurther(); // the visitor may have scrolled while the finding was being confirmed
+    }
     set(f.fix.applied ? `Runtime fix: applied (${f.fix.css}). Undo: GenClass.runtime.checks().find(c => c.id === "${f.id}").fix.undo()` : `Runtime fix: not applied (${f.fix.reason}).`);
   }
 
   /**
    * Re-measure a fix (VISUAL.md 11.2): the threshold must be cleared, else the fix is undone. A colour fix also needs
    * the background it was computed for, unchanged; `deep` (the check 50 ms after applying) also searches for a painted
-   * layer that hit testing skips, which the resolver cannot see.
+   * layer that hit testing skips, which the resolver cannot see. Text that cannot be hit-tested now (out of view,
+   * under a dialog), or that is not this time (`full` false), keeps the fix only while the backgrounds behind it are the
+   * ones it was last measured with: a theme or a hover may have changed them. null: only that was looked at.
    */
-  private verifyFix(d: Draft, deep: boolean): boolean {
-    const plan = d.plan!;
+  private verifyFix(plan: FixPlan, deep: boolean, full = true): boolean | null {
     const r = this.reader();
     if (plan.type === "color") {
       if (!plan.el.isConnected) return false;
-      // out of the viewport there is nothing to measure (hit testing finds no points there): the fix stays as it is
-      // until the element is back in view
-      const b = r.rect(plan.el);
-      if (!deep && (b.bottom <= 0 || b.top >= r.win.innerHeight || b.right <= 0 || b.left >= r.win.innerWidth)) return true;
+      const now = behind(r, plan.el);
+      const same = plan.behind === undefined || plan.behind === now;
+      if (!full || !r.inViewport(plan.el)) return same && null;
+      // a transition (the app's, or its `transition: color` running to the fix's own colour) is between two colours
+      if (r.animating(plan.el)) return same;
+      let under = false;
       // a re-measure, not a pass: its abstentions are not counted again
-      const ctx = { ...this.ctx(r), abstain: () => undefined };
+      const ctx = { ...this.ctx(r), abstain: () => undefined, covered: () => void (under = true) };
       // hit testing skips the text while pointer-events: none reaches it (a click block on body): a re-measure then
       // finds no points, which is no evidence the background changed, so the fix stays until a measure says so
-      if (!deep && r.cs(plan.el).pointerEvents === "none") return true;
+      if (!deep && r.cs(plan.el).pointerEvents === "none") return same;
       const read = T.readContrast(ctx, r, plan.el, rootInfo(r));
+      if (under) return same;
       if (!read || read.v.verdict === "unknown" || read.v.ratio < plan.target || !nearColor(read.v.bg, plan.bg)) return false;
-      return !deep || !T.hiddenLayer(ctx, r, plan.el, read.input);
+      if (deep && T.hiddenLayer(ctx, r, plan.el, read.input)) return false;
+      plan.behind = now;
+      return true;
     }
     const s = r.cs(plan.el);
     return plan.kind === "pointer-events-leak" ? s.pointerEvents !== "none" : s.overflowY !== "hidden" && s.overflowY !== "clip";
@@ -998,8 +1040,46 @@ export class Visual implements VisualController {
     this.cancel(this.reverifyTimer);
     this.reverifyTimer = this.later(() => {
       this.reverifyTimer = null;
-      void this.idleWork(() => this.fixer.reverify());
+      void this.slices(this.fixer.reverify(REMEASURE));
     }, 300);
+  }
+
+  /**
+   * VISUAL.md 3.8: a pass measures the text in view. Once scrolling pauses, elements that a repaired finding's selector
+   * matches, now in view and not known to read fine, are measured by a pass of their own (at most 3 times each): the
+   * same two measurements as the first ones, and then the same fix. Before that, fixed elements that came back into
+   * view are re-measured: a theme may have changed while they were out of it.
+   */
+  private lookFurther(): void {
+    if (this.dead || !this.fixer.colour) return;
+    this.cancel(this.furtherTimer);
+    this.furtherTimer = this.later(() => {
+      this.furtherTimer = null;
+      if (!this.live() || this.overSession()) return;
+      void this.enqueue(async () => {
+        const found: Element[] = [];
+        await this.slices(this.fixer.reverify(REMEASURE));
+        await this.slices(this.unmeasured(found));
+        return found.length ? this.pass(outermost(found)) : [];
+      });
+    }, 300);
+  }
+
+  private *unmeasured(out: Element[]): Generator<void> {
+    const r = this.reader();
+    const sels = new Set([...this.reported.values()].filter((f) => f.kind === "text-invisible" && f.fix?.applied).map((f) => f.selector));
+    for (const sel of sels) {
+      for (const el of this.doc.querySelectorAll(sel)) {
+        const n = this.looked.get(el) ?? 0;
+        // n: what a pass found fine before the fix may have been under another theme, so it is looked at once
+        if (n >= 3 || el.hasAttribute("data-genclass-fix") || (n && (this.rest.get(el) ?? 0) >= INVISIBLE_RATIO)) continue;
+        if (r.inViewport(el)) {
+          this.looked.set(el, n + 1);
+          if (out.push(el) >= 200) return;
+        }
+        yield;
+      }
+    }
   }
 
   /** Mode, enabled, breaker, pause: when fixes are no longer allowed, every fix is undone. */
@@ -1070,9 +1150,13 @@ export class Visual implements VisualController {
           if (safeMatches(e, DIALOG_SEL) || e.querySelector?.(DIALOG_SEL)) dialogs = true;
         }
         if (m.addedNodes.length && [...m.addedNodes].some((n) => n.nodeType === 3)) this.dirty.add(el);
+        // a dialog taken away: what it covered can be measured now (it may have been closed all along, so this says
+        // nothing about who holds a scroll lock)
+        if (this.covered.size && !this.uncovered)
+          this.uncovered = [...m.removedNodes].some((n) => n.nodeType === 1 && (safeMatches(n as Element, DIALOG_SEL) || !!(n as Element).querySelector(DIALOG_SEL)));
       } else {
         this.dirty.add(el);
-        if (m.type === "attributes" && safeMatches(el, DIALOG_SEL)) dialogs = true;
+        if (m.type === "attributes" && safeMatches(el, DIALOG_SEL)) dialogs = this.uncovered = true;
       }
     }
     if (!counted) return;
@@ -1111,6 +1195,13 @@ export class Visual implements VisualController {
       return;
     }
     const now = this.clock.now();
+    if (this.uncovered) {
+      // text under a dialog was skipped, not judged: measure it now, not at the next full pass
+      this.uncovered = false;
+      const under = [...this.covered].filter((e) => e.isConnected);
+      this.covered.clear();
+      if (under.length) void this.enqueue(() => this.pass(outermost(under)));
+    }
     if (this.fullWanted) {
       if (now - this.lastFull < 30_000) {
         this.scheduleDirty(30_000 - (now - this.lastFull));
@@ -1124,7 +1215,7 @@ export class Visual implements VisualController {
     const roots = [...this.dirty].filter((e) => e.isConnected);
     this.dirty.clear();
     if (!roots.length) return;
-    const top = roots.filter((e) => !roots.some((o) => o !== e && o.contains(e)));
+    const top = outermost(roots);
     if (top.length > 50) {
       this.requestFull();
       return;
@@ -1532,7 +1623,7 @@ export class Visual implements VisualController {
   private periodicRead(): void {
     if (!this.live() || !this.visibleNow()) return;
     this.fixer.checkSheet();
-    if (this.fixer.colour) this.fixer.reverify();
+    if (this.fixer.colour) void this.slices(this.fixer.reverify(REMEASURE));
     const r = this.reader();
     const ctx = this.ctx(r);
     const l = I.lockRead(r);
@@ -1676,6 +1767,22 @@ export class Visual implements VisualController {
 function nearColor(c: [number, number, number, number], hex: string): boolean {
   const h = parseColor(hex);
   return !!h && Math.abs(c[0] - h[0]) <= 2 && Math.abs(c[1] - h[1]) <= 2 && Math.abs(c[2] - h[2]) <= 2;
+}
+
+/** The background colours behind an element by computed style, up to its first opaque ancestor, and which have an image. */
+function behind(r: Reader, el: Element): string {
+  let out = "";
+  for (let x: Element | null = el; x; x = parentOf(x)) {
+    const s = r.cs(x);
+    out += `${s.backgroundColor}${s.backgroundImage === "none" ? "" : " image"};`;
+    if ((parseColor(s.backgroundColor)?.[3] ?? 0) >= 1) break;
+  }
+  return out;
+}
+
+/** The elements that are not inside another one of the list. */
+function outermost(els: Element[]): Element[] {
+  return els.filter((e) => !els.some((o) => o !== e && o.contains(e)));
 }
 
 /** The longest transition for color or background-color (or all), duration plus delay, in ms. */

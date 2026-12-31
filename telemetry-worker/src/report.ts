@@ -35,11 +35,12 @@
 //   alerts and good-news emails too, and the alerts setting covers both; stopped from an email's link, only a new
 //   confirmation from that mailbox starts them again. At most REPORT_DAILY_CAP emails an account a day, everything
 //   included; an alert is sent once a day per app and rule, a good-news email once a day per account.
-// - A scheduled report with nothing measured in it (no app has sent data yet, and every item is a setup step) is a
-//   setup reminder, and reminders taper off: at most three in the eight days after the account's last setup step
-//   (the account or its newest app was made), at least 60 hours apart, then none until an app sends data or another
-//   setup step is taken (setupOnly, setupReminderDue). The same email every day to someone who has not set up is what
-//   inboxes learn to file as spam, and that costs the accounts with real reports their inbox too (2026-12-11).
+// - A scheduled report with nothing measured in it (no app has sent data yet, and every item is a setup step or a new
+//   browser sign-in) is a setup reminder, laid out as one (src/report-email.ts), and reminders taper off: at most
+//   three in the eight days after the account's last setup step (the account or its newest app was made), at least
+//   60 hours apart, then none until an app sends data or another setup step is taken (setupOnly, setupReminderDue).
+//   The same email every day to someone who has not set up is what inboxes learn to file as spam, and that costs the
+//   accounts with real reports their inbox too (2026-12-11).
 // - The sweep never throws into the cron: each account's report runs in its own try/catch. Without the EMAIL binding
 //   or the database nothing is sent (a self-hosted collector).
 
@@ -51,7 +52,7 @@ import { dayKey, PROJECT_COLUMNS, stats, stripAnalytics, stripProblems, type D1L
 import { impactOf, impactRank, onMoneyPage, RAGE_FEW, URGENT, urgent, type Impact } from "./impact.js";
 import { backgroundShare, fitting, type ModelCaller } from "./model-budget.js";
 import { NAMES_ARE_DATA, pageName, quotedText, shortPage, UNKNOWN_KIND } from "./names.mjs";
-import { accountProjectsAccess, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, pays, pickRange, priceText, problemsLock, RANGE_DAYS, viewRanges, type Access } from "./plans.js";
+import { accountProjectsAccess, firstPaidWith, firstPlanWith, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, pays, pickRange, offerText, problemsLock, RANGE_DAYS, viewRanges, type Access } from "./plans.js";
 import { agentPrompt, MCP_PKG } from "./pages.js";
 import { mailOf } from "./report-confirm.js";
 import { sameSignature, signLink } from "./report-links.js";
@@ -119,7 +120,7 @@ export function nextSlot(now: Date, every: Every): string | null {
 
 /** The period a report on this schedule covers, before the plan's own limit (pickRange). */
 export const RANGE_OF: Record<Exclude<Every, "off">, Range> = { hourly: "24h", daily: "24h", weekly: "7d", monthly: "30d" };
-const PERIOD_WORDS: Record<Range, string> = { "24h": "the last 24 hours", "7d": "the last 7 days", "30d": "the last 30 days", "90d": "the last 90 days", "1y": "the last year" };
+const PERIOD_WORDS: Record<Range, string> = { "24h": "the last 24 hours", "7d": "the last 7 days", "30d": "the last 30 days", "90d": "the last 90 days", "180d": "the last 180 days", "1y": "the last year" };
 
 // --------------------------------------------------------------------------------------------- what kinds mean
 
@@ -1022,6 +1023,8 @@ export interface BuildOptions {
   /** Ask the model for the summary (an hourly report does so at most every MODEL_EVERY_MS). */
   model: boolean;
   fetch: Fetch;
+  /** Apps (project ids) that must be in it, whatever their age: an alert's own, when the account has more than MAX_APPS. */
+  must?: ReadonlySet<string>;
 }
 
 /**
@@ -1035,7 +1038,9 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
   const origin = originOf(env);
   const every = everyOf(a.report_every);
   const now = o.now;
-  const access = (await accountProjectsAccess(db, a.id, env, now)).slice(0, MAX_APPS);
+  const all = await accountProjectsAccess(db, a.id, env, now);
+  const must = (x: (typeof all)[number]): boolean => !!x.row.id && !!o.must?.has(x.row.id);
+  const access = (all.length > MAX_APPS && o.must ? [...all.filter(must), ...all.filter((x) => !must(x))] : all).slice(0, MAX_APPS);
   const ids = access.map((x) => x.row.id);
   const projects = ids.length ? await rowsOf<Project>(db, `SELECT ${PROJECT_COLUMNS} FROM projects WHERE id IN (${ids.map(() => "?").join(", ")})`, ...ids) : [];
   const byId = new Map(projects.map((p) => [p.id, p]));
@@ -1143,7 +1148,7 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
     designs: shownDesigns,
     designsHidden: designsAll.length - shownDesigns.length,
     showcase: showcaseFor(now),
-    upgrade: freeApp && lock ? { plan: lock.name, trialDays: lock.trial_days ?? null, price: priceText(lock), url: `${origin}/account/billing?project=${encodeURIComponent(freeApp.app.id)}` } : null,
+    upgrade: freeApp && lock ? { plan: lock.name, trialDays: lock.trial_days ?? null, price: offerText(lock), url: `${origin}/account/billing?project=${encodeURIComponent(freeApp.app.id)}` } : null,
     links: await emailLinks(env, a.id, origin),
     promptLinks: {},
   };
@@ -1182,11 +1187,11 @@ export const measuredApps = (r: Report): AppReport[] => r.apps.filter((x) => !!x
 
 /**
  * Whether a report has nothing measured to say: no app has sent data, and every item is a setup step ("add your first
- * app", "no page has reported yet", "connect GitHub"). Such a report is a setup reminder. A sign-in or another account
- * event listed in it makes it a report again. Pure.
+ * app", "no page has reported yet", "connect GitHub") or a new browser sign-in, which signing up is itself. Such a
+ * report is a setup reminder. A new terminal, passkey or password makes it a report again, sent on its day. Pure.
  */
 export function setupOnly(r: Report): boolean {
-  return !measuredApps(r).length && r.items.every((i) => i.section === "setup");
+  return !measuredApps(r).length && r.items.every((i) => i.section === "setup" || i.rule === "account:web");
 }
 
 /**

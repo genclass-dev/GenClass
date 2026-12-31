@@ -42,7 +42,7 @@ Decisions that compare a late response with newer data already in your state nee
 | mode | import | what it does |
 |---|---|---|
 | observe (default) | `@genclass/runtime/auto` | reports what it finds; never holds, drops or changes anything |
-| guard | `@genclass/runtime/auto/guard` | also prevents failures with small, reversible actions (reuse a duplicate's result, back off) when its model is confident |
+| guard | `@genclass/runtime/auto/guard` | also prevents failures with small, reversible actions (drop a stale response, reuse a duplicate's result) when its model is confident |
 | heal (experimental) | `@genclass/runtime/auto/heal` | also retries, serves cached data, blocks a runaway request |
 
 Start in observe, watch the console for a while on real traffic, then switch the import to `/auto/guard`. Every action
@@ -64,7 +64,7 @@ if (isDevMode()) import("@genclass/runtime/devtools").then((d) => d.mountDevtool
 
 - For one page load: add `?genclass=off` to the URL (nothing is installed).
 - For a browser: `localStorage.genclass = "off"`.
-- For good: remove the import (or run `npx @genclass/runtime remove`).
+- For good: remove the import and run `npm uninstall @genclass/runtime`.
 
 ## Privacy
 

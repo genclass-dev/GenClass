@@ -10,10 +10,10 @@
 //   ask when it does not connect (src/help.ts): Discord, then the support address.
 // - Every way turns Live Watch on (the owner, 2026-12-23), and the card says so, with the privacy page and the way off.
 // - Every way but Shopify's starts in observe (it reports and changes nothing), and the card says so; before 2026-12-23
-//   the prompt and the command started in heal without a word of it, and the script tag did not. "is connected" says it
-//   only reports for now and leads to live fixing in one short line, which opens the app's Connect window. Short on
-//   purpose (the owner, 2026-12-23: too much text), and never a promise that a fix can be undone: a request that was
-//   held back or merged cannot be.
+//   the prompt and the command started in heal without a word of it, and the script tag did not. "is connected" says a
+//   new setup only reports (Shopify's fixes from the start), leads to live fixing in the app's Connect window, and says
+//   to keep payment requests on report only. Short on purpose (the owner, 2026-12-23: too much text), and never a
+//   promise that a fix can be undone: a request that was held back or merged cannot be.
 // - The scripts only switch tabs and rewrite the wait line; the pages' own polls decide when the app is live.
 // - The Shopify way (until GenClass for Shopify is listed, src/shopify/pages.ts landingPage) is two lines for the
 //   theme: requests.ignore for Shopify's own background calls (metrics, logs, analytics beacons, which are slow by
@@ -112,9 +112,10 @@ export interface WaysView {
  * The three steps of the setup, the one the person is on lifted out: on Get started, and over the card on the app's own
  * dashboard while it waits (step 2 there: the app has a name and no visit yet).
  */
-export function setupRail(step: 1 | 2 | 3): string {
+export function setupRail(step: 1 | 2 | 3, installed = false): string {
+  const at = step === 2 && installed ? 3 : step;
   return `<ol class="wz-rail gl pill" aria-label="Setup">${["Name your app", "Add GenClass", "See your first visit"].map((t, i) => {
-    const k = i + 1 < step || step === 3 ? "done" : i + 1 === step ? "now" : "todo";
+    const k = i + 1 < at || step === 3 ? "done" : i + 1 === at ? "now" : "todo";
     return `<li class="${k}"${k === "now" ? ' aria-current="step"' : ""}><span class="wz-n" aria-hidden="true">${k === "done" ? "✔" : i + 1}</span><span>${t}</span></li>`;
   }).join("")}</ol>`;
 }
@@ -130,7 +131,7 @@ export const WAIT_WHY_MS = 120_000;
 function waitWhy(appId: string | null): string {
   return `<div class="wz-why" id="wz-why"${appId ? ` data-wait="${esc(appId)}"` : ""} hidden><b>Nothing yet? Check these:</b><ul>
 <li id="wz-gpc" hidden>This browser tells sites not to share your data (Global Privacy Control), so GenClass sends nothing from it. Open your site in another browser.</li>
-<li>Your change is published. Visits on localhost are not sent.</li>
+<li>Your change is published. Visits on localhost are not sent. Want to try it on your own computer first? Add <code>telemetry: true</code> next to the token in <code>genclass.config</code>, or put <code>&lt;script&gt;window.GENCLASS_CONFIG = { telemetry: true }&lt;/script&gt;</code> before the script tag. Your own visit then counts as the first one. Take it out before you publish.</li>
 <li>No ad blocker is on when you open your live site. Your phone is a quick way to check.</li>
 </ul></div>`;
 }
@@ -158,7 +159,8 @@ export function connectWays(v: WaysView): string {
 <div class="wz-panel" role="tabpanel" id="wz-p-cli" aria-labelledby="wz-t-cli" hidden>
 <p>In your app's folder, run:</p>
 ${line("wz-cmd", command, `the command that connects ${v.name}`)}
-<p class="wz-fine">It finds your framework and adds GenClass. Then publish the change: visits from localhost are not sent. <code>npx ${esc(RUNTIME_PKG)} remove</code> undoes it.</p>
+<p class="wz-fine">It finds your framework and adds GenClass. Then publish the change. <code>npx ${esc(RUNTIME_PKG)} remove</code> undoes it.</p>
+<p class="wz-fine">Want to try it on your own computer first? Add <code>telemetry: true</code> next to the token in <code>genclass.config</code>. Your own visit then counts as the first one. Take it out before you publish.</p>
 </div>
 <div class="wz-panel" role="tabpanel" id="wz-p-tag" aria-labelledby="wz-t-tag" hidden>
 <p>Paste this into your site's <code>&lt;head&gt;</code>, on every page, then publish it.</p>
@@ -169,7 +171,7 @@ ${shopifySteps(v.token, "wz-shop")}
 </div>
 </div>
 <div class="wz-fine wz-mode"><p><span class="wz-first">At first GenClass only watches.</span> Live Watch comes on and records visits, with what people type hidden. Say so in your privacy page.</p>
-<details><summary>About recordings</summary><p>Visits from the EU, the UK, Switzerland and Quebec are never recorded. To turn Live Watch off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p></details></div>
+<details><summary>About recordings</summary><p>Visits from the EU, the EEA, the UK, Switzerland and Quebec are never recorded. To turn Live Watch off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.</p></details></div>
 <button class="vb-ways" type="button" data-vibe data-allways>No AI? Three other ways</button>
 </section>
 <section class="wz wz-wait${v.install ? " inst" : ""}${gl}" id="wz-wait"${v.appId ? ` data-app="${esc(v.appId)}"` : ""} aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">${esc(w.title)}</h2><p id="wz-wt" role="status">${esc(w.text)}</p>${waitWhy(v.appId)}<p>${helpLine("Not connecting?")}</p></div></section>${v.after ?? ""}`;

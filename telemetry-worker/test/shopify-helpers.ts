@@ -39,11 +39,14 @@ export interface FakeShopify {
   queries: string[];
   cdn: string[];
   billing: FakeBilling;
+  /** The store's products (Shopify's Product, by handle), newest first, and the variables each products query sent. */
+  products: Record<string, any>[];
+  asked: Record<string, any>[];
 }
 
 /** Shopify's token endpoint and Admin GraphQL, and jsDelivr for the mirror. */
-export function fakeShopify(o: { expiresIn?: number; deny?: boolean } = {}): FakeShopify {
-  const s: FakeShopify = { exchanges: [], metafields: [], queries: [], cdn: [], billing: { active: [], all: [], dev: false, created: [], cancelled: [] }, fetch: async () => new Response("", { status: 500 }) };
+export function fakeShopify(o: { expiresIn?: number; deny?: boolean; scope?: string } = {}): FakeShopify {
+  const s: FakeShopify = { exchanges: [], metafields: [], queries: [], cdn: [], billing: { active: [], all: [], dev: false, created: [], cancelled: [] }, products: [], asked: [], fetch: async () => new Response("", { status: 500 }) };
   let n = 0;
   s.fetch = async (input: string, init?: RequestInit) => {
     const u = new URL(input);
@@ -57,7 +60,7 @@ export function fakeShopify(o: { expiresIn?: number; deny?: boolean } = {}): Fak
       s.exchanges.push(p);
       if (o.deny) return new Response(JSON.stringify({ error: "invalid_subject_token" }), { status: 400 });
       n++;
-      return new Response(JSON.stringify({ access_token: `shpat_${n}`, scope: "", expires_in: o.expiresIn ?? 3600, refresh_token: `shprt_${n}`, refresh_token_expires_in: 7776000 }), { status: 200 });
+      return new Response(JSON.stringify({ access_token: `shpat_${n}`, scope: o.scope ?? "read_products", expires_in: o.expiresIn ?? 3600, refresh_token: `shprt_${n}`, refresh_token_expires_in: 7776000 }), { status: 200 });
     }
     if (u.pathname === "/admin/api/2026-10/graphql.json") {
       expect((init?.headers as Record<string, string>)["x-shopify-access-token"]).toMatch(/^shpat_/);
@@ -69,6 +72,14 @@ export function fakeShopify(o: { expiresIn?: number; deny?: boolean } = {}): Fak
       if (b.query.includes("GenClassConfig")) {
         s.metafields.push(JSON.parse(b.variables.m![0]!.value));
         return Response.json({ data: { metafieldsSet: { userErrors: [] } } });
+      }
+      if (b.query.includes("GenClassProducts")) {
+        const vars = b.variables as Record<string, any>;
+        s.asked.push(vars);
+        if ((o.scope ?? "read_products") !== "read_products") return Response.json({ errors: [{ message: "Access denied for products field. Required access: `read_products` access scope.", extensions: { code: "ACCESS_DENIED" } }] });
+        const named = Object.fromEntries(Object.keys(vars).filter((k) => /^h\d+$/.test(k)).map((k) => [k, s.products.find((x) => x.handle === vars[k]) ?? null]));
+        const active = s.products.filter((x) => x.status === "ACTIVE");
+        return Response.json({ data: { products: { nodes: active.slice(0, vars.n) }, productsCount: { count: active.length }, ...named } });
       }
       const bl = s.billing;
       const v = b.variables as Record<string, any>;
@@ -113,5 +124,21 @@ export function activeSub(name: string, o: { id?: string; yearly?: boolean; test
     createdAt: o.createdAt ?? now().toISOString(),
     currentPeriodEnd: o.currentPeriodEnd ?? null,
     lineItems: [{ plan: { pricingDetails: { __typename: "AppRecurringPricing", interval: o.yearly ? "ANNUAL" : "EVERY_30_DAYS" } } }],
+  };
+}
+
+/** A product as Shopify's Admin API answers it. */
+export function product(n: number, handle: string, over: Record<string, unknown> = {}) {
+  return {
+    id: `gid://shopify/Product/${n}`,
+    title: handle.split("-").map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(" "),
+    handle,
+    status: "ACTIVE",
+    totalInventory: 5,
+    tracksInventory: true,
+    isGiftCard: false,
+    featuredMedia: { preview: { image: { url: `https://cdn.shopify.com/s/files/1/${n}.png?v=1` } } },
+    priceRangeV2: { minVariantPrice: { amount: "49.95", currencyCode: "CAD" } },
+    ...over,
   };
 }

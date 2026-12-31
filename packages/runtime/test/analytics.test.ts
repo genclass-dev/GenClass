@@ -390,6 +390,20 @@ describe("interaction analytics: what a page view records (ANALYTICS.md section 
     setVisibility("hidden");
     expect(ix(transport)).toEqual([expect.objectContaining({ view: 1, start: true, clicks: { "button#b": 1 } })]);
   });
+
+  it("stop() also drops the events already queued and not sent (a route change queued the view's event)", async () => {
+    document.body.innerHTML = `<button id="b">B</button>`;
+    const { clock, transport, rt: r, client } = await arun({ nav: true });
+    fire($("b"), "click");
+    window.history.pushState({}, "", "/privacy");
+    await clock.advance(10);
+    expect((client as unknown as { queue: Ev[] }).queue.some((e) => e.t === "interactions")).toBe(true);
+    r.analytics!.stop();
+    await clock.advance(60_000);
+    setVisibility("hidden");
+    expect(ix(transport)).toHaveLength(0);
+    expect(transport.sent.length).toBeGreaterThan(0);
+  });
 });
 
 describe("interaction analytics: navigation paths (ANALYTICS.md section 11)", () => {
