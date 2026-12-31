@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **`genclass doctor`: is GenClass set up correctly in this project, and how to fix what is not.** It reads the app's files
+  for what keeps a setup from working on the live site: the package missing or behind, GenClass never started, started
+  late, twice or before its options, a script tag with no fixed version, a key that only this computer has, a
+  Content-Security-Policy that blocks it, an old version pinned for the coding agent. `--fix` puts GenClass's own marked
+  lines right, shown first, and leaves a line alone that holds anything else. No account needed. The exit code is 1 only
+  when something is certainly broken. What the command cannot follow is something to look at, with exit code 0.
+- **`genclass privacy`: what your setup sends from your visitors' browsers, to whom, what is kept and for how long.** For
+  writing your privacy page: each part that is on, how to turn it off, what stays in the browser and how a visitor is left
+  out. A part is off only when every place that starts GenClass certainly gets the option that turns it off before it runs.
+  Anything else is not read, with the file and the reason. A key that was not found turns nothing off. Visitor analytics
+  and recordings that your code may start later are off at the start, with the file and line. No account needed, nothing
+  sent.
 - **Grok Build is one of the agents the command starts** (`grok`, the terminal agent of the product that was Cursor):
   `genclass fix`, `fix <address>` and `suggest` start it when its command is installed, and `--agent grok` picks it,
   with the prompt as its one argument, as its docs show (docs.grok.com/build, read 2026-12-17; not run: there was no

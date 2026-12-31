@@ -12,6 +12,7 @@
 //   `recordings`, `recording`, `live` and `heatmap` are Live Watch, Recordings and the Heatmap in the terminal (watch.mjs);
 //   `brief` puts what goes wrong into one list with the code behind each (brief.mjs), and
 //   `sessions` reads every recorded visit at once (sessions.mjs), and `logout` deletes what it kept on this machine.
+//   `doctor` (doctor.mjs) and `privacy` (privacy.mjs) read this project's files, with no account.
 // - Every command works with a free account since genclass.dev's plans.json version 10 (2026-12-04); plans differ in
 //   apps, history, model runs and team. SETUP_COMMANDS need only the sign-in (paywall.mjs requireSignIn), and every
 //   other command but FREE_COMMANDS passes paywall.mjs requirePro first (signed out: the sign-in, free; then the
@@ -41,6 +42,8 @@ const HELP = [
     ["npx genclass setup", "the guided setup, any time, to add or change a part (--yes: no questions, for a coding agent; --no-analytics, --no-watch: add GenClass without visitor analytics or without Live Watch, which are on otherwise)"],
     ["npx genclass onboard <code>", "the whole setup in one go, with the code from Get started on genclass.dev, which shows each step as it runs"],
     ["npx genclass status", "what is done, what is next (--all: every part; --json)"],
+    ["npx genclass doctor", "is GenClass set up correctly in this project, and how to fix what is not. No account needed (--fix: put GenClass's own lines right, shown first; --yes, --json)"],
+    ["npx genclass privacy", "what your setup sends from your visitors' browsers, to whom, what is kept and for how long. No account needed (--all: every field; --json)"],
   ]],
   ["See", [
     ["npx genclass brief", "what goes wrong on your live site, the worst first, with the file and line behind each one: where a coding agent starts (brief 1: one in full, with what the visitor did; brief /page; --since <commit or day>: is it gone since the fix; --range, --all, --json)"],
@@ -135,10 +138,10 @@ export function usageOf(cmd, cols = width()) {
   return [...rows.flatMap(([line, what]) => [`  ${line}`, ...wrap(what, w - 6).map((l) => `      ${l}`)]), "", ...wrap("Options: --app <name>  --range 24h|7d|30d|90d|180d|1y  --all  --json  --cwd <dir>. Every command: npx genclass help", w - 2).map((l) => `  ${l}`)].join("\n");
 }
 
-const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", "no-watch": "noWatch", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy" };
+const BOOL = { yes: "yes", y: "yes", json: "json", "no-browser": "noBrowser", "no-model": "noModel", "no-analytics": "noAnalytics", "no-watch": "noWatch", all: "all", help: "help", h: "help", version: "version", v: "version", open: "open", print: "print", copy: "copy", fix: "fix" };
 const VALUE = { cwd: "cwd", url: "url", app: "app", range: "range", from: "from", to: "to", format: "format", out: "out", agent: "agent", user: "user", "login-page": "loginPage", device: "device", "max-requests": "maxRequests", concurrency: "concurrency", "gap-ms": "gapMs", "allow-writes": "allowWrites", page: "page", place: "place", clicked: "clicked", with: "with", "min-clicks": "minClicks", only: "only", skip: "skip", since: "since" };
 /** Flags only one command takes: given to another, they are an unknown option there. */
-const ONLY = { maxRequests: ["suggest", "--max-requests"], concurrency: ["suggest", "--concurrency"], gapMs: ["suggest", "--gap-ms"], allowWrites: ["site", "--allow-writes"], page: ["sessions", "--page"], place: ["sessions", "--place"], clicked: ["sessions", "--clicked"], with: ["sessions", "--with"], minClicks: ["sessions", "--min-clicks"], only: ["sessions", "--only"], skip: ["sessions brief", "--skip"], since: ["brief", "--since"] };
+const ONLY = { maxRequests: ["suggest", "--max-requests"], concurrency: ["suggest", "--concurrency"], gapMs: ["suggest", "--gap-ms"], allowWrites: ["site", "--allow-writes"], page: ["sessions", "--page"], place: ["sessions", "--place"], clicked: ["sessions", "--clicked"], with: ["sessions", "--with"], minClicks: ["sessions", "--min-clicks"], only: ["sessions", "--only"], skip: ["sessions brief", "--skip"], since: ["brief", "--since"], fix: ["doctor", "--fix"] };
 
 /** The flags this file knows, and what is left ({ o, rest }); an unknown flag stays in `rest` for the command it is for. */
 export function parseArgs(argv) {
@@ -450,6 +453,9 @@ export async function run(argv, ctx = {}) {
   if (cmd === "site") return upsold((await import("./site.mjs")).site({ ...o, what: words[0] }));
   if (["apps", "plan", "team", "connections", "funnels", "profile", "upgrade"].includes(cmd)) return upsold((await import("./manage.mjs"))[cmd]({ ...o, args: words }), ["apps", "connections", "funnels"].includes(cmd));
   if (cmd === "export") return (await import("./manage.mjs")).exportEvents(o);
+  // read from the files here: no account, no plan (doctor.mjs, privacy.mjs)
+  if (cmd === "doctor") return (await import("./doctor.mjs")).doctor(o);
+  if (cmd === "privacy") return (await import("./privacy.mjs")).privacy(o);
   const { setup, status } = await import("./setup.mjs");
   if (cmd === "status") return status(o);
   if (cmd === "setup" || cmd === null) {
@@ -585,8 +591,8 @@ async function privateLinkHere(cwd) {
   }
 }
 
-/** The commands that never ask whether the command runs for the account: signing in and out, the plan itself, where things stand, help, the version, and taking GenClass out. */
-export const FREE_COMMANDS = ["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version", "wrapped"];
+/** The commands that never ask whether the command runs for the account: signing in and out, the plan itself, where things stand, help, the version, taking GenClass out, and what doctor and privacy read in the files here. */
+export const FREE_COMMANDS = ["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version", "wrapped", "doctor", "privacy"];
 
 /**
  * The setup's commands: they need the sign-in, not Pro (the owner's call, 2026-11-24: set the app up first, start
@@ -598,7 +604,7 @@ export const SETUP_COMMANDS = ["setup", "init", "connect", "apps", "onboard"];
 /** Every command, for the "did you mean" of a mistyped one. */
 export const COMMANDS = [
   "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "sessions", "brief", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
-  "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version", "wrapped",
+  "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version", "wrapped", "doctor", "privacy",
 ];
 
 /** The command a mistyped one is closest to (at most two edits away), or null. */
