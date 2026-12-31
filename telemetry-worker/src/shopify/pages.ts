@@ -533,14 +533,13 @@ const HOME_JS = `
         w.appendChild(a);
         var facts = [];
         if (p.price) facts.push(money(p.price));
-        if (p.stock !== null) facts.push(p.stock > 0 ? Number(p.stock).toLocaleString() + " in stock" : "Sold out");
-        if (!p.online) facts.push("Not on your online store");
+        if (p.stock !== null) facts.push(Math.max(0, Number(p.stock)).toLocaleString() + " in stock");
         facts.push(p.loads === null ? "Visits not counted on their own" : p.loads ? many(p.loads, "page load") : "No visits this week");
         w.appendChild(gcEl("span", null, facts.join(" \u00b7 ")));
         li.appendChild(im); li.appendChild(w);
         if (p.problems) li.appendChild(gcEl("span", "gc-tag find", many(p.problems, "problem")));
         else if (p.loads) li.appendChild(gcEl("span", "gc-tag fix", "No problems"));
-        if (p.loads && p.stock !== null && p.stock <= 0) li.appendChild(gcEl("span", "gc-tag bad", "Visited while sold out"));
+        if (p.loads && p.stock !== null && p.stock <= 0) li.appendChild(gcEl("span", "gc-tag bad", "Visited with 0 in stock"));
         list.appendChild(li);
       });
     }, function(){ list.textContent = ""; note.textContent = "Your products could not be read from Shopify just now. Reload the page to try again."; });

@@ -10,6 +10,8 @@
 // - The counts are this store's app's own daily numbers (page loads, problems, layout issues) for the same 7 days.
 //   GenClass keeps a page path with its codes as ":id", so a product whose address holds one has no count of its own:
 //   its counts are null, never a zero.
+// - onlineStoreUrl is not read: Shopify leaves it empty for every product while the storefront has a password (seen on a
+//   development store, 2026-12-30), so it cannot say that a product is not on the online store.
 // - Without the scope (a store that has not approved it yet) the answer says access: false; any other failure is null.
 import { dayKey, normalizeRoute, type D1Like } from "../dashboard.js";
 import type { Gql } from "./admin.js";
@@ -31,11 +33,9 @@ export interface StoreProduct {
   id: string;
   title: string;
   handle: string;
-  /** Whether shoppers can open it on the online store. */
-  online: boolean;
   image: string | null;
   price: { amount: string; currency: string } | null;
-  /** Units left, or null when the store does not track them. */
+  /** Units left, or null when the store does not track them or it is a gift card. A store may sell on at 0. */
   stock: number | null;
   /** The last 7 days on its page; null when GenClass cannot tell this product's page from others. */
   loads: number | null;
@@ -93,7 +93,7 @@ export async function productCounts(db: D1Like, token: string, now: Date): Promi
 }
 
 const FIELDS = `fragment GenClassProduct on Product {
-  id title handle status totalInventory tracksInventory onlineStoreUrl
+  id title handle status totalInventory tracksInventory isGiftCard
   featuredMedia { preview { image { url(transform: { maxWidth: 96, maxHeight: 96 }) } } }
   priceRangeV2 { minVariantPrice { amount currencyCode } }
 }`;
@@ -117,7 +117,7 @@ interface RawProduct {
   status?: unknown;
   totalInventory?: unknown;
   tracksInventory?: unknown;
-  onlineStoreUrl?: unknown;
+  isGiftCard?: unknown;
   featuredMedia?: { preview?: { image?: { url?: unknown } | null } | null } | null;
   priceRangeV2?: { minVariantPrice?: { amount?: unknown; currencyCode?: unknown } | null } | null;
 }
@@ -135,10 +135,9 @@ function productOf(p: RawProduct | null | undefined, counts: Map<string, PageCou
     id,
     title: p.title.slice(0, 255),
     handle: p.handle,
-    online: typeof p.onlineStoreUrl === "string",
     image: typeof url === "string" && /^https:\/\//.test(url) ? url : null,
     price: min && /^\d+(\.\d+)?$/.test(String(min.amount)) && /^[A-Z]{3}$/.test(String(min.currencyCode)) ? { amount: String(min.amount), currency: String(min.currencyCode) } : null,
-    stock: p.tracksInventory === true && typeof p.totalInventory === "number" ? p.totalInventory : null,
+    stock: p.tracksInventory === true && p.isGiftCard !== true && typeof p.totalInventory === "number" ? p.totalInventory : null,
     loads: own ? (c?.loads ?? 0) : null,
     problems: own ? (c?.problems ?? 0) : null,
   };

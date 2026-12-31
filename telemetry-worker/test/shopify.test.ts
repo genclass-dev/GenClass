@@ -330,7 +330,7 @@ describe("GenClass for Shopify (src/shopify/products.ts): the store's products",
     const w = setup(APP);
     const sh = fakeShopify();
     // the hat is older than every product the newest-first list holds: it is there because shoppers opened it
-    sh.products = [product(1, "wool-scarf", { totalInventory: 0 }), product(2, "gift-card", { tracksInventory: false, onlineStoreUrl: null, featuredMedia: null }), ...Array.from({ length: 12 }, (_, i) => product(20 + i, `mug-${"abcdefghijkl"[i]}`)), product(3, "blue-hat"), product(4, "old-boots", { status: "ARCHIVED" })];
+    sh.products = [product(1, "wool-scarf", { totalInventory: 0 }), product(2, "gift-card", { isGiftCard: true, totalInventory: 0, featuredMedia: null }), ...Array.from({ length: 12 }, (_, i) => product(20 + i, `mug-${"abcdefghijkl"[i]}`)), product(3, "blue-hat"), product(4, "old-boots", { status: "ARCHIVED" })];
     await open(w.env, sh);
     count(w, "page_route", "/products/blue-hat", 30);
     count(w, "page_route", "/fr/collections/hats/products/blue-hat", 10, 6);
@@ -346,9 +346,9 @@ describe("GenClass for Shopify (src/shopify/products.ts): the store's products",
     const j = (await r.json()) as any;
     expect(j).toMatchObject({ ok: true, access: true, total: 15 });
     expect(j.products).toHaveLength(8);
-    expect(j.products[0]).toEqual({ id: "3", title: "Blue Hat", handle: "blue-hat", online: true, image: "https://cdn.shopify.com/s/files/1/3.png?v=1", price: { amount: "49.95", currency: "CAD" }, stock: 5, loads: 40, problems: 3 });
+    expect(j.products[0]).toEqual({ id: "3", title: "Blue Hat", handle: "blue-hat", image: "https://cdn.shopify.com/s/files/1/3.png?v=1", price: { amount: "49.95", currency: "CAD" }, stock: 5, loads: 40, problems: 3 });
     expect(j.products[1]).toMatchObject({ handle: "wool-scarf", stock: 0, loads: 90, problems: 0 });
-    expect(j.products[2]).toMatchObject({ handle: "gift-card", online: false, image: null, stock: null, loads: 0 });
+    expect(j.products[2]).toMatchObject({ handle: "gift-card", image: null, stock: null, loads: 0 });
     expect(j.products.map((p: any) => p.handle)).not.toContain("old-boots");
     // the handles came from storefront addresses: they are variables, never query text
     expect(sh.asked[0]).toEqual({ n: 12, h0: "blue-hat", h1: "wool-scarf", h2: "old-boots" });

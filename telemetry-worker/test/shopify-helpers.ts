@@ -136,7 +136,7 @@ export function product(n: number, handle: string, over: Record<string, unknown>
     status: "ACTIVE",
     totalInventory: 5,
     tracksInventory: true,
-    onlineStoreUrl: `https://acmegear.com/products/${handle}`,
+    isGiftCard: false,
     featuredMedia: { preview: { image: { url: `https://cdn.shopify.com/s/files/1/${n}.png?v=1` } } },
     priceRangeV2: { minVariantPrice: { amount: "49.95", currencyCode: "CAD" } },
     ...over,
