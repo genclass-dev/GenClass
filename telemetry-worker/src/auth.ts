@@ -84,6 +84,7 @@ import {
   lockPrompts,
   stripProblems,
   type D1Like,
+  type D1Stmt,
   type Project,
 } from "./dashboard.js";
 import { appExtrasData, appExtrasHtml } from "./billing-pages.js";
@@ -95,11 +96,11 @@ import { forgetAccount as forgetAccountGithub, unlinkProject } from "./github/st
 import { json, mediaType, readCapped } from "./http.js";
 import { dashboardPage, ownEndpoint, securityHeaders, setupCommand } from "./pages.js";
 import { DEVICE_FAILURES, DEVICE_MS, DUMMY_HASH, FAILURE_WINDOW_MS, FREE_FAILURES, MAX_DELAY_MS, PASSWORD_MAX, delayAfter, hashPassword, needsRehash, passwordProblem, verifyPassword, waitText } from "./password.js";
-import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planById, planParam, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, keepDays, PAID_PLANS, pickRange, pitchLines, PLANS_FILE, priceText, problemsLock, projectAccess, viewRanges } from "./plans.js";
+import { accountAccess, accountBilling, canBuy, countryOf, firstPlanWith, planById, planParam, FREE, hasAnalytics, hasCli, hasDashboard, hasProblems, hasPrompts, keepDays, PAID_PLANS, pickRange, pitchLines, PLANS_FILE, offerText, problemsLock, projectAccess, viewRanges } from "./plans.js";
 import { trialFor } from "./billing.js";
 import { appsCovered } from "./plans.js";
 import { activeOwners, appHome, forgetTeam, membershipsOf } from "./team.js";
-import { cancelForDeletion } from "./stripe.js";
+import { cancelForDeletion, checkoutHref } from "./stripe.js";
 import { forgetInstall, installOf, installsOf, installsOfAccount } from "./installs.js";
 import { forgetMilestones, lookAround } from "./milestones.js";
 import { putWins } from "./wins.js";
@@ -1877,20 +1878,24 @@ async function deleteProject(c: C, id: string): Promise<Response> {
   if (paid?.subscription_status && ["active", "trialing", "past_due", "unpaid"].includes(paid.subscription_status)) {
     return fail(409, `${p.name} has a paid plan: cancel it on its plan page (${c.cfg.origin}/account/billing?project=${p.id}) first, then delete the project`);
   }
-  await c.db.batch([
+  // its extra keys go with it. Its own key stays only as an extra key of another app of this account: two apps merged into one
+  const keys = c.db
+    .prepare("DELETE FROM app_keys WHERE project_token = ?1 OR (token = ?1 AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.token = app_keys.project_token AND p.account_id = ?2))")
+    .bind(p.token, a.account.id);
+  await deleteWithKeys(c.db, keys, [
     c.db.prepare("DELETE FROM integrations WHERE project_id = ?").bind(id),
     c.db.prepare("DELETE FROM forward_log WHERE project_id = ?").bind(id),
     ...["daily", "hourly", "recent", "sessions", "visits", "agent_reports", "agent_log"].map((t) => c.db.prepare(`DELETE FROM ${t} WHERE token = ?`).bind(p.token)),
     c.db.prepare("DELETE FROM projects WHERE id = ? AND account_id = ?").bind(id, a.account.id),
   ]);
-  // its extra keys (migration 0022) go with it; before that migration the table is missing and there is nothing to delete
-  await c.db.prepare("DELETE FROM app_keys WHERE project_token = ?").bind(p.token).run().catch(() => undefined);
   // and the errors it reported through a Sentry SDK (migration 0026, src/sentry.ts), on their own for the same reason
   await c.db.prepare("DELETE FROM errors WHERE token = ?").bind(p.token).run().catch(() => undefined);
   // and what init reported of its install (migration 0043, src/installs.ts)
   await forgetInstall(c.db, p.token);
   // and its firsts and round numbers (migration 0047, src/milestones.ts)
   await forgetMilestones(c.db, id);
+  // and what Cyber Safe kept for it: its stack and the last check (migration 0032, src/cyber.ts)
+  await c.db.prepare("DELETE FROM cyber_stacks WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and a request to move it to another account (migration 0027, src/move.ts): its link stops working
   await c.db.prepare("DELETE FROM project_moves WHERE project_id = ?").bind(id).run().catch(() => undefined);
   // and its recordings (migration 0028, src/watch.ts): the rows and the chunks in R2
@@ -2011,7 +2016,12 @@ async function deleteAccount(c: C): Promise<Response> {
   await c.db.prepare("DELETE FROM founder_emails WHERE account_id = ?").bind(id).run().catch(() => undefined);
   // and their firsts and round numbers (migration 0047, src/milestones.ts)
   await c.db.prepare(`DELETE FROM milestones WHERE project_id IN (${owned} AND private_link = 0)`).bind(id).run().catch(() => undefined);
-  await c.db.batch([
+  // and what Cyber Safe kept for them (migration 0032, src/cyber.ts)
+  await c.db.prepare(`DELETE FROM cyber_stacks WHERE project_id IN (${owned})`).bind(id).run().catch(() => undefined);
+  const keys = c.db
+    .prepare("DELETE FROM app_keys WHERE project_token IN (SELECT token FROM projects WHERE account_id = ?1 AND private_link = 0) OR token IN (SELECT token FROM projects WHERE account_id = ?1 AND private_link = 0)")
+    .bind(id);
+  await deleteWithKeys(c.db, keys, [
     // paid features of every app in the account (apps that keep a private link leave without them)
     c.db.prepare(`DELETE FROM integrations WHERE project_id IN (${owned})`).bind(id),
     c.db.prepare(`DELETE FROM forward_log WHERE project_id IN (${owned})`).bind(id),
@@ -2046,6 +2056,20 @@ async function deleteAccount(c: C): Promise<Response> {
   return withCookies(noContent(), [clearCookie(c, c.cfg.session)]);
 }
 
+/**
+ * Delete apps and their extra keys (migration 0022) in one batch: all of it or nothing. Before that migration the table
+ * is missing and there are no keys. A deleted app's own key goes too where it is kept as an extra key of an app in
+ * another account: while the app was there its own key won, and without the app its site would count on that account.
+ */
+async function deleteWithKeys(db: D1Like, keys: D1Stmt, rest: D1Stmt[]): Promise<void> {
+  try {
+    await db.batch([keys, ...rest]);
+  } catch (e) {
+    if (!/no such table: app_keys/i.test(String((e as { message?: unknown } | null)?.message ?? e))) throw e;
+    await db.batch(rest);
+  }
+}
+
 /** The sidebar's plan card and the Get started steps, in the server's words (GET /api/account/glance, /account/get-started). */
 export interface Glance {
   ok: true;
@@ -2057,8 +2081,8 @@ export interface Glance {
   apps: { used: number; of: number | null };
   note: string | null;
   action: { label: string; href: string; primary: boolean } | null;
-  /** The four that count for the sidebar's Get started (n/4): the account, the runtime in an app, its first page, a plan. */
-  steps: { key: "account" | "runtime" | "dashboard" | "plan"; done: boolean }[];
+  /** The three steps Get started draws (connect-ways.ts setupRail), which the sidebar counts (n/3): an app, GenClass in it, its first visit. */
+  steps: { key: "app" | "runtime" | "dashboard"; done: boolean }[];
   /** The genclass command's setup, step by step as `npx genclass` shows it (packages/cli/src/state.mjs), with what this
    *  server can see of each: Get started draws it and follows it live while the command runs in the visitor's terminal. */
   setup: SetupStep[];
@@ -2117,7 +2141,7 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
       return { repo: null, reviewed: false };
     }
   };
-  const [access, all, billing, of, owners, cliRow, oldest, ghRead, trialDays] = await Promise.all([
+  const [access, all, billing, of, owners, cliRow, oldest, ghRead, trialDays, installs] = await Promise.all([
     accountAccess(c.db, id, env, c.now),
     accountProjects(c, id),
     accountBilling(c.db, id, env),
@@ -2129,6 +2153,7 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
     c.db.prepare("SELECT id FROM projects WHERE account_id = ? AND id IS NOT NULL ORDER BY created, rowid LIMIT 1").bind(id).first<{ id: string }>(),
     gh(),
     sellable ? trialFor(c.db, id, plan!) : Promise.resolve(0),
+    installsOfAccount(c.db, id),
   ]);
   const every = all.filter((p) => p.id);
   const own = every.filter((p) => p.account_id === id);
@@ -2150,12 +2175,15 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
   const cli = !!cliRow;
   const { repo, reviewed } = ghRead;
   const first = own.find((p) => p.id === (own.length ? oldest?.id : undefined)) ?? own[0] ?? mine[0] ?? null;
-  const start = plan ? `/account/billing?plan=${encodeURIComponent(planParam(plan))}&start=1` : null;
+  // the checkout on genclass.dev itself (src/billing.ts checkoutStart), or the plan page that opens Stripe's own
+  const start = plan ? checkoutHref(c.env, plan, countryOf(c.req)) : null;
   // Free counts as having the plan when its file gives what Pro gave (entitlement `cli`: plans.json version 10)
   const paid = access.source !== null || !!team || hasCli(access);
   // the runtime is in an app once it sends pages, or once the command (signed in from a terminal) put an app in the account
   const runtime = live || (cli && mine.length > 0);
-  const sold = plan && start && canBuy(env, a.account) ? { name: plan.name, price: priceText(plan, countryOf(c.req)), days, start } : null;
+  // "Add GenClass" on the Get started page: ticked there once init reported the install (setupRail), so counted the same
+  const added = live || (!!first && installs.has(first.token));
+  const sold = plan && start && canBuy(env, a.account) ? { name: plan.name, price: offerText(plan, countryOf(c.req)), days, start } : null;
   const setup: SetupStep[] = [
     { key: "account", title: "Account", state: "done", detail: cli ? "signed in, here and in your terminal" : "signed in", link: null },
     {
@@ -2201,10 +2229,9 @@ export async function glanceRead(c: C, a: Auth): Promise<{ glance: Glance; apps:
     note: access.source === "open" || team ? null : apps,
     action: buy && plan && start ? { label: days ? `Start ${days}-day free trial` : `Upgrade to ${plan.name}`, href: start, primary: own.length > 0 && !paid } : { label: "Plans and billing", href: "/account/billing", primary: false },
     steps: [
-      { key: "account", done: true },
-      { key: "runtime", done: runtime },
+      { key: "app", done: mine.length > 0 },
+      { key: "runtime", done: added },
       { key: "dashboard", done: live },
-      { key: "plan", done: paid },
     ],
     setup,
     first: first ? { id: first.id!, name: first.name, token: first.token, live: !!first.first_event } : null,

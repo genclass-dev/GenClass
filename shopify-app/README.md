@@ -3,39 +3,44 @@
 A Shopify app that puts GenClass on a store in two clicks: install it, press **Turn on GenClass**, press Save in the
 theme editor. The store gets everything GenClass has, inside its Shopify admin: problems found and fixed while
 shoppers shop (heal mode by default), layout checks, recordings, Live Watch, the heatmap, visitor analytics and funnels,
-speed and errors, a security check of the store's pages, and Cluks, who goes through the recordings and walks the owner through the fixes
+speed and errors, its products with the problems on each one's page, a security check of the store's pages, and Cluks, who goes through the recordings and walks the owner through the fixes
 beside the live screens. No account, no key to paste, no code.
 
 ## How it is built
 
 | part | where | what |
 |---|---|---|
-| The app | `telemetry-worker/src/shopify/` on the collector, at `genclass.dev/shopify` | Shopify sign-in (session tokens, token exchange for an expiring offline token), the store's GenClass app made on first open, the admin pages (App Bridge + Polaris web components), the API they call, webhooks, "Add to my GenClass account" |
+| The app | `telemetry-worker/src/shopify/` on the collector, at `genclass.dev/shopify` | Shopify sign-in (session tokens, token exchange for an expiring offline token), the store's GenClass app made on first open, the admin pages (App Bridge + Polaris web components), the API they call, webhooks |
 | The theme app embed | `extensions/genclass/` here | `blocks/genclass.liquid` puts the runtime in `<head>` from the app metafield `genclass.config`; `assets/genclass.js` starts recordings and analytics once the shopper allows analytics (Customer Privacy API) |
 | The runtime's files | `genclass.dev/shopify/cdn/npm/...` | a mirror of the pinned `@genclass/runtime`, `@genclass/runtime-model` and `onnxruntime-web` files, so the app declares one origin in `[network_access]` |
 | Its table | `telemetry-worker/migrations/0042_shopify.sql` | one row per store; the private dashboard link and the Shopify tokens are sealed with `INTEGRATIONS_KEY` |
 
 What a merchant sees:
 
-1. **Install.** Shopify installs the app (managed install, no scopes) and opens it. The first open makes the store's
+1. **Install.** Shopify installs the app (managed install, one scope: `read_products`) and opens it. The first open makes the store's
    GenClass app and writes the embed's configuration to the app metafield.
 2. **Home** shows three steps: the app is made (done), **Turn on GenClass** (opens the theme editor with the embed
    switched on; App Bridge's `shopify.app.extensions()` shows when it is on), and **Open your store** (the first visit
    turns the page live on its own). Then it shows the last 7 days: page loads, problems found, fixed while shopping,
-   layout issues, what GenClass saw, links into Live Watch, Recordings, Heatmap, Problems, Visitors and Speed, the
-   security check, and the optional "Add to my GenClass account".
+   layout issues, the store's products (read live from Shopify) with the page loads and problems on each one's page,
+   what GenClass saw, links into Live Watch, Recordings, Heatmap, Problems, Visitors and Speed, and the
+   security check.
 3. **Live view** is the store's Live Watch screens with Cluks beside them as a layer. Cluks has already gone through the
    store's recordings: it walks the owner through each fix (what shoppers do now, one or two visits that show it,
    played right there at the moment it happens, the fix in Shopify's terms with a button to the theme editor at that
-   page, a prompt for their developer), and answers questions about any screen or the visit that is playing.
+   page, a note for their theme developer), and answers questions about any screen or the visit that is playing.
 4. **Dashboard** is GenClass's own dashboard for the store, framed in the admin (only this store's admin may frame it).
    **Cluks** ("Ask Cluks", bottom right on every page) knows the store's numbers, settings and Shopify: it says every
    fix the way the owner makes it in the Shopify admin and sets things up for them to approve.
 5. **Settings**: Fix live / Prevent / Watch only, layout checks, recordings and Live Watch, visitor analytics, hide all
    text in recordings. Saving rewrites the metafield; the store has it on its next page load.
-6. **Plan**: Free, Grow and Scale, charged through Shopify Billing (below).
+6. **Plan**: not in the app while it is free; Free, Grow and Scale come back with `SHOPIFY_PLANS=on` (below).
 
 ## Plans and billing
+
+**Off since 2026-12-19**: the app is free and shows no plan or price (`SHOPIFY_PLANS` is not set on the collector), and
+Cluks says there is nothing to buy. What follows is what `SHOPIFY_PLANS=on` brings back; only a store's own Custom offer
+uses it today, on Shopify's own approval page.
 
 `telemetry-worker/src/shopify/billing.ts`. An App Store app charges merchants only through Shopify (requirement 1.2),
 so the app uses the Billing API: Shopify bills the store on its Shopify invoice, in the store's currency, and pays
@@ -86,8 +91,11 @@ Every plan has the Live view, Cluks, heatmaps, layout checks, live fixes and the
 4. **Deploy the collector** (it adds the `genclass.dev/shopify*` route).
 5. **Deploy the app and the embed**: `npm run deploy` here (`shopify app deploy`), which releases the configuration
    and the theme app extension.
-6. **IP allowlist** (App Store requirement 3.1.3): in the Dev Dashboard, allow Cloudflare's network (ASN 13335) for the
-   Admin API, then check it with "Test against recent traffic" before enforcing.
+6. **IP allowlist** (App Store requirement 3.1.3; without one Shopify neither lists a public app nor lets new stores
+   install it, and removes it for good on 2027-01-15): Dev Dashboard > the app > Settings > IP allowlist > Create policy,
+   one rule with the one address `2a06:98c0:3600::103`, "Test policy", then Enforced. That is the address every
+   Cloudflare Worker's request shows to a site behind Cloudflare, Shopify's included: all 56 requests of the 30 days to
+   2026-12-30 came from it, on AS132892. Cloudflare's better known AS13335 would have blocked every one.
 7. **Try it on a development store**: install from the Partner Dashboard, open the app, press Turn on GenClass, Save,
    open the store.
 
@@ -102,8 +110,10 @@ Every plan has the Live view, Cluks, heatmaps, layout checks, live fixes and the
 
 ## For the App Store listing
 
-- Charges: through Shopify Billing only (Plans and billing, above); the listing's pricing must show the same three
-  plans. The app never links to a GenClass checkout (the framed dashboard hides its plan links).
+- Charges: through Shopify Billing only (Plans and billing, above); while the plans are off the
+  listing says Free; with them on it must show the same three. The app never links to genclass.dev, whose pages sell GenClass's plans through
+  Stripe (Shopify rejected the first submission for that, 2026-12-21): the framed dashboard hides and refuses those
+  links.
 - Privacy: the "GenClass for Shopify" section of PRIVACY.md (genclass.dev/privacy needs the same section).
 - Compliance webhooks: `customers/data_request` and `customers/redact` have nothing to act on (nothing is kept per
   shopper); `shop/redact` deletes the store's record and, unless a GenClass account holds the store's app, the app

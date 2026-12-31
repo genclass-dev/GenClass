@@ -29,7 +29,7 @@ beforeEach(() => {
 
 describe("plans.json version 10: every plan one tier up", () => {
   it("Free has version 9's Solo Dev, Solo Dev has Startup's, Startup has Enterprise's; prices, seats and trials stay", () => {
-    expect(PLANS_FILE.version).toBe(10);
+    expect(PLANS_FILE.version).toBe(11);
     const [free, solo, startup, ent] = ["free", "team", "business", "enterprise"].map((id) => planById(id));
     const { recordings_per_month: rec, ...v9solo } = v9("team").limits as Record<string, unknown>;
     expect(free.limits).toEqual({ ...v9solo, recordings_per_month: rec });
@@ -44,7 +44,8 @@ describe("plans.json version 10: every plan one tier up", () => {
     expect(ent.limits).toEqual(v9("enterprise").limits);
     for (const p of PLANS) {
       const before = v9(p.id);
-      expect(p.price_usd_cents, p.id).toEqual(before.price_usd_cents);
+      // version 11 added Solo Dev's yearly price and changed no other
+      expect(p.price_usd_cents, p.id).toEqual(p.id === "team" ? { ...before.price_usd_cents, yearly: 25000 } : before.price_usd_cents);
       expect(p.per_seat ?? false, p.id).toBe(before.per_seat ?? false);
       expect(p.trial_days ?? null, p.id).toBe((before as { trial_days?: number }).trial_days ?? null);
       expect(p.entitlements.cli, p.id).toBe(true);
@@ -86,7 +87,7 @@ describe("Free on version 10: what Solo Dev had, from the website and the termin
     expect(await json(call(t.env, "GET", "/api/billing/pro", { cookie: me.cookie, origin: null }))).toEqual({ ok: true, pro: true, via: "plan", trial_days: null });
   });
 
-  it("a new app on Free goes straight to its setup, its plan page says Free covers it, and Get started counts the plan step done", async () => {
+  it("a new app on Free goes straight to its setup, its plan page says Free covers it, and Get started counts its three steps, none of them a plan", async () => {
     const t = setup(LIVE);
     const me = await signedIn(t.env);
     const r = await call(t.env, "POST", "/start", { cookie: me.cookie, form: {} });
@@ -100,7 +101,7 @@ describe("Free on version 10: what Solo Dev had, from the website and the termin
     expect(page).not.toContain('id="free">Skip</a>');
     expect((await call(t.env, "POST", `/api/billing/projects/${id}/continue`, { cookie: me.cookie, body: {} })).status).toBe(200);
     const g = await json(call(t.env, "GET", "/api/account/glance", { cookie: me.cookie }));
-    expect(g.steps.find((s: any) => s.key === "plan")).toEqual({ key: "plan", done: true });
+    expect(g.steps.map((s: any) => s.key)).toEqual(["app", "runtime", "dashboard"]);
     expect(g.setup.find((s: any) => s.key === "plan")).toMatchObject({ title: "Free", state: "done", detail: "every feature, up to 3 apps", link: null });
     expect(g.action.primary).toBe(false);
   });

@@ -13,10 +13,12 @@ embedded = true
 [build]
 automatically_update_urls_on_dev = false
 
-# No access scope: the app writes only its own app metafield (the embed's configuration), reads the store's name and
-# domain, and checks the embed with App Bridge's shopify.app.extensions(). None of those needs one.
+# read_products: Home lists the store's own products (title, picture, price, stock) with what shoppers ran into on each
+# one's page (telemetry-worker/src/shopify/products.ts, which names the same scope). Nothing else needs one: the app
+# writes only its own app metafield (the embed's configuration), reads the store's name and domain, and checks the embed
+# with App Bridge's shopify.app.extensions().
 [access_scopes]
-scopes = ""
+scopes = "read_products"
 
 [auth]
 redirect_urls = ["https://genclass.dev/shopify/auth/callback"]

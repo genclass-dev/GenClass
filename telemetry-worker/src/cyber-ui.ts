@@ -45,7 +45,7 @@ function show(d){if(!d||!d.ok){V.textContent=(d&&d.error)||'Could not check righ
 L.textContent='';var b=d.bands||{},now=(b['Act now']||0)+(b['Today']||0),n=(d.findings||[]).length,a=d.auto||{};
 var src=[];if(a.repo)src.push(a.repo);if(a.site)src.push(a.site);
 if(!d.components){V.textContent=pub?'We could not find anything to check on that site':'We could not find your stack yet';V.className='cy-verdict';
-SRC.textContent=pub?'Try another address, or paste a package.json below.':'Link your GitHub repository in Project Settings, or add GenClass to your site, and Cyber Safe checks it by itself.';var ad=$('cy-add');if(ad)ad.open=true;}
+SRC.textContent=pub?'Try another address, or paste a package.json below.':'Link your GitHub repository on the GitHub page, or add GenClass to your site, and Cyber Safe checks it by itself.';var ad=$('cy-add');if(ad)ad.open=true;}
 else{V.textContent=now?now+' to fix now':n?'Nothing urgent':'All clear';V.className='cy-verdict '+(now?'cy-bad':'cy-ok');
 SRC.textContent='Checked '+d.components+(d.components===1?' thing':' things')+(src.length?' from '+src.join(' and '):'')+(n&&!now?' · '+n+' to plan for':'');}
 if(d.note)SRC.textContent=(SRC.textContent?SRC.textContent+' · ':'')+d.note;

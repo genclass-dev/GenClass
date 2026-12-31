@@ -2,8 +2,8 @@
 // ({ file, rel, kind: "create" | "modify", before, after }) without writing anything.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { firstFile, htmlFiles, htmlModuleEntry, isDir, isFile, readText, viteRoot, walkSources, withExts } from "./detect.mjs";
 import { keepChange, keepNote } from "./side-effects.mjs";
 import { HOST_CLI } from "./version.mjs";
@@ -341,12 +341,15 @@ function planHtml(p, o, ctx) {
   for (const f of files) {
     const before = readText(f) ?? "";
     const lines = linesOf(before);
-    const li = lines.findIndex((l) => /<head[\s>]/i.test(l));
+    // the opening tag in the whole text: a formatter may wrap it (`<head\n  prefix="...">`); the tag goes after the
+    // line where it ends, never before it (above the doctype, a tag puts the page in quirks mode)
+    const m = /<head(?=[\s>])[^>]*>/i.exec(before);
+    if (!m) return { changes: [], manual: `${posix(relative(p.dir, f))}: no complete <head> tag found` };
+    const li = lineIndexAt(before, m.index + m[0].length);
     const line = lines[li];
     let after;
     if (/<\/head>/i.test(line)) {
       // a one-line head: put the tag right after <head ...>
-      const m = /<head[^>]*>/i.exec(before);
       const at = m.index + m[0].length;
       after = before.slice(0, at) + `${tag}<!-- ${MARK_INLINE} -->` + before.slice(at);
     } else {
@@ -432,5 +435,45 @@ export function planInit(project, opts, ctx) {
     }
   }
   for (const ch of r.changes) ch.rel = posix(relative(project.dir, ch.file));
+  // init, a later init and remove find init's work by walking the project's own folders (walkSources): a file whose real
+  // place is outside them would be invisible to both (a second import on the next run, a package uninstalled under an
+  // import that stays). A link to a file inside the project is fine: the walk finds the file itself.
+  const away = r.changes.find((ch) => !insideProject(project.dir, ch.file));
+  if (away) return { changes: [], manual: `${away.rel} is outside this folder, or a link that leads out of it, where init and remove cannot find what they add; add the import by hand` };
   return r;
+}
+
+/**
+ * The files init's planner picks for this project (its entry and the files it would edit beside it), wherever they
+ * are: planInit refuses one outside the project, but an init before that refusal edited
+ * it, and walkSources never finds it there. remove reads them so it never uninstalls the package under that import.
+ */
+export function plannedFiles(project, ctx) {
+  const planner = PLANNERS[project.framework];
+  if (!planner) return [];
+  try {
+    const r = planner(project, {}, ctx);
+    return [...new Set([r.entry, ...r.changes.map((ch) => ch.file)].filter((f) => f && isFile(f)))];
+  } catch {
+    return [];
+  }
+}
+
+/** The real path of p, or of its nearest existing parent joined with the rest (a file or folder init will create). */
+function realPathOf(p) {
+  const rest = [];
+  for (let d = p; ; d = dirname(d)) {
+    try {
+      return join(realpathSync(d), ...rest);
+    } catch {
+      if (dirname(d) === d) return p;
+      rest.unshift(basename(d));
+    }
+  }
+}
+
+/** The file's real place, all links followed, is under dir's. */
+export function insideProject(dir, file) {
+  const rel = relative(realPathOf(dir), realPathOf(file));
+  return rel !== "" && rel.split(sep)[0] !== ".." && !isAbsolute(rel);
 }
