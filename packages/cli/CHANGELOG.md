@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- **`genclass flake`: is this Playwright test flaky, or is my app racy?** It runs the project's own suite (or the tests
+  and arguments given: a file, `file:line`, `--grep`, `--project`, `-c`) through the project's own
+  `@genclass/playwright` (`genclass-playwright-run`): once in the natural order, then once per seed (`--runs`, default 5)
+  with the app's API requests held for a seeded time, retries off unless `--retries` is given. On your machine: no
+  account, nothing sent. Per test it says one of five things:
+  - *passed*: it passed on every run, and GenClass could check every one of them;
+  - *racy*: it failed on some runs and GenClass saw a race on a failing one, with the request, the seeds and
+    `genclass flake <file:line> --seed N` to replay it;
+  - *flaky*: it failed on some runs and GenClass saw no race there: likely the test, unless GenClass could not check those
+    runs in full, which is said and listed apart ("a race is not ruled out");
+  - *broken*: it failed every time, in the natural order too;
+  - *unchecked*: it passed every time it ran, but GenClass could not check every run in full, or Playwright did not get
+    to the test in every order. It says which runs and why, and is never listed as passed. What counts as checked is the
+    rule of the `@genclass/playwright` report. It is stricter for race files that do not say how many pages GenClass ran
+    on (0.1.1 and earlier): with those no test is listed as passed and no failing test is called the likely cause.
+
+  It ends with the one replay command and a prompt for the coding agent (on a terminal Enter starts it, as
+  `genclass fix` does); `--json` is the same as data, `--print` the prompt alone. Exit code 0 when every test passed every
+  time, 1 when one did not or was not reached in some order, 2 when nothing could be judged. Without Playwright,
+  `@genclass/playwright` or `@genclass/runtime` it prints the exact install line (npm, pnpm, yarn or bun) and runs nothing.
+  Measured with `test/e2e/flake.e2e.mjs` (one search page, one planted bug, Chromium; not a recall figure), four runs: the
+  buggy page's test racy in 4 of 4, no race on any of the 72 runs of the three tests on the fixed page (false reports on
+  the correct variant: 0), and 0 of 8 tests listed as passed that pass where GenClass could not check (RESULTS.md
+  section 32).
+- The home lists `flake`, and nothing is asked of genclass.dev or npm after it: no line about the plan, no look for a newer
+  `genclass`.
 - **Grok Build is one of the agents the command starts** (`grok`, the terminal agent of the product that was Cursor):
   `genclass fix`, `fix <address>` and `suggest` start it when its command is installed, and `--agent grok` picks it,
   with the prompt as its one argument, as its docs show (docs.grok.com/build, read 2026-12-17; not run: there was no

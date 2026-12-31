@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { COMMANDS as ALL, nearest, run } from "../src/cli.mjs";
-import { COMMANDS, forgetKeptCurrent, FREE_MENU, home, installShortName, keepCurrent, menu, read, words } from "../src/home.mjs";
+import { COMMANDS, forgetKeptCurrent, FREE_MENU, home, installShortName, keepCurrent, keepsCurrentAfter, menu, read, words } from "../src/home.mjs";
 import { forgetShortName, readPrefs, savePrefs, shorten, shortNameWorks } from "../src/name.mjs";
 import { isolate, printed, tempDir, write } from "./helpers.js";
 import { plainLines, tooWide } from "./stats.js";
@@ -163,6 +163,12 @@ describe("genclass: how the command is typed here (src/name.mjs)", () => {
       forgetKeptCurrent();
     }
   });
+
+  it("main.mjs keeps the installed copy current after a command, never after remove or flake, which send and install nothing", () => {
+    for (const argv of [[], ["setup"], ["dashboard"], ["scan", "https://shop.example"], ["status"]]) expect([argv, keepsCurrentAfter(argv)]).toEqual([argv, true]);
+    for (const argv of [["flake"], ["flake", "tests/cart.spec.ts"], ["remove"], ["setup", "--json"], ["fix", "--print"], ["setup", "--yes"], ["--version"], ["help", "-h"]])
+      expect([argv, keepsCurrentAfter(argv)]).toEqual([argv, false]);
+  });
 });
 
 describe("genclass: the home (src/home.mjs)", () => {
@@ -227,6 +233,24 @@ describe("genclass: the home (src/home.mjs)", () => {
     type("dashboard", "q");
     const after = await at58(async () => expect(await home({}, { runCommand: async () => Promise.reject(new Error("boom")), nearest })).toBe(0));
     expect(after).toContain("That did not work: boom");
+  });
+
+  it("flake is a command here: it runs in the home's folder, and nothing is asked of genclass.dev after it", async () => {
+    expect(ALL).toContain("flake");
+    expect(read("flake")).toEqual({ command: ["flake"] });
+    expect(read("flake tests/a.spec.ts --seed 3")).toEqual({ command: ["flake", "tests/a.spec.ts", "--seed", "3"] });
+    expect(read("npx genclass flake --runs 8")).toEqual({ command: ["flake", "--runs", "8"] });
+    // help lists it, within 58 columns
+    const full = await at58(() => menu(true));
+    expect(full).toContain("flaky test or racy app (no account)");
+    expect(tooWide(full)).toEqual([]);
+    // no line about the plan follows it (that line asks genclass.dev)
+    const ran: string[][] = [];
+    let after = 0;
+    type("flake tests/a.spec.ts", "problems", "q");
+    await at58(async () => expect(await home({ cwd: "/app" }, { runCommand: async (a: string[]) => (ran.push(a), 0), nearest, afterCommand: async () => void after++ })).toBe(0));
+    expect(ran).toEqual([["flake", "tests/a.spec.ts", "--cwd", "/app"], ["problems", "--cwd", "/app"]]);
+    expect(after).toBe(1);
   });
 
   it("y runs what a 'Did you mean' named; a number no command has says so; on Free the list is what works there (the 0.3.9 user stories)", async () => {
