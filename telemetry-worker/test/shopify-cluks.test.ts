@@ -138,6 +138,9 @@ describe("Cluks for Shopify stores (src/shopify/cluks.ts): the route", () => {
     expect(facts.genclass_plan.plans).toBeUndefined();
     expect(facts.genclass_plan.how_to_change).toBeUndefined();
     expect(system).toContain("GenClass for Shopify is free, unless genclass_plan shows this store");
+    // nothing is sold outside Shopify, not even a hint of it (App Store review of 2026-12-21)
+    expect(system).toContain("there is nothing to buy or upgrade");
+    expect(system).toContain("never offer an e-mail address for it");
     expect(system).not.toContain("the Plan page");
     expect(system).not.toContain("%PLAN%");
     // another store's token cannot ask about this one
