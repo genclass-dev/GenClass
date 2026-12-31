@@ -11,7 +11,7 @@ beside the live screens. No account, no key to paste, no code.
 | part | where | what |
 |---|---|---|
 | The app | `telemetry-worker/src/shopify/` on the collector, at `genclass.dev/shopify` | Shopify sign-in (session tokens, token exchange for an expiring offline token), the store's GenClass app made on first open, the admin pages (App Bridge + Polaris web components), the API they call, webhooks |
-| The theme app embed | `extensions/genclass/` here | `blocks/genclass.liquid` puts the runtime in `<head>` from the app metafield `genclass.config`; `assets/genclass.js` starts recordings and analytics once the shopper allows analytics (Customer Privacy API) |
+| The theme app embed | `extensions/genclass/` here | `blocks/genclass.liquid` puts the runtime in `<head>` from the app metafield `genclass.config` and has it leave Shopify's own background calls alone (metrics, logs, beacons); `assets/genclass.js` starts recordings and analytics once the shopper allows analytics (Customer Privacy API) |
 | The runtime's files | `genclass.dev/shopify/cdn/npm/...` | a mirror of the pinned `@genclass/runtime`, `@genclass/runtime-model` and `onnxruntime-web` files, so the app declares one origin in `[network_access]` |
 | Its table | `telemetry-worker/migrations/0042_shopify.sql` | one row per store; the private dashboard link and the Shopify tokens are sealed with `INTEGRATIONS_KEY` |
 
