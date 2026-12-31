@@ -34,9 +34,13 @@ What a merchant sees:
    fix the way the owner makes it in the Shopify admin and sets things up for them to approve.
 5. **Settings**: Fix live / Prevent / Watch only, layout checks, recordings and Live Watch, visitor analytics, hide all
    text in recordings. Saving rewrites the metafield; the store has it on its next page load.
-6. **Plan**: Free, Grow and Scale, charged through Shopify Billing (below).
+6. **Plan**: not in the app while it is free; Free, Grow and Scale come back with `SHOPIFY_PLANS=on` (below).
 
 ## Plans and billing
+
+**Off since 2026-12-19**: the app is free and shows no plan or price (`SHOPIFY_PLANS` is not set on the collector), and
+Cluks says there is nothing to buy. What follows is what `SHOPIFY_PLANS=on` brings back; only a store's own Custom offer
+uses it today, on Shopify's own approval page.
 
 `telemetry-worker/src/shopify/billing.ts`. An App Store app charges merchants only through Shopify (requirement 1.2),
 so the app uses the Billing API: Shopify bills the store on its Shopify invoice, in the store's currency, and pays
@@ -87,8 +91,11 @@ Every plan has the Live view, Cluks, heatmaps, layout checks, live fixes and the
 4. **Deploy the collector** (it adds the `genclass.dev/shopify*` route).
 5. **Deploy the app and the embed**: `npm run deploy` here (`shopify app deploy`), which releases the configuration
    and the theme app extension.
-6. **IP allowlist** (App Store requirement 3.1.3): in the Dev Dashboard, allow Cloudflare's network (ASN 13335) for the
-   Admin API, then check it with "Test against recent traffic" before enforcing.
+6. **IP allowlist** (App Store requirement 3.1.3; without one Shopify neither lists a public app nor lets new stores
+   install it, and removes it for good on 2027-01-15): Dev Dashboard > the app > Settings > IP allowlist > Create policy,
+   one rule with the one address `2a06:98c0:3600::103`, "Test policy", then Enforced. That is the address every
+   Cloudflare Worker's request shows to a site behind Cloudflare, Shopify's included: all 56 requests of the 30 days to
+   2026-12-30 came from it, on AS132892. Cloudflare's better known AS13335 would have blocked every one.
 7. **Try it on a development store**: install from the Partner Dashboard, open the app, press Turn on GenClass, Save,
    open the store.
 
@@ -103,8 +110,8 @@ Every plan has the Live view, Cluks, heatmaps, layout checks, live fixes and the
 
 ## For the App Store listing
 
-- Charges: through Shopify Billing only (Plans and billing, above); the listing's pricing must show the same three
-  plans. The app never links to genclass.dev, whose pages sell GenClass's plans through
+- Charges: through Shopify Billing only (Plans and billing, above); while the plans are off the
+  listing says Free; with them on it must show the same three. The app never links to genclass.dev, whose pages sell GenClass's plans through
   Stripe (Shopify rejected the first submission for that, 2026-12-21): the framed dashboard hides and refuses those
   links.
 - Privacy: the "GenClass for Shopify" section of PRIVACY.md (genclass.dev/privacy needs the same section).
