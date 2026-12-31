@@ -1913,6 +1913,21 @@ function watchClient(): void {
   function renderSetup(j: any): void {
     const runtime = j.runtime || "0.3.0";
     const box = mk("section", "blk first rc-setup");
+    // inside the Shopify app: its Settings have the switch, and there is no code to paste
+    if (/[?&]embed=shopify(&|$)/.test(location.search)) {
+      const sh = mk("div", "blk-h");
+      sh.appendChild(mk("h2", "", "No visits recorded yet"));
+      box.appendChild(sh);
+      box.appendChild(mk("p", "", "Recordings start once a shopper allows analytics in your store's cookie banner. Typed text is hidden. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included."));
+      const go = mk("button", "btn sm", "Recording settings");
+      go.type = "button";
+      go.setAttribute("data-shop", "settings");
+      const row = mk("div", "acts");
+      row.appendChild(go);
+      box.appendChild(row);
+      body.appendChild(box);
+      return;
+    }
     const h = mk("div", "blk-h");
     h.appendChild(mk("h2", "", "No visits recorded yet"));
     h.appendChild(mk("span", "aside", "One line in your app"));

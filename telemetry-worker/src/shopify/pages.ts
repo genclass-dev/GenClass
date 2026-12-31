@@ -6,10 +6,10 @@
 //   only click a merchant makes) and then the store's health at a glance; Dashboard frames GenClass's own dashboard;
 //   Settings is what the storefront runs; Plan is the store's plan, charged through Shopify (src/shopify/billing.ts). Their scripts call /shopify/api/* with a fresh session token, and read the
 //   store's own private-link endpoints (/api/projects/<secret>...) as the framed dashboard does.
-// - On genclass.dev itself (landingPage, connectPage): the account pages' look (account-pages.ts ACCOUNT_CSS).
+// - On genclass.dev itself (landingPage): the account pages' look (account-pages.ts ACCOUNT_CSS).
 // Plain words, no gradients, no em dashes. Plans are sold only on the Plan page and only through Shopify Billing (an
-// App Store app charges only through Shopify): nothing here links to GenClass's own plans.
-import { ACCOUNT_CSS, CLIENT_JS } from "../account-pages.js";
+// App Store app charges only through Shopify): no page in the admin links to GenClass's own site, accounts or plans.
+import { ACCOUNT_CSS } from "../account-pages.js";
 import { embed, esc } from "../escape.js";
 import { markSvg } from "../mark.js";
 import { LOGO, shell } from "../pages.js";
@@ -34,8 +34,6 @@ export interface AppView {
   lastEvent: string | null;
   settings: Settings;
   activateUrl: string;
-  /** The app's page on genclass.dev when a GenClass account holds it. */
-  accountUrl: string | null;
   origin: string;
   idToken: string;
   /** The admin's own query to keep on links inside the app (shop, host, embedded, locale), without the token. */
@@ -110,7 +108,7 @@ body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"San Francisco","Sego
 `;
 
 const HOME_CSS = `
-.gc-wrap{display:grid;gap:16px}
+.gc-wrap{display:grid;gap:16px;padding-bottom:72px}
 .gc-prog{height:6px;border-radius:3px;background:#e3e3e3;overflow:hidden;margin:10px 0 4px}
 .gc-prog b{display:block;height:100%;background:var(--ok);border-radius:3px;transition:width .4s}
 .gc-steps{list-style:none;margin:8px 0 0;padding:0}
@@ -145,6 +143,10 @@ const HOME_CSS = `
 .gc-list .w{flex:1;min-width:0}
 .gc-list .w b{display:block;font-weight:600}
 .gc-list .w span{color:var(--sub);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gc-list .w a.gc-prod{display:block;font-weight:600;color:inherit;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gc-list .w a.gc-prod:hover{text-decoration:underline}
+.gc-pic{width:40px;height:40px;border-radius:8px;flex:none;overflow:hidden;background:#f1f1f1;box-shadow:inset 0 0 0 1px rgba(26,26,26,.08)}
+.gc-pic img{display:block;width:100%;height:100%;object-fit:cover}
+@media (max-width:640px){#prods li{flex-wrap:wrap}#prods .w{flex:1 1 calc(100% - 50px)}#prods .w span{white-space:normal}#prods .w+.gc-tag{margin-left:50px}}
 .gc-tag{border-radius:8px;padding:1px 8px;font-size:12px;font-weight:550;white-space:nowrap}
 .gc-tag.fix{background:var(--okbg);color:#0c5132}
 .gc-tag.find{background:var(--warnbg);color:var(--warn)}
@@ -258,7 +260,6 @@ function cfgScript(v: AppView, extra: Record<string, unknown> = {}): string {
     firstEvent: v.firstEvent,
     lastEvent: v.lastEvent,
     activateUrl: v.activateUrl,
-    accountUrl: v.accountUrl,
     idToken: v.idToken,
     settings: v.settings,
     kind: v.kind,
@@ -337,6 +338,11 @@ ${pill}
 </div>
 </div>
 
+<s-section heading="Your products" id="prod-s">
+<p class="gc-sub" id="prod-t" style="margin:0 0 4px">Reading your products from Shopify...</p>
+<ul class="gc-list" id="prods"><li class="gc-skel"><i style="width:46%"></i><i style="width:22%"></i></li><li class="gc-skel"><i style="width:58%"></i><i style="width:18%"></i></li></ul>
+</s-section>
+
 <s-section heading="What GenClass saw" id="recent-s"${started ? "" : ' class="hidden"'}>
 <ul class="gc-list wait" id="recent"><li class="gc-skel"><i style="width:46%"></i><i style="width:22%"></i></li><li class="gc-skel"><i style="width:58%"></i><i style="width:18%"></i></li></ul>
 <div class="gc-empty hidden" id="recent-empty">Nothing went wrong for your shoppers this week.</div>
@@ -369,13 +375,6 @@ ${dealCard(v)}${
 `
       : ""
   }
-<s-section heading="Your GenClass account">
-<div class="gc-row"><span class="gc-sub gc-grow" id="acct-t">${
-    v.accountUrl
-      ? "This store is in your GenClass account: email reports, your team and the tools for coding agents work there too."
-      : "Optional. Add this store to a GenClass account for email reports, your team and the tools for coding agents. Everything here keeps working either way."
-  }</span><button class="gc-btn sec" type="button" id="acct">${v.accountUrl ? "Open in GenClass" : "Add to my GenClass account"}</button></div>
-</s-section>
 
 </div>
 </s-page>
@@ -516,6 +515,38 @@ const HOME_JS = `
   function live(last){ return !!last && Date.now() - Date.parse(last) < 15 * 60000; }
   if (started) showHealth();
 
+  // the store's own products, as Shopify has them now, with the last 7 days on each one's page (src/shopify/products.ts)
+  function money(p){ try { return new Intl.NumberFormat(undefined, { style: "currency", currency: p.currency }).format(Number(p.amount)); } catch (e) { return p.amount + " " + p.currency; } }
+  function many(n, one){ return Number(n).toLocaleString() + " " + one + (n === 1 ? "" : "s"); }
+  function showProducts(){
+    var list = $("prods"), note = $("prod-t");
+    gcApi("/shopify/api/products", "GET").then(function(j){
+      list.textContent = "";
+      if (!j.access) { note.textContent = "GenClass needs your approval to read your products. Reload this page and approve the update Shopify shows you."; return; }
+      var ps = j.products || [];
+      if (!ps.length) { note.textContent = "No active products in your store yet. They show up here as soon as you add one in Shopify."; return; }
+      note.textContent = "From your Shopify catalog, with what shoppers ran into on each product's page in the last 7 days." + (j.total > ps.length ? " Showing " + ps.length + " of " + Number(j.total).toLocaleString() + "." : "");
+      ps.forEach(function(p){
+        var li = gcEl("li"), w = gcEl("div", "w"), a = gcEl("a", "gc-prod", p.title), im = gcEl("span", "gc-pic");
+        if (p.image) { var img = gcEl("img"); img.src = p.image; img.alt = ""; img.loading = "lazy"; img.addEventListener("error", function(){ this.remove(); }); im.appendChild(img); }
+        a.href = "https://" + CFG.shop + "/admin/products/" + encodeURIComponent(p.id); a.target = "_top";
+        w.appendChild(a);
+        var facts = [];
+        if (p.price) facts.push(money(p.price));
+        if (p.stock !== null) facts.push(p.stock > 0 ? Number(p.stock).toLocaleString() + " in stock" : "Sold out");
+        if (!p.online) facts.push("Not on your online store");
+        facts.push(p.loads === null ? "Visits not counted on their own" : p.loads ? many(p.loads, "page load") : "No visits this week");
+        w.appendChild(gcEl("span", null, facts.join(" \u00b7 ")));
+        li.appendChild(im); li.appendChild(w);
+        if (p.problems) li.appendChild(gcEl("span", "gc-tag find", many(p.problems, "problem")));
+        else if (p.loads) li.appendChild(gcEl("span", "gc-tag fix", "No problems"));
+        if (p.loads && p.stock !== null && p.stock <= 0) li.appendChild(gcEl("span", "gc-tag bad", "Visited while sold out"));
+        list.appendChild(li);
+      });
+    }, function(){ list.textContent = ""; note.textContent = "Your products could not be read from Shopify just now. Reload the page to try again."; });
+  }
+  showProducts();
+
   // the store's security, on the button only (it reads the store's pages)
   $("sec").addEventListener("click", function(){
     var b = $("sec"); b.disabled = true; b.textContent = "Checking...";
@@ -533,17 +564,6 @@ const HOME_JS = `
       list.classList.toggle("hidden", !f.length);
       b.textContent = "Check again"; b.disabled = false;
     }, function(e){ gcToast(e.message, true); b.textContent = "Check now"; b.disabled = false; });
-  });
-
-  // the store in a GenClass account: opens genclass.dev in a new tab, where the account is
-  $("acct").addEventListener("click", function(){
-    if (CFG.accountUrl) { window.open(CFG.accountUrl, "_blank", "noopener"); return; }
-    var b = $("acct"), w = window.open("about:blank", "_blank");
-    b.disabled = true;
-    gcApi("/shopify/api/connect", "POST").then(function(j){
-      b.disabled = false;
-      if (w) w.location.href = j.url; else window.open(j.url, "_blank");
-    }, function(e){ b.disabled = false; if (w) w.close(); gcToast(e.message, true); });
   });
 })();`;
 
@@ -749,9 +769,7 @@ function dashboardFrame(nonce: string, v: AppView): string {
   const q = appQuery(v);
   const body = v.secret
     ? `<div class="gc-load" aria-hidden="true"><span class="gc-spin"></span>Opening your dashboard</div><iframe class="gc-frame" id="dash" title="GenClass dashboard for ${esc(v.name)}" data-src="/dashboard/${esc(v.secret)}?embed=shopify" allow="clipboard-write"></iframe>`
-    : `<div class="gc-gone"><s-section heading="This dashboard moved"><s-paragraph>This store's GenClass app now opens from your GenClass account, because its private link was replaced there.</s-paragraph>${
-        v.accountUrl ? `<s-button variant="primary" href="${esc(v.accountUrl)}" target="_blank">Open in GenClass</s-button>` : ""
-      }</s-section></div>`;
+    : `<div class="gc-gone"><s-section heading="This dashboard moved"><s-paragraph>This store's private dashboard link was replaced outside Shopify, so it no longer opens here. Write to support@genclass.dev from your store's email address and we will put it back.</s-paragraph></s-section></div>`;
   return `${head(nonce, v.apiKey, "Dashboard | GenClass", DASH_CSS)}
 <body>
 ${nav(q, v.plans)}
@@ -863,46 +881,4 @@ ${
 <p class="opt">Make an account, then paste two lines into your theme.</p>`
 }`;
   return shell(nonce, "GenClass for Shopify", `<style nonce="${nonce}">${ACCOUNT_CSS}</style><div class="auth">${LOGO}${inner}</div>`, "", { bare: true, mode: false, mesh: true, account: true });
-}
-
-export interface ConnectView {
-  state: "expired" | "signed-out" | "other" | "ready";
-  /** This page's own path, for the way back from signing in. */
-  here: string;
-  store: string;
-  email?: string | null;
-}
-
-/** /account/shopify/<code>: add the store's GenClass app to the signed-in account. */
-export function connectPage(nonce: string, v: ConnectView): string {
-  const q = `?next=${encodeURIComponent(v.here)}`;
-  let inner: string;
-  if (v.state === "expired") {
-    inner = `<div class="eb">GenClass for Shopify</div><h1>This link has expired.</h1>
-<p class="lead">Open GenClass in your Shopify admin and press Add to my GenClass account again.</p>`;
-  } else if (v.state === "signed-out") {
-    inner = `<div class="eb">${esc(v.store)}</div><h1>Add your store to GenClass.</h1>
-<p class="lead">Sign in or create a free account. Your store keeps its dashboard in Shopify either way.</p>
-<div class="ways"><a class="btn prov green" href="/signup${q}"><span>Create an account</span></a><a class="btn prov ghost" href="/login${q}"><span>Sign in</span></a></div>`;
-  } else if (v.state === "other") {
-    inner = `<div class="eb">${esc(v.store)}</div><h1>This store is in another GenClass account.</h1>
-<p class="lead">Sign in with that account to see it here.</p><div class="acts"><a class="btn ghost" href="/account">Your apps</a></div>`;
-  } else {
-    inner = `<div class="eb">${esc(v.store)}</div><h1>Add ${esc(v.store)} to your account?</h1>
-<p class="lead">${v.email ? `Signed in as ${esc(v.email)}. ` : ""}The store keeps its key, its data and its dashboard in Shopify. You get email reports, your team and the tools for coding agents.</p>
-<div class="ways"><button class="btn prov green" id="add" type="button"><span>Add to my account</span></button>
-<p class="err" id="err" role="alert"></p></div>`;
-  }
-  const script =
-    v.state === "ready"
-      ? `
-(function(){
-  var b = document.getElementById("add"), err = document.getElementById("err");
-  b.addEventListener("click", function(){
-    err.textContent = ""; gcBusy(b, true, "Adding...");
-    gcPost(${embed(`/api${v.here}`)}, {}).then(function(j){ location.href = j.url; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
-  });
-})();`
-      : "";
-  return shell(nonce, "GenClass for Shopify", `<style nonce="${nonce}">${ACCOUNT_CSS}</style><div class="auth">${LOGO}${inner}</div>`, CLIENT_JS + script, { bare: true, mode: false, mesh: true, account: true });
 }

@@ -1587,13 +1587,14 @@ const DASH_JS = `
     a.setAttribute("aria-label", "How to fix it comes with " + plan);
     return a;
   }
+  // data-agent: only for a coding agent. The Shopify app leaves these out (src/shopify/routes.ts FRAMED_CSS)
   function fixAll(S){
     var any = !FIXLOCK && problemList(S).length > 0;
     ["fixall", "fixall2"].forEach(function(id){ var b = document.getElementById(id); if (!b) return; b.classList.toggle("hidden", !any); b.setAttribute("data-copy", any ? fixAllPrompt(S) : ""); });
   }
   function promptBtn(k, n, where, cls){
     var b = el("button", cls || "btn sm ghost", "Copy prompt"); b.type = "button";
-    b.setAttribute("data-copy", fixPrompt(k, n, where)); b.setAttribute("aria-label", "Copy a prompt to fix " + lower(T(k).name));
+    b.setAttribute("data-agent", ""); b.setAttribute("data-copy", fixPrompt(k, n, where)); b.setAttribute("aria-label", "Copy a prompt to fix " + lower(T(k).name));
     return b;
   }
   // ---------- measured visual checks (runtime 0.3.0-beta.5, docs/runtime/VISUAL.md): deterministic measurements with
@@ -1728,7 +1729,7 @@ const DASH_JS = `
   }
   function checkBtn(k, n, where, cls){
     var b = el("button", cls || "btn sm ghost", "Copy prompt"); b.type = "button";
-    b.setAttribute("data-copy", checkPrompt(k, n, where)); b.setAttribute("aria-label", "Copy a prompt to fix " + lower(CK(k).name));
+    b.setAttribute("data-agent", ""); b.setAttribute("data-copy", checkPrompt(k, n, where)); b.setAttribute("aria-label", "Copy a prompt to fix " + lower(CK(k).name));
     return b;
   }
   // ---------- a problem the recordings show: its evidence, the visit to watch, its prompt
@@ -1752,7 +1753,7 @@ const DASH_JS = `
   }
   function errBtn(p, cls){
     var b = el("button", cls || "btn sm ghost", "Copy prompt"); b.type = "button";
-    b.setAttribute("data-copy", errPrompt(p)); b.setAttribute("aria-label", "Copy a prompt to fix " + p.title);
+    b.setAttribute("data-agent", ""); b.setAttribute("data-copy", errPrompt(p)); b.setAttribute("aria-label", "Copy a prompt to fix " + p.title);
     return b;
   }
   // opens the visit at the moment it happens: in place where the player is on the page, else by its link. share: with
@@ -3500,7 +3501,7 @@ ${acct && opts.site ? siteCheckCard(opts.site, glass) : ""}
   <div class="keyrow"><div class="k">Sentry DSN</div><div class="kval" data-genclass-block><code id="sdsn">${dsn}</code><button class="btn sm ghost" type="button" data-copy="${dsn}" data-target="sdsn" aria-label="Copy the DSN">Copy</button></div>
   <p class="kn">For an app with no web page (a desktop app, a server, a script): give this DSN to its Sentry SDK and its errors are listed on the overview, under Errors. Only each error's type, message, place and stack frames are kept.</p></div>
 </section>
-<section class="blk">
+<section class="blk" data-agent>
   <div class="blk-h"><h2>Agent access</h2><span class="aside">For @genclass/mcp</span></div>
   ${agentAccess(!!acct, !!opts.privateLink, member)}
 </section>
@@ -3599,13 +3600,13 @@ ${
     <p class="nd-sub">Add GenClass and this page fills in by itself. It takes about a minute.</p>` : ""}
     <div class="ov-meta" data-v="overview"><span class="live" id="status"><i></i><span id="statust">Loading</span></span><span>Project key <code data-genclass-mask>${t}</code></span></div>
   </div>
-  <div class="tools" data-v="overview problems pages activity visitors health loop"><span id="updated"></span><div id="period"${waiting ? ' class="hidden"' : ""}><div class="seg" role="group" aria-label="Time range">${rangeButtons(opts.ranges ?? ["24h", "7d", "30d"])}</div></div><button class="btn sm ghost" id="refresh" type="button">Refresh</button><button class="btn sm ghost hidden" id="mdcopy" type="button" aria-label="Copy this period as Markdown">Copy as Markdown</button></div>
+  <div class="tools" data-v="overview problems pages activity visitors health loop"><span id="updated"></span><div id="period"${waiting ? ' class="hidden"' : ""}><div class="seg" role="group" aria-label="Time range">${rangeButtons(opts.ranges ?? ["24h", "7d", "30d"])}</div></div><button class="btn sm ghost" id="refresh" type="button">Refresh</button><button class="btn sm ghost hidden" id="mdcopy" data-agent type="button" aria-label="Copy this period as Markdown">Copy as Markdown</button></div>
 </header>
 ${connect}
 ${nodata}
 <div id="content" class="hidden">
 <div class="prolock hidden" id="prolock" data-v="overview problems pages activity visitors health loop"><div class="minw0"><b id="prolockt">Free shows the totals</b><p id="prolockmsg"></p></div><a class="btn" id="prolocka" href="/account/billing"><span>Start your free trial</span></a></div>
-${goodSections(`<div class="uh"><h2 id="advn">To fix</h2><div class="acts"><button class="btn sm hidden" type="button" id="fixall2" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button><a class="btn sm ghost" href="#found" data-goto="found">All problems</a></div></div>
+${goodSections(`<div class="uh"><h2 id="advn">To fix</h2><div class="acts"><button class="btn sm hidden" type="button" id="fixall2" data-agent data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button><a class="btn sm ghost" href="#found" data-goto="found">All problems</a></div></div>
 <div class="adv" id="advisor" data-tour="20|Fix what matters first|The worst problems come first, each with a prompt to paste into your coding agent." data-tour-view="advisor"></div>`)}
 <div class="ovtop" data-v="overview">
   <div class="minw0">
@@ -3634,7 +3635,7 @@ ${goodSections(`<div class="uh"><h2 id="advn">To fix</h2><div class="acts"><butt
 </div>
 <section class="blk hidden" id="rp-overview" data-v="overview"></section>
 <section class="blk" id="found" data-v="problems">
-  <div class="blk-h"><h2>Problems found</h2><button class="btn sm hidden" type="button" id="fixall" data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button></div>
+  <div class="blk-h"><h2>Problems found</h2><button class="btn sm hidden" type="button" id="fixall" data-agent data-copy="" aria-label="Copy one prompt for your coding agent to fix every problem">Fix all</button></div>
   <div class="finds" id="issues"></div>
   <p class="quiet hidden" id="issuesempty">No problems in this period.</p>
 </section>

@@ -332,8 +332,7 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // the GitHub App's routes first: /account/github and /api/account/github sit under the account routes' prefixes
   const github = await routeGithub(request, url, path, env, opts);
   if (github) return github;
-  // GenClass for Shopify (src/shopify/*): /shopify*, and /account/shopify/<code> + /api/account/shopify/<code>, before
-  // the account routes take those prefixes
+  // GenClass for Shopify (src/shopify/*): /shopify*
   const shopify = await routeShopify(request, url, path, env, opts);
   if (shopify) return shopify;
   // the `genclass` command's routes (src/cli.ts): /api/cli/*
