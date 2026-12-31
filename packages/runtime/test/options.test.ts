@@ -1,6 +1,6 @@
 // Batch 12: configuration options (docs/runtime/OPTIONS-SPEC.md). One block per option.
 import { describe, expect, it, vi } from "vitest";
-import { defaultScript, FakeClock, FakeServer, makeGlobal, setup } from "./helpers.js";
+import { defaultScript, FakeClock, FakeServer, makeGlobal, ManualDecider, setup } from "./helpers.js";
 import { createRuntime, DEFAULT_LOAD_IF, deviceEnv, evalLoadIf } from "../src/index.js";
 import { Breaker, breakerConfig } from "../src/decide/breaker.js";
 import { IdleUnloadProvider } from "../src/model/lazy.js";
@@ -356,6 +356,78 @@ describe("model.unloadAfterIdleMs", () => {
     await expect(p.evaluate({ trigger: "request", state: {} as never, questions: {} })).rejects.toThrow();
     expect(made).toBe(2);
     await expect(p.evaluate({ trigger: "request", state: {} as never, questions: {} })).resolves.toEqual({});
+    p.dispose();
+  });
+});
+
+describe("model.unloadAfterIdleMs: load time is not idle time (CONTRACT §10, OPTIONS-SPEC §4.18)", () => {
+  const req = { trigger: "request", state: {} as never, questions: {} } as const;
+  /** Hosts that load for `loadMs` (status loading, then ready, emitted), as a first download on a slow link does. */
+  function slowHosts(clock: FakeClock, loadMs: number) {
+    const made: { disposed: boolean; status: ModelStatus }[] = [];
+    const mk = (): DecisionProvider => {
+      const subs = new Set<(s: ModelStatus) => void>();
+      const h = { disposed: false, status: { state: "loading" } as ModelStatus };
+      made.push(h);
+      const loaded = new Promise<void>((resolve) =>
+        clock.setTimeout(() => {
+          if (h.disposed) return;
+          h.status = { state: "ready" };
+          subs.forEach((f) => f(h.status));
+          resolve();
+        }, loadMs),
+      );
+      return {
+        get status() {
+          return h.status;
+        },
+        ready: () => loaded,
+        evaluate: () => (h.status.state === "ready" ? Promise.resolve({}) : Promise.reject(new Error("not ready"))),
+        onStatus: (f) => (subs.add(f), () => void subs.delete(f)),
+        dispose: () => {
+          h.disposed = true;
+          h.status = { state: "off" };
+        },
+      };
+    };
+    return { mk, made };
+  }
+
+  it("a load and a reload slower than idleMs reach ready, then unload idleMs after the last evaluation", async () => {
+    const clock = new FakeClock();
+    const { mk, made } = slowHosts(clock, 1500);
+    const p = new IdleUnloadProvider(mk, 1000, clock);
+    await clock.advance(1600);
+    expect(p.status.state).toBe("ready"); // before: torn down at 1000 ms, mid-download, and restarted from zero
+    expect(made.map((h) => h.disposed)).toEqual([false]);
+    await expect(p.evaluate(req)).resolves.toEqual({});
+    await clock.advance(900);
+    expect(p.status.state).toBe("ready");
+    await clock.advance(200);
+    expect(p.status.state).toBe("unloaded");
+    expect(made.map((h) => h.disposed)).toEqual([true]);
+    // the reload (the next salient situation asks for ready()) is not torn down while it loads either
+    const back = p.ready();
+    await clock.advance(1600);
+    await expect(back).resolves.toBeUndefined();
+    expect(p.status.state).toBe("ready");
+    expect(made.map((h) => h.disposed)).toEqual([true, false]);
+    await clock.advance(1100); // no evaluation since it became ready
+    expect(p.status.state).toBe("unloaded");
+    p.dispose();
+  });
+
+  it("an evaluation that finds it unloaded starts a reload that is not torn down while it loads", async () => {
+    const clock = new FakeClock();
+    const { mk, made } = slowHosts(clock, 1500);
+    const p = new IdleUnloadProvider(mk, 1000, clock);
+    await clock.advance(1500);
+    await clock.advance(1100);
+    expect(p.status.state).toBe("unloaded");
+    await expect(p.evaluate(req)).rejects.toThrow(); // fails open, and the reload starts
+    await clock.advance(1600);
+    expect(p.status.state).toBe("ready");
+    expect(made.map((h) => h.disposed)).toEqual([true, false]);
     p.dispose();
   });
 });

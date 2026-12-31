@@ -314,17 +314,21 @@ async function openCache(env: FetchEnv): Promise<Cache | null> {
   }
 }
 
-/** A cached entry is valid when its recorded sha256 (or, without one, its tag: card id or ORT version) matches. */
+/**
+ * A cached entry is valid when its recorded sha256 (or, without one, its tag: card id or ORT version) matches. An
+ * entry stored without a sha256 that the spec now has (the ORT wasm before it was pinned) is hashed by fetchFile.
+ */
 function cachedValid(res: Response, spec: FileSpec, tag: string): boolean {
   if (res.type === "opaque" || res.status !== 200) return false;
-  if (spec.sha256) return res.headers.get(H_SHA) === spec.sha256;
+  const sha = res.headers.get(H_SHA);
+  if (spec.sha256 && sha) return sha === spec.sha256;
   return res.headers.get(H_TAG) === tag;
 }
 
 /**
  * Fetch one file through Cache Storage: a valid cached copy is used without touching the network; otherwise the
- * file is streamed (progress per chunk), checked against the card's size and sha256, and stored. `tag` versions
- * entries that have no sha256 (the card id for model files, the ORT version for the ORT wasm).
+ * file is streamed (progress per chunk), checked against the spec's size and sha256, and stored. `tag` versions
+ * entries that have no sha256 (the card id for model files, the ORT version for an ORT wasm that is not pinned).
  */
 export async function fetchFile(
   env: FetchEnv,
@@ -340,9 +344,11 @@ export async function fetchFile(
       if (hit) {
         if (cachedValid(hit, spec, tag)) {
           const bytes = new Uint8Array(await hit.arrayBuffer());
-          if (spec.bytes === undefined || bytes.byteLength === spec.bytes) {
+          const unhashed = spec.sha256 && !hit.headers.get(H_SHA) ? spec.sha256 : null;
+          if ((spec.bytes === undefined || bytes.byteLength === spec.bytes) && (!unhashed || (await sha256Hex(bytes)) === unhashed)) {
             onProgress?.(bytes.byteLength, bytes.byteLength);
-            return { bytes, fromCache: true, stored: Promise.resolve() };
+            // checked once: stored again with its sha256, so later loads trust the header
+            return { bytes, fromCache: true, stored: unhashed ? storeCopy(cache, url, bytes, unhashed, tag) : Promise.resolve() };
           }
         }
         await cache.delete(url).catch(() => false);
@@ -363,7 +369,7 @@ export async function fetchFile(
   const total = spec.bytes ?? (Number(res.headers.get("content-length")) || 0);
   const bytes = await readBody(res, total, onProgress);
   if (spec.bytes !== undefined && bytes.byteLength !== spec.bytes) {
-    throw new ModelIntegrityError(`size mismatch for ${url}: got ${bytes.byteLength} bytes, the card says ${spec.bytes}`, {
+    throw new ModelIntegrityError(`size mismatch for ${url}: got ${bytes.byteLength} bytes, expected ${spec.bytes}`, {
       url,
       bytes: bytes.byteLength,
       expected: spec.bytes,

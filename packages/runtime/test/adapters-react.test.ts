@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // React bindings with react-dom: shared named state, held writes applied later (or never), StrictMode, live
 // decision feeds; first against a scripted runtime, then against the real runtime with a hand-released decider.
-import { act, createElement, memo, StrictMode, type ReactNode } from "react";
+import { act, createElement, memo, StrictMode, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -14,6 +14,8 @@ import {
   useGenClassState,
   useGenClassStatus,
 } from "../src/adapters/react.js";
+import { GenClass } from "../src/index.js";
+import { page } from "../src/page.js";
 import type { Runtime } from "../src/types.js";
 import { MockRuntime, makeAction, makeDecision } from "./browser/ui/mock-runtime.js";
 import { defaultScript, ManualDecider, setup } from "./helpers.js";
@@ -315,5 +317,258 @@ describe("react + the real runtime", () => {
     expect(text("#q")).toBe("re");
     expect(decider.pending.length).toBe(0);
     S.rt.destroy();
+  });
+});
+
+describe("useGenClassState when the runtime goes away or arrives after mount (CONTRACT §2 adapters)", () => {
+  function make(name: string, initial: string[]) {
+    const api: { set?: (v: string[]) => void } = {};
+    function List() {
+      const [items, set] = useGenClassState(name, initial);
+      api.set = set;
+      return createElement("span", { id: "v" }, items.join(","));
+    }
+    return { List, api };
+  }
+
+  it("keeps the value (and shared state) after GenClass.destroy()", () => {
+    const rt = new MockRuntime();
+    const { List, api } = make("results", ["a", "b"]);
+    const two = () => createElement("div", null, createElement(List), createElement(Other));
+    function Other() {
+      const [items] = useGenClassState("results", ["a", "b"]);
+      return createElement("i", { id: "o" }, items.join(","));
+    }
+    render(withRt(rt, two()));
+    act(() => api.set!(["c"]));
+    expect(text("#v")).toBe("c");
+    act(() => {
+      rt.destroy();
+      root!.render(withRt(null, two()));
+    });
+    expect(text("#v")).toBe("c");
+    act(() => api.set!(["d"]));
+    expect(text("#v")).toBe("d");
+    expect(text("#o")).toBe("d"); // components that shared the name still share it
+  });
+
+  /** The page's own GenClass, as on a page that just loaded: no destroy() before. */
+  const onNewPage = (body: (init: () => Runtime) => void) => {
+    page.ended = false;
+    try {
+      body(() => GenClass.init({ model: false, telemetry: false, visual: false, devtools: false }) as Runtime);
+    } finally {
+      GenClass.destroy();
+    }
+  };
+
+  it("the page's first init() after mount: the atom starts from what the component shows", () =>
+    onNewPage((init) => {
+      const { List, api } = make("q", []);
+      render(createElement(List));
+      act(() => api.set!(["typed by the user"]));
+      const rt = init();
+      act(() => root!.render(createElement(List)));
+      expect(text("#v")).toBe("typed by the user");
+      expect(getGenClassAtom<string[]>(rt, "q")?.get()).toEqual(["typed by the user"]);
+      act(() => api.set!(["more"]));
+      expect(getGenClassAtom<string[]>(rt, "q")?.get()).toEqual(["more"]);
+    }));
+
+  it("what was typed before a runtime never reaches the next account's: after a destroy(), under another name, or in a provided runtime", () => {
+    let set: ((v: string) => void) | undefined;
+    const Draft = ({ name = "draft" }: { name?: string }) => {
+      const [v, s] = useGenClassState<string>(name, "");
+      set = s;
+      return createElement("p", { id: "v" }, v);
+    };
+    const empty = (rt: Runtime, name = "draft") => {
+      expect(text("#v")).toBe("");
+      expect(getGenClassAtom<string>(rt, name)?.get()).toBe("");
+      act(() => root!.unmount());
+      root = null;
+    };
+    for (const strict of [false, true]) {
+      const draw = (n: ReactNode) => (root ? act(() => root!.render(strict ? createElement(StrictMode, null, n) : n)) : render(strict ? createElement(StrictMode, null, n) : n));
+      onNewPage((init) => {
+        // on the page before GenClass; then a sign-out and a sign-in with no render between
+        draw(createElement(Draft));
+        act(() => set!("alice"));
+        init();
+        GenClass.destroy();
+        const rt = init();
+        draw(createElement(Draft));
+        empty(rt);
+      });
+      onNewPage((init) => {
+        // the account in the name, changed in the render that first sees the runtime, or in one before it
+        for (const between of [false, true]) {
+          page.ended = false;
+          draw(createElement(Draft, { name: "draft:alice" }));
+          act(() => set!("alice"));
+          if (between) draw(createElement(Draft, { name: "draft:bob" }));
+          const rt = init();
+          draw(createElement(Draft, { name: "draft:bob" }));
+          empty(rt, "draft:bob");
+          GenClass.destroy();
+        }
+      });
+      onNewPage((init) => {
+        // mounted between destroy() and init()
+        init();
+        GenClass.destroy();
+        draw(createElement(Draft));
+        act(() => set!("alice, signed out"));
+        const rt = init();
+        draw(createElement(Draft));
+        empty(rt);
+      });
+      onNewPage((init) => {
+        // to another account's name and back before the first init()
+        for (const name of ["draft:alice", "draft:bob", "draft:alice"]) {
+          draw(createElement(Draft, { name }));
+          if (name === "draft:bob") act(() => set!("bob"));
+        }
+        const rt = init();
+        draw(createElement(Draft, { name: "draft:alice" }));
+        empty(rt, "draft:alice");
+      });
+      page.ended = false;
+      const bob = new MockRuntime() as Runtime;
+      draw(withRt(null, createElement(Draft)));
+      act(() => set!("alice"));
+      draw(withRt(bob, createElement(Draft)));
+      empty(bob);
+    }
+  });
+
+  it("under a null provider, with the runtime alive: plain React state from `initial`, which never reaches the runtime", () => {
+    const rt = new MockRuntime();
+    const { List, api } = make("notes", []);
+    const seen: unknown[] = [];
+    const Watch = () => {
+      const [v] = useGenClassState<string[]>("notes", []);
+      useEffect(() => void seen.push(v), [v]);
+      return null;
+    };
+    const page = (r: Runtime | null) => withRt(r, createElement("div", null, createElement(List), createElement(Watch)));
+    render(page(rt));
+    act(() => api.set!(["alice's"]));
+    act(() => root!.render(page(null)));
+    expect(text("#v")).toBe("");
+    seen.length = 0;
+    act(() => root!.render(page(null)));
+    expect(seen).toEqual([]); // one value from render to render, as useState's
+    act(() => api.set!((v: string[]) => [...v, "someone else's"]));
+    expect(text("#v")).toBe("someone else's");
+    act(() => root!.render(page(rt)));
+    expect(text("#v")).toBe("alice's");
+    expect(getGenClassAtom<string[]>(rt, "notes")?.get()).toEqual(["alice's"]);
+  });
+
+  it("while one runtime runs, a value belongs to its name: another account's name starts fresh, a new key alone does not", () => {
+    const rt = new MockRuntime();
+    let set: ((v: string) => void) | undefined;
+    const Draft = ({ name }: { name: string }) => {
+      const [v, s] = useGenClassState<string>(name, "");
+      set = s;
+      return createElement("p", { id: "v" }, v);
+    };
+    render(withRt(rt, createElement(Draft, { key: "alice", name: "draft" })));
+    act(() => set!("alice's draft"));
+    act(() => root!.render(withRt(rt, createElement(Draft, { key: "bob", name: "draft" }))));
+    expect(text("#v")).toBe("alice's draft");
+    act(() => root!.render(withRt(rt, createElement(Draft, { key: "bob", name: "draft:bob" }))));
+    expect(text("#v")).toBe("");
+  });
+
+  it("GenClass.destroy() keeps what the component shows; init() again starts fresh, so the next account never sees the last one's value", () => {
+    const init = () => GenClass.init({ model: false, telemetry: false, visual: false, devtools: false }) as Runtime;
+    try {
+      const rt = init();
+      const { List, api } = make("q", []);
+      render(createElement(List));
+      act(() => api.set!(["alice's draft"]));
+      GenClass.destroy();
+      act(() => root!.render(createElement(List)));
+      expect(text("#v")).toBe("alice's draft");
+      const rt2 = init();
+      expect(rt2).not.toBe(rt);
+      act(() => root!.render(createElement(List)));
+      expect(text("#v")).toBe("");
+      expect(getGenClassAtom<string[]>(rt2, "q")?.get()).toEqual([]);
+    } finally {
+      GenClass.destroy();
+    }
+  });
+
+  it("one provided runtime per account: a switch never shows one account's value in the other, also when the first is destroyed", () => {
+    for (const make2 of [() => new MockRuntime() as Runtime, () => setup({ mode: undefined }).rt as Runtime]) {
+      const [a, b, c] = [make2(), make2(), make2()];
+      const { List, api } = make("notes", []);
+      const page = (r: Runtime | null) => withRt(r, createElement(List));
+      render(page(a));
+      act(() => api.set!(["A's note"]));
+      act(() => root!.render(page(b)));
+      expect(text("#v")).toBe("");
+      act(() => api.set!(["B's note"]));
+      act(() => root!.render(page(a)));
+      expect(text("#v")).toBe("A's note");
+      act(() => root!.render(page(null))); // signed out: the page keeps what it shows
+      act(() => root!.render(page(b)));
+      expect(text("#v")).toBe("B's note");
+      b.destroy(); // signed out for good, then the next account's
+      act(() => root!.render(page(c)));
+      expect(text("#v")).toBe("");
+      expect(getGenClassAtom<string[]>(c, "notes")?.get()).toEqual([]);
+      act(() => root?.unmount());
+      root = null;
+    }
+  });
+
+  it("after GenClass.destroy(), a name change reaches that name's value, never writing into the old name's", () => {
+    for (const rt of [new MockRuntime(), setup({ mode: undefined }).rt as Runtime]) {
+      const api: { set?: (v: string) => void } = {};
+      function Chat({ id }: { id: string }) {
+        const [draft, set] = useGenClassState(`draft.${id}`, "");
+        api.set = set;
+        return createElement("span", { id: "v" }, draft);
+      }
+      function Side() {
+        const [a] = useGenClassState("draft.A", "");
+        const [b] = useGenClassState("draft.B", "");
+        return createElement("i", { id: "o" }, `${a}|${b}`);
+      }
+      const page = (r: Runtime | null, id: string) => withRt(r, createElement("div", null, createElement(Chat, { id }), createElement(Side)));
+      render(page(rt, "A"));
+      act(() => api.set!("hello A"));
+      act(() => {
+        rt.destroy(); // consent withdrawn: GenClass.destroy()
+        root!.render(page(null, "A"));
+      });
+      act(() => root!.render(page(null, "B"))); // then the user switches conversation
+      expect(text("#v")).toBe(""); // B's draft, as with the runtime alive
+      act(() => api.set!("typed on B"));
+      expect(text("#v")).toBe("typed on B");
+      expect(text("#o")).toBe("hello A|typed on B"); // A's draft is untouched; B's is shared by name
+      act(() => root!.render(page(null, "A")));
+      expect(text("#v")).toBe("hello A");
+      act(() => root?.unmount());
+      root = null;
+    }
+  });
+
+  it("a new name still starts from its initial value", () => {
+    const rt = new MockRuntime();
+    let set!: (v: number) => void;
+    function Row({ id }: { id: string }) {
+      const [n, s] = useGenClassState(`row.${id}`, 0);
+      set = s;
+      return createElement("span", { id: "v" }, String(n));
+    }
+    render(withRt(rt, createElement(Row, { id: "1" })));
+    act(() => set(5));
+    act(() => root!.render(withRt(rt, createElement(Row, { id: "2" }))));
+    expect(text("#v")).toBe("0");
   });
 });

@@ -29,10 +29,12 @@ export function createText(m: ModelOptions, env: DeviceEnv, fetchFn: typeof fetc
  * model.unloadAfterIdleMs (OPTIONS-SPEC §4.18): tears the host down after `idleMs` without an evaluation (state
  * "unloaded"); `ready()` or the next evaluation starts a reload from the cache (an evaluation that finds it unloaded is
  * itself rejected: fail open, released unchanged). The runtime asks for `ready()` at the next salient situation
- * (runtime.ts consultable / trigger), which in observe is then decided once the model is back.
+ * (runtime.ts consultable / trigger), which in observe is then decided once the model is back. Load time is not idle
+ * time: the timer stops while the host is "loading" and starts when the load ends, so a download slower than `idleMs`
+ * is never torn down and restarted.
  */
 export class IdleUnloadProvider implements DecisionProvider {
-  private host: DecisionProvider | null;
+  private host: DecisionProvider | null = null;
   private timer: unknown = null;
   private subs = new Set<(s: ModelStatus) => void>();
   private unsub: (() => void) | null = null;
@@ -41,16 +43,23 @@ export class IdleUnloadProvider implements DecisionProvider {
     private readonly idleMs: number,
     private readonly clock: Clock,
   ) {
-    this.host = this.attach(create());
-    this.arm();
+    this.load();
   }
-  private attach(h: DecisionProvider): DecisionProvider {
-    this.unsub = h.onStatus?.((s) => this.subs.forEach((f) => f(s))) ?? null;
+  private load(): DecisionProvider {
+    const h = (this.host = this.create());
+    this.unsub =
+      h.onStatus?.((s) => {
+        // a load starts (the timer stops) or ends (it starts); once ready, the host reports a change only after an
+        // evaluation (its latency), which resets the timer anyway
+        this.arm();
+        this.subs.forEach((f) => f(s));
+      }) ?? null;
+    this.arm();
     return h;
   }
   private arm(): void {
     if (this.timer !== null) this.clock.clearTimeout(this.timer);
-    this.timer = this.clock.setTimeout(() => this.unload(), this.idleMs);
+    this.timer = this.host?.status.state === "loading" ? null : this.clock.setTimeout(() => this.unload(), this.idleMs);
   }
   private unload(): void {
     this.timer = null;
@@ -67,19 +76,15 @@ export class IdleUnloadProvider implements DecisionProvider {
     return this.host ? this.host.status : { state: "unloaded" };
   }
   ready(): Promise<void> {
-    // a reload asked for (the runtime's next salient situation, rt.ready): idle from now on until it is used
-    if (!this.host) {
-      this.host = this.attach(this.create());
-      this.arm();
-    }
-    return this.host.ready();
+    // a reload asked for (the runtime's next salient situation, rt.ready): idle from when it is loaded until it is used
+    return (this.host ?? this.load()).ready();
   }
   evaluate(req: EvaluateRequest): ReturnType<DecisionProvider["evaluate"]> {
-    this.arm();
     if (!this.host) {
-      this.host = this.attach(this.create());
+      this.load();
       return Promise.reject(new Error("model reloading after idle unload"));
     }
+    this.arm();
     return this.host.evaluate(req);
   }
   onStatus(fn: (s: ModelStatus) => void): () => void {

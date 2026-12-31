@@ -34,6 +34,19 @@
 - **Text under a dialog is checked once the dialog is gone**, removed or closed, about a second later. It used to wait
   for the next full pass, or was never checked. A repair also stays in place while a dialog or a sticky header is on
   top of it.
+- React: `useGenClassState` keeps its value after `GenClass.destroy()`, and when the page's first `init()` runs after the
+  component is on the page. An `init()` after a `destroy()`, and a runtime given to `<GenClassProvider>`, start from the
+  initial value, as before; under `<GenClassProvider runtime={null}>` it is plain React state, from the initial value (it
+  was `undefined` when the runtime went away). A value belongs to its name: put the account in the name
+  (`` `draft:${account}` ``) to start fresh for another account.
+- Text model: with `ortWasmPaths` on your own server and one thread, on a cross-origin isolated page, ONNX Runtime's
+  loader file comes from there too. It was asked of jsDelivr, and the model failed where jsDelivr is blocked. Keep the
+  `.mjs` file next to the `.wasm` one.
+- Text model: ONNX Runtime's wasm is checked by size and sha256 before it is cached, so a wrong file is never kept.
+- Text model: `model.unloadAfterIdleMs` no longer counts the time a load takes, so a slow download can finish.
+- Text model: a failed load is no longer blamed on an unrelated blocked request of the page.
+- Visual checks: changes to the page in a hidden tab no longer queue one check each. One runs when it is visible again.
+
 The command line:
 
 - `init` puts the script tag after a `<head>` tag that is wrapped over several lines, not above the doctype.

@@ -197,6 +197,8 @@ export class Visual implements VisualController {
   private uncovered = false;
   private fullWanted = false;
   private dirtyTimer: unknown = null;
+  /** A flush found the tab hidden and waits for it to be visible (one waiter, however many updates come meanwhile). */
+  private visWait = false;
   private lastMut: number;
   private muts = 0;
   private settledAt: number | null = null;
@@ -1187,9 +1189,23 @@ export class Visual implements VisualController {
     if (this.settledAt !== null) this.scheduleDirty();
   }
 
-  /** VISUAL.md 8 step 6: after 1 s of quiet, re-check only the dirty subtrees; a full pass at most every 30 s. */
+  /**
+   * VISUAL.md 8 step 6: after 1 s of quiet, re-check only the dirty subtrees; a full pass at most every 30 s. While
+   * the tab is hidden nothing is queued (a queued pass would only wait there, one per update): the dirty roots and a
+   * wanted full pass are kept, and one flush runs once it is visible again.
+   */
   private flushDirty(): void {
     if (!this.live()) return;
+    if (!this.visibleNow()) {
+      if (!this.visWait) {
+        this.visWait = true;
+        void this.whenVisible().then(() => {
+          this.visWait = false;
+          if (!this.dead) this.scheduleDirty();
+        });
+      }
+      return;
+    }
     if (this.overSession()) {
       this.stats.stopped = true;
       return;
@@ -1209,6 +1225,8 @@ export class Visual implements VisualController {
       }
       this.fullWanted = false;
       this.dirty.clear();
+      // counted from now too, so updates that come while this pass waits in the queue do not queue another
+      this.lastFull = now;
       void this.enqueue(() => this.pass(null));
       return;
     }

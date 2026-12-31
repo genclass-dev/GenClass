@@ -120,6 +120,17 @@ export const ORT_GLUE_FILES: Record<OrtBuild, string> = {
   wasm: "ort-wasm-simd-threaded.mjs",
 };
 export const ortCdnBase = (version: string): string => `https://cdn.jsdelivr.net/npm/onnxruntime-web@${version}/dist/`;
+/**
+ * Size and sha256 of each build's .wasm in the onnxruntime-web version package.json pins (`version`). The prefetch
+ * checks them, so a wrong body is never cached or handed to ORT (an SPA's index.html served for a missing self-hosted
+ * file, or another version's file left at a self-hosted path after an upgrade: both carry the same version tag), and
+ * a bad cached copy is replaced. Update them with the pin (test/model/loader.test.ts compares them with node_modules).
+ */
+export const ORT_WASM_PINS: { version: string } & Record<OrtBuild, { bytes: number; sha256: string }> = {
+  version: "1.30.0",
+  webgpu: { bytes: 26781914, sha256: "39f9f0894d478800487ed9f7dbe92618498db320cf55c8e3d89adff8dce658da" },
+  wasm: { bytes: 14239897, sha256: "3398c10d07d229bd91b364548e130e0e51a8e5704b88c7c083ebbeb78842dee2" },
+};
 
 /**
  * Session options for every InferenceSession. ORT's own log is cut to errors: at its default (warning) the WebGPU
@@ -131,7 +142,7 @@ export const ORT_SESSION_LOG = { logSeverityLevel: 3, logVerbosityLevel: 0 } as 
 
 const PROGRESS_STEP_MS = 100;
 /** Used for the CDN path only if onnxruntime-web does not report its version. */
-const ORT_FALLBACK_VERSION = "1.30.0";
+const ORT_FALLBACK_VERSION = ORT_WASM_PINS.version;
 
 export class ModelBackend {
   private engine: Engine | null = null;
@@ -237,8 +248,12 @@ export class ModelBackend {
       base.threads = this.configureOrt(ort, opts);
       const wasmBase = normalizeBaseUrl(opts.ortWasmPaths || ortCdnBase(ortVersion || ORT_FALLBACK_VERSION), globalLocation());
       // WASM threads: ORT starts its pthread workers from its JS glue, by URL; take it from the wasm's directory (an
-      // app's bundler may have rewritten ORT's own import.meta.url, and a self-hosted ortWasmPaths must win).
-      if (base.threads > 1) (ort.env.wasm as { wasmPaths?: unknown }).wasmPaths = { mjs: new URL(ORT_GLUE_FILES[build], wasmBase).href };
+      // app's bundler may have rewritten ORT's own import.meta.url, and a self-hosted ortWasmPaths must win). Also with
+      // one thread in a crossOriginIsolated worker: dist/cdn/ort-*.js preset the glue URL there (to jsDelivr unless the
+      // CDN worker passed ortWasmPaths, src/cdn/ort-env.ts) and ORT imports it even for one thread, so a self-hosted
+      // model with `threads: 1` failed to load when jsDelivr was unreachable.
+      const coiWorker = this.env.inWorker && (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
+      if (base.threads > 1 || coiWorker) (ort.env.wasm as { wasmPaths?: unknown }).wasmPaths = { mjs: new URL(ORT_GLUE_FILES[build], wasmBase).href };
       this.wasmError = null;
       const wasmP = this.prefetchWasm(ort, fenv, wasmBase, ortVersion, build);
 
@@ -346,7 +361,8 @@ export class ModelBackend {
     try {
       const file = ORT_WASM_FILES[build];
       const url = new URL(file, wasmBase).href;
-      const got = await fetchFile(fenv, url, { file }, `onnxruntime-web@${version}`);
+      // the pinned version's own file only (another version, from a custom ortLoader, keeps its version tag alone)
+      const got = await fetchFile(fenv, url, { file, ...(version === ORT_WASM_PINS.version ? ORT_WASM_PINS[build] : {}) }, `onnxruntime-web@${version}`);
       w.wasmBinary = got.bytes;
       await got.stored;
     } catch (e) {

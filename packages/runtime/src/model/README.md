@@ -74,8 +74,10 @@ files on disk with their hashes. `genclass-runtime info <dir>` verifies a direct
    then retries once in a fresh WASM-only worker (it also does so after any failed load that involved WebGPU, and
    when a loading worker is silent for 180 s).
 6. Downloads: Cache Storage `genclass-runtime-v1` (`cacheName`), keyed by URL; an entry is valid when its recorded
-   sha256 (or tag: card id / ORT version) matches; streamed with progress; size + sha256 checked (WebCrypto, pure-TS
-   fallback for insecure contexts); quota errors, opaque responses and missing Cache Storage fall back to the network.
+   sha256 (or tag: card id / ORT version) matches; the ORT wasm of the pinned onnxruntime-web version is checked like
+   a model file, against `ORT_WASM_PINS` (an entry cached before the pin is hashed once); streamed with progress;
+   size + sha256 checked (WebCrypto, pure-TS fallback for insecure contexts); quota errors, opaque responses and
+   missing Cache Storage fall back to the network.
 7. Threads: `min(4, cores - 1)`, at least 1 (`model.threads: "auto"`), only in the worker of a crossOriginIsolated
    page, else 1. `proxy = false`, `logLevel = "error"`.
 
@@ -202,7 +204,8 @@ Transfer per path (what the worker downloads; brotli q9 here, jsDelivr serves th
   `genclass` command writes both (`packages/cli/src/vite.mjs`). Vite 5 and 6 have the same default and were not run.
 - webpack 5 supports the same worker pattern natively (not tested here).
 - Self-hosting everything: `genclass-runtime fetch-model public/genclass-model`, copy
-  `node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm` to `public/ort/`, then
+  `ort-wasm-simd-threaded.asyncify.wasm` and `.mjs` (WebGPU) and `ort-wasm-simd-threaded.wasm` and `.mjs` (browsers
+  without it) from `node_modules/onnxruntime-web/dist/` to `public/ort/`, then
   `model: { baseUrl: "/genclass-model/", ortWasmPaths: "/ort/" }`.
 
 ## Tests

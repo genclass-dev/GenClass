@@ -347,7 +347,10 @@ export class MockRuntime implements Runtime {
 
   pause(): void {}
   resume(): void {}
+  /** As the runtime's own field, which the React adapter reads. */
+  destroyed = false;
   destroy(): void {
+    this.destroyed = true;
     this.listeners.clear();
   }
 }

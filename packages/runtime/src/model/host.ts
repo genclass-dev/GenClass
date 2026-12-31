@@ -317,7 +317,7 @@ class Host implements ModelHost {
       const b = blockedFetch(s.error, this.violations, pageOrigin());
       if (b) s = { ...s, blocked: b };
     }
-    if (s.state === "ready" || s.state === "skipped") this.stopCspWatch();
+    if (s.state !== "loading") this.stopCspWatch(); // ready, skipped or error: the page's later violations are not ours
     this.st = s;
     this.notify();
     if (s.state === "ready") this.settleReady(null);
@@ -341,6 +341,7 @@ class Host implements ModelHost {
   /** The page's securitypolicyviolation events while the model loads (inline downloads, a blocked worker). */
   private watchCsp(): void {
     if (this.cspOff) return;
+    this.violations.length = 0; // an earlier load's
     const d = (globalThis as { document?: { addEventListener?: (t: string, f: (e: unknown) => void) => void; removeEventListener?: (t: string, f: (e: unknown) => void) => void } }).document;
     if (!d?.addEventListener) return;
     const fn = (ev: unknown) => {
@@ -618,6 +619,7 @@ class Host implements ModelHost {
       if (this.transport) {
         const p = new Promise<void>((resolve, reject) => this.readyWaiters.push({ resolve, reject }));
         this.setStatus({ state: "loading", worker: this.transport.inWorker });
+        this.watchCsp();
         this.transport.send({ type: "load", options: this.activeOptions });
         this.armStallWatch();
         return p;

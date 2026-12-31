@@ -144,9 +144,11 @@ gate, or run hostile code.
   can make GenClass act more often whatever the app pins. Self-host the model (`model.baseUrl`) if that matters; a
   pin of `policy.thresholds` in the model's gate kind ([Recommended production setup](#recommended-production-setup))
   only keeps a new model release from changing the margins.
-- onnxruntime-web's wasm is verified by its version tag only, not a sha256; an `integrity` attribute on the script tag
-  covers that one file, not the modules (Reflex among them), worker and wasm it loads later (dynamic `import()` and module
-  workers take no SRI).
+- onnxruntime-web's wasm is checked by size and sha256 before GenClass caches it or hands it over, for the version
+  GenClass is built with. That keeps a wrong file out of the cache; it does not stop a hostile one: when the check fails,
+  onnxruntime-web fetches the file itself, unchecked. Its `.mjs` loader file is never checked. An `integrity` attribute
+  on the script tag covers that one file, not the modules (Reflex among them), worker and wasm it loads later (dynamic
+  `import()` and module workers take no SRI).
 - Cache Storage is per origin: a page script can plant a cache entry (T1).
 - Memory-safety bugs in onnxruntime-web's wasm are sandboxed by WebAssembly and the worker, not by GenClass.
 
@@ -537,7 +539,7 @@ tools ([AGENT.md](AGENT.md) section 6).
 1. Same-origin scripts have full access to GenClass and its data (as to the rest of the page).
 2. The text model's card is not pinned by an app-supplied hash; its meta gate can lower thresholds or margins
    (and, for a gain gate, raise `tauGain`, which `policy.thresholds` does not pin), and a hostile model controls its
-   own probabilities; onnxruntime-web's wasm has no sha256 check; SRI covers only the script tag's own file. Reflex has
+   own probabilities; onnxruntime-web can run a wasm or `.mjs` file that no sha256 vouches for (T2); SRI covers only the script tag's own file. Reflex has
    the runtime package's own supply chain and no other.
 3. Adversarial data may flip the model's choice within the offered actions of one subject (guard/heal only).
 4. One short calculation per salient situation (Reflex) or up to 30 model evaluations per minute (text model), and one
