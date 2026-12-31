@@ -1802,6 +1802,13 @@ describe("dashboard page: measured visual checks (docs/runtime/VISUAL.md section
       [at(30), "Serious", "bad", "30 problems not fixed live, on 3% of page loads"],
       [at(150), "Critical", "bad", "150 problems not fixed live, on 15% of page loads"],
       [at(150, { fixed: 148 }), "Minor issues", "minor", "2 problems not fixed live, on under 1% of page loads"],
+      // a new store: under 100 page loads one problem is a large share, so never past Needs attention (2026-12-31)
+      [at(1, { sessions: 9 }), "Needs attention", "warn", "1 problem not fixed live, on 11% of page loads"],
+      [at(1, { sessions: 1 }), "Needs attention", "warn", "1 problem not fixed live, on 100% of page loads"],
+      [at(60, { sessions: 99 }), "Needs attention", "warn", "60 problems not fixed live, on 61% of page loads"],
+      [at(1, { sessions: 9, fixed: 1 }), "Minor issues", "minor", "All fixed live, not yet in the code"],
+      [at(2, { sessions: 100 }), "Serious", "bad", "2 problems not fixed live, on 2% of page loads"],
+      [at(10, { sessions: 100 }), "Critical", "bad", "10 problems not fixed live, on 10% of page loads"],
       // without page loads to compare, the count alone
       [at(50, { sessions: 0 }), "Needs attention", "warn", "50 problems not fixed live"],
       [at(2000, { sessions: 0 }), "Critical", "bad", "2,000 problems not fixed live"],

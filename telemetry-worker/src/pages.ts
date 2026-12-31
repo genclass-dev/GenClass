@@ -1341,6 +1341,9 @@ const DASH_JS = `
   //   Needs attention  problems on 1 in 200 to 1 in 50; errors; checks that are not cosmetic on 1 in 10 or more
   //   Serious          problems on 1 in 50 to 1 in 10
   //   Critical         problems on 1 in 10 page loads or more
+  // Serious and Critical need FEW page loads first: under that, one problem is a large share, so a new store read
+  // Critical after its first visits (the owner, 2026-12-31). Until then a problem makes it Needs attention at most.
+  var FEW = 100;
   function verdictOf(S){
     var T0 = S.totals, loads = T0.sessions || 0, errs = T0.errors || 0, range = lower(RANGE[S.range]);
     // a check fix still in place counts as fixed live, like the model's
@@ -1357,6 +1360,7 @@ const DASH_JS = `
     else if (!problemsOf(S) && !errs) v = rageOf(S) ? ["minor", "Minor issues", plural(rageOf(S), "rage click", "rage clicks") + " " + range] : ["ok", "Healthy", "No problems " + range];
     else if (bugs) {
       var rate = loads ? bugs / loads : bugs >= 1000 ? 0.1 : bugs >= 100 ? 0.02 : bugs >= 10 ? 0.005 : 0;
+      if (loads && loads < FEW) rate = Math.min(rate, 0.01);
       sub = plural(bugs, "problem", "problems") + " not fixed live" + on(bugs);
       v = rate >= 0.1 ? ["bad", "Critical", sub] : rate >= 0.02 ? ["bad", "Serious", sub] : rate >= 0.005 || errs ? ["warn", "Needs attention", sub] : ["minor", "Minor issues", sub];
     } else if (errs) v = ["warn", "Needs attention", plural(errs, "error", "errors") + " " + range];
