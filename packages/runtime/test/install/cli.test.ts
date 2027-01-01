@@ -1597,6 +1597,48 @@ describe("init: app token and private dashboard link (fetch mocked; never the re
     expect(calls(log)).toHaveLength(0);
   });
 
+  it("--no-network makes no request at all: no app is made and no token is written, and the row says why there is no dashboard and how to add one", () => {
+    const log = logFile();
+    roots.push(dirname(log));
+    const env = { GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log, GENCLASS_TEST_DIST_TAGS: JSON.stringify({ latest: "99.0.0" }) };
+    const dir = viteApp({ ".gitignore": "node_modules\n" });
+    const before = snapshot(dir);
+    const r = cliEnv(env, dir, "init", "--yes", "--no-install", "--no-network");
+    expect(r.code, r.out).toBe(0);
+    // init's two ways out: fetch (genclass.dev) and npm's dist-tags
+    expect(calls(log)).toEqual([]);
+    expect(r.out).toContain("(npm dist-tags not checked)");
+    // the import is all it wrote: no options file, no .genclass.local, no .gitignore line
+    expect(snapshot(dir)).toEqual({ ...before, "src/main.ts": `import "@genclass/runtime/auto"; // genclass:init\n${before["src/main.ts"]}` });
+    expect(r.out).toContain("none (--no-network: ");
+    expect(r.out).toContain("you only miss the dashboard");
+    expect(r.out).toContain(`get a token at https://genclass.dev/start and run ${CMD} init --token gc_...`);
+    expect(r.out).not.toMatch(/once you apply these changes|\/api\/projects|Live Watch\s+on/);
+    // the dry run shows that run, not one that makes an app
+    const dry = cliEnv(env, viteApp(), "init", "--dry-run", "--no-network");
+    expect(dry.code, dry.out).toBe(0);
+    expect(dry.out).toContain("none (--no-network: ");
+    expect(dry.out).not.toMatch(/would be created|gc_new-token/);
+  });
+
+  it("--no-network with a token writes it and still asks nothing: on a setup --no-network made without one, on a new one, and from .genclass.local", () => {
+    const log = logFile();
+    roots.push(dirname(log));
+    const env = { GENCLASS_TEST_FETCH: "ok", GENCLASS_TEST_FETCH_LOG: log };
+    const offline = (dir: string, ...args: string[]) => {
+      const r = cliEnv(env, dir, "init", "--yes", "--no-install", "--no-network", ...args);
+      expect(r.code, r.out).toBe(0);
+      return snapshot(dir)["src/genclass.config.ts"];
+    };
+    const mine = "gc_Mine0123456789abcdefgh";
+    const later = viteApp();
+    expect(offline(later)).toBeUndefined();
+    expect(offline(later, "--token", mine)).toContain(`GENCLASS_CONFIG = { token: "${mine}", watch: true };`);
+    expect(offline(viteApp(), "--token", mine)).toContain(`GENCLASS_CONFIG = { token: "${mine}", watch: true };`);
+    expect(offline(viteApp({ ".genclass.local": `GENCLASS_TOKEN=${TOKEN}\nGENCLASS_DASHBOARD=${LINK}\n` }))).toContain(`GENCLASS_CONFIG = { token: "${TOKEN}", watch: true };`);
+    expect(calls(log)).toEqual([]);
+  });
+
   it("flag errors: a malformed --token, --token with --no-token or --no-telemetry", () => {
     const dir = viteApp();
     for (const args of [["--token", "gc_short"], ["--token", "gc_Mine0123456789abcdefgh", "--no-token"], ["--token", "gc_Mine0123456789abcdefgh", "--no-telemetry"]]) {

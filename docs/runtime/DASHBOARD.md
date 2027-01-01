@@ -123,9 +123,10 @@ an app with only a private link, write to the contact in [PRIVACY.md](../../PRIV
 
 Nothing until you run one of these commands (or approve `init`'s changes). `init` creates a dashboard only after you
 approve its diff (it sends the `name` from `package.json`), and once its changes are written it tells genclass.dev that
-the app is installed: the token, the framework, its version and the mode (`--no-network` leaves this out). `login` asks
-genclass.dev for a sign-in code with `client_name: "genclass-runtime <version>"` (the approval page shows that name and
-your account page lists the session under it), and polls until you approve it, then reads your account's apps.
+the app is installed: the token, the framework, its version and the mode. `init --no-network` does neither (up to
+`1.0.0` it still created the dashboard). `login` asks genclass.dev for a sign-in code with
+`client_name: "genclass-runtime <version>"` (the approval page shows that name and your account page lists the session
+under it), and polls until you approve it, then reads your account's apps.
 `whoami`, `connect` and (signed in, without a private link here) `dashboard` read your account's apps; creating an app
 sends its name, and adding an existing dashboard sends its link from `.genclass.local`. `logout` ends the CLI session.
 The account requests carry `user-agent: genclass-runtime-cli/<version>`.

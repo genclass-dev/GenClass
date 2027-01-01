@@ -36,6 +36,9 @@
   top of it.
 The command line:
 
+- `init --no-network` no longer makes an app at genclass.dev. Until now it sent your `package.json` `name` there and wrote
+  the new app's token. Now it sends nothing, and says how to get a dashboard later: a token from genclass.dev/start, then
+  `init --token gc_...`. A token from `--token` or `.genclass.local` is written as before.
 - `init` puts the script tag after a `<head>` tag that is wrapped over several lines, not above the doctype.
 - `init` does not edit an entry file outside the project, or behind a link that leads out of it. It asks you to add the line.
 - `remove` keeps the package while another GenClass package, such as `@genclass/playwright`, needs it.

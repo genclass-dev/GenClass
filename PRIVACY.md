@@ -1,6 +1,6 @@
 # GenClass Runtime: privacy policy
 
-_Last updated: 2026-12-29._
+_Last updated: 2027-01-01._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
@@ -133,7 +133,8 @@ Once `npx @genclass/runtime init` has written its changes into an app that has a
 tells us so, so that the app's Get started page and dashboard can say it is installed: it sends the token, the name of
 the framework it found (for example "Vite + React"), its own version and the mode, and nothing of the app's code,
 files or pages. We keep one record per app: those, and when the first and the newest of these reports arrived and how
-many there were. It is deleted with the app. `init --no-network` (and `--dry-run`) sends no such report.
+many there were. It is deleted with the app. `init --no-network` (and `--dry-run`) sends neither this report nor the
+name above, and creates no token; in versions up to 1.0.0, `--no-network` still sent the name and created a token.
 
 ## Errors from apps with no web page
 

@@ -127,7 +127,8 @@ describe("genclass: nothing is drawn on a page (src/actions.mjs runtimeArgs)", (
     // connect takes only its own options: it asks which app of the signed-in account this is
     expect(runtimeArgs({ cwd: dir, signedIn: true, steps: [{ id: "runtime", run: "npx genclass connect" }] } as never, {})).toEqual({ cmd: "connect", args: ["--cwd", dir] });
     expect(runtimeArgs({ cwd: dir, signedIn: true, steps: [{ id: "runtime", run: "npx genclass connect" }] } as never, { yes: true })).toEqual({ cmd: "connect", args: ["--cwd", dir, "--yes"] });
-    // init with those arguments: one import, and no line that mounts anything
+    // init with those arguments: one import, and no line that mounts anything. It names no token, and with --no-network
+    // none is made at genclass.dev
     const { run: runInit } = await import("../../runtime/bin/lib/init.mjs");
     const said = await printed(async () => expect(await runInit("init", ["--cwd", dir, "--yes", "--no-install", "--no-network", "--no-devtools", "--brief"])).toBe(0));
     // --brief: the same facts in a few lines, and the telemetry disclosure with its switch and its link is still there
@@ -141,6 +142,8 @@ describe("genclass: nothing is drawn on a page (src/actions.mjs runtimeArgs)", (
     const entry = readFileSync(join(dir, "src/main.jsx"), "utf8");
     expect(entry).toContain('import "@genclass/runtime/auto"');
     expect(entry).not.toMatch(/devtools|mountDevtools/);
+    expect(said).toContain("none (--no-network: no app is made at");
+    expect(existsSync(join(dir, "src/genclass.config.js"))).toBe(false);
     expect(readFileSync(join(dir, "index.html"), "utf8")).not.toMatch(/devtools|genclass/i);
   });
 });
