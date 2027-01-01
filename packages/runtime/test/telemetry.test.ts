@@ -4,6 +4,7 @@
 import { BACKOFF_MS, MAX_BACKOFFS, MAX_BACKOFF_MS, MAX_FAIL_STREAK, backoffOf, decisionDraw } from "../src/telemetry/client.js";
 import { retryAfterMs } from "../src/telemetry/transport.js";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GenClass, createRuntime, DEFAULT_TELEMETRY_ENDPOINT, RUNTIME_VERSION, TELEMETRY_NOTICE } from "../src/index.js";
 import type { RuntimeImpl } from "../src/runtime.js";
@@ -255,6 +256,32 @@ describe("telemetry: batching, flush and page exit", () => {
     expect(s.counts.byTrigger).toEqual({ mutation: 1 });
     rt.destroy();
     expect(transport.sent.at(-1)!.body.events.at(-1)).toMatchObject({ t: "summary", reason: "destroy" });
+  });
+
+  it.each([
+    [2, "first", 0],
+    [4, "second", 1],
+  ])("a closed tab whose script is stopped at pagehide, at event %i of its %s request: the rest goes with the visibilitychange after it", async (at, _which, before) => {
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    const { rt, transport } = tsetup({ extraGlobal: { addEventListener: win.addEventListener.bind(win), removeEventListener: win.removeEventListener.bind(win), document: doc } }, { maxBatch: 3 });
+    const client = rt.telemetry as unknown as { push(e: Record<string, unknown>): void };
+    let stop = true;
+    const hangsOnce = () => {
+      while (stop);
+      return at;
+    };
+    for (let i = 1; i <= 4; i++) client.push({ t: "x", n: i === at ? { toJSON: hangsOnce } : i });
+    // Firefox stops it wherever it is, and no catch or finally runs (bugzilla 1777198); so does the time limit of node:vm
+    expect(() => runInNewContext("leave()", { leave: () => win.dispatchEvent(new Event("pagehide")) }, { timeout: 500 })).toThrow(/timed out/);
+    stop = false;
+    expect(transport.sent).toHaveLength(before);
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(ofType(transport, "x").map((e) => e.n)).toEqual([1, 2, 3, 4]);
+    expect(events(transport).map((e) => e.seq)).toEqual(events(transport).map((_, i) => i)); // each once, in their order
+    expect(events(transport).at(-1)).toMatchObject({ t: "summary", reason: "hidden" });
+    rt.destroy();
   });
 
   it("transport errors never reach the app: failures are counted and the batch dropped", async () => {

@@ -385,7 +385,9 @@ ceilings, not typical volumes. With Reflex the limit of 30 detections a minute k
 ### Transport
 
 - Batches every 10 s (`flushMs`) of activity, and on `pagehide` / when the tab becomes hidden via
-  `navigator.sendBeacon` (falling back to `fetch` with `keepalive`).
+  `navigator.sendBeacon` (falling back to `fetch` with `keepalive`). Firefox stops the script of a tab that is closed
+  wherever it is, now and then in the middle of `pagehide`: what was not sent by then goes out with the
+  `visibilitychange` that follows.
 - The `fetch` and `sendBeacon` captured when `@genclass/runtime` loaded, so GenClass never observes, holds or decides
   about its own requests.
 - At most 1,000 queued events; beyond that the oldest routine decision record (top diagnosis `expected`, nothing
