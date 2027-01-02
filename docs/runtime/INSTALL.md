@@ -81,7 +81,7 @@ GenClass downloads its model by default: skip those steps unless you use the tex
 | `--no-sri` | init | plain HTML: no integrity attribute |
 | `--sync` | init | plain HTML: a blocking script tag (by default the tag has `defer`, so the page never waits for the CDN; GenClass then starts after classic scripts that have neither `defer` nor `async`) |
 | `--agent-link` | init | also add the lines that connect your running app to your coding agent's GenClass MCP server, in development builds only ([AGENT.md](AGENT.md)) |
-| `--no-network` | init | do not ask npm for newer releases, and do not tell genclass.dev that the app is installed |
+| `--no-network` | init | make no new app at genclass.dev (so no token and no dashboard; add a token later at [genclass.dev/start](https://genclass.dev/start)), do not tell genclass.dev that the app is installed, and do not ask npm for newer releases. A token from `--token` or `.genclass.local` is still written, and the package manager still runs unless `--no-install`. Up to `1.0.0` it still made the app, sending `package.json`'s `name` |
 | `--in-account` | init | signed in: put the new app in your GenClass account without asking |
 | `--strategy instrumentation\|layout\|pages` | init | Next.js only: where the import goes. By default `instrumentation-client` on Next.js 15.3 and later, else `layout` (App Router) or `pages` (Pages Router) |
 | `--keep-package` | remove | leave `@genclass/runtime` installed (by default `remove` uninstalls it if nothing else imports it and no other GenClass package needs it) |
@@ -157,8 +157,9 @@ npx @genclass/runtime init --token gc_...   # use a token you already have (no a
 npx @genclass/runtime init --no-token       # no token; genclass.dev is not contacted
 ```
 
-`--no-telemetry` implies `--no-token` (a dashboard only gets data while telemetry is on). If genclass.dev cannot be
-reached, `init` says so, sets GenClass up without a token, and points you to
+`--no-telemetry` implies `--no-token` (a dashboard only gets data while telemetry is on). `--no-network` creates no
+project either, but still writes the token you pass with `--token` (up to `1.0.0` it created one). If genclass.dev
+cannot be reached, `init` says so, sets GenClass up without a token, and points you to
 [genclass.dev/start](https://genclass.dev/start); run `init --token gc_...` later. `--dry-run` sends nothing and
 installs nothing.
 

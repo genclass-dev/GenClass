@@ -29,8 +29,9 @@ entry file. From `0.3.0`, once you approve the diff, it also creates your app's 
 genclass.dev (sending your `package.json` name), writes the token into what it adds and saves the link in
 `.genclass.local` (keep that link private: anyone with it sees your app's dashboard, and it is the only way to open
 it). `--token gc_...` uses a token you already have and creates no app; it only tells genclass.dev that the app is
-installed (`--no-network` sends nothing). `--no-token` skips the token and never contacts genclass.dev. With either,
-the package manager still installs from its registry. Docs:
+installed. `--no-token` skips the token and never contacts genclass.dev. `--no-network` never contacts it either: it
+creates no app (up to `1.0.0` it still did), and a token from `--token` is still written. With each of them the package
+manager still installs from its registry. Docs:
 [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime).
 
 ## What does this package install?

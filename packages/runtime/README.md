@@ -32,11 +32,12 @@ npx @genclass/runtime init
 ```
 
 It finds your framework, shows the diff, then adds one import. Once you approve the diff, `init` also creates your
-app's free dashboard at genclass.dev and sends it your `package.json` `name`; `--no-token`, `--no-telemetry` and
-`--dry-run` create no dashboard and never contact genclass.dev, and `--token` uses the app you name
-([Your dashboard](#your-dashboard)). Once its changes are written into an app with a token, `init` tells genclass.dev
-it is installed (the token, the framework it found, its version and the mode; `--no-network` sends nothing), so that
-app's dashboard asks for the live site: pages on localhost send nothing. With a new app `init` also turns on
+app's free dashboard at genclass.dev and sends it your `package.json` `name`; `--no-token`, `--no-telemetry`,
+`--dry-run` and, from the release after `1.0.0`, `--no-network` create no dashboard and never contact genclass.dev, and
+`--token` uses the app you name ([Your dashboard](#your-dashboard)). Once its changes are written into an app with a
+token, `init` tells genclass.dev it is installed (the token, the framework it found, its version and the mode; not with
+`--no-network`), so that app's dashboard asks for the live site: pages on localhost send nothing. With a new app `init`
+also turns on
 [Live Watch](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md#live-watch-and-recordings-beta),
 which records visits, page text included, for your dashboard; it says so first, and `--no-watch` leaves it out.
 
@@ -486,8 +487,9 @@ observing with no download and no worker.
   about them is sent.
 - **The CLI** contacts genclass.dev only for the command you run: `init` creates a dashboard only after you approve
   its diff (it sends `package.json`'s `name`), and tells genclass.dev that the app is installed once its changes are
-  written (the token, the framework, its version and the mode; `--no-network` leaves this out); `login`, `connect`,
-  `whoami`, `logout` and, signed in without a private link in the folder, `dashboard` talk to your account
+  written (the token, the framework, its version and the mode); with `--no-network` it does neither (up to `1.0.0` it
+  still created the dashboard); `login`, `connect`, `whoami`, `logout` and, signed in without a private link in the
+  folder, `dashboard` talk to your account
   ([DASHBOARD.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/DASHBOARD.md#what-does-the-cli-send-to-genclassdev)).
 - **Privacy policy** for the diagnostics and for genclass.dev accounts (what is collected, how long it is kept, your
   rights): [PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md).

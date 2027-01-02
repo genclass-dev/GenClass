@@ -606,6 +606,19 @@ describe("init and a signed-in account", () => {
     expect(configOf(dir)).toContain(`GENCLASS_CONFIG = { token: "${NEW_TOKEN}", watch: true, sinks: ["console-json"] };`);
   });
 
+  it("--no-network: no account question, no app in the account and no request, with --yes or at a terminal", () => {
+    for (const how of [{ args: ["--yes"] }, { args: [], input: "y\n" }]) {
+      const dir = viteApp();
+      const r = run(["init", ...how.args, "--no-install", "--no-network", "--cwd", dir], { config: signedIn(), input: how.input });
+      expect(r.code, r.out).toBe(0);
+      expect(r.calls).toEqual([]);
+      expect(r.out).not.toContain("create this app in your GenClass account");
+      expect(r.out).toContain("none (--no-network: ");
+      expect(snapshot(dir)["src/main.ts"]).toContain("genclass:init");
+      expect(existsSync(join(dir, "src/genclass.config.ts"))).toBe(false);
+    }
+  });
+
   it("--yes uses the account; without saved credentials (or with ones for another host) init is unchanged", () => {
     const a = viteApp();
     expect(routes(run(["init", "--yes", "--no-install", "--cwd", a], { config: signedIn() }).calls)).toEqual(["POST /api/account/projects", "POST /api/v1/installed"]);

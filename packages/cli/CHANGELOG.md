@@ -16,6 +16,8 @@
   also in Downloads is read once, and a file that is not an export is listed as failed with the reason.
 - From the runtime's CLI that `genclass init`, `genclass remove` and the setup run (bundled from
   `packages/runtime/bin/lib`: `plan.mjs`, `init.mjs`):
+  - `init --no-network` no longer makes an app at genclass.dev. Before, it sent the name in `package.json` there and
+    wrote the new app's token. A token from `--token` is written as before.
   - `init` on a plain HTML page whose `<head>` tag is wrapped over several lines (as Prettier prints one with a long
     attribute) puts the script tag after it. Before, the tag went above `<!DOCTYPE html>`, which switched the page
     to quirks mode.

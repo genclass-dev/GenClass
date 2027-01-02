@@ -627,7 +627,9 @@ or at https://genclass.dev/start.
   GenClass dashboard.`
 - `init` creates a token (a "project") only on a new setup and only after the developer
   approved its changes (or passed `--yes`): it sends one request, `POST https://genclass.dev/api/projects` with
-  `{ "name": <package.json name, at most 80 characters> }`. The collector keeps one record per project: the token,
+  `{ "name": <package.json name, at most 80 characters> }`. Not with `--token`, `--no-token`, `--no-telemetry`,
+  `--dry-run` or `--no-network` (up to `1.0.0`, `--no-network` still sent the name and created a token). The collector
+  keeps one record per project: the token,
   that name, the creation time, the times of the first and the last batch, a SHA-256 hash of the dashboard secret
   (never the secret itself) and, when the app belongs to a genclass.dev account, that account; with interaction
   analytics on, also its funnels, the pages its owner marked, and the firsts and round numbers it reached (its first

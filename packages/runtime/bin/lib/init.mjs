@@ -121,8 +121,11 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
                    import { connectAgent } from "@genclass/runtime/agent" and a call to it under
                    import.meta.env.DEV (Next.js and webpack: process.env.NODE_ENV === "development"), so a
                    production build drops them. On an app that already has GenClass, only those lines
-  --no-network     do not ask npm for newer releases and do not tell genclass.dev the app is installed
-                   (--dry-run, --no-token and --no-telemetry do neither)
+  --no-network     make no new app at genclass.dev (so no token and no dashboard; you can add one later:
+                   ${START_URL}), do not tell genclass.dev the app is installed, and do not
+                   ask npm for newer releases (--dry-run, --no-token and --no-telemetry leave these out
+                   too). A token from --token or ${LOCAL_FILE} is still written, and the package
+                   manager still installs from its registry (--no-install: it does not run)
   --keep-package   remove: leave ${PKG} installed
   --cwd <dir>      the project directory (default: the current directory)
   --from <spec>    install ${PKG} from this spec (a version, tag or tarball path)
@@ -950,9 +953,10 @@ function withLocalDevice(cfg, project) {
 /**
  * The app token init writes: { token?, write (put it into what init adds), source, local?, pending? (a new project
  * is created once the user approves the changes; `name` is what it is called), why? (no token), wouldCreate?
- * (dry run), hint? (an existing setup without one) }. Never touches the network: `settleToken` creates the project,
- * after the user said yes. A new project is only proposed for a new setup (`fresh`), never with --token, --no-token,
- * --no-telemetry or --dry-run, or when this project already has a token.
+ * (dry run), hint? (an existing setup without one), offline? (a new one, with --no-network) }. Never touches the
+ * network: `settleToken` creates the project, after the user said yes. A new project is only proposed for a new setup
+ * (`fresh`), never with --token, --no-token, --no-telemetry, --no-network or --dry-run, or when this project already
+ * has a token.
  */
 function planToken(o, project, cwd, marked, fresh) {
   if (o.noTelemetry) return { why: "--no-telemetry" };
@@ -966,6 +970,9 @@ function planToken(o, project, cwd, marked, fresh) {
   // a setup init made earlier without a token (offline, --no-token, or before tokens existed): never a new project
   // as a side effect of another change (a mode switch, a re-run)
   if (!fresh) return { why: "none in your setup", hint: true };
+  // creating a project takes a request; the tokens above need none. Before --dry-run, so a dry run with --no-network
+  // promises no new app either
+  if (o.noNetwork) return { why: "--no-network", offline: true };
   if (o.dryRun) return { why: "dry run", wouldCreate: true };
   return { pending: true, name: project.pkg?.name || project.name };
 }
@@ -1050,6 +1057,11 @@ function tokenRow(tk) {
   }
   if (tk.hint) {
     row("Token", c.gray(`none in your setup (for a dashboard: get a token at ${START_URL}, then ${CMD} init --token gc_...)`));
+    return;
+  }
+  if (tk.offline) {
+    row("Token", c.gray("none (--no-network: no app is made at genclass.dev)"));
+    more(`GenClass works without it; you only miss the dashboard. For one later, get a token at ${c.cyan(START_URL)} and run ${c.cyan(`${CMD} init --token gc_...`)}`);
     return;
   }
   row("Token", c.gray(`none (${tk.why})`));
