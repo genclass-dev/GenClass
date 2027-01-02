@@ -183,6 +183,44 @@ describe("Live Watch: when it records (LIVE-WATCH.md section 2)", () => {
   });
 });
 
+describe("Live Watch: nothing after the runtime is turned off (LIVE-WATCH.md section 2, OPTIONS-SPEC §4.1)", () => {
+  it("start() after disable() or destroy() records nothing: refused, nothing asked or sent", async () => {
+    document.body.innerHTML = `<p>x</p>`;
+    for (const off of ["disable", "destroy"] as const) {
+      const a = await wrun({ watch: undefined });
+      a.rt[off]();
+      expect(a.rt.watch!.start()).toBe(false);
+      expect(a.rt.watch).toMatchObject({ enabled: false, reason: "telemetry-off", recording: null });
+      for (let i = 0; i < 10; i++) {
+        await settle();
+        await a.clock.advance(20);
+      }
+      expect(a.fetch).not.toHaveBeenCalled();
+      expect(a.sent).toEqual([]);
+    }
+  });
+});
+
+describe("Live Watch: stop() forgets the tab's recording (LIVE-WATCH.md section 2)", () => {
+  it("also when nothing recorded in this page load, or before the code loaded, or with telemetry off", async () => {
+    const key = STORE_KEY + TOKEN;
+    const entry = JSON.stringify({ r: "0123456789abcdef", t0: 1, s: 3, l: 1, n: 0 });
+    window.sessionStorage.setItem("app.cart", "1");
+    for (const o of [{ watch: undefined }, { watch: undefined, start: true }, { watch: undefined, telemetry: false as const }]) {
+      window.sessionStorage.setItem(key, entry);
+      const a = await wrun(o);
+      if ("start" in o) expect(a.rt.watch!.start()).toBe(true);
+      a.rt.watch!.stop();
+      expect(window.sessionStorage.getItem(key)).toBeNull();
+      await settle();
+      expect(window.sessionStorage.getItem(key)).toBeNull();
+      expect(a.fetch).not.toHaveBeenCalled();
+      a.rt.destroy();
+    }
+    expect(window.sessionStorage.getItem("app.cart")).toBe("1");
+  });
+});
+
 describe("Live Watch: the copy of the page (LIVE-WATCH.md section 3)", () => {
   it("records the page as node records, with the window, the route and the base URL; never scripts or handlers", async () => {
     document.head.innerHTML = `<style>.a{color:red}</style><link rel="stylesheet" href="/s.css"><link rel="preload" href="/x.js"><script>secret()</script><meta http-equiv="refresh" content="0;url=/x">`;

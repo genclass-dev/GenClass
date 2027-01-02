@@ -170,7 +170,8 @@ console line per page says the page is recorded. GenClass records no visit from 
 or Quebec, whatever the page asks: the collector sees where each request comes from (the runtime cannot tell a
 province), answers the check with `rec: false` and stores no chunk (src/watch.ts `consentRegion`; the owner,
 2026-11-30). Anywhere else an app asks first, leave it off and call `runtime.watch.start()` once the visitor agrees;
-`runtime.watch.stop()` stops and forgets the tab's recording.
+`runtime.watch.stop()` stops and forgets the tab's recording (its `sessionStorage` entry, also when nothing recorded in
+that page load). After `disable()` or `destroy()`, `start()` records nothing (`reason: "telemetry-off"`).
 
 ## 3. The format (`genclass-watch/1`)
 

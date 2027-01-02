@@ -1,6 +1,7 @@
 // EventSource observer: like WebSocket. The stream connection is an op (ends at open or error); every message
 // (`message` and custom event types, with lastEventId in the event) is an instantaneous root op created inside the
-// dispatch, ambient while the app's handlers run, and passes the delivery gate with the stream's order kept.
+// dispatch, ambient while the app's handlers run, and passes the delivery gate with the stream's order kept (an app
+// that calls close() gets what is still held first).
 // Custom event types are intercepted when the app first listens to them.
 
 import type { OpRec } from "../trace/ops.js";
@@ -16,6 +17,7 @@ export function installEventSource(h: MsgHost): (() => void) | null {
   const Native = g.EventSource as (new (url: string | URL, init?: EventSourceInit) => EventSource) | undefined;
   if (typeof Native !== "function") return null;
   let disabled = false;
+  // this install's gate of each channel (per install: with two runtimes on one global, each subclass reaches its own)
   const gates = new WeakMap<object, MessageGate>();
   class GenClassEventSource extends (Native as unknown as typeof EventSource) {
     constructor(url: string | URL, init?: EventSourceInit) {
@@ -61,6 +63,13 @@ export function installEventSource(h: MsgHost): (() => void) | null {
       const gate = gates.get(this);
       if (gate && !OWN.has(type)) gate.ensure(type);
       super.addEventListener(type, listener, options);
+    }
+    /** What the gate still holds arrived before this: the app gets it, then the native close(). */
+    override close(): void {
+      const native = (): void => super.close();
+      const gate = gates.get(this);
+      if (gate) gate.close(native);
+      else native();
     }
   }
   g.EventSource = GenClassEventSource;

@@ -1,7 +1,8 @@
 // WebSocket observer: the connection is an op (ends when open, or with an error/close before open); every
 // incoming message is an instantaneous root op created inside the message dispatch, ambient while the app's
 // handlers run, and passes the delivery gate (a held message and everything after it on the same socket wait, in
-// order); outgoing sends are recorded, their summary computed only if something reads it (messages.ts).
+// order; an app that calls close() gets them first); outgoing sends are recorded, their summary computed only if
+// something reads it (messages.ts).
 
 import type { OpRec } from "../trace/ops.js";
 import type { EndOpts } from "../decide/exec.js";
@@ -14,6 +15,8 @@ export function installWebSocket(h: MsgHost): (() => void) | null {
   const Native = g.WebSocket as (new (url: string | URL, protocols?: string | string[]) => WebSocket) | undefined;
   if (typeof Native !== "function") return null;
   let disabled = false;
+  // this install's gate of each channel (per install: with two runtimes on one global, each subclass reaches its own)
+  const gates = new WeakMap<object, MessageGate>();
   class GenClassWebSocket extends (Native as unknown as typeof WebSocket) {
     constructor(url: string | URL, protocols?: string | string[]) {
       super(url, protocols);
@@ -60,6 +63,7 @@ export function installWebSocket(h: MsgHost): (() => void) | null {
         if (code !== 1000) goDown(code);
       });
       const gate = new MessageGate(this, h, "websocket", path, raw, sc);
+      gates.set(this, gate);
       gate.ensure("message");
       gate.ensure("close");
       gate.ensure("error");
@@ -73,6 +77,13 @@ export function installWebSocket(h: MsgHost): (() => void) | null {
         }
         return send.call(this, data);
       };
+    }
+    /** What the gate still holds arrived before this: the app gets it, then the native close(). */
+    override close(...a: [number?, string?]): void {
+      const native = (): void => super.close(...a);
+      const gate = gates.get(this);
+      if (gate) gate.close(native);
+      else native();
     }
   }
   g.WebSocket = GenClassWebSocket;

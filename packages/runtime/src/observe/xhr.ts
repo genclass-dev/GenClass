@@ -232,6 +232,9 @@ export function installXHR(host: NetHost): (() => void) | null {
   /** The app reads this XHR through a script's own properties or class: what they make of another answer is unknown. */
   const theirs = (xhr: XMLHttpRequest, st: XhrState): boolean => Object.getPrototypeOf(xhr) !== P || SHOWN.some((k) => script(xhr, st, k));
 
+  /** Its real state, whatever GenClass put over it (a page's own XHR class may keep it on the object). */
+  const stateNow = (xhr: XMLHttpRequest): unknown => Reflect.get(P, "readyState", xhr) ?? xhr.readyState;
+
   /** The browser's InvalidStateError, for an XHR that only looks as if it was sent. */
   const refuse = (): void => send.call(new X());
 
@@ -688,42 +691,60 @@ export function installXHR(host: NetHost): (() => void) | null {
 
   const wrapperOf = (xhr: XMLHttpRequest, listener: unknown, key: string): Wrapped | undefined => wrappers.get(xhr)?.get(listener)?.[key];
 
+  /** A listener that is no longer registered (removed, ran once) is not kept: a held call has its own. */
+  const unwrap = (xhr: XMLHttpRequest, listener: unknown, key: string, r: Wrapped): void => {
+    const byL = wrappers.get(xhr);
+    const byKey = byL?.get(listener);
+    if (byKey?.[key] !== r) return;
+    delete byKey[key];
+    if (!Object.keys(byKey).length) byL!.delete(listener);
+  };
+
+  /** The browser does not have it any more. */
+  const off = (r: Wrapped): boolean => r.gone || !!(r.opts as AddEventListenerOptions | null | undefined)?.signal?.aborted;
+
   const wAdd = function (this: XMLHttpRequest, type: string, listener: unknown, opts?: unknown) {
     const key = `${type}|${captureOf(opts)}`;
     // turned off, a listener keeps the wrapper it has: the browser then sees that it is there already
     let r = wrapperOf(this, listener, key);
-    if (!r) {
+    if (!r || off(r)) {
       if (disabled || !listener || !COMPLETION.has(type)) return nativeAdd.call(this, type, listener, opts);
       let byL = wrappers.get(this);
       if (!byL) wrappers.set(this, (byL = new Map()));
-      const n: Wrapped = { gone: false, w: (ev) => gateCall(this, ev, () => invoke(listener, this, ev), n.call) } as Wrapped;
-      const o = () => n.opts as { once?: boolean; signal?: AbortSignal } | null | undefined;
-      const off = () => n.gone || !!o()?.signal?.aborted;
+      // those whose signal aborted go now: a listener on the signal would keep the XHR, with its answer, as long as it lives
+      for (const [l, of] of byL) for (const k in of) if (off(of[k])) unwrap(this, l, k, of[k]);
+      const once = (opts as AddEventListenerOptions | null | undefined)?.once;
+      const n: Wrapped = { gone: false, opts, w: (ev) => gateCall(this, ev, () => (once && unwrap(this, listener, key, n), invoke(listener, this, ev)), n.call) } as Wrapped;
       n.call = {
         key: n,
         // the app may have removed the listener meanwhile
         run: (ev) => {
-          if (off()) return;
-          if (o()?.once) wRemove.call(this, type, listener, opts);
+          if (off(n)) return;
+          if (once) wRemove.call(this, type, listener, opts);
           return invoke(listener, this, ev);
         },
         back: () => {
-          if (o()?.once && !off()) nativeAdd.call(this, type, n.w, n.opts);
+          if (once && !off(n)) nativeAdd.call(this, type, n.w, opts);
         },
       };
       byL.set(listener, { ...byL.get(listener), [key]: (r = n) });
     }
-    r.gone = false;
-    r.opts = opts;
+    // (one that is registered already stays as it is, whatever the options say now: the browser ignores a second call)
     wrappedAny = true;
     if (type === "readystatechange") stepped.add(this);
+    // added before GenClass, or under a runtime that is off since, the XHR has it already: it is to run once
+    nativeRemove.call(this, type, listener, opts);
     nativeAdd.call(this, type, r.w, opts);
     join(this, type, r.call);
   };
 
   const wRemove = function (this: XMLHttpRequest, type: string, listener: unknown, opts?: unknown) {
-    const r = wrapperOf(this, listener, `${type}|${captureOf(opts)}`);
-    if (r) r.gone = true;
+    const key = `${type}|${captureOf(opts)}`;
+    const r = wrapperOf(this, listener, key);
+    if (r) {
+      r.gone = true;
+      unwrap(this, listener, key, r);
+    }
     return nativeRemove.call(this, type, r?.w ?? listener, opts);
   };
 
@@ -781,12 +802,12 @@ export function installXHR(host: NetHost): (() => void) | null {
             if (rs === 2 && s.share && /[/+]xml/i.test(xhr.getResponseHeader("content-type") ?? "")) s.share(false);
           }
           // (opened again by a listener of the app's own that heard it first, the XHR is another request's by now)
-        } else if ((type === "error" || type === "timeout" || type === "abort") && Reflect.get(P, "readyState", xhr) !== 1) s.failed = type;
+        } else if ((type === "error" || type === "timeout" || type === "abort") && stateNow(xhr) !== 1) s.failed = type;
         if (s.dlv === "held") {
           callsOf(s, e);
           hear(xhr, "load", heard); // only a held one is needed: a listener may still be added for it
         }
-        if (type === "loadend" && Reflect.get(P, "readyState", xhr) !== 1) {
+        if (type === "loadend" && stateNow(xhr) !== 1) {
           const f = s.onEnd;
           s.onEnd = undefined;
           f?.();
@@ -890,7 +911,7 @@ export function installXHR(host: NetHost): (() => void) | null {
       }
       scope = sc;
     }
-    const b = bodyInfo(body, host);
+    const b = bodyInfo(body, host, false);
     // a Blob is not read for XHR identities; of an XML Document and other objects bodyInfo knows only that they are one
     if (b.key === undefined || b.key.startsWith("j:")) b.key = host.uniqueId();
     const parsed = parseRequest(host, st.method, st.url, b, pairsKey(semantic(st.headers, VOLATILE)));

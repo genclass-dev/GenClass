@@ -230,7 +230,9 @@ interface Clock {
 }
 ```
 `browserClock` uses `performance.now`, the real timers captured at module load (so our own wrappers never
-observe themselves), and a `MessageChannel` for `afterTask`. The sim supplies a virtual clock.
+observe themselves), and a `MessageChannel` for `afterTask`, plus `scheduler.postTask` at user-blocking priority where
+the browser has it (whichever runs first flushes, so the flush comes ahead of the page's queued normal-priority
+tasks). The sim supplies a virtual clock.
 
 **Events.** `RtEvent = { seq: number; t: number; kind: EventKind; name: string; op?: number; cause?: number; data?: Record<string, unknown> }`
 with `EventKind = "user" | "op.start" | "op.end" | "state" | "error" | "nav" | "perf" | "storage" | "custom" | "decision" | "action"`.
@@ -249,7 +251,8 @@ User actions are instantaneous ops (kind "user") so they can be causes. Signatur
 - inside `runtime.op`,
 - when a wrapped fetch/XHR settles and when its Response body methods (`json`, `text`, `arrayBuffer`, `blob`,
   `formData`) settle: the ambient op stays set for the rest of that macrotask's microtask checkpoint and is
-  cleared by `clock.afterTask`,
+  cleared by `clock.afterTask` (or earlier, by a trusted key, pointer, wheel or scroll event the DOM observer sees:
+  the browser can run such input before the afterTask flush, and it is a new task),
 - in timer callbacks scheduled while an op was ambient (when the timers observer is on).
 A state write records `cause = ambient op`. Ops started while another op is ambient get it as `cause`.
 

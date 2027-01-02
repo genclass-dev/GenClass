@@ -30,7 +30,7 @@ export function startWatch(rt: RuntimeImpl, on: unknown): WatchStatus {
     start(): boolean {
       const t = rt.telemetry as TelemetryClient | undefined;
       if (!s.enabled) {
-        s.reason = !t?.enabled ? "telemetry-off" : t.token || t.endpoint != DEFAULT_TELEMETRY_ENDPOINT ? undefined : "no-token";
+        s.reason = !t?.enabled || t.stopped ? "telemetry-off" : t.token || t.endpoint != DEFAULT_TELEMETRY_ENDPOINT ? undefined : "no-token";
         if (!s.reason) {
           s.enabled = true;
           const n = ++gen;
@@ -50,6 +50,8 @@ export function startWatch(rt: RuntimeImpl, on: unknown): WatchStatus {
       gen++;
       c?.stop(true);
       c = null;
+      // the tab's recording entry, also when nothing recorded in this page load
+      rt.unstore("session", "genclass.watch.");
       if (s.enabled) (s.enabled = false), (s.reason = "stopped");
     },
   };

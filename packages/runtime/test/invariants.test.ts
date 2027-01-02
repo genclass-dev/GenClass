@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InvariantMiner } from "../src/state/invariants.js";
 import { flatten } from "../src/state/fields.js";
-import { defaultScript, setup } from "./helpers.js";
+import { defaultScript, ManualDecider, setup } from "./helpers.js";
 
 type Item = { id: number; price: number; qty: number };
 
@@ -120,5 +120,207 @@ describe("inconsistency trigger and rollback", () => {
     await clock.advance(200);
     const call = decider.calls.find((c) => c.trigger === "inconsistency")!;
     expect((call.state.facts as string[])[0]).toBe('The developer invariant "a stays positive" no longer holds.');
+  });
+});
+
+describe("inconsistency rollback and protected writers (CONTRACT §8, OPTIONS-SPEC §4.4)", () => {
+  // A protected request's chain (its response handler) breaks a learned relation: heal's rollback would restore the
+  // whole store to the snapshot before it, undoing the protected chain's writes. Ops under a protected op inherit the
+  // protection, so those writes are never acted on: the inconsistency is decided (detection) but rollback and resync
+  // are not offered.
+  async function checkout(protect: string[]) {
+    const s = setup({ mode: "heal", requests: { protect }, script: defaultScript({ inconsistency: { diagnosis: "inconsistent", action: "rollback" } }) });
+    s.server.on("POST", "/api/checkout", { body: { ok: true }, latency: 20 });
+    const cart = s.rt.atom("cart", { items: [] as number[], count: 0 });
+    for (let i = 1; i <= 4; i++) {
+      s.rt.user({ kind: "click", target: 'button "Add"' }, () => {
+        const items = [...cart.get().items, i];
+        cart.set({ items, count: items.length });
+      });
+      await s.clock.advance(200);
+    }
+    expect(s.rt.miner.learned().map((x) => x.text)).toContain("cart.count == len(cart.items)");
+    void s.fetch("/api/checkout", { method: "POST" }).then(() => cart.set({ ...cart.get(), items: [] }));
+    await s.clock.advance(500);
+    return { ...s, cart };
+  }
+
+  it("a protected chain's writes are not rolled back; the inconsistency is still decided", async () => {
+    const { cart, decider, rt } = await checkout(["/api/checkout"]);
+    expect(decider.calls.filter((c) => c.trigger === "inconsistency").length).toBe(1);
+    expect(cart.get().items).toEqual([]);
+    expect(rt.interventions().filter((r) => r.action === "rollback")).toEqual([]);
+    const d = rt.decisions().find((x) => x.trigger === "inconsistency")!;
+    expect(d.executed).toBe(false);
+    expect(d.reason).toBe("protected");
+  });
+
+  it("control: the same chain without protect is rolled back in heal", async () => {
+    const { cart, rt } = await checkout([]);
+    expect(cart.get().items).toEqual([1, 2, 3, 4]);
+    expect(rt.interventions().filter((r) => r.action === "rollback").length).toBe(1);
+  });
+
+  // The decision is made in the background: a protected chain can write the stores after the inconsistency was
+  // raised and before the answer. The block is checked again when the action runs, over every write since the
+  // snapshot (not only each field's last writer), and recorded at write time so a pruned op still counts.
+  async function pending(protect: string[], between?: (s: Awaited<ReturnType<typeof learnCart>>) => Promise<void>) {
+    const s = await learnCart(protect);
+    const { cart, rt, clock } = s;
+    // an unprotected click breaks the relation; the settled point raises the inconsistency, its answer is pending
+    rt.user({ kind: "click", target: 'button "Add"' }, () => cart.set({ ...cart.get(), items: [...cart.get().items, 5] }));
+    await clock.advance(100);
+    expect(s.manual.pending.filter((p) => p.req.trigger === "inconsistency").length).toBe(1);
+    if (between) await between(s);
+    else {
+      // the protected checkout answers: its handler empties the cart and starts a slow follow-up (the page stays busy)
+      void s.fetch("/api/checkout", { method: "POST" }).then(() => {
+        cart.set({ items: [], count: 0 });
+        void s.fetch("/api/orders");
+      });
+      await clock.advance(30);
+    }
+    const i = s.manual.pending.findIndex((p) => p.req.trigger === "inconsistency");
+    const [p] = s.manual.pending.splice(i, 1);
+    p.resolve(defaultScript({ inconsistency: { diagnosis: "inconsistent", action: "rollback" } })(p.req) as never);
+    await clock.advance(200);
+    return s;
+  }
+  async function learnCart(protect: string[]) {
+    const manual = new ManualDecider();
+    const s = setup({ mode: "heal", requests: { protect }, decider: manual });
+    s.server.on("POST", "/api/checkout", { body: { ok: true }, latency: 20 });
+    s.server.on("GET", "/api/orders", { body: [], latency: 400 });
+    const cart = s.rt.atom("cart", { items: [] as number[], count: 0 });
+    for (let i = 1; i <= 4; i++) {
+      s.rt.user({ kind: "click", target: 'button "Add"' }, () => {
+        const items = [...cart.get().items, i];
+        cart.set({ items, count: items.length });
+      });
+      await s.clock.advance(200);
+    }
+    expect(s.rt.miner.learned().map((x) => x.text)).toContain("cart.count == len(cart.items)");
+    return { ...s, cart, manual };
+  }
+
+  it("a protected chain's writes made while the decision is pending are not rolled back", async () => {
+    const { cart, rt } = await pending(["/api/checkout"]);
+    expect(cart.get()).toEqual({ items: [], count: 0 });
+    expect(rt.interventions().filter((r) => r.action === "rollback")).toEqual([]);
+    const d = rt.decisions().find((x) => x.trigger === "inconsistency")!;
+    expect(d.executed).toBe(false);
+    expect(d.reason).toBe("protected");
+  });
+
+  it("control: the same pending chain without protect is rolled back", async () => {
+    const { cart, rt } = await pending([]);
+    expect(cart.get()).toEqual({ items: [1, 2, 3, 4], count: 4 });
+    expect(rt.interventions().filter((r) => r.action === "rollback").length).toBe(1);
+  });
+
+  it("a protected write that a later unprotected write replaced still blocks the rollback", async () => {
+    const { cart, rt } = await pending(["/api/checkout"], async ({ cart, fetch, clock, rt }) => {
+      void fetch("/api/checkout", { method: "POST" }).then(() => cart.set({ ...cart.get(), count: 0 }));
+      await clock.advance(30);
+      rt.user({ kind: "click", target: 'button "Edit"' }, () => cart.set({ ...cart.get(), count: 7 }));
+      await clock.advance(10);
+    });
+    expect(cart.get().count).toBe(7);
+    expect(rt.interventions().filter((r) => r.action === "rollback")).toEqual([]);
+    expect(rt.decisions().find((x) => x.trigger === "inconsistency")!.reason).toBe("protected");
+  });
+
+  it("a protected write still blocks the rollback after its op left the op registry", async () => {
+    const { cart, rt } = await pending(["/api/checkout"], async ({ cart, fetch, clock, rt }) => {
+      void fetch("/api/checkout", { method: "POST" }).then(() => cart.set({ items: [], count: 0 }));
+      await clock.advance(30);
+      for (let i = 0; i < 2100; i++) rt.op("tick", () => undefined);
+    });
+    expect(cart.get()).toEqual({ items: [], count: 0 });
+    expect(rt.interventions().filter((r) => r.action === "rollback")).toEqual([]);
+  });
+});
+
+describe("error and transition rollback and a protected request of the same user action (CONTRACT §8, OPTIONS-SPEC §4.4)", () => {
+  // rollback for the error and transition triggers restores what the subject's root chain wrote: a protected request
+  // started by the same click shares that root, and its response handler's writes are never acted on. The decision is
+  // still made (detection); rollback is refused like any action over a protected op's writes.
+  async function pay(protect: string[]) {
+    const s = setup({ mode: "heal", requests: { protect }, script: defaultScript({ error: { diagnosis: "inconsistent", action: "rollback" } }) });
+    s.server.on("POST", "/api/checkout", { body: { ok: true }, latency: 30 });
+    s.server.on("GET", "/api/recs", { body: [1, 2], latency: 100 });
+    const order = s.rt.atom("order", { status: "new" });
+    const recs = s.rt.atom("recs", { items: [] as number[] });
+    await s.clock.advance(200);
+    s.rt.user({ kind: "click", target: 'button "Pay"' }, () => {
+      void s.fetch("/api/checkout", { method: "POST", body: "{}" }).then(() => order.set({ status: "paid" }));
+      void (async () => {
+        const r = await s.fetch("/api/recs");
+        recs.set({ items: (await r.json()) as number[] });
+        s.rt.reportError(new TypeError("Cannot read properties of undefined (reading 'x')"));
+      })();
+    });
+    await s.clock.advance(2000);
+    return { ...s, order, recs };
+  }
+
+  it("error: the protected request's writes are not rolled back; the error is still decided", async () => {
+    const { order, recs, rt } = await pay(["/api/checkout"]);
+    expect(order.get().status).toBe("paid");
+    expect(recs.get().items).toEqual([1, 2]);
+    expect(rt.interventions()).toEqual([]);
+    const d = rt.decisions().find((x) => x.trigger === "error")!;
+    expect(d.executed).toBe(false);
+    expect(d.reason).toBe("protected");
+  });
+
+  it("control: the same click without protect is rolled back in heal", async () => {
+    const { order, recs, rt } = await pay([]);
+    expect(order.get().status).toBe("new");
+    expect(recs.get().items).toEqual([]);
+    expect(rt.interventions().filter((r) => r.action === "rollback").length).toBe(1);
+  });
+
+  async function refresh(protect: string[]) {
+    const s = setup({ mode: "heal", requests: { protect }, script: defaultScript({ transition: { diagnosis: "unusual", action: "rollback" } }) });
+    let empty = false;
+    s.server.on("GET", "/api/items", ({ n }) => ({ body: empty ? [] : [n, n + 1], latency: 40 }));
+    s.server.on("POST", "/api/seen", ({ n }) => ({ body: { n }, latency: 20 }));
+    const list = s.rt.atom("list", { items: [] as number[], loaded: false });
+    const seen = s.rt.atom("seen", { n: 0 });
+    const load = () =>
+      s.rt.user({ kind: "click", target: 'button "Refresh"' }, () => {
+        void s.fetch("/api/seen", { method: "POST", body: "{}" }).then(async (r) => seen.set((await r.json()) as { n: number }));
+        void (async () => {
+          const items = (await (await s.fetch("/api/items")).json()) as number[];
+          list.set({ items, loaded: true });
+        })();
+      });
+    for (let i = 0; i < 21; i++) {
+      load();
+      await s.clock.advance(1000);
+    }
+    empty = true;
+    load();
+    await s.clock.advance(1000);
+    return { ...s, list, seen };
+  }
+
+  it("transition: the protected request's writes are not rolled back; the transition is still decided", async () => {
+    const { list, seen, rt, decider } = await refresh(["/api/seen"]);
+    expect(decider.calls.filter((c) => c.trigger === "transition").length).toBe(1);
+    expect(list.get().items).toEqual([]);
+    expect(seen.get().n).toBe(22);
+    expect(rt.interventions()).toEqual([]);
+    const d = rt.decisions().find((x) => x.trigger === "transition")!;
+    expect(d.executed).toBe(false);
+    expect(d.reason).toBe("protected");
+  });
+
+  it("control: the same transition without protect is rolled back in heal", async () => {
+    const { list, seen, rt } = await refresh([]);
+    expect(list.get().items).toEqual([21, 22]);
+    expect(seen.get().n).toBe(21);
+    expect(rt.interventions().filter((r) => r.action === "rollback").length).toBe(1);
   });
 });

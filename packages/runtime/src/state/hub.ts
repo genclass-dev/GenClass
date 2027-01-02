@@ -13,7 +13,7 @@
 import type { Clock, Change, StoreIO, StoreOptions } from "../types.js";
 import type { Context } from "../trace/context.js";
 import type { EventLog } from "../trace/events.js";
-import type { OpRec } from "../trace/ops.js";
+import { blockOf, type OpRec } from "../trace/ops.js";
 import type { ChainWriteInfo } from "../situation/env.js";
 import { describe, isPlainObject, type Redactor } from "../util.js";
 import { changeText, cloneValue, diffLeaves, flatten, patchValue, type FieldChange, type Leaf } from "./fields.js";
@@ -66,6 +66,11 @@ export interface FieldState {
   log: LogEntry[];
   /** The current value is known to be suspicious (situation v2, F9); cleared by the next write. */
   mark?: StaleMark;
+  /**
+   * The last write by an op that is never acted on (protected, cross-origin, off/observe-scoped), recorded at write
+   * time so it outlives the op registry and later writes: whole-store actions are not run over it.
+   */
+  blocked?: { seq: number; why: "protected" | "cross-origin" | "scope" };
   /** Store version before this field's first change (churn: changes / store writes since). */
   born?: number;
 }
@@ -171,8 +176,11 @@ export interface HubHooks {
   filter?(m: MutationRec): Set<string> | null;
   /** Some (or all) changes of a write were dropped by `filter`. */
   dropped?(m: MutationRec, dropped: FieldChange[], applied: boolean): void;
-  /** Whether a write to this store could be held right now (decides whether live state must be protected). */
-  mayHold(s: StoreRec): boolean;
+  /**
+   * Whether a write by this op could be held right now (decides whether live state must be protected): never where
+   * the write's effective mode is observe or off, or its writer is protected, cross-origin or off/observe-scoped.
+   */
+  mayHold(cause: OpRec | null): boolean;
   /** Resolves when the in-flight ops related to a deferred write have settled. */
   waitRelated(m: MutationRec): Promise<void>;
   applied(m: MutationRec | null, store: StoreRec, changes: FieldChange[], writer: OpRec | null): void;
@@ -294,7 +302,7 @@ export class StoreHub {
     const userSync = this.ctx.isUserSync(cause);
     const genclass = !!cause?.genclass;
     const bypass = (userSync && !this.holdUserWrites) || genclass || s.opts.hold === false || !this.gating;
-    const guarded = !bypass && this.hooks.mayHold(s);
+    const guarded = !bypass && this.hooks.mayHold(cause);
     const pv = this.previewOf(s, w, base, guarded);
     const changes = diffLeaves(s.leaves, pv.leaves);
     const m: MutationRec = {
@@ -491,18 +499,14 @@ export class StoreHub {
       return;
     }
     m.state = "held";
-    g.held.then(
-      (v) => {
-        m.state = "resolved";
-        m.verdict = v;
-        this.drain(s);
-      },
-      () => {
-        m.state = "resolved";
-        m.verdict = "apply";
-        this.drain(s);
-      },
-    );
+    const settle = (v: Verdict) => {
+      // a write flushQueue applied meanwhile (releaseHolds, an adapter's flush) stays done: its verdict comes too late
+      if (m.state === "done") return;
+      m.state = "resolved";
+      m.verdict = v;
+      this.drain(s);
+    };
+    g.held.then(settle, () => settle("apply"));
   }
 
   /** Apply/drop resolved writes at the head of the store's queue, in proposal order. Never throws. */
@@ -708,6 +712,7 @@ export class StoreHub {
     const user = m ? m.userSync : this.ctx.isUserSync(writer);
     const root = writer ? writer.root ?? writer.id : null;
     const mid = m ? m.id : 0;
+    const why = blockOf(writer);
     for (const c of changes) {
       let f = s.fields.get(c.path);
       if (!f) {
@@ -718,6 +723,7 @@ export class StoreHub {
       f.writer = writer ? writer.id : null;
       f.t = t;
       f.seq = seq;
+      if (why) f.blocked = { seq, why };
       const h: FieldHist = { v: f.v, seq, writer: f.writer, root, user, t, delta: c.delta, before: c.before, after: c.after, mutation: mid };
       if (f.mark) h.mark = f.mark;
       f.mark = undefined;
@@ -933,12 +939,17 @@ export class StoreHub {
       let clone: unknown;
       try {
         if (c && isPlainObject(ref) && isPlainObject(c.clone)) {
-          const changedKeys = new Set<string>();
-          for (const f of s.fields.values()) if (f.seq > c.seq) changedKeys.add(f.path.split(".")[1] ?? "");
-          const prevClone = c.clone as Record<string, unknown>;
-          const out: Record<string, unknown> = {};
-          for (const k of Object.keys(ref)) out[k] = !changedKeys.has(k) && k in prevClone ? prevClone[k] : cloneValue(ref[k]);
-          clone = out;
+          const prev = c.clone;
+          const changed = new Set<string>();
+          // the top-level key under the store's name (which may hold dots); "" is the store's root field
+          for (const f of s.fields.values()) if (f.seq > c.seq) changed.add(f.path.slice(s.name.length + 1).split(".")[0]);
+          // a change of the root field (a root with more than 32 keys is one field) copies every key, and so is a key
+          // with a dot in it (its fields cannot be told from a nested key's)
+          const kept = (k: string) => !changed.has(k) && !changed.has("") && !k.includes(".") && k in prev;
+          const keys = Object.keys(ref);
+          // (one copy of all the changed keys: what they share stays shared)
+          const fresh = cloneValue(Object.fromEntries(keys.filter((k) => !kept(k)).map((k) => [k, ref[k]])));
+          clone = Object.fromEntries(keys.map((k) => [k, (kept(k) ? prev : fresh)[k]]));
         } else clone = cloneValue(ref);
       } catch {
         s.writable = false;

@@ -36,7 +36,7 @@ order: off < observe < guard < heal
    4. `modeAllows(effectiveMode, tier)`, then the existing allow/deny (`restriction`) and requireDiagnosis
    5. thresholds (aggressiveness profile; explicit `policy.thresholds` win)
    6. `policy.actionLimits` → `limit:perMinute|perSubject|perSession`
-   7. `onBeforeAction` veto → `vetoed`; if the hook's time pushes a held item past its hold budget → released unchanged, `limit:hold`
+   7. `onBeforeAction` veto → `vetoed`; if the answer's latency plus the hook's time puts a held item past its hold budget (with or without a hook, also when the timer that releases it at the budget has not run yet) → released unchanged, `limit:hold`
    8. execute
 
    `shadow` runs steps **1–6** at the shadow mode, with a dry-run limit check, against the same model answer. It skips steps 7 and 8.
@@ -394,6 +394,7 @@ Only `rt.breaker.reset()` clears a trip. `setMode` does not.
 - `perSubject` counts non-passive actions per op signature or store path over a sliding 60 s.
 - `perSession` counts actions over the page lifetime.
 - When a limit is exceeded, the passive action runs with reason `limit:<kind>`, a `limit` event fires, and a warning is logged once per kind per minute.
+- While a limit that one more action on a subject would exceed is in force, that subject is not held for the model: it proceeds at once and is decided in the background (the gate gives `limit:<kind>` then).
 - A coalesce or delay burst that answers one decision counts as one action.
 - The docs note that a polling endpoint retried often may hit `perSubject:10`. Raise it for that subject class, or set it to `Infinity`.
 
@@ -411,6 +412,7 @@ Only `rt.breaker.reset()` clears a trip. `setMode` does not.
 
 **Semantics.**
 - The value is a **hard ceiling on total added latency per held item**, including deferred re-decisions and the time spent in `onBeforeAction`.
+- The waits before a held item is decided (a held response's body, at most 100 ms; a request body read for its identity, at most 100 ms) are capped by what is left of the budget, so a configured budget under 100 ms holds.
 - The defer path computes `remaining = budget - elapsedHeld`. When `remaining ≤ 0`, the item is released unchanged with reason `limit:hold`.
 - `"auto"` keeps its 150–800 ms clamp, and 800 ms becomes an absolute ceiling. With an engine that answers at once (Reflex, 1.0.0) `"auto"` is 800 ms: no time goes to the decision, all of it is there for the action (`defer`). The clamp on 1.5 × the median latency is for the text model.
 - Not counted (1.0.0, as before for `delay` and `retry`): the times of the actions themselves. `coalesce` waits for the identical request's answer up to 8 s where a repeat would do the work twice, else 2 × the endpoint's usual p95 (at least 1 s; 3 s without a baseline) from the start of that request, at least 500 ms; then the request is sent.
@@ -693,7 +695,7 @@ depends on the telemetry fields above.
 
 1. **Hidden tabs.** While the tab is hidden:
    - guard and heal: background situations are neither built nor evaluated, and `summary.model.hiddenSkipped` counts them;
-   - **held items are released unchanged at once, without evaluation**, so nothing waits behind a throttled worker;
+   - **held items are released unchanged at once, without evaluation**, so nothing waits behind a throttled worker (or a budget timer the browser throttles); an answer already asked for is still recorded and reported, with reason `the tab was hidden`, and never acts (no late revert);
    - observe (0.3.0; nothing is held there), where the possible tier is in force (§4.19): each salient situation is built at once, from the state at its trigger, and kept (§5.3) until the tab is visible again (`visibilitychange`), then decided in order, at the possible tier at most. Only the ones dropped from the full queue count in `summary.model.hiddenSkipped`. A hidden tab never starts loading or reloading the text model; the tab becoming visible does. With Reflex loaded there is nothing to wait for: such a situation is decided at once, in the hidden tab, as in a visible one (1.0.0). Before 0.3.0 observe skipped them like guard does, and with `detect: "likely"` it still does;
    - observers keep recording.
 

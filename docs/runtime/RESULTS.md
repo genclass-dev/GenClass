@@ -528,6 +528,7 @@ walk, which missed the two shared chunks (2.74 + 0.19 KB).
 | limit in `bundle.test.ts` for it, owner OK 2026-12-26 | 110.42 KB | 101.72 KB | none |
 | 1.0.0 as merged with it (local, Node 22.23, 2026-12-26, same measurement; script tag gzip -9); the limits stay at 109.2 / 100.95 KB, those of 0.3.5 | 108.74 KB (+0.54 over 1.0.0 before) | 98.87 KB (+0.54) | 111.92 KB (+0.58) |
 | + 1.0.0, requests broken off because the page is left are no failures (`src/runtime.ts` `whenStaying`, §35; same measurement) | **109.19 KB** (+0.45) | **99.34 KB** (+0.47) | **112.41 KB** (+0.49) |
+| after 1.0.0: fixes to holds, rollback, `close()` and `stop()`, and the policy gate and the report lines come with the situation file (`src/situation/index.ts`; branch `fix/runtime-core`; local, Node 22.23, 2026-12-29, same measurement, against main `b1fa2f04`: 109.17 / 99.29 / 112.38 KB; limits unchanged) | **108.76 KB** (-0.41) | **98.89 KB** (-0.40) | **111.91 KB** (-0.47) |
 
 Removing the vendor adapters changes no first load (they were lazy chunks of `/auto` and files the script tag loaded
 from the CDN). The one warning for the names `sentry`, `posthog` and `datadog` (`src/cdn/sinks.ts` `applySinks`: the

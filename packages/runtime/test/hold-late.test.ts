@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { DeciderQueue } from "../src/decide/decider.js";
 import { HOLD_MAX_MS, HOLD_MIN_MS } from "../src/decide/policy.js";
 import type { Answer, EvaluateRequest, ModelStatus } from "../src/types.js";
-import { FakeClock, defaultScript, setup, type Setup } from "./helpers.js";
+import { FakeClock, ManualDecider, defaultScript, setup, type Setup } from "./helpers.js";
 
 /** Replace the scripted decider's evaluate with one that answers after `delay` ms of fake-clock time. */
 function slow(s: Setup, delay: () => number): void {
@@ -138,6 +138,44 @@ describe("a decision that arrives after the hold budget (§8)", () => {
     // at least one of the later double submits was held and coalesced (two clicks, one request)
     expect(n).toBeLessThan(6);
     expect(rt.interventions().some((a) => a.action === "coalesce")).toBe(true);
+  });
+});
+
+describe("a held subject's answer that arrives past the budget before its budget timer ran (§8, OPTIONS-SPEC §4.9)", () => {
+  // the budget is a hard ceiling: when the timer that releases the subject runs late (a long task, a hidden tab's
+  // throttled timers) and the answer is handled first, the action does not run, with or without onBeforeAction
+  for (const hook of [false, true]) {
+    it(`releases the subject unchanged with limit:hold (onBeforeAction ${hook ? "set" : "not set"})`, async () => {
+      const manual = new ManualDecider();
+      const s = setup({ mode: "guard", triage: "always", decider: manual, policy: { holdBudgetMs: 300 }, ...(hook ? { onBeforeAction: () => true } : {}) });
+      s.server.on("GET", "/api/x", { body: { a: 1 }, latency: 10 });
+      const t0 = s.clock.now();
+      void s.fetch("/api/x");
+      await s.clock.flush();
+      expect(s.server.log).toEqual([]);
+      s.clock.t += 1500; // the budget timer could not run yet
+      manual.answer(defaultScript({ request: { diagnosis: "overload", action: "delay" } }));
+      await s.clock.flush();
+      const d = s.rt.decisions().find((x) => x.trigger === "request")!;
+      expect(d.ran).toBe("send");
+      expect(d.executed).toBe(false);
+      expect(d.reason).toBe("limit:hold");
+      expect(s.server.log.map((l) => l.t - t0)).toEqual([1500]);
+      await s.clock.advance(5000);
+      expect(s.server.log.length).toBe(1);
+      expect(s.rt.interventions()).toEqual([]);
+    });
+  }
+
+  it("control: an answer within the budget still acts", async () => {
+    const manual = new ManualDecider();
+    const s = setup({ mode: "guard", triage: "always", decider: manual, policy: { holdBudgetMs: 300 } });
+    s.server.on("GET", "/api/x", { body: { a: 1 }, latency: 10 });
+    void s.fetch("/api/x");
+    await s.clock.advance(100);
+    manual.answer(defaultScript({ request: { diagnosis: "overload", action: "delay" } }));
+    await s.clock.flush();
+    expect(s.rt.decisions().find((x) => x.trigger === "request")!.ran).toBe("delay");
   });
 });
 

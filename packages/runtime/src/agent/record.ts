@@ -264,10 +264,10 @@ export class Recorder {
     this.push(s);
   }
 
-  /** A request ended without a delivery (failed, aborted). */
-  endedWithout(op: OpRec): void {
-    const s: Step = { k: "end", t: this.rel(op.end ?? this.rt.clock.now()), key: this.keyOf(op), status: String(op.status ?? "error") };
-    if (op.code !== undefined) s.code = op.code;
+  /** A request ended without a delivery (failed, aborted); `dropped`: the app aborted it while its response was held. */
+  endedWithout(op: OpRec, dropped = false): void {
+    const s: Step = { k: "end", t: this.rel(dropped ? this.rt.clock.now() : op.end ?? this.rt.clock.now()), key: this.keyOf(op), status: dropped ? "aborted" : String(op.status ?? "error") };
+    if (!dropped && op.code !== undefined) s.code = op.code;
     this.push(s);
   }
 

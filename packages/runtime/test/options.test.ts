@@ -1,6 +1,6 @@
 // Batch 12: configuration options (docs/runtime/OPTIONS-SPEC.md). One block per option.
 import { describe, expect, it, vi } from "vitest";
-import { defaultScript, FakeClock, FakeServer, makeGlobal, setup } from "./helpers.js";
+import { defaultScript, FakeClock, FakeServer, makeGlobal, ManualDecider, setup } from "./helpers.js";
 import { createRuntime, DEFAULT_LOAD_IF, deviceEnv, evalLoadIf } from "../src/index.js";
 import { Breaker, breakerConfig } from "../src/decide/breaker.js";
 import { IdleUnloadProvider } from "../src/model/lazy.js";
@@ -209,6 +209,72 @@ describe("policy.actionLimits", () => {
     await hit(s, "/api/x", 2);
     expect(reqDecisions(s)[1].reason).toBe("limit:perSession");
   });
+  for (const limit of ["perSession", "perSubject"] as const) {
+    it(`once ${limit} is used up, a salient request is not held for the model (decided in the background)`, async () => {
+      const manual = new ManualDecider();
+      const s = setup({ policy: { actionLimits: { [limit]: 1 } }, breaker: false, triage: "always", decider: manual });
+      s.server.on("GET", "/api/x", { body: 1, latency: 5 });
+      void s.fetch("/api/x");
+      await s.clock.flush();
+      expect(s.server.log).toHaveLength(0); // held: one action is still allowed
+      manual.answer(DELAY);
+      await s.clock.advance(2000);
+      while (manual.pending.length) manual.answer(DELAY);
+      await s.clock.advance(100);
+      expect(s.rt.interventions().map((r) => r.action)).toEqual(["delay"]);
+      const t0 = s.clock.now();
+      void s.fetch("/api/x");
+      await s.clock.flush();
+      expect(s.server.log.map((l) => l.t - t0).slice(1)).toEqual([0]);
+      while (manual.pending.length) manual.answer(DELAY);
+      await s.clock.advance(100);
+      expect(reqDecisions(s)[1]).toMatchObject({ ran: "send", reason: `limit:${limit}` });
+    });
+  }
+  // a delivery not held for that reason is still decided itself (covering its chain's writes), as when it was held:
+  // not handed to its writes' own decisions, which exist for a model too slow to hold for
+  for (const later of [false, true]) {
+    it(`once perSubject is used up, a stale delivery is not held and is still decided${later ? " (its write in a timer)" : ""}`, async () => {
+      const holder: { clock?: FakeClock } = {};
+      const s = setup({
+        script: defaultScript({ delivery: { diagnosis: "stale", action: "discard" }, mutation: { diagnosis: "stale", action: "discard" } }),
+        policy: { actionLimits: { perSubject: 1 } },
+        breaker: false,
+        observe: { fetch: true, timers: true },
+        extraGlobal: { setTimeout: (fn: () => void, ms: number) => holder.clock!.setTimeout(fn, ms), clearTimeout: (h: unknown) => holder.clock!.clearTimeout(h) },
+      });
+      holder.clock = s.clock;
+      s.server.on("GET", "/api/search", ({ url }) => {
+        const q = url.searchParams.get("q") ?? "";
+        return { body: { items: [`${q}-1`] }, latency: q.length === 1 ? 600 : 100 };
+      });
+      const st = s.rt.atom("search", { items: [] as string[] });
+      const setT = s.g.setTimeout as (f: () => void, ms: number) => unknown;
+      const load = (q: string) =>
+        s.rt.user({ kind: "type", target: 'input "Search"', value: q }, () => {
+          void (async () => {
+            const d = (await (await s.fetch(`/api/search?q=${q}`)).json()) as { items: string[] };
+            if (later) setT(() => st.set({ items: d.items }), 50);
+            else st.set({ items: d.items });
+          })();
+        });
+      load("a");
+      await s.clock.advance(20);
+      load("ab");
+      await s.clock.advance(2000);
+      expect(s.rt.interventions().map((r) => r.action)).toEqual(["discard"]);
+      load("c");
+      await s.clock.advance(20);
+      load("cd");
+      await s.clock.advance(3000);
+      const ds = s.rt.decisions().filter((d) => d.trigger === "delivery");
+      expect(ds).toHaveLength(2);
+      expect(ds[1]).toMatchObject({ ran: "deliver", executed: false, reason: "limit:perSubject", diagnosis: "stale" });
+      expect(s.rt.audit().find((a) => a.decisionId === ds[1].id)?.held).toBe(false);
+      expect(s.rt.decisions().filter((d) => d.trigger === "mutation")).toEqual([]);
+      expect(s.rt.interventions()).toHaveLength(1);
+    });
+  }
 });
 
 describe("sinks / summary / session", () => {

@@ -14,6 +14,7 @@ const realSetTimeout = (G.setTimeout as AnyFn | undefined)?.bind(globalThis) as
 const realClearTimeout = (G.clearTimeout as AnyFn | undefined)?.bind(globalThis) as ((h: unknown) => void) | undefined;
 const realSetImmediate = (G.setImmediate as AnyFn | undefined)?.bind(globalThis) as ((fn: () => void) => unknown) | undefined;
 const RealMessageChannel = G.MessageChannel as (new () => MessageChannel) | undefined;
+const sched = G.scheduler as { postTask?: (fn: () => void, o: { priority: string }) => unknown } | undefined;
 const perf = G.performance as { now(): number } | undefined;
 const hasWindow = typeof G.window === "object" && G.window !== null;
 
@@ -44,7 +45,17 @@ function makeAfterTask(): (fn: () => void) => void {
     const p2 = ch.port2 as unknown as { unref?: () => void };
     p1.unref?.();
     p2.unref?.();
-    post = () => ch.port2.postMessage(null);
+    post = () => {
+      ch.port2.postMessage(null);
+      // where the browser has scheduler.postTask, also at user-blocking priority: ahead of the page's queued tasks (a
+      // React scheduler slice, a worker message), which would otherwise run while the last task's op is still ambient
+      // (CONTRACT §3). Whichever runs first flushes; the message is the fallback.
+      try {
+        sched?.postTask?.(flush, { priority: "user-blocking" });
+      } catch {
+        /* the message flushes */
+      }
+    };
   } else if (realSetImmediate) {
     post = () => realSetImmediate(flush);
   } else {
@@ -66,7 +77,10 @@ function nowMs(): number {
   return (startT += 1);
 }
 
-/** The real clock: performance.now, timers captured at module load, MessageChannel/setImmediate afterTask. */
+/**
+ * The real clock: performance.now, timers captured at module load, MessageChannel (plus scheduler.postTask where the
+ * browser has it) or setImmediate afterTask.
+ */
 export const browserClock: Clock = {
   now: nowMs,
   setTimeout(fn: () => void, ms: number): unknown {

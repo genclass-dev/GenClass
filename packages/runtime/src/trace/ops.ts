@@ -70,6 +70,13 @@ export interface OpRec extends Op {
     /** Delivered (passive) despite a newer-data conflict on these fields; `by` names the newer writer. */
     overNewer?: { paths: Set<string>; by: string; kind: "newer" | "pending" };
   };
+  /** A fetch that asked past every cache (`cache` "no-store", "reload" or "no-cache"): as a read it gets no other answer. */
+  fresh?: boolean;
+  /**
+   * Called when the app aborts the request while the delivery gate holds its response (fetch): the app never gets it.
+   * Set by whoever holds deliveries (the agent's schedule); must not throw.
+   */
+  onAbandon?: () => void;
   /** delivery `discard`: this op's chain's writes over newer data are dropped until `until`. `body`: the answer (the last few only). */
   discardMark?: { protect: Set<string>; until: number; body?: unknown; dropped: { path: string; after: unknown; removed: boolean }[]; onDrop?: (paths: string[]) => void };
 }
@@ -151,6 +158,16 @@ const meets = (x: string | undefined, y: string | undefined): boolean => {
 
 const MAX_OPS = 2000;
 const KEEP_OPS = 1500;
+
+/** Gate steps 1–3 for an op: protected, cross-origin, or created under an off/observe route scope (never acted on). */
+export function blockOf(op: OpRec | null | undefined): "protected" | "cross-origin" | "scope" | null {
+  const sc = op?.scope;
+  if (!sc) return null;
+  if (sc.protected) return "protected";
+  if (sc.crossOrigin) return "cross-origin";
+  if (sc.mode === "off" || sc.mode === "observe") return "scope";
+  return null;
+}
 
 export class OpRegistry {
   private nextId = 1;

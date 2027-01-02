@@ -251,7 +251,8 @@ describe("invariant: the hold budget is a hard ceiling on the latency a hold add
     }
   }
 
-  for (const budget of [150, 300]) {
+  // 50 ms: a configured budget under the 100 ms the gate waits for a body (the wait is capped by what is left of it)
+  for (const budget of [50, 150, 300]) {
     it(`a stale delivery with a slow body and a model that never answers: released within holdBudgetMs (${budget} ms) of arriving`, async () => {
       const ref: { clock?: FakeClock; sent: Record<string, number> } = { sent: {} };
       const s = setup({ mode: "guard", decider: new SilentOnDelivery(), policy: { holdBudgetMs: budget }, extraGlobal: { fetch: streaming(ref, (q) => (q === "a" ? 600 : 100), 300) } });
@@ -280,9 +281,11 @@ describe("invariant: the hold budget is a hard ceiling on the latency a hold add
     });
   }
 
-  it("a salient request whose body must be read first, with a model that never answers, is sent within holdBudgetMs of the fetch() call", async () => {
+  // 50 ms: a configured budget under the 100 ms the identity read waits (capped by the budget)
+  for (const budget of [50, 200])
+  it(`a salient request whose body must be read first, with a model that never answers, is sent within holdBudgetMs (${budget} ms) of the fetch() call`, async () => {
     const manual = new ManualDecider();
-    const s = setup({ mode: "guard", decider: manual, triage: "always", policy: { holdBudgetMs: 200 } });
+    const s = setup({ mode: "guard", decider: manual, triage: "always", policy: { holdBudgetMs: budget } });
     s.server.on("POST", "/api/x", { body: {}, latency: 10 });
     const clock = s.clock;
     // a streamed request body that takes 1 s to produce: the identity read gives up after 100 ms
@@ -298,7 +301,7 @@ describe("invariant: the hold budget is a hard ceiling on the latency a hold add
     void s.fetch(new Request("http://app.test/api/x", { method: "POST", body, duplex: "half" } as RequestInit) as unknown as string).catch(() => undefined);
     await s.clock.advance(2000);
     expect(s.server.log.length).toBe(1);
-    expect(s.server.log[0].t - t0).toBeLessThanOrEqual(200);
+    expect(s.server.log[0].t - t0).toBeLessThanOrEqual(budget);
   });
 });
 

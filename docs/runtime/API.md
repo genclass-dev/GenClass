@@ -260,8 +260,8 @@ prints one console line either way.
 
 Gate order (each request/decision): protected → cross-origin → op scope (created under off/observe) →
 mode/allow/deny/requireDiagnosis (at the effective mode) → thresholds → `policy.actionLimits`
-(`limit:perMinute|perSubject|perSession`; defaults 60/min global, 10/min per subject, 200 per session) → `onBeforeAction` (`vetoed`, `would-veto`, or
-`limit:hold` past the budget) → execute. effectiveMode = min(mode, sample cap, breaker cap, route rule); URL overrides
+(`limit:perMinute|perSubject|perSession`; defaults 60/min global, 10/min per subject, 200 per session) → `onBeforeAction` (`vetoed`, `would-veto`)
+→ a held subject whose answer (plus the hook) came past the budget: `limit:hold`, released unchanged → execute. effectiveMode = min(mode, sample cap, breaker cap, route rule); URL overrides
 (`?genclass`, `?genclass-mode`, `?genclass-aggr`, `?genclass-sample`, `localStorage.genclass`) only demote, from the
 app's mode or from `observe` when it sets none; `?genclass=` / `localStorage.genclass` may also raise on a development
 host (http(s) on a loopback name with an explicit port, or `*.test`; `src/devhost.ts`), and since 0.2.3 and 0.3.0-beta.2
@@ -271,7 +271,10 @@ includes defers, the wait for a response or request body, a held write's deferre
 
 Protected requests (`requests.protect`) are never held, never wait for their body to be read, and neither they nor
 anything their response callbacks cause (writes, timers, follow-up requests: the ops inherit the protection) are
-acted on. Presets for money and identity flows: `import { protectPreset, PROTECT_PRESETS } from "@genclass/runtime"`;
+acted on (nor is an inconsistency's `rollback` or `resync` offered or run for stores such an op wrote since the last
+consistent state, checked again when the answer arrives; nor is an error's or a transition's `rollback` run when a
+field it would restore was written by such an op started by the same user action, such as a protected checkout sent
+by the same click: the gate reason is `protected`). Presets for money and identity flows: `import { protectPreset, PROTECT_PRESETS } from "@genclass/runtime"`;
 `protectPreset("payments", "auth")` returns fresh RegExps (`payments`: checkout, payment(s), payment intents, billing,
 invoices, charges, refunds, subscriptions, orders, purchases, transactions, transfers, payouts, wallets, Stripe,
 PayPal, Braintree, Adyen, Klarna, Square; `auth`: login/logout, sign-in/up/out, register, oauth, tokens, sessions, SSO,
@@ -368,8 +371,9 @@ which fields it will write (from what the same operation wrote before) and consu
 overwrite newer data (an operation that started later already wrote it, and no newer request of the same kind is
 still on its way), put back the value of an unconfirmed local change (a user action's optimistic write whose own
 request is still in flight), or replace text the user typed meanwhile. The model may let it through (`deliver`), let it
-through but drop the writes it makes over newer data (`discard`: each later `set()` of that response's chain applies
-its other fields and skips those), or hold it until the related requests finish and decide again (`defer`). Holding
+through but drop the writes it makes over newer data (`discard`: for 10 s each later `set()` of that response's chain
+applies its other fields and skips those, while interventions stay on: after `pause()`, observe, `enabled` false or
+a breaker cap to observe they apply whole), or hold it until the related requests finish and decide again (`defer`). Holding
 only adds latency; messages of one socket or stream keep their order. Only guard and heal hold a delivery, and only
 when an action is permitted and the model can answer within the hold budget; in observe, and whenever no hold is
 possible, the delivery is released at once, exactly as without GenClass, and decided in the background (with Reflex the
@@ -394,7 +398,9 @@ revert", reported as such and undoable). Before 0.2.0 the window was 2 s.
 `policy.holdWrites: true` (opt-in) holds salient writes until the model answers (at most the hold budget): a later
 write to the same store first applies the earlier held ones in order, and `get()` inside the writing operation
 returns the pending value. An updater that changes the stored value in place never changes live state before the
-decision (GenClass works on a detached copy, or applies at once when it cannot restore the live value exactly); a
+decision (GenClass works on a detached copy, or applies at once when it cannot restore the live value exactly);
+where the write cannot be held (its effective mode is observe, through a route rule, `sample` or the breaker; its
+writer is protected; the model is not ready) the updater's change stays in the app's own object, as without GenClass; a
 functional update runs again on the value at apply time; a held value write is re-applied as a patch of the fields
 it changed. Reads that bypass GenClass (a Redux middleware's `store.getState()`) do not see held writes: keep
 `holdWrites` off for such stores or pass `hold: false`.
@@ -734,7 +740,9 @@ observe a queued decision also gains one priority level per second it waits, up 
 transition decisions are not starved by a burst of writes. XHR:
 the app's completion listeners (`readystatechange`, `progress`, `load`, `error`, `timeout`, `abort`, `loadend`, and the
 matching `on*` handlers) are wrapped so a held response or failure reaches them, in order, once delivered; `on*` getters
-return that wrapper. A listener added while they wait still hears the events the app has not been told yet. An XHR is
+return that wrapper. A listener added while they wait still hears the events the app has not been told yet. A
+listener that GenClass did not wrap (added before it started, or with `EventTarget.prototype.addEventListener`) hears a
+held response at once. An XHR is
 coalesced only with another XHR, never with a fetch: same `responseType` (`""`, `text`, `json` or `arraybuffer`) and
 `withCredentials`, no user or password in `open()`, no `overrideMimeType()`, and no body or a string, `URLSearchParams` or
 `FormData` without files. `retry` is offered for an asynchronous GET or HEAD, once, after 502, 503 or 504 (with Reflex up to
@@ -773,7 +781,8 @@ were in vain. What is known about writes stays in memory.
 Two requests are "identical" when method, URL, headers (tracing ids such as `traceparent` or `x-request-id`
 excluded) and body content match, and for fetch also `credentials`, `cache`, `mode` and `redirect` (1.0.0). Bodies
 GenClass cannot read cheaply never match anything: streams, forms with a file, text over 1 MB, and a `Blob`, a
-buffer or the body of a `Request` over 64 KB.
+buffer or the body of a `Request` over 64 KB. A read with `cache: "no-store"`, `"reload"` or `"no-cache"` is always
+sent: it gets no stored answer and shares no other request's.
 
 A fetch that goes out after your call returned (held, retried, hedged, asked again) is sent as it was at the call: GenClass
 copies the options, headers and body then, so an app may reuse its `URLSearchParams` or `FormData` at once (1.0.0). What
@@ -1346,7 +1355,8 @@ to powers of two, so 4 skips exactly the devices reporting 2 GB or less).
 
 Subpath exports: `@genclass/runtime/react` (`useGenClassState(name, initial, opts?)`, `useAtom(atom)`,
 `useGenClass()`), `@genclass/runtime/redux` (`genclassEnhancer(runtime, { name })`), `@genclass/runtime/zustand`
-(`genclass(runtime, name)(stateCreator)`), `@genclass/runtime/devtools` (`mountDevtools(runtime, opts?)`),
+(`genclass(runtime, name)(stateCreator)`; put it outside `immer`: inside it, function updates keep immer's meaning
+and are only recorded, never held or decided), `@genclass/runtime/devtools` (`mountDevtools(runtime, opts?)`),
 `@genclass/runtime/discover` (automatic state discovery for `GenClass.init({ autoState: true })`; import it first),
 `@genclass/runtime/sinks` (`consoleJson`, `webhook`; 0.3.0) and one subpath per adapter,
 `@genclass/runtime/sinks/{console-json,webhook}` (each also its default export; see "See it where you already
@@ -1366,6 +1376,7 @@ To integrate another state library use:
 ```ts reference
 rt.adapter<T>(name: string, io: { get(): T; set?(v: T): void; subscribe?(fn: () => void): () => void }, opts?): {
   propose(w: { fn?: (prev: T) => T; value?: T; commit: (next: T) => void }): void;   // commit runs when (and if) the write applies
+  flush?(): void;   // apply the store's held writes now, in order, before writing the library store without propose()
   dispose(): void;
 }
 ```

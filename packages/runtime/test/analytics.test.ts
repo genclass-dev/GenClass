@@ -153,6 +153,15 @@ describe("interaction analytics: off by default, telemetry and token required, e
     expect(a.rt.analytics).toMatchObject({ enabled: false, reason: "telemetry-off" });
   });
 
+  it("start() after disable() or destroy() stays off (OPTIONS-SPEC §4.1)", async () => {
+    for (const off of ["disable", "destroy"] as const) {
+      const { rt: r } = await arun({ analytics: false });
+      r[off]();
+      expect(r.analytics!.start()).toBe(false);
+      expect(r.analytics).toMatchObject({ enabled: false, reason: "telemetry-off" });
+    }
+  });
+
   it("the page config: analytics=on / off (meta tag, data attribute)", () => {
     expect(fromPairs({ analytics: "on" }).analytics).toBe(true);
     expect(fromPairs({ analytics: "" }).analytics).toBe(true);
@@ -755,6 +764,36 @@ describe("interaction analytics: visits, where they come from, devices (ANALYTIC
     expect(JSON.stringify(r.history())).not.toContain(VISIT_KEY);
     r.analytics!.stop();
     expect(stored()).toBeNull();
+  });
+
+  it("stop() removes a visit entry an earlier page load left, also before the code loaded and with telemetry off (ANALYTICS.md section 1.2)", async () => {
+    const old = '{"v":"0123456789abcdef","t":1,"r":1}';
+    window.localStorage.setItem("app.cart", "1");
+    // consent denied at startup: analytics never ran in this page load
+    window.localStorage.setItem(VISIT_KEY + TOKEN, old);
+    let a = await arun({ analytics: false, storage: true });
+    a.rt.analytics!.stop();
+    expect(stored()).toBeNull();
+    expect(JSON.stringify(a.rt.history())).not.toContain(VISIT_KEY);
+    a.rt.destroy();
+    // withdrawn before the analytics code finished loading
+    window.localStorage.setItem(VISIT_KEY + TOKEN, old);
+    a = await arun({ analytics: false });
+    expect(a.rt.analytics!.start()).toBe(true);
+    a.rt.analytics!.stop();
+    expect(stored()).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(stored()).toBeNull();
+    a.rt.destroy();
+    // telemetry is off now (Global Privacy Control): no token to name the entry
+    window.localStorage.setItem(VISIT_KEY + TOKEN, old);
+    Object.defineProperty(window.navigator, "globalPrivacyControl", { value: true, configurable: true });
+    a = await arun({ analytics: false });
+    a.rt.analytics!.stop();
+    expect(stored()).toBeNull();
+    // the app's own entries stay
+    expect(window.localStorage.getItem("app.cart")).toBe("1");
+    window.localStorage.removeItem("app.cart");
   });
 
   it("without working storage a visit lasts the page load, and nothing says whether the visitor returns", async () => {

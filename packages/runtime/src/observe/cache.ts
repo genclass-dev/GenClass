@@ -105,9 +105,9 @@ export class ResponseCache {
     return true;
   }
 
-  /** Last good GET response for an identity. */
-  get(identity: string): Buffered | undefined {
-    const b = this.good.get(identity);
+  /** Last good GET response for an identity (`op`: who is to get it). */
+  get(identity: string, op?: OpRec): Buffered | undefined {
+    const b = op?.fresh ? undefined : this.good.get(identity);
     if (b) {
       this.good.delete(identity);
       this.good.set(identity, b);
@@ -201,13 +201,14 @@ export class ResponseCache {
    * address where each renewal so far was seen to use up its token (`spends`), and for a login that did for more than one
    * request before it ran out (`served`): anywhere else each part may need a renewal of its own.
    * Nor does a read get an answer that was asked for before a write of this page was done, whatever address that went to:
-   * the balance before a payment is not the one after it.
+   * the balance before a payment is not the one after it. Nor one that asked past every cache (`fresh`).
    */
   shareable(identity: string, selfId: number, now: number, how?: string): RecentEntry | undefined {
     const { ops } = this;
     const e = this.twin(identity, selfId, now, how);
     const op = e && ops.get(selfId);
     if (!op) return e;
+    if (op.fresh && !changes(op)) return undefined;
     if (this.refused(op) || this.refused(e.op)) {
       // (refused before the new login was there: one that is refused with it is another matter. And it was not this
       // write itself, which is sent again with a new token.)

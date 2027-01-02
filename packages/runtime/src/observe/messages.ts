@@ -1,10 +1,14 @@
 // The delivery gate for push channels (WebSocket, EventSource). Each incoming message is an instantaneous root op
 // created synchronously inside the message dispatch (before any app listener runs). If the delivery decision holds
 // it, the event is stopped before the app's listeners and re-dispatched later; messages (and close/error events)
-// that arrive while one is held queue behind it, so a channel's order is always kept. Holding is only latency.
+// that arrive while one is held queue behind it, so a channel's order is always kept. Holding is only latency: when the
+// app closes the channel, what is still held reaches it first, inside its close() call, as natively it had it by then.
+// (An app that closes while it reads a late message gets none of the ones behind it: natively they had not come yet.)
 // Off the dispatch path: a text message's summary (JSON.parse + describe) and its parsed body are computed only when
 // something reads them (the delivery decision of a salient message, a situation listing the op, devtools), and at
 // most once each, sharing one parse. A message that nothing finds salient is never parsed (observe mode's common case).
+// The op and its event keep only the summary: never a binary payload or text over 16 KB (their summary is the size,
+// taken at once), never the parsed body (reading that makes the summary too, which then drops the text).
 
 import type { OpRec, StartOpts } from "../trace/ops.js";
 import type { Context } from "../trace/context.js";
@@ -12,6 +16,17 @@ import type { EndOpts } from "../decide/exec.js";
 import type { OpScope, OpStatus } from "../types.js";
 import { describe, truncate, type Redactor } from "../util.js";
 import { parseJsonBody } from "../situation/content.js";
+
+export interface MessageDelivery {
+  op: OpRec;
+  channel: "websocket" | "eventsource";
+  message: { path: string; summary: string };
+  queuedAhead: number;
+  body?: () => Promise<unknown>;
+  bodyNow?: () => unknown;
+  /** Set by the delivery gate: release the message now, unchanged; what is decided about it later only reports. */
+  letGo?: () => void;
+}
 
 export interface MsgHost {
   global: Record<string, unknown>;
@@ -29,7 +44,7 @@ export interface MsgHost {
    * the app's listeners run.
    */
   deliverMessage(
-    o: { op: OpRec; channel: "websocket" | "eventsource"; message: { path: string; summary: string }; queuedAhead: number; body?: () => Promise<unknown>; bodyNow?: () => unknown },
+    o: MessageDelivery,
     release: () => void,
   ): void;
   /** A live channel went down (closed or errored after it was open) or came up (opened). */
@@ -62,43 +77,67 @@ export function messageSummary(data: unknown, redact: Redactor, parsed?: () => u
 }
 
 /**
- * A message's summary and parsed body, each computed on first use and kept. Text data (immutable) is summarised and
- * parsed on first use; binary data is summarised now (its size, cheap, and a transferred ArrayBuffer would read as
- * empty later), and so is a long text (its length): whoever keeps only the summary, as the trace does for its last 2,000
- * operations, must not keep the message with it.
+ * A message's summary, computed on first use and kept: what the trace keeps of a message, for its last 2,000
+ * operations. Text data (immutable) is summarised when somebody asks, and dropped with that; binary data at once (its
+ * size, cheap, and a transferred ArrayBuffer would read as empty later), and so is a long text (its length).
+ */
+class Summary {
+  constructor(
+    private x: unknown,
+    private readonly redact: Redactor,
+    /** The summary, when it is there already. */
+    public text = typeof x === "string" && x.length <= PARSE_MAX ? undefined : messageSummary(x, redact),
+  ) {
+    if (text !== undefined) this.x = undefined;
+  }
+  get(parsed?: () => unknown): string {
+    this.text ??= messageSummary(this.x, this.redact, parsed);
+    this.x = undefined;
+    return this.text;
+  }
+}
+
+/**
+ * A message's summary and parsed body, each computed on first use and kept, from one parse. The op and the event keep
+ * the summary only (`detail`, `data`), never this with its message and the parsed body.
  * (A class: an accessor in an object literal takes ten times as long to make, and there is one per message.)
  */
 export class LazyMessage {
   declare private parsed: { v: unknown } | undefined;
+  private readonly sum: Summary;
   constructor(
     readonly path: string,
     private readonly x: unknown,
-    private readonly redact: Redactor,
-    /** The summary, when it is there already. */
-    private text = typeof x === "string" && x.length <= PARSE_MAX ? undefined : messageSummary(x, redact),
-  ) {}
+    redact: Redactor,
+  ) {
+    this.sum = new Summary(x, redact);
+  }
   /** For the trace: the summary, or what computes it. */
   get detail(): string | (() => string) {
-    return this.text ?? (() => this.summary);
+    const { sum } = this;
+    return sum.text ?? (() => sum.get());
   }
   /** For an event: `rest` with the path and the summary, which is computed on first use. */
   data(rest?: { type: string }): Record<string, unknown> {
-    const { path, text } = this;
-    if (text !== undefined) return { path, summary: text, ...rest };
-    const m = this;
+    const { path, sum } = this;
+    if (sum.text !== undefined) return { path, summary: sum.text, ...rest };
     return {
       path,
       get summary() {
-        return m.summary;
+        return sum.get();
       },
       ...rest,
     };
   }
   get body(): unknown {
-    return (this.parsed ??= { v: typeof this.x === "string" ? parseJsonBody(this.x) : undefined }).v;
+    if (!this.parsed) {
+      this.parsed = { v: typeof this.x === "string" ? parseJsonBody(this.x) : undefined };
+      this.sum.get(() => this.parsed!.v); // now, while there is the parse: the trace need not keep the text for it
+    }
+    return this.parsed.v;
   }
   get summary(): string {
-    return (this.text ??= messageSummary(this.x, this.redact, () => this.body));
+    return this.sum.text ?? (void this.body, this.sum.get());
   }
 }
 
@@ -108,7 +147,8 @@ interface Item {
   msg: LazyMessage | null;
   /** Ready to be dispatched to the app (decision taken, or a close/error event). */
   ready: boolean;
-  deciding: boolean;
+  /** Its delivery, once the gate was asked. */
+  asked?: MessageDelivery;
 }
 
 function cloneEvent(ev: Event): Event {
@@ -129,6 +169,8 @@ export class MessageGate {
   private queue: Item[] = [];
   private mine = new WeakMap<Event, OpRec | null>();
   private interceptors = new Set<string>();
+  /** The app's listeners are reading a message that was held. */
+  private giving = false;
 
   constructor(
     private readonly target: EventTarget,
@@ -138,6 +180,27 @@ export class MessageGate {
     private readonly addRaw: (type: string, fn: (e: Event) => void) => void,
     private readonly scope?: OpScope,
   ) {}
+
+  /**
+   * The app calls close(), and the channel is still open: what is held or queued arrived before that, so the app gets it
+   * now, unchanged and in order, before the `native` close(). Called by a listener that reads one of them, the rest is
+   * dropped (natively nothing is dispatched after close()), once the native close() took it: it throws on a code it
+   * does not allow, and the channel stays open. Queued close and error events stay, in order.
+   */
+  close(native: () => void): void {
+    const q = this.queue;
+    if (this.giving) {
+      native();
+      q.splice(0, q.length, ...q.filter((i) => !i.msg));
+      return;
+    }
+    try {
+      for (let n = q.length; n-- && q.length; ) q[0].asked?.letGo?.();
+    } catch {
+      /* the app's close() never fails for us */
+    }
+    native();
+  }
 
   /** Register the gate's first listener for an event type (once). */
   ensure(type: string): void {
@@ -158,7 +221,7 @@ export class MessageGate {
     if (this.mine.has(e)) return;
     if (!this.queue.length) return;
     e.stopImmediatePropagation();
-    this.queue.push({ ev: e, op: null, msg: null, ready: true, deciding: false });
+    this.queue.push({ ev: e, op: null, msg: null, ready: true });
   };
 
   private intercept = (e: Event): void => {
@@ -173,7 +236,7 @@ export class MessageGate {
       const msg = new LazyMessage(this.path, (e as MessageEvent).data, this.host.redact());
       const op = this.host.startOp(this.opName(e.type), { cause: null, instant: true, detail: msg.detail, ...(this.scope ? { scope: this.scope } : {}) });
       this.host.event(`${this.channel === "websocket" ? "ws" : "sse"}.message`, msg.data({ type: e.type }), op);
-      item = { ev: e, op, msg, ready: false, deciding: false };
+      item = { ev: e, op, msg, ready: false };
     } catch {
       return; // tracing never breaks a channel
     }
@@ -193,19 +256,18 @@ export class MessageGate {
 
   /** Ask the delivery gate. Returns true when released synchronously. */
   private decide(item: Item, first: boolean): boolean {
-    item.deciding = true;
     let sync = true;
     let releasedSync = false;
     const msg = item.msg!;
     this.host.deliverMessage(
-      {
+      (item.asked = {
         op: item.op!,
         channel: this.channel,
         message: msg,
         queuedAhead: first ? 0 : this.queue.indexOf(item),
         body: () => Promise.resolve(msg.body),
         bodyNow: () => msg.body,
-      },
+      }),
       () => {
         if (sync) {
           releasedSync = true;
@@ -224,18 +286,20 @@ export class MessageGate {
     while (this.queue.length) {
       const head = this.queue[0];
       if (!head.ready) {
-        if (head.deciding) return;
+        if (head.asked) return;
         if (!this.decide(head, false)) return;
         head.ready = true;
       }
       this.queue.shift();
       const copy = cloneEvent(head.ev);
       this.mine.set(copy, head.op);
+      this.giving = true;
       try {
         this.target.dispatchEvent(copy);
       } catch {
         /* a listener threw: the platform reports it */
       }
+      this.giving = false;
     }
   }
 }

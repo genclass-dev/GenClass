@@ -169,11 +169,20 @@ describe("delivery: typeahead", () => {
   });
 });
 
-describe("delivery discard: the chain's later writes (CONTRACT §8)", () => {
-  // A discarded delivery marks its op for 10 s, so its chain's later writes over newer data are dropped too.
-  it("the later write over newer data is dropped", async () => {
+describe("delivery discard: the chain's later writes apply once interventions are off (CONTRACT §8, OPTIONS-SPEC §4.1)", () => {
+  // A discarded delivery marks its op for 10 s so its chain's later writes over newer data are dropped too. After
+  // pause(), setMode("observe") or `enabled` turning false nothing is changed any more: those writes apply.
+  async function slowSearch(after: "none" | "pause" | "observe" | "enabled") {
     const holder: { clock?: FakeClock } = {};
-    const s = setup({ script: stale, observe: { fetch: true, timers: true }, extraGlobal: timers(holder) });
+    let flip: ((v: boolean) => void) | null = null;
+    const enabled = {
+      get: () => true,
+      subscribe: (fn: (v: boolean) => void) => {
+        flip = fn;
+        return () => undefined;
+      },
+    };
+    const s = setup({ script: stale, observe: { fetch: true, timers: true }, extraGlobal: timers(holder), ...(after === "enabled" ? { enabled } : {}) });
     holder.clock = s.clock;
     s.server.on("GET", "/api/search", ({ url }) => {
       const q = url.searchParams.get("q") ?? "";
@@ -195,10 +204,27 @@ describe("delivery discard: the chain's later writes (CONTRACT §8)", () => {
     await s.clock.advance(20);
     load("ab");
     await s.clock.advance(800); // "a" answered at ~600 over "ab": discard
+    // (an intervention is counted once it changed something, since 1.0.0: here at the later write)
     expect(s.rt.decisions().map((x) => x.ran)).toContain("discard");
+    if (after === "pause") s.rt.pause();
+    if (after === "observe") s.rt.setMode("observe");
+    if (after === "enabled") flip!(false);
     await s.clock.advance(3000);
+    return { ...s, st, dropped: s.rt.history().filter((e) => e.kind === "action" && e.name === "dropped") };
+  }
+
+  for (const after of ["pause", "observe", "enabled"] as const) {
+    it(`after ${after === "enabled" ? "enabled turns false" : after === "pause" ? "pause()" : 'setMode("observe")'}`, async () => {
+      const { st, dropped } = await slowSearch(after);
+      expect(st.get().items).toEqual(["a-1", "late"]);
+      expect(dropped).toEqual([]);
+    });
+  }
+
+  it("control: while interventions are on, the later write over newer data is dropped", async () => {
+    const { st, dropped } = await slowSearch("none");
     expect(st.get().items).toEqual(["ab-1"]);
-    expect(s.rt.history().filter((e) => e.kind === "action" && e.name === "dropped")).toHaveLength(1);
+    expect(dropped).toHaveLength(1);
   });
 });
 
@@ -299,6 +325,16 @@ class FakeWS extends EventTarget {
   send(d: unknown) {
     this.sent.push(d);
   }
+  readyState = 1;
+  closeArgs: unknown[] | null = null;
+  /** readyState as each message reached the last listener. */
+  readWhile: number[] = [];
+  close(...a: unknown[]) {
+    const code = a[0] as number | undefined;
+    if (code !== undefined && code !== 1000 && !(code >= 3000 && code <= 4999)) throw new DOMException("The close code is not allowed", "InvalidAccessError"); // as natively
+    this.readyState = 2; // CLOSING: natively no message is dispatched from now on
+    this.closeArgs = a;
+  }
   emit(data: unknown) {
     this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) }));
   }
@@ -309,6 +345,10 @@ class FakeES extends EventTarget {
   constructor(public url: string) {
     super();
     FakeES.all.push(this);
+  }
+  readyState = 1;
+  close() {
+    this.readyState = 2; // CLOSED: natively no event is dispatched from now on
   }
   emit(type: string, data: unknown, id: string) {
     this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data), lastEventId: id }));
@@ -394,14 +434,24 @@ describe("delivery: WebSocket messages", () => {
 });
 
 describe("delivery: the order of a held message, what waits behind it and the channel's close (CONTRACT §6, INTERCEPTION.md)", () => {
-  /** The board app with #2 held over the pending move of c1 and #3 queued behind it. */
-  async function heldBoard() {
+  /** The board app with #2 held over the pending move of c1 and #3 queued behind it (`refresh`: while it loads the board). */
+  async function heldBoard(refresh = false) {
     const manual = new ManualDecider();
     const s = setup({ decider: manual, observe: { fetch: true, websocket: true }, extraGlobal: { WebSocket: FakeWS } });
     s.server.on("PATCH", "/api/cards/c1", { body: { ok: true }, latency: 800 });
+    s.server.on("GET", "/api/board", ({ n }) => ({ body: { c1: "todo", c2: "new" }, latency: n > 1 ? 5000 : 10 }));
     const { b, seen, socket } = board(s);
+    const load = () => void s.fetch("/api/board").then(async (r) => b.set({ cards: (await r.json()) as Record<string, string> }));
+    if (refresh) {
+      load();
+      await s.clock.advance(100);
+      load();
+      await s.clock.flush();
+      while (manual.pending.length) manual.answer(defaultScript()); // sent
+    }
     const closes: number[][] = []; // what the app had seen when each close event came
     socket.addEventListener("close", () => closes.push([...seen]));
+    socket.addEventListener("message", () => socket.readWhile.push(socket.readyState));
     socket.emit({ n: 1, card: "c2", col: "doing" });
     await s.clock.advance(50);
     s.rt.user({ kind: "click", target: 'button "Move c1 to done"' }, () => {
@@ -417,6 +467,102 @@ describe("delivery: the order of a held message, what waits behind it and the ch
     return { s, manual, b, seen, socket, closes };
   }
 
+  it("WebSocket: the app calls close() during the hold: the held message and the one behind it reach it first, as natively it had them by then", async () => {
+    const { s, manual, b, seen, socket, closes } = await heldBoard();
+    socket.close(4000, "room switch"); // the user leaves the room
+    expect(seen).toEqual([1, 2, 3]); // inside close(): nothing of this room comes after it
+    expect(socket.readWhile).toEqual([1, 1, 1]); // while the socket was still open
+    expect(socket.closeArgs).toEqual([4000, "room switch"]); // the native close(), with the app's arguments
+    expect(b.get().cards).toEqual({ c1: "todo", c2: "review" }); // what it has without GenClass
+    socket.dispatchEvent(new Event("close")); // the close handshake ends: nothing is held any more
+    expect(closes).toEqual([[1, 2, 3]]);
+    while (manual.pending.length) {
+      manual.answer(defaultScript({ delivery: { diagnosis: "stale", action: "discard" } })); // too late: it only reports
+      await s.clock.flush();
+    }
+    await s.clock.advance(1000);
+    expect(seen).toEqual([1, 2, 3]);
+    expect(closes).toEqual([[1, 2, 3]]);
+    expect(s.rt.interventions()).toEqual([]);
+    // the late answer drops nothing its chain writes from now on either
+    b.set((v) => ({ cards: { ...v.cards, c1: "again" } }));
+    expect(b.get().cards.c1).toBe("again");
+  });
+
+  it("WebSocket: an app that closes while it reads the late message gets none of the ones behind it, as natively", async () => {
+    for (const how of ["answered", "closed again"]) {
+      const { s, manual, seen, socket } = await heldBoard();
+      socket.addEventListener("message", () => {
+        if (seen[seen.length - 1] === 2) socket.close(); // "session over" was in it
+      });
+      if (how === "answered") manual.answer(defaultScript());
+      else socket.close();
+      await s.clock.flush();
+      while (manual.pending.length) {
+        manual.answer(defaultScript());
+        await s.clock.flush();
+      }
+      await s.clock.advance(1000);
+      expect([how, seen]).toEqual([how, [1, 2]]);
+      expect(socket.readyState).toBe(2);
+    }
+  });
+
+  it("WebSocket: a close() the browser refuses (code 1001) leaves the channel open, and no held message is lost", async () => {
+    for (const when of ["while it reads the late message", "during the hold"]) {
+      const { s, manual, seen, socket } = await heldBoard();
+      const refused: string[] = [];
+      const leave = () => {
+        try {
+          socket.close(1001, "leaving");
+        } catch (e) {
+          refused.push((e as Error).name);
+        }
+      };
+      if (when === "during the hold") leave();
+      else socket.addEventListener("message", () => void (seen[seen.length - 1] === 2 && leave()));
+      while (manual.pending.length) {
+        manual.answer(defaultScript());
+        await s.clock.flush();
+      }
+      await s.clock.advance(1000);
+      expect([when, seen, refused]).toEqual([when, [1, 2, 3], ["InvalidAccessError"]]);
+      expect(socket.readyState).toBe(1);
+      socket.emit({ n: 4, card: "c2", col: "done" });
+      for (let i = 0; i < 5; i++) {
+        await s.clock.advance(1000);
+        if (manual.pending.length) manual.answer(defaultScript());
+      }
+      expect(seen).toEqual([1, 2, 3, 4]);
+    }
+  });
+
+  it("WebSocket: messages waiting for a related request (defer) reach the app before close() too", async () => {
+    const { s, manual, seen, socket } = await heldBoard(true);
+    manual.answer(defaultScript({ delivery: { diagnosis: "stale", action: "defer" } }));
+    await s.clock.flush();
+    expect(seen).toEqual([1]);
+    socket.close();
+    expect(seen).toEqual([1, 2, 3]);
+    await s.clock.advance(3000);
+    expect(seen).toEqual([1, 2, 3]);
+  });
+
+  it("WebSocket: an error event queued behind the held message before close() still reaches the app, in order", async () => {
+    const { s, manual, seen, socket } = await heldBoard();
+    const errors: number[] = [];
+    socket.addEventListener("error", () => errors.push(seen.length));
+    socket.dispatchEvent(new Event("error")); // queued behind #2 and #3
+    socket.close();
+    expect(socket.closeArgs).toEqual([]); // no arguments added
+    expect(seen).toEqual([1, 2, 3]);
+    expect(errors).toEqual([3]);
+    manual.answer(defaultScript());
+    await s.clock.flush();
+    expect(errors).toEqual([3]);
+    await s.clock.advance(1000);
+  });
+
   it("WebSocket: a close from the server comes after the held message and the one behind it", async () => {
     const { s, manual, seen, socket, closes } = await heldBoard();
     socket.dispatchEvent(new Event("close"));
@@ -426,8 +572,28 @@ describe("delivery: the order of a held message, what waits behind it and the ch
     await s.clock.advance(1000);
   });
 
+  it("EventSource: close() during the hold: the held event and the one behind it reach the app first", async () => {
+    const manual = new ManualDecider();
+    const s = setup({ decider: manual, triage: "always", observe: { fetch: true, eventsource: true }, extraGlobal: { EventSource: FakeES } });
+    const got: number[] = [];
+    const es = new (s.g.EventSource as typeof FakeES)("http://app.test/stream");
+    es.addEventListener("update", (e) => got.push((JSON.parse((e as MessageEvent).data as string) as { n: number }).n));
+    const src = FakeES.all[FakeES.all.length - 1];
+    src.emit("update", { n: 1 }, "e1"); // triage always: held for the model
+    src.emit("update", { n: 2 }, "e2"); // queued behind
+    await s.clock.flush();
+    expect(manual.pending).toHaveLength(1);
+    es.close(); // the component unmounts
+    expect(got).toEqual([1, 2]);
+    while (manual.pending.length) {
+      manual.answer(defaultScript());
+      await s.clock.flush();
+    }
+    expect(got).toEqual([1, 2]);
+  });
+
   // Two runtimes on one global (the second wraps the first's EventSource): each keeps its own gate per channel, so
-  // the inner one (it sees events first) still intercepts custom types the app listens to.
+  // the inner one (it sees events first) still intercepts custom types the app listens to and hears close().
   const twoRuntimes = () => {
     const manual = new ManualDecider();
     const s = setup({ decider: manual, triage: "always", observe: { fetch: true, eventsource: true }, extraGlobal: { EventSource: FakeES } });
@@ -453,6 +619,55 @@ describe("delivery: the order of a held message, what waits behind it and the ch
     }
     expect(got).toEqual(["message n=1", "update n=2"]);
     second.destroy();
+  });
+
+  it("two runtimes on one global: close() during the hold reaches the inner runtime's gate too", async () => {
+    const { s, manual, second, got, es, src } = twoRuntimes();
+    src.emit("message", { n: 1 }, "e1");
+    src.emit("update", { n: 2 }, "e2");
+    await s.clock.flush();
+    es.close();
+    expect(got).toEqual(["message n=1", "update n=2"]);
+    while (manual.pending.length) {
+      manual.answer(defaultScript());
+      await s.clock.flush();
+    }
+    expect(got).toEqual(["message n=1", "update n=2"]);
+    second.destroy();
+  });
+});
+
+describe("delivery: a message queued behind a held one is held at most what is left of the hold budget (CONTRACT §8, OPTIONS-SPEC §4.9)", () => {
+  it("three salient messages in a burst: none reaches the app later than the budget after it arrived", async () => {
+    const manual = new ManualDecider();
+    const s = setup({ decider: manual, policy: { holdBudgetMs: 300 }, observe: { fetch: true, websocket: true }, extraGlobal: { WebSocket: FakeWS } });
+    s.server.on("PATCH", "/api/cards/c1", { body: { ok: true }, latency: 5000 });
+    const { b, seen, socket } = board(s);
+    const at = new Map<number, number>();
+    socket.addEventListener("message", (e) => at.set((JSON.parse((e as MessageEvent).data as string) as { n: number }).n, s.clock.now()));
+    socket.emit({ n: 1, card: "c2", col: "doing" }); // learn what these messages write
+    await s.clock.advance(50);
+    s.rt.user({ kind: "click", target: 'button "Move c1 to done"' }, () => {
+      b.set((v) => ({ cards: { ...v.cards, c1: "done" } }));
+      void s.fetch("/api/cards/c1", { method: "PATCH", body: '{"col":"done"}' });
+    });
+    await s.clock.advance(50);
+    const arrived = s.clock.now();
+    // a burst of older server state for c1: each one, alone, would be held for the model
+    for (const n of [2, 3, 4]) socket.emit({ n, card: "c1", col: "todo" });
+    await s.clock.flush(); // the gate reads the message body before asking
+    expect(manual.pending).toHaveLength(1);
+    // the model answers each decision just inside the budget
+    for (let i = 0; i < 3 && manual.pending.length; i++) {
+      await s.clock.advance(290);
+      manual.answer(stale); // drop its write over the pending change: the next one is as salient
+      await s.clock.flush();
+    }
+    await s.clock.advance(1000);
+    expect(seen).toEqual([1, 2, 3, 4]); // order kept, nothing dropped
+    const late = [2, 3, 4].map((n) => at.get(n)! - arrived);
+    expect(Math.max(...late)).toBeLessThanOrEqual(300);
+    await s.clock.advance(5000);
   });
 });
 
@@ -574,6 +789,25 @@ describe("push messages: the ops and events kept for a message do not keep its p
     const evs = s.rt.history().filter((e) => e.name === "ws.message" || e.name === "ws.send");
     expect(new Set(evs.map((e) => (e.data as { summary: string }).summary))).toEqual(new Set(["65536 bytes"]));
     expect(refs.filter((r) => r.deref() !== undefined)).toHaveLength(0); // ...but not their payloads
+  });
+
+  it.skipIf(!hasGc)("short JSON text whose body was read: its summary (what the op and event keep) does not keep the parsed body", async () => {
+    const kept: { summary: () => string; text: string }[] = [];
+    const refs: WeakRef<object>[] = [];
+    // in a plain function, so no parsed body stays in the async test's own frame; the three orders the gate can use
+    const one = (i: number) => {
+      const text = JSON.stringify({ i, rows: Array.from({ length: 200 }, (_, k) => ({ k, v: "x".repeat(20) })) });
+      const msg = new LazyMessage("/feed", text, defaultRedact);
+      if (i % 3 === 0) void msg.summary; // the situation first, then the delivery analysis
+      refs.push(new WeakRef(msg.body as object));
+      if (i % 3 === 1) void msg.summary; // the analysis first
+      const { detail } = msg;
+      kept.push({ summary: typeof detail === "string" ? () => detail : detail, text }); // i % 3 === 2: the summary is read only later (devtools)
+    };
+    for (let i = 0; i < 9; i++) one(i);
+    await gcTwice();
+    expect(refs.filter((r) => r.deref() !== undefined)).toHaveLength(0);
+    expect(kept.map((k) => k.summary())).toEqual(kept.map((k) => messageSummary(k.text, defaultRedact)));
   });
 
   it.skipIf(!hasGc)("text too long to summarise from its content (over 16 KB): its op does not keep the text", async () => {
@@ -857,6 +1091,27 @@ describe("delivery: XMLHttpRequest, a held response's events reach the app as a 
     });
     expect(abortIn.held).toEqual(["-- released", "done"]);
     expect(abortIn.native).toEqual(["done", "-- released"]);
+  });
+
+  // (since 1.0.0 the browser's own event is not stopped: what GenClass wrapped waits, the rest hears it at once)
+  it("guard, known limit (README, INTERCEPTION.md): a listener GenClass did not wrap runs once, before the release", async () => {
+    const raw = EventTarget.prototype.addEventListener;
+    const r = await both((x, log) => {
+      x.addEventListener("load", () => log.push("wrapped"));
+      raw.call(x, "load", () => log.push("raw"));
+    });
+    expect(r.held).toEqual(["raw", "-- released", "wrapped"]);
+    expect(r.native).toEqual(["wrapped", "raw", "-- released"]);
+  });
+
+  it("guard: a listener GenClass did not wrap before the first held one runs once, in its place", async () => {
+    const raw = EventTarget.prototype.addEventListener;
+    const r = await both((x, log) => {
+      raw.call(x, "load", () => log.push("raw"));
+      x.addEventListener("load", () => log.push("wrapped"));
+    });
+    expect(r.held).toEqual(["raw", "-- released", "wrapped"]);
+    expect(r.native).toEqual(["raw", "wrapped", "-- released"]);
   });
 
   it("guard: stopImmediatePropagation in a held listener stops the later ones; a once listener runs once", async () => {

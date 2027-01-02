@@ -12,7 +12,7 @@ import { fromPairs } from "../src/cdn/config.js";
 import { IdleUnloadProvider } from "../src/model/lazy.js";
 import { DEFERRED_MAX } from "../src/runtime.js";
 import type { Answer, Atom, DecisionProvider, Detection, EvaluateRequest, ModelStatus, TelemetryTransport } from "../src/types.js";
-import { FakeClock, defaultScript, setup } from "./helpers.js";
+import { FakeClock, ManualDecider, defaultScript, setup } from "./helpers.js";
 
 type Script = (req: EvaluateRequest) => Record<string, Answer>;
 
@@ -495,5 +495,105 @@ describe("model.unloadAfterIdleMs: an unloaded model reloads on the next salient
     expect(m.calls).toHaveLength(2);
     expect(s.rt.decisions().map((d) => [d.loading, d.ran])).toEqual([[true, "apply"], [undefined, "discard"]]);
     expect(fo).toEqual(["not-ready:mutation"]);
+  });
+});
+
+describe("guard: subjects held when the tab goes hidden are released unchanged at once (OPTIONS-SPEC §5.1)", () => {
+  const RELEASED = "the tab was hidden";
+
+  it("a held request is sent on visibilitychange, not at its budget; its answer does not act", async () => {
+    const t = tab(false);
+    const manual = new ManualDecider();
+    const s = setup({ mode: "guard", triage: "always", decider: manual, policy: { holdBudgetMs: 300 }, extraGlobal: t.extraGlobal });
+    s.server.on("GET", "/api/x", { body: { a: 1 }, latency: 10 });
+    void s.fetch("/api/x");
+    await s.clock.flush();
+    expect(s.server.log).toHaveLength(0);
+    const t0 = s.clock.now();
+    t.show(false);
+    await s.clock.flush();
+    expect(s.server.log.map((l) => l.t - t0)).toEqual([0]);
+    manual.answer(defaultScript({ request: { diagnosis: "overload", action: "delay" } }));
+    await s.clock.advance(2000);
+    expect(s.server.log).toHaveLength(1);
+    expect(s.rt.decisions().find((d) => d.trigger === "request")).toMatchObject({ ran: "send", executed: false, reason: RELEASED });
+    expect(s.rt.interventions()).toEqual([]);
+  });
+
+  it("a held write applies on visibilitychange and is not reverted late by its answer", async () => {
+    const t = tab(false);
+    const manual = new ManualDecider();
+    const s = setup({ mode: "guard", triage: "always", decider: manual, policy: { holdBudgetMs: 300, holdWrites: true }, extraGlobal: t.extraGlobal });
+    const a = s.rt.atom("a", { v: 0 });
+    void s.rt.op("w", () => a.set({ v: 7 }));
+    await s.clock.flush();
+    expect(a.get().v).toBe(0);
+    t.show(false);
+    await s.clock.flush();
+    expect(a.get().v).toBe(7);
+    await s.clock.advance(50);
+    manual.answer(defaultScript({ mutation: { diagnosis: "stale", action: "discard" } }));
+    await s.clock.flush();
+    expect(a.get().v).toBe(7);
+    expect(s.rt.interventions()).toEqual([]);
+    expect(s.rt.decisions()[0]).toMatchObject({ trigger: "mutation", executed: false, reason: RELEASED });
+  });
+
+  // (`later` pauses go on: a retry cut short would give the app the very error it is to spare it)
+  it("an answer that waits for related requests (defer) is delivered on visibilitychange, not at the end of its budget", async () => {
+    for (const hide of [true, false]) {
+      const t = tab(false);
+      const manual = new ManualDecider();
+      const s = setup({ mode: "guard", decider: manual, policy: { holdBudgetMs: 800 }, extraGlobal: t.extraGlobal });
+      s.server.on("GET", "/api/board", ({ n }) => ({ body: { cards: { c1: "todo" } }, latency: n === 2 ? 5000 : 100 }));
+      s.server.on("PATCH", "/api/cards/c1", { body: { ok: true }, latency: 5000 });
+      const b = s.rt.atom("board", { cards: { c1: "" } });
+      const got: number[] = [];
+      const poll = (id: number) =>
+        void s
+          .fetch("/api/board")
+          .then((r) => r.json() as Promise<{ cards: { c1: string } }>)
+          .then((x) => {
+            got.push(id);
+            b.set({ cards: x.cards });
+          });
+      poll(1);
+      await s.clock.advance(3000);
+      poll(2); // still on its way when the third one answers
+      await s.clock.advance(10);
+      poll(3);
+      await s.clock.flush();
+      while (manual.pending.length) manual.answer(defaultScript()); // sent
+      await s.clock.advance(10);
+      s.rt.user({ kind: "click", target: 'button "Move c1 to done"' }, () => {
+        b.set({ cards: { c1: "done" } });
+        void s.fetch("/api/cards/c1", { method: "PATCH", body: '{"col":"done"}' });
+      });
+      await s.clock.advance(100);
+      expect(manual.pending.map((p) => p.req.trigger)).toEqual(["delivery"]);
+      manual.answer(defaultScript({ delivery: { diagnosis: "stale", action: "defer" } }));
+      await s.clock.flush();
+      expect(got).toEqual([1]);
+      if (hide) t.show(false);
+      await s.clock.flush();
+      expect(got).toEqual(hide ? [1, 3] : [1]);
+      await s.clock.advance(1000);
+      expect(got).toEqual([1, 3]);
+      expect(manual.pending).toHaveLength(0);
+    }
+  });
+
+  it("control: in a visible tab the same write waits for its answer and is discarded", async () => {
+    const t = tab(false);
+    const manual = new ManualDecider();
+    const s = setup({ mode: "guard", triage: "always", decider: manual, policy: { holdBudgetMs: 300, holdWrites: true }, extraGlobal: t.extraGlobal });
+    const a = s.rt.atom("a", { v: 0 });
+    void s.rt.op("w", () => a.set({ v: 7 }));
+    await s.clock.advance(50);
+    expect(a.get().v).toBe(0);
+    manual.answer(defaultScript({ mutation: { diagnosis: "stale", action: "discard" } }));
+    await s.clock.flush();
+    expect(a.get().v).toBe(0);
+    expect(s.rt.interventions().map((r) => r.action)).toEqual(["discard"]);
   });
 });

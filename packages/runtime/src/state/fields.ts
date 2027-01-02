@@ -262,11 +262,18 @@ export function deltaOf(b: Leaf | undefined, a: Leaf | undefined): string {
   return `v:${a.hash}`;
 }
 
+/** What `after` has more of than `before` and the other way round, by hash; the order means nothing. */
 export function multisetDiff(before: string[], after: string[]): { added: string[]; removed: string[] } {
+  // the rows both lists start with and end with cancel out: a write to a long list usually leaves most of them
+  let i = 0;
+  let b = before.length;
+  let a = after.length;
+  while (i < b && i < a && before[i] === after[i]) i++;
+  while (b > i && a > i && before[b - 1] === after[a - 1]) b--, a--;
   const counts = new Map<string, number>();
-  for (const h of before) counts.set(h, (counts.get(h) ?? 0) + 1);
+  for (const h of before.slice(i, b)) counts.set(h, (counts.get(h) ?? 0) + 1);
   const added: string[] = [];
-  for (const h of after) {
+  for (const h of after.slice(i, a)) {
     const c = counts.get(h) ?? 0;
     if (c > 0) counts.set(h, c - 1);
     else added.push(h);
@@ -445,48 +452,51 @@ export function patchValue(store: string, current: unknown, changes: { path: str
   return { ok: true, value: root };
 }
 
-/** Deep clone for snapshots (structuredClone when available; references kept for uncloneable values). Throws when it is too large to copy. */
-export function cloneValue<T>(v: T): T {
-  const sc = (globalThis as { structuredClone?: (x: unknown) => unknown }).structuredClone;
-  if (sc) {
-    try {
-      return sc(v) as T;
-    } catch {
-      /* fall through */
-    }
-  }
-  return manualClone(v) as T;
-}
-
-/** Objects one manual clone copies at most: a getter or a proxy may hand out new ones without end. */
+/** Objects one copy has at most: a getter or a proxy may hand out new ones without end. */
 const MAX_CLONED = 1_000_000;
 
 /**
- * An object is copied once, however it is reached: objects that point at each other do so in the copy too. Throws at
- * the limit: half a copy would share live objects.
+ * Deep copy for snapshots and for values GenClass writes back into a store (rollback, deferred and detached writes).
+ * Arrays, plain objects, Map, Set and Date are copied, each object read once however it is reached: objects that point
+ * at each other do so in the copy too. Other objects (class instances, typed arrays, functions) are kept by reference:
+ * never structuredClone, which turns a class instance into a plain object without its methods. Throws at the limit:
+ * half a copy would share live objects.
  */
-function manualClone(root: unknown): unknown {
-  /** Every object met and its copy (itself when it is not copied); the loop below fills the copies, also of those it adds. */
+export function cloneValue<T>(root: T): T {
+  /** Every object met and its copy (itself when it is not copied). */
   const seen = new Map<object, object>();
-  const copy = (v: unknown): unknown => {
-    if (!isObj(v)) return v;
-    let o = seen.get(v);
-    if (!o) {
-      if (seen.size >= MAX_CLONED) throw new Error("too large to copy");
-      o = Array.isArray(v) ? new Array(v.length) : v instanceof Date ? new Date(v.getTime()) : v instanceof Map ? new Map() : v instanceof Set ? new Set() : isPlainObject(v) ? {} : v;
-      seen.set(v, o);
-    }
-    return o;
+  const meet = (v: unknown): void => {
+    if (!isObj(v) || seen.has(v)) return;
+    if (seen.size >= MAX_CLONED) throw new Error("too large to copy");
+    seen.set(v, v);
   };
-  const out = copy(root);
-  for (const [v, o] of seen) {
-    if (o === v) continue;
-    if (Array.isArray(v)) v.forEach((x, i) => ((o as unknown[])[i] = copy(x)));
-    else if (v instanceof Map) v.forEach((x, k) => (o as Map<unknown, unknown>).set(k, copy(x)));
-    else if (v instanceof Set) v.forEach((x) => (o as Set<unknown>).add(copy(x)));
-    else for (const k of Object.keys(v)) (o as Record<string, unknown>)[k] = copy((v as Record<string, unknown>)[k]);
+  meet(root);
+  // first each object with what it holds as it is (this also reaches those met on the way) ...
+  for (const v of seen.keys()) {
+    let o: object;
+    if (Array.isArray(v)) {
+      const a: unknown[] = (o = new Array(v.length));
+      v.forEach((x, i) => meet((a[i] = x)));
+    } else if (v instanceof Date) o = new Date(v.getTime());
+    else if (v instanceof Map) (o = new Map(v)).forEach(meet);
+    else if (v instanceof Set) (o = new Set(v)).forEach(meet);
+    else if (isPlainObject(v)) Object.values((o = { ...v })).forEach(meet);
+    else continue;
+    seen.set(v, o);
   }
-  return out;
+  // ... then the copies point at each other
+  const of = (v: unknown): unknown => (isObj(v) ? seen.get(v) : v);
+  for (const [v, o] of seen) {
+    if (o === v || o instanceof Date) continue;
+    if (Array.isArray(o)) o.forEach((x, i) => (o[i] = of(x)));
+    else if (o instanceof Map) o.forEach((x, k) => o.set(k, of(x)));
+    else if (o instanceof Set) {
+      const all = [...o];
+      o.clear();
+      for (const x of all) o.add(of(x));
+    } else for (const k of Object.keys(o)) (o as Record<string, unknown>)[k] = of((o as Record<string, unknown>)[k]);
+  }
+  return of(root) as T;
 }
 
 /** Value kind recorded in transition profiles. */

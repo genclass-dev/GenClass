@@ -110,7 +110,7 @@ lists. It never writes to the event log and never feeds a situation, a decision 
     give the same keys on every run, whatever the query values or timing, which is what makes a schedule portable. A
     GenClass retry or hedge gets its request's key with a suffix (`#3~retry2`) and does not shift the numbering;
   - `recv`: the moment the app received the response (and how long a schedule held it);
-  - `end`: a request that ended without a delivery (failed, aborted, an XHR aborted while held);
+  - `end`: a request that ended without a delivery (failed, aborted, a fetch or XHR aborted while held: `aborted`);
   - `write`: a state write, with the request whose response chain made it;
   - `error`: an uncaught error, with the request and action before it.
 - **Witnesses**: two happens-before facts, the same relations the runtime computes for its situations:
@@ -171,8 +171,9 @@ Rules:
   its own, so a timer that fires a little early by the clock's measure cannot leave it waiting.
 - A response counts as delivered when the **app** receives it: in guard or heal the runtime may hold it further for a
   decision, and until it lets it go, later responses keep waiting (bounded by `maxHoldMs`).
-- A request that fails or is aborted stops blocking at once; an XHR the app aborts while its response is held is
-  dropped, never delivered. Requests older than 10 s (long polls, streams) neither block nor wait.
+- A request that fails or is aborted stops blocking at once; a fetch or XHR the app aborts while its response is held
+  is dropped, never delivered (the fetch rejects with the abort at once, as it would on a slower network). Requests
+  older than 10 s (long polls, streams) neither block nor wait.
 - Releases are `gapMs` apart (default 30 ms) so one response's handlers run before the next arrives. The gap never
   stretches a hold past its limit: when a ready response's delay plus `maxHoldMs` has run out, it and the ready
   responses the schedule puts before it go at once, in order, and it counts as forced.
