@@ -140,9 +140,9 @@ describe("a failed write is sent again where that cannot hurt", () => {
     expect((a.raw.at(-1)!.init.signal as AbortSignal).aborted).toBe(true);
   });
 
-  it("only what may pass, and without a key only what the server did not take on: anything else may have been done, with a mail to the customer", async () => {
-    // 2: also without a key; 1: only with one
-    for (const [status, ok, after] of [[503, 2, "1"], [429, 2, "1"], [503, 1], [503, 0, "Wed, 21 Oct 2026 07:28:00 GMT"], [502, 1, "1"], [429, 0], [500, 1], [502, 1], [504, 1], [408, 1], [522, 1], [0, 1], [501, 0], [505, 0], [507, 0], [508, 0], [400, 0], [409, 0]] as const) {
+  it("only what may pass, and without a key only what the server did not take on, or did not do as a look shows: anything else may have been done, with a mail to the customer", async () => {
+    // 2: also without a key; 1: only with one. (Whoever looks finds the thing as it was here.)
+    for (const [status, ok, after] of [[503, 2, "1"], [429, 2, "1"], [503, 2], [503, 0, "Wed, 21 Oct 2026 07:28:00 GMT"], [502, 2, "1"], [429, 0], [500, 1], [502, 2], [504, 1], [408, 1], [522, 2], [524, 1], [0, 2], [501, 0], [505, 0], [507, 0], [508, 0], [400, 0], [409, 0]] as const) {
       for (const [method, k] of [["PATCH", false], ["PUT", false], ["DELETE", false], ["POST", true]] as const) {
         const a = app();
         await a.reads("/api/items", [ITEM, { id: 2 }]);
@@ -197,6 +197,283 @@ describe("a failed write is sent again where that cannot hurt", () => {
     const d = a.go("DELETE", "/api/items/1");
     await a.clock.advance(3000);
     expect([p.status, d.status, a.hits.length]).toEqual([201, 200, 4]);
+  });
+});
+
+describe("whether the server did it is not known: GenClass looks before it sends it again", () => {
+  /** A server that keeps one thing, and answers `fail` to the first `bad` writes; `does`: it does them all the same. */
+  async function shop({ fail = { error: "network" }, does = false, bad = 1, path = "/api/items/1", list = false, method = "PATCH", look = undefined as ((state: unknown) => Reply) | undefined, headers = {} as Record<string, string>, body = { name: "b" } as unknown, ms = 3000 }: Partial<{ fail: Reply; does: boolean; bad: number; path: string; list: boolean; method: string; look: (state: unknown) => Reply; headers: Record<string, string>; body: unknown; ms: number }> = {}, during?: (a: ReturnType<typeof app>) => void) {
+    const a = app();
+    let state: unknown = list ? [ITEM, { id: 2, name: "z" }] : { ...ITEM };
+    const mails: string[] = [];
+    let reads = 0;
+    a.on("GET", list ? "/api/items" : path, () => (reads++ && look ? look(state) : { status: 200, body: state, latency: 5 }));
+    a.on(method, path, (h, n) => {
+      if (n > bad || does) {
+        mails.push(h.body);
+        const set = h.body ? JSON.parse(h.body) : {};
+        if (method === "DELETE") state = list ? (state as { id: number }[]).filter((x) => x.id !== 1) : null;
+        else state = list ? (state as { id: number }[]).map((x) => (x.id === 1 ? { ...x, ...set } : x)) : { ...(state as object), ...set };
+      }
+      return n > bad ? { status: 200, body: state } : fail;
+    });
+    void a.fetch(list ? "/api/items" : path);
+    await a.clock.advance(50);
+    const r = a.go(method, path, method === "DELETE" ? undefined : body, { headers });
+    if (during) {
+      await a.clock.advance(1100);
+      during(a);
+    }
+    await a.clock.advance(ms);
+    return { a, r, mails, looks: reads - 1, writes: sent(a, method).length, why: a.why() };
+  }
+
+  it("nothing of it was done: it is sent again, once", async () => {
+    for (const fail of [{ error: "network" as const }, { status: 503, body: {} }, { status: 502, body: {} }, { status: 521, body: {} }]) {
+      for (const [method, list] of [["PATCH", false], ["PUT", false], ["PATCH", true], ["PUT", true], ["DELETE", true]] as const) {
+        const x = await shop({ fail, method, list });
+        expect([method, list, x.looks, x.writes, x.mails.length, x.r.status]).toEqual([method, list, 1, 2, 1, 200]);
+        expect(x.a.numbers()["w.look"]).toBe(1);
+      }
+    }
+  });
+
+  it("it was done, and only its answer was lost: no second mail to the customer, and the app gets its failure", async () => {
+    for (const [method, list] of [["PATCH", false], ["PUT", false], ["PATCH", true], ["DELETE", true]] as const) {
+      const x = await shop({ does: true, method, list });
+      expect([method, list, x.looks, x.writes, x.mails.length, x.r.error]).toEqual([method, list, 1, 1, 1, "TypeError"]);
+      expect(x.r.at! - 1050).toBeLessThan(1100);
+    }
+  });
+
+  it("some of it was done, or somebody else changed it", async () => {
+    const x = await shop({ body: { name: "b", qty: 4 }, look: (s) => ({ status: 200, body: { ...(s as object), qty: 4 } }) });
+    expect([x.looks, x.writes, x.r.error]).toEqual([1, 1, "TypeError"]);
+    const y = await shop({ look: (s) => ({ status: 200, body: { ...(s as object), name: "somebody else's" } }) });
+    expect([y.looks, y.writes, y.r.error]).toEqual([1, 1, "TypeError"]);
+  });
+
+  it("a server that keeps the entry and marks it, or notes that it was asked: it was done", async () => {
+    for (const [method, list, mark] of [["DELETE", true, { status: "cancelled" }], ["PATCH", false, { askedAt: 1 }], ["PUT", true, { version: 2 }]] as const) {
+      const x = await shop({ method, list, look: (s) => ({ status: 200, body: list ? (s as { id: number }[]).map((i) => (i.id === 1 ? { ...i, ...mark } : i)) : { ...(s as object), ...mark } }) });
+      expect([method, x.looks, x.writes, x.r.error]).toEqual([method, 1, 1, "TypeError"]);
+    }
+  });
+
+  it("the look says nothing: it is not sent", async () => {
+    for (const look of [{ status: 500, body: {} }, { status: 401, body: {} }, { error: "network" as const }, { status: 200, body: [] }, { status: 200, body: "<p>Please sign in</p>" }, { status: 200, body: { data: null } }]) {
+      const x = await shop({ look: () => look });
+      expect([look, x.looks, x.writes, x.r.error]).toEqual([look, 1, 1, "TypeError"]);
+    }
+  });
+
+  it("a look that takes too long: the app has its failure 8 s after it at the latest", async () => {
+    const x = await shop({ look: (s) => ({ status: 200, body: s, latency: 60_000 }), ms: 20_000 });
+    expect([x.writes, x.r.error, x.r.at! <= 1050 + 20 + 8000]).toEqual([1, "TypeError", true]);
+  });
+
+  it("before each send, not only the first", async () => {
+    const x = await shop({ bad: 2, ms: 6000 });
+    expect([x.looks, x.writes, x.mails.length, x.r.status]).toEqual([2, 3, 1, 200]);
+  });
+
+  it("not after a 500 (its code ran, and may have sent the mail), nor after a time limit: the server may still be at it", async () => {
+    for (const status of [500, 504, 408, 524]) {
+      const x = await shop({ fail: { status, body: {} } });
+      expect([status, x.looks, x.writes, x.r.status, x.why]).toEqual([status, 0, 1, status, "a PATCH may have been done already"]);
+    }
+  });
+
+  it("never a POST, whose twin is a second order", async () => {
+    const x = await shop({ method: "POST" });
+    expect([x.looks, x.writes, x.why]).toEqual([0, 1, "a POST may have been done already"]);
+  });
+
+  it("not where it says by how much, or nothing new, or holds for one version", async () => {
+    for (const [body, headers] of [[{ delta: 1 }, {}], [{ name: "a" }, {}], [{ other: 1 }, {}], [{ name: "b" }, { "if-match": "x" }]] as const) {
+      const x = await shop({ body, headers });
+      expect([body, x.looks, x.writes]).toEqual([body, 0, 1]);
+    }
+  });
+
+  it("with a key of its own it needs no look", async () => {
+    const x = await shop({ headers: { "idempotency-key": "k" } });
+    expect([x.looks, x.writes, x.a.numbers()["w.look"]]).toEqual([0, 2, undefined]);
+  });
+
+  it("it asks with the login of the write, past every cache, and not with what belongs to its body", async () => {
+    const x = await shop({ headers: { authorization: "Bearer t", "content-type": "application/json", "x-tenant": "7" } });
+    const { init } = x.a.raw.filter((q) => (q.init.method ?? "GET") === "GET").at(-1)!;
+    const h = new Headers(init.headers);
+    expect([h.get("authorization"), h.get("x-tenant"), h.get("content-type"), init.cache]).toEqual(["Bearer t", "7", null, "reload"]);
+  });
+
+  it("the visitor goes on, the app writes there, or GenClass is turned off while it looks: nothing is sent, and the app has its failure at once", async () => {
+    const slow = (s: unknown) => ({ status: 200, body: s, latency: 500 });
+    for (const act of [(a: ReturnType<typeof app>) => a.say("pointerdown"), (a: ReturnType<typeof app>) => a.rt.disable(), (a: ReturnType<typeof app>) => a.rt.destroy()]) {
+      const x = await shop({ look: slow }, act);
+      expect([x.looks, x.mails.length, x.writes, x.r.error, x.r.at! - 1050 < 1200]).toEqual([1, 0, 1, "TypeError", true]);
+    }
+    const x = await shop({ look: slow }, (a) => void a.go("PATCH", "/api/items/1", { name: "c" }));
+    expect([x.mails, x.r.error, x.r.at! - 1050 < 1200]).toEqual([['{"name":"c"}'], "TypeError", true]);
+  });
+
+  it("a line that broke while the server was still at work on it: no second mail", async () => {
+    const a = app();
+    const state = { ...ITEM };
+    a.on("GET", "/api/items/1", () => ({ status: 200, body: { ...state }, latency: 5 }));
+    a.on("PATCH", "/api/items/1", (h) => (a.clock.setTimeout(() => void Object.assign(state, JSON.parse(h.body)), 900), { error: "network", latency: 200 }));
+    void a.fetch("/api/items/1");
+    await a.clock.advance(50);
+    const r = a.go("PATCH", "/api/items/1", { name: "b" });
+    await a.clock.advance(5000);
+    expect([sent(a, "PATCH").length, sent(a, "GET").length, r.error]).toEqual([1, 2, "TypeError"]);
+  });
+
+  it("not before such a write is usually over: the server may still be at work on it", async () => {
+    const a = app();
+    await a.reads("/api/items/1", ITEM);
+    a.on("PATCH", "/api/items/1", (h, n) => (n > 5 && n < 7 ? { error: "network", latency: 100 } : { status: 200, body: JSON.parse(h.body), latency: 1500 }));
+    for (let i = 0; i < 5; i++) {
+      a.go("PATCH", "/api/items/1", { name: `n${i}` });
+      await a.clock.advance(4000);
+    }
+    const r = a.go("PATCH", "/api/items/1", { name: "last" });
+    await a.clock.advance(12_000);
+    expect([r.status, a.hits.length, a.hits[6].t - a.hits[5].t]).toEqual([200, 7, 3000]);
+  });
+
+  it("the look is GenClass's own: nobody is told that the app read something, and nothing is decided about it", async () => {
+    const x = await shop();
+    expect(x.looks).toBe(1);
+    // (two reads and two writes, and nothing is asked about the second read)
+    expect(x.a.decider.calls.map((c) => c.trigger)).toEqual((await shop({ headers: { "idempotency-key": "k" } })).a.decider.calls.map((c) => c.trigger));
+    const own = [...(x.a.rt as unknown as { ops: { byId: Map<number, { method?: string; genclass?: boolean }> } }).ops.byId.values()].filter((o) => o.method === "GET");
+    expect(own.map((o) => !!o.genclass)).toEqual([false, true]);
+  });
+
+  it("a second gateway's error: the write itself may be what breaks the server, each time after its mail", async () => {
+    for (const status of [502, 503, 520]) {
+      const x = await shop({ fail: { status, body: {} }, bad: 9, ms: 12_000 });
+      expect([status, x.looks, x.writes, x.r.status]).toEqual([status, 1, 2, status]);
+    }
+  });
+
+  it("the server took nothing on, and then its gateway broke: nobody asked about a look, so it ends there", async () => {
+    const a = app();
+    await a.reads("/api/items/1", ITEM);
+    a.on("PUT", "/api/items/1", (_h, n) => (n === 1 ? BAD : { status: 502, body: {} }));
+    const x = a.go("PUT", "/api/items/1", { name: "b" });
+    await a.clock.advance(10_000);
+    expect([a.hits.length, x.status, a.numbers()["w.look"]]).toEqual([2, 503, undefined]);
+  });
+
+  it("a line that breaks after a long time was cut by a time limit: the server may still be at it", async () => {
+    const x = await shop({ fail: { error: "network", latency: 11_000 }, ms: 40_000 });
+    expect([x.looks, x.writes, x.why]).toEqual([0, 1, "a PATCH may have been done already"]);
+  });
+
+  /** An app that read `seen` in this order, and whose server does what it is told and then breaks the line. */
+  async function twice(seen: [string, unknown][], write: [string, string, unknown?], then: (path: string, n: number) => Reply = () => ({ status: 200, body: {} }), more: Record<string, unknown> = {}, init: RequestInit = {}) {
+    const a = app("retry", {}, more);
+    const gets: string[] = [];
+    const at = (url: string) => new URL(url, "http://app.test").pathname;
+    for (const [path, body] of seen) {
+      a.on("GET", at(path), () => (gets.push(path), { status: 200, body, latency: 5 }));
+      void a.fetch(path);
+      await a.clock.advance(50);
+    }
+    gets.length = 0;
+    a.on(write[0], at(write[1]), (_h, n) => (n === 1 ? { error: "network" } : then(write[1], n)));
+    a.go(write[0], write[1], write[2], init);
+    await a.clock.advance(6000);
+    return { a, gets, writes: sent(a, write[0]).length, why: a.why() };
+  }
+
+  it("a list of the same name that belongs to something else says nothing: another team's members", async () => {
+    const TEAM = [{ id: "u7", role: "viewer" }, { id: "u8", role: "viewer" }];
+    for (const w of [["PATCH", "/teams/b/members/u7", { role: "admin" }], ["DELETE", "/teams/b/members/u7"]] as [string, string, unknown?][]) {
+      const other = await twice([["/teams/a/members", TEAM]], w);
+      expect([other.gets, other.writes]).toEqual([[], 1]);
+      const both = await twice([["/teams/b/members", TEAM], ["/teams/a/members", TEAM]], w);
+      expect([both.gets, both.writes]).toEqual([["/teams/b/members"], 2]);
+    }
+  });
+
+  it("the write's login goes nowhere but where the write went, and no look goes to another origin", async () => {
+    const auth = { headers: { authorization: "Bearer t" } };
+    const cdn = await twice([["https://cdn.partner.example/products", [ITEM, { id: 2, name: "z" }]]], ["PATCH", "/api/products/1", { name: "b" }], undefined, {}, auth);
+    expect([cdn.a.raw.length, cdn.writes]).toEqual([2, 1]);
+    const own = await twice([["http://api.app.test/items/1", ITEM]], ["PATCH", "http://api.app.test/items/1", { name: "b" }], undefined, { requests: { crossOrigin: { own: ["api.app.test"] } } }, auth);
+    expect([own.a.raw.length, own.why]).toEqual([2, "a PATCH may have been done already"]);
+  });
+
+  it("a protected address is not read again", async () => {
+    const x = await twice([["/api/queue", [ITEM, { id: 2, name: "z" }]]], ["PATCH", "/api/queue/1", { name: "b" }], undefined, { requests: { protect: [/\/api\/queue$/] } });
+    expect([x.gets, x.writes]).toEqual([[], 1]);
+  });
+
+  it("at its own address all of the answer counts, also around an object with an id in it", async () => {
+    let me: Record<string, unknown> = { name: "Ann", company: { id: 3, name: "Acme" } };
+    const a = app();
+    a.on("GET", "/api/me", () => ({ status: 200, body: me, latency: 5 }));
+    a.on("PATCH", "/api/me", (h) => ((me = { ...me, ...JSON.parse(h.body) }), { error: "network" }));
+    void a.fetch("/api/me");
+    await a.clock.advance(50);
+    a.go("PATCH", "/api/me", { name: "Anna" });
+    await a.clock.advance(6000);
+    expect(sent(a, "PATCH").length).toBe(1);
+  });
+
+  it("an answer with two lists, or a list that shows only the beginning of the text that is changed, says nothing; the thing's own address does", async () => {
+    const LONG = "The order of the second customer was late again";
+    const board = await twice([["/api/cards", { columns: [{ id: 1, name: "To do" }], cards: [{ id: 1, name: "a" }] }]], ["PATCH", "/api/cards/1", { name: "b" }]);
+    expect([board.gets, board.writes]).toEqual([[], 1]);
+    for (const [shown, now] of [["The order of…", LONG], ["The order of the second customer", LONG]]) {
+      const list: [string, unknown] = ["/api/notes", [{ id: 1, text: shown }, { id: 2, text: "z" }]];
+      const only = await twice([list], ["PATCH", "/api/notes/1", { text: now }]);
+      expect([shown, only.gets, only.writes]).toEqual([shown, [], 1]);
+      const own = await twice([["/api/notes/1", { id: 1, text: "The order of the first customer" }], list], ["PATCH", "/api/notes/1", { text: now }]);
+      expect([shown, own.gets, own.writes]).toEqual([shown, ["/api/notes/1"], 2]);
+    }
+  });
+
+  it("what a store on the way kept says nothing, and with a service worker nothing can be trusted", async () => {
+    const x = await shop({ look: (s) => ({ status: 200, body: s, headers: { age: "12" } }) });
+    expect([x.looks, x.writes, x.r.error]).toEqual([1, 1, "TypeError"]);
+    const fresh = await shop({ look: (s) => ({ status: 200, body: s, headers: { age: "0" } }) });
+    expect([fresh.looks, fresh.writes]).toEqual([1, 2]);
+    const a = app("retry", { navigator: { onLine: true, serviceWorker: { controller: {} } } });
+    await a.reads("/api/items/1", ITEM);
+    a.on("PATCH", "/api/items/1", () => ({ error: "network" }));
+    a.go("PATCH", "/api/items/1", { name: "b" });
+    await a.clock.advance(6000);
+    expect([a.hits.length, a.why()]).toEqual([1, "a PATCH may have been done already"]);
+  });
+
+  it("what the app put around its fetch does not hear of the look", async () => {
+    const a = app();
+    const g = a.rt as unknown as { global: { fetch: typeof fetch } };
+    const inner = g.global.fetch;
+    const heard: string[] = [];
+    g.global.fetch = async (u: RequestInfo | URL, i?: RequestInit) => {
+      const r = await inner(u, i);
+      heard.push(`${i?.method ?? "GET"} ${r.status}`);
+      return r;
+    };
+    let reads = 0;
+    a.on("GET", "/api/items/1", () => (reads++ ? { status: 401, body: {} } : { status: 200, body: ITEM }));
+    a.on("PATCH", "/api/items/1", () => ({ status: 502, body: {} }));
+    void g.global.fetch("/api/items/1");
+    await a.clock.advance(50);
+    void g.global.fetch("/api/items/1", { method: "PATCH", body: '{"name":"b"}' });
+    await a.clock.advance(6000);
+    expect([reads, heard]).toEqual([2, ["GET 200", "PATCH 502"]]);
+  });
+
+  it("a look that nobody waits for any more is broken off", async () => {
+    const x = await shop({ look: (s) => ({ status: 200, body: s, latency: 60_000 }), ms: 20_000 });
+    expect((x.a.raw.at(-1)!.init.signal as AbortSignal).aborted).toBe(true);
   });
 });
 

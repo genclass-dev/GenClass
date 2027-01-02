@@ -6,9 +6,12 @@
 //
 // `unsafe` says which writes must not be done twice. What a PUT, PATCH or DELETE does is up to the server ("PUT
 // /mail/7/send", {"qtyReceived": 5}, a mail to the customer with every {"status": "shipped"}), so the method is no proof.
-// Without a key the server must have said when to come back (429 or 503 with Retry-After): it took nothing on. After any
-// other failure, a plain 503 too, the work may be done. The app must also have read the thing, and what is sent must be a
-// new value for fields it has. `barred` says when a write must not go out now. Both are asked again before every send. The app gets its first
+// Without a key the app must have read the thing, and what is sent must be a new value for fields it has. And the server must
+// have said when to come back (429 or 503 with Retry-After: it took nothing on), or GenClass looks first. After a lost line,
+// a 502 or a plain 503 the work may be done; so before every send, and not before such a write is usually over, the address
+// the app read the thing from is read again. Only where the thing still is as it was, all of it, is it sent. Where it is done, or the look says nothing, the app gets its failure: that it was done
+// after all is not GenClass's to say. After a 500, a 504 or a time limit nothing is sent.
+// `barred` says when a write must not go out now. Both are asked again before every send. The app gets its first
 // failure whenever a repeat does not end well (what the server says about the second copy can be the work of the first),
 // and at once when the visitor goes on, so that what the app does about the failure (it rolls back, it signs out) never
 // lands on top of what they do next. A newer write waits for a repeat that is on its way.
@@ -25,6 +28,19 @@ import { isRead, resource, type OpRec } from "../trace/ops.js";
 import { guard, lg, type Put, type Sense, type SenseHost } from "./sense.js";
 
 const PAUSE_MS = 400;
+/**
+ * After these the app's server may never have seen the write, and whether it did is looked up: a line that broke, a gateway
+ * without a server behind it. Not after a time limit (504, 408): the server may still be at it. Not after a 500: the
+ * app's own code ran, and may have sent its mail before it broke. (Behind some gateways that is a 502 as well, which nothing
+ * here can tell: so never twice, see LOOK_AGAIN.)
+ */
+const LOOK = /^(0|50[23]|52[0-3])$/;
+/** Nor after a second gateway's error: the write itself may be what breaks the server, each time after its mail. */
+const LOOK_AGAIN = /^(0|52[1-3])$/;
+/** A line that breaks later than this was cut by a time limit on the way. */
+const CUT_MS = 10_000;
+/** Such a write is given this long on the server, or twice the time that it usually takes there. */
+const WORK_MS = 1000;
 /** (More brought nothing in the visits, and the app waits.) */
 const SENDS = 2;
 /**
@@ -73,6 +89,8 @@ export interface WriteInfo {
   certain?: boolean;
   /** What Retry-After asks for (log of ms). */
   after?: number | undefined;
+  /** Whether the server has it is not known: it is looked up before each send. */
+  look?: boolean;
   /** How often the app sent a failed write of this kind again by itself. */
   mine?: number | undefined;
 }
@@ -126,6 +144,10 @@ interface Rec extends Sent {
   asked?: boolean;
   /** The last answer said when to come back: the server took nothing on. */
   refused?: boolean;
+  /** The last answer does not say whether it was done, but a look can. */
+  unsure?: boolean;
+  /** Where a look can be taken, the thing as the app had read it there, and all that is compared. */
+  look?: { url: string; list: boolean; x: Obj; all: string };
   /** The app sent it again by itself. */
   redone?: boolean;
   /** A repeat went through then. */
@@ -239,7 +261,11 @@ export class Writes implements Sense {
   private vain = new Map<string | undefined, number>();
   private unhear: () => void;
 
-  constructor(readonly host: SenseHost) {
+  /**
+   * `rt`: what GenClass itself sends goes out in its `runAsGenClass`: recorded as its own, and never asked about. (With the
+   * fetch as it was at the start: what the app put around it since then, such as a sign-out at a 401, is not for a look.)
+   */
+  constructor(readonly host: SenseHost, private readonly rt?: { runAsGenClass<T>(name: string, f: () => T): T; isCrossOrigin(url: string): boolean; readonly pageFetch?: typeof fetch | undefined }) {
     const g = host.global as unknown as EventTarget;
     for (const t of DOM) g.addEventListener?.(t, this.heard, /down/.test(t));
     this.unhear = host.env.events.onEvent((e) => {
@@ -392,15 +418,24 @@ export class Writes implements Sense {
         this.count(r, 1, 0);
       }
       const how = { status: f.kind === "http" ? f.status! : 0, after: f.after };
-      r.refused = refused(how);
+      this.told(r, how, (op.end ?? this.host.clock.now()) - op.start);
       const wait = f.kind === "timeout" ? undefined : soon(how);
       const why = !req.replayable ? "the request body cannot be replayed" : wait === undefined ? "not after such an answer" : (this.barred(r) ?? this.unsafe(r));
       const [n, m] = this.known.get(req.signature) ?? [0, 0];
-      const write: WriteInfo = { absolute: this.absolute(r), certain: f.status === 429, after: asked(how) ? lg(asked(how)) : undefined, mine: n > 1 ? m / (n - 1) : undefined };
+      const write: WriteInfo = { absolute: this.absolute(r), certain: f.status === 429, after: asked(how) ? lg(asked(how)) : undefined, ...(!why && this.looks(r) && { look: true }), mine: n > 1 ? m / (n - 1) : undefined };
       return { spec: { write, can: { retry: why } }, run: (_action: string, a: Again) => this.again(r, a, wait ?? 0) };
     });
     return look ?? no("not possible here");
   }
+
+  /** What an answer that took `ms` says about whether the write was done; `again`: that of a repeat (the model was asked with or without a look). */
+  private told(r: Rec, o: Outcome, ms: number, again = false): void {
+    r.refused = refused(o);
+    r.unsure = !r.refused && (!again || !!r.unsure) && (again ? LOOK_AGAIN : LOOK).test(`${o.status || 0}`) && (!!o.status || ms < CUT_MS);
+  }
+
+  /** It is sent again only after a look. */
+  private looks = (r: Rec): boolean => !!r.unsure && !asks(r) && this.keyOf(r) === undefined;
 
   /** Why this write must not be sent again now. */
   private barred(r: Rec): string | null {
@@ -438,7 +473,21 @@ export class Writes implements Sense {
     if (req.headers?.some((h) => h.startsWith("if-"))) return "it holds only for the version it was made for";
     if (this.keyOf(r) !== undefined || asks(r)) return null;
     if (fieldsOf(r).some(([k]) => RELATIVE.test(k))) return "it says by how much, not to what";
-    return r.refused && (req.method === "DELETE" ? this.gives(r) : this.absolute(r)) ? null : `a ${req.method} may have been done already`;
+    const x = r.refused ? this.was(r) : r.unsure ? this.where(r) : null;
+    return x && (req.method === "DELETE" ? this.gives(r, x) : this.absolute(r, x)) ? null : `a ${req.method} may have been done already`;
+  }
+
+  /**
+   * The thing as the place shows it that a look would read, null where none can be trusted: on another origin (cookies go there
+   * only when the app says so), with a service worker that may answer from its own store, or in a list that shows only the
+   * beginning of a text that is changed.
+   */
+  private where(r: Rec): Obj | null {
+    this.was(r);
+    const l = r.look;
+    const nav = this.host.global.navigator as Navigator | undefined;
+    if (!l || !this.rt?.pageFetch || this.rt.isCrossOrigin(r.req.url) || nav?.serviceWorker?.controller) return null;
+    return l.list && Object.entries(sentIn(r, l.x) ?? {}).some(([k, v]) => excerpt(l.x[k], v)) ? null : l.x;
   }
 
   /** Whether a write says by how much (`by`), and whether it says what it is to be (`sets`, as far as its endpoint showed). */
@@ -453,15 +502,13 @@ export class Writes implements Sense {
   }
 
   /** A DELETE of one thing the app had read, by its name (not by its place in the list, not so many of it). */
-  private gives(r: Rec): boolean {
-    const x = this.was(r);
+  private gives(r: Rec, x: Obj | null): boolean {
     return !!x && !query(r.req.url) && !r.body() && String(idOf(x)) === cut(at(r.req))[1];
   }
 
   /** All that is sent is a new value of a field the app had read, and something is new. */
-  private absolute(r: Rec): number | undefined {
+  private absolute(r: Rec, x = this.was(r)): number | undefined {
     if (!/^(PUT|PATCH)$/.test(r.req.method) || query(r.req.url)) return undefined;
-    const x = this.was(r);
     const o = sentIn(r, x);
     return x && o && sets(x, o) && Object.keys(o).some((k) => text(x[k]) !== text(o[k])) ? 1 : undefined;
   }
@@ -485,17 +532,45 @@ export class Writes implements Sense {
    */
   private thing(r: Rec, since: boolean): Obj | null | undefined {
     const a = at(r.req);
-    const [up, id] = cut(a);
+    const [up] = cut(a);
     let last: Obj | null | undefined;
+    let best = 1;
     for (const [url, s] of this.seen) {
       if ((since ? s.op.start < r.op.start : s.op.end! > r.op.start) || !(url === a || url === up || (!since && cut(url)[1] === cut(up)[1]))) continue;
-      const b = parseJsonBody(s.text!());
-      const rows = url === a ? undefined : rowsOf(b);
-      if (url === a) last = [b, ...Object.values(isObj(b) ? b : {})].find((y): y is Obj => isObj(y) && idOf(y) != null) ?? (isObj(b) ? b : last);
-      // (an id that is the place in the list is another thing's once one is gone)
-      else if (rows && !(rows.length && rows.every((y, i) => +(idOf(y) as string) === i))) last = rows.find((y) => String(idOf(y)) === id) ?? (since ? null : last);
+      const x = inAnswer(a, url, s.text!());
+      if (x === undefined || (x === null && !since)) continue;
+      last = x;
+      // (a look goes to its own address first, or to the list right above it: /teams/a/members says nothing about /teams/b/members/7)
+      const near = url === a ? 2 : +(url === up);
+      const all = !since && x && near >= best && !s.op.scope?.protected && shown(a, url, s.text!());
+      if (!all) continue;
+      best = near;
+      r.look = { url: s.req.url, list: near < 2, x: x!, all };
     }
     return last;
+  }
+
+  /** Read again what the app had read: why the write must not be sent, or undefined where nothing of it was done. */
+  private async done(l: Loop, ms: number): Promise<string | undefined> {
+    const { r } = l;
+    const { url, all } = r.look!;
+    // (with the login the write had; what says something about a body or a version is the write's own)
+    const headers = [...r.headers()].filter(([k]) => !/^(content-|if-)/i.test(k));
+    const stop = new AbortController();
+    const ask = async (): Promise<string | undefined> => {
+      const x = await this.rt!.runAsGenClass("look", () => this.rt!.pageFetch!.call(this.host.global, url, { headers, cache: "reload", signal: stop.signal }));
+      // (`Age`: a store on the way kept this answer, maybe from before)
+      return x.status === 200 && !(+(x.headers.get("age") ?? 0) > 0) ? x.text() : undefined;
+    };
+    const b = await Promise.race([ask().catch(() => undefined), this.nap(l, ms)]);
+    l.wake?.();
+    if (b === undefined) stop.abort();
+    const a = at(r.req);
+    const x = inAnswer(a, resource(url), b || undefined);
+    if (x === undefined) return "the server does not say whether it was done";
+    if (!x) return "it is gone already";
+    // (all of it, not only what is sent: a server can mark an entry as cancelled, or note when it was asked, and do the rest later)
+    return shown(a, resource(url), b!) === all ? undefined : "it was done, or somebody else changed it";
   }
 
   // ---------------------------------------------------------------------------------------------- sending again
@@ -533,11 +608,20 @@ export class Writes implements Sense {
     const { clock } = this.host;
     const label = opLabel(r.op);
     const left = () => l.t + LONGEST_MS - clock.now();
+    let from = r.op.start;
+    /** (A line that broke says nothing about the server: it may be at work on it as long as such a write usually takes.) */
+    const still = () => (this.looks(r) ? from + Math.max(WORK_MS, 2 * (this.host.env.base.latency(r.req.signature)?.p95 ?? 0)) - clock.now() : 0);
     let sends = 0;
-    for (let pause = Math.max(PAUSE_MS, first); sends < SENDS && pause < left(); ) {
+    for (let pause = Math.max(PAUSE_MS, first, still()); sends < SENDS && pause < left(); ) {
       await this.nap(l, pause);
       if (this.over(l)) break;
+      if (this.looks(r)) {
+        const why = await this.done(l, left());
+        if (why) r.stop ??= why;
+        if (this.over(l)) break;
+      }
       sends++;
+      from = clock.now();
       l.flying = true;
       const o = await Promise.race([a.send().catch((): Outcome => ({ status: 0 })), this.nap(l, left())]);
       l.flying = false;
@@ -554,9 +638,9 @@ export class Writes implements Sense {
         return { changed: `Sent ${label} again (${sends} of ${SENDS}); the app got the ${o.status} of that.` };
       }
       const wait = soon(o);
-      r.refused = refused(o);
+      this.told(r, o, clock.now() - from, true);
       if (wait === undefined || this.over(l)) break;
-      pause = Math.max(PAUSE_MS * 2 ** sends, wait);
+      pause = Math.max(PAUSE_MS * 2 ** sends, wait, still());
     }
     if (sends) this.vain.set(hostOf(r.op), clock.now());
     a.give();
@@ -592,6 +676,26 @@ export class Writes implements Sense {
     });
   }
 }
+
+/** The thing at the address `a` as the answer of `url` shows it (its own, or a list's): null where a list does not hold it, undefined where it says nothing. */
+function inAnswer(a: string, url: string, answer: string | undefined): Obj | null | undefined {
+  const b = parseJsonBody(answer);
+  if (url === a) return [b, ...Object.values(isObj(b) ? b : {})].find((y): y is Obj => isObj(y) && idOf(y) != null) ?? (isObj(b) ? b : undefined);
+  const rows = rowsOf(b);
+  // (an id that is the place in the list is another thing's once one is gone)
+  if (!rows || (rows.length && rows.every((y, i) => +(idOf(y) as string) === i))) return undefined;
+  return rows.find((y) => String(idOf(y)) === cut(a)[1]) ?? null;
+}
+
+/** What a look compares: the whole answer of the thing's own address, its entry in a list. Empty where there are two lists. */
+function shown(a: string, url: string, answer: string | undefined): string {
+  const b = parseJsonBody(answer);
+  return url === a ? text(b) : isObj(b) && Object.values(b).filter(Array.isArray).length > 1 ? "" : text(inAnswer(a, url, answer));
+}
+
+/** `was` may be only the beginning of a text, and what is changed in `now` lies behind it. */
+const excerpt = (was: unknown, now: unknown): boolean =>
+  typeof was === "string" && typeof now === "string" && was !== now && (/(…|\.\.\.)$/.test(was) || (was.length >= 20 && now.startsWith(was)));
 
 /** Nothing of a large body is kept. */
 function shed(r: Rec): void {

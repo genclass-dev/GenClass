@@ -135,6 +135,8 @@ export interface NetProfile {
   revoke?: number[];
   /** What goes wrong between the server and one connection, per message; `restarts`: the numbering begins again. */
   stream?: { dupP: number; lateP: number; lostP: number; fillP: number; overlap: number; restarts: number[]; /** So many of the last messages come again after a reconnect that asks for nothing. */ again?: number };
+  /** Yardsticks for a design, never an ordinary run (src/world/whatif.ts). */
+  whatif?: string[];
 }
 
 // ----------------------------------------------------------------------------------------- user session
@@ -276,7 +278,7 @@ export interface RunConfig {
    * decides), "own" (the library's default model, in the page) or "remote" (Runner.run's `decide` answers, `ms` of
    * virtual time after the question; `gate`: that model's own thresholds). `off`: the library sees nothing, as if it
    * were not there; `init`: more options of the app's own init (aggressiveness, policy). */
-  visit?: { mode: "observe" | "guard" | "heal"; model: "none" | "own" | "remote"; ms?: number; gate?: unknown; off?: boolean; init?: Record<string, unknown>; /** Yardsticks: the world itself keeps second presses from the app (sim/src/run/presses.ts), all that could be or the accidental ones. */ presses?: "all" | "accidental"; /** The page never gets these pushed messages: what they do. Numbers: their places in RunResult.odd. */ without?: "copies" | "older" | "both" | number[] };
+  visit?: { mode: "observe" | "guard" | "heal"; model: "none" | "own" | "remote"; ms?: number; gate?: unknown; off?: boolean; init?: Record<string, unknown>; /** Yardsticks: the world itself keeps second presses from the app (sim/src/run/presses.ts), all that could be, the accidental ones, or of these only those less than (quick) or from 0.3 s on (slow). */ presses?: "all" | "accidental" | "quick" | "slow"; /** What the world itself does, as a ceiling for a design (src/world/whatif.ts). */ whatif?: string[]; /** The page never gets these pushed messages: what they do. Numbers: their places in RunResult.odd. */ without?: "copies" | "older" | "both" | number[] };
   /** What the runtime kept of earlier visits in this tab (RunResult.learned of those runs). */
   learned?: string;
   /** Base run: probe runtime.situation("ask") at these times (developer-question rows). */

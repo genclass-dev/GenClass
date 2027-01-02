@@ -2175,3 +2175,82 @@ in WebKit 1 s, and one in the first second of a navigation after 10 s, if the pa
 
 **Not checked:** Safari itself and iPhones. Where WebKit says nothing before (an address that is typed, the way back), a next page
 that takes longer than 1 s can still give such a line.
+
+## 36. A look before a failed save is sent again (development Mac, Node 22, Chromium through Playwright, 2026-12-30, branch `feat/reflex-next`, not released)
+
+**Result: not shown to be better than 1.0.0.** In 1,820 whole visits to apps it had never seen, `heal` puts 51 right where 1.0.0 puts 50 right, and
+breaks 12 where 1.0.0 breaks 12. The change does what it was built for (87 failed saves sent again instead of 19), but almost every
+visit it reaches ends wrong for another reason as well. The design, the ranking of what was tried and the exam's rules, written first: [`REFLEX-NEXT.md`](REFLEX-NEXT.md).
+
+"New" is this branch at `a0e283f4`: GenClass reads the thing again before it sends a failed PUT, PATCH or DELETE a second time
+(`packages/runtime/src/reflex/writes.ts`), and the network reads one number more (version 1.2.0: the 439,552 weights of 1.1.0 unchanged, 512 more, 256 of
+them trained and 256 zero). "1.0.0" is the release. Both were played by the same harness; without GenClass all 2,730 visits are the same in both halves.
+In brackets: 95% range, apps drawn again.
+
+### Whole visits (35 held-out apps, one line installed, `balanced`)
+
+| visits | build, mode | end wrong without GenClass, right with it | end right without, wrong with it | damage |
+|---|---|---|---|---|
+| **all 1,820** (1,064 end wrong, 756 right) | 1.0.0, `heal` | 50 | 12 | −8.5% (−10.7 to −6.5) |
+| | new, `heal` | **51** | **12** | −8.6% (−10.8 to −6.5) |
+| | 1.0.0, `guard` | 25 | 8 | −2.9% (−4.3 to −1.4) |
+| | new, `guard` | 25 | 8 | −2.9% (−4.3 to −1.4) |
+| the 910 of section 31 (511, 399) | 1.0.0, `heal` | 21 | 4 | −9.6% (−12.6 to −6.6) |
+| | new, `heal` | 21 | 4 | −9.8% (−12.7 to −6.8) |
+| 910 no network was scored on before (553, 357) | 1.0.0, `heal` | 29 | 8 | −7.4% (−9.6 to −5.6) |
+| | new, `heal` | 30 | 8 | −7.5% (−9.6 to −5.6) |
+
+Mended less broken, new less 1.0.0: +1 (90% range 0 to +3). The rule asked for a range above zero. Damage: −0.08 points (−0.22 to 0.00). None of the
+112 visits that needed no help got worse. `guard` is the same visit for visit: the look exists in `heal` only.
+
+**What the look did.** Failed saves sent again: 87 in the new half, 19 in 1.0.0's. 46 visits ended with another damage score than with 1.0.0: 23 with less, 23 with more; one of them
+ended right instead of wrong, none the other way.
+
+**Meant presses.** 910 more visits with people who count three times as slowly: of 1,364 meant second presses 0.3 to 2.5 s after the first none was kept
+from the page, with either build. In the 1,820, 15 of 793 meant presses under 0.3 s were kept back (1.9%), with either build, and 422 of 1,531 accidental ones (1.0.0: 423).
+`heal` mends 32 and breaks 6 of the slow people's visits (1.0.0: 31 and 6).
+
+### Decisions about failed saves (apps left out of training, five folds, `heal`, `balanced`)
+
+| 3,386 moments with a look, 634 kinds of apps | acts on | of the possible gain | ends 1+ worse | of all failed requests (upper bound, limit 2%) | put right | broken |
+|---|---|---|---|---|---|---|
+| 1.1.0, not told about the look | 35.0% | 28.4% | 3.67% | 2.00% (2.13%) | 27 | 6 |
+| 1.2.0 | 13.7% | 12.0% | 1.67% | 1.81% (1.93%) | 8 | 4 |
+
+Of 100 saves that it sends again, 12 end worse than if it had not. The outcomes were measured before the look got its last, stricter rules, which only take occasions away.
+
+### Correct apps and hand checks (the network decides, real Chromium)
+
+| | new | 1.0.0 (section 31) |
+|---|---|---|
+| harm lab, `heal`: made worse, not counting the known limits | 0 of 423 | 0 of 416 |
+| the same, `guard` | 0 of 423 | 0 of 416 |
+| known limits that show, `heal` / `guard` | 11 / 11 | 11 / 11 |
+| every action forced, whatever the network says | 0 of 405, 13 known limits | 1 of 398, 11 known limits |
+| an order button pressed twice on an otherwise empty page (`orders.mjs`) | 68 of 68 visits right | 68 of 68 |
+| double presses, real mouse | 79 of 79 pages right | 79 of 79 |
+| second presses that were meant | 44 of 44, no press lost | 44 of 44 |
+| "+1" pressed five times, plain and GraphQL, 0.2 to 1 s apart (`test/reflex-double-click.test.ts`) | every press arrives | every press arrives |
+
+The two new known limits show only when the action is forced: a server that breaks between its mail and its save, behind a gateway that says 502 (the mail goes
+out twice), and reads from a copy of the database that is two seconds behind. In an earlier build of this branch one page of the lab, two saves
+racing a renewal of the login, ended wrong once in one run; it was right in 18 of 18 repeats on this build. Section 31 describes the same page as chance.
+
+**Cost:** +19 B on the first load with `/auto`, +20 B on the main entry (gzip). One more GET to the app's server before each such second send, and the app hears of
+its failure up to 8 s later where the network decides to look.
+
+### Tried and dropped, before the exam was opened
+
+| | on training apps left out | why it is not in |
+|---|---|---|
+| a full retraining (1.26 million rows, three teachers, two students) | visits put right 17.24 in 1,000, 1.0.0's recipe 17.23 | no better, acted on 2% of the looks, and "Place order" pressed twice 0.28 s apart sent two orders |
+| asking about a second press 0.3 to 2.5 s after the first | acted on 21 of 593: none put right, 0.7 broken, one meant press lost | adds risk and mends nothing |
+
+### Limits of these numbers
+
+- The exam's servers do a write whole or not at all, and their reads are never behind. So it cannot show the two harms named above; the
+  lab shows them, and `API.md` says what to do.
+- The exam's first 910 visits had been scored before, for 1.0.0. No part of this change was chosen by them; the other 910 were new.
+- 1.0.0's half was played on 2026-12-29 and the new half on 2026-12-30, on the same machine, with one browser.
+- It was scored once, and nothing was changed after it but this text and one case of the harm lab, whose expected result was written wrongly.
+- Chromium only. No customer's page was part of a test.

@@ -749,14 +749,35 @@ otherwise the first failure, also when a repeat is told 401, 404, 409 or 412. It
 
 - a write with an idempotency key, and a GraphQL query, after a network error, 408, 500, 502, 503, 504, 52x, and 429 with
   Retry-After;
-- a PUT or PATCH without a key, only after a 429 or 503 with Retry-After, with which the server says that it took nothing
-  on. (After any other failure, a plain 503 too, it may have been done, and a second time could mail the customer twice.)
+- a PUT or PATCH without a key, after a 429 or 503 with Retry-After, with which the server says that it took nothing
+  on; or (after 1.0.0) after a network error, 502, 503 or 520 to 523, when a look shows that it was not done, see below.
+  Not after 500, 504, 408 or a time limit: it may have been done, and a second time could mail the customer twice.
   It has a JSON body and no query, the app had read the thing (at its address, or in the list that holds it), the thing
   has every field that is sent, and at least one gets a new value. A number must be nearer to the old one than either is
   to 0, or it could be how many more; a list must share something with the old one. Fields such as `delta` or `increment`
   never;
-- a DELETE without a key, after the same two, of an entry that the app had read in a list, by its id, without a query or a
-  body.
+- a DELETE without a key, after the same, of a thing that the app had read (at its address or in a list), by its id, without
+  a query or a body.
+
+*The look* (after 1.0.0). Whether a write was done is not known after a broken line or a gateway's error. So before each
+send GenClass reads the thing again: at its own address where the app had read it there, else in the list right above it
+(`/teams/b/members` for `/teams/b/members/7`, never another team's). It is one GET with the write's own headers (without `Content-*`
+and `If-*`) and `cache: "reload"`, no sooner than 1 s after the write left, or twice the time such a write usually takes. The write
+goes out only when the thing still is as the app had read it: the whole answer of its own address, or every field of its entry in the
+list. When it was done, the server marked it in any way, somebody else changed it, or the look says nothing (an error, a sign-in
+page, another shape, an answer that a store on the way had kept, by its `Age`), the app gets its failure and nothing is sent: GenClass
+never tells an app that a write went through. After a second gateway's error it ends too. The GET is in your server's log, and in the
+browser's network panel.
+
+There is no look, and so no second send, where the read is protected, the write goes to another origin (also one in `own`), a
+service worker controls the page, the line broke only after 10 s (a time limit on the way cut it), the list's answer holds
+two lists, or the list shows only the beginning of the text that is changed.
+
+*What a look cannot see.* A server that sends its mail and then breaks before it saves (behind some gateways that is a 502): the
+mail goes out a second time, once. Reads that come from a copy of the database, or from a store without `Age`, more than a second
+behind the writes. The first write of its kind that is still at work after 1 s although its line broke. And a GET that changes
+something, such as a list that marks its entries as read, does so once more. Where a write has effects that must not
+come twice, name it in `requests.protect` or give it an idempotency key; a GET that changes something belongs there too.
 
 Never with `If-Match` and its kind, or a body over 64 KB. A PUT to `/toggle` or `/send` is not sent again: the method alone
 does not say what the server does with it.

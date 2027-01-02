@@ -511,7 +511,8 @@ export class Probe {
       sent: (op) => this.sentBy(op),
       decide: (s) => {
         if (how !== "ask") {
-          const ran = how === "all" || this.stepOf(this.rootUser(s.op)?.step ?? -1)?.accidental ? "skip" : "hear";
+          const slow = s.gap >= 300;
+          const ran = how === "all" || (this.stepOf(this.rootUser(s.op)?.step ?? -1)?.accidental && how !== (slow ? "quick" : "slow")) ? "skip" : "hear";
           this.decided.push({ t: this.loop.now, trigger: "press", about: "press", action: ran, ran, executed: ran === "skip", diagnosis: "", latencyMs: 0, subject: s.name, ref: { kind: "press", op: s.op, first: s.first } });
           this.pressRan(s.op, ran, s.first);
           return ran;

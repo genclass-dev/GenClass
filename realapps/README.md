@@ -341,6 +341,7 @@ node dist/harness/visits.js --out w.jsonl --like v.jsonl --build old=<other chec
 node dist/harness/visits.js --sum w.jsonl --against heal@old
 node dist/harness/visits.js --sum v.jsonl --show react-auth:97890002    # what ran there, and how the page differed at the end
 node dist/harness/visits.js --out b.jsonl --conds none:wired,heal:wired,none:installed,heal:installed    # both ways, the same visits
+VISITOR_PACE=3 node dist/harness/visits.js --out p.jsonl    # people who press again and again on purpose take three times as long between the presses
 ```
 
 - Conditions: `none` (it watches, nothing decides), `off` (it does not even watch), `guard`, `heal`, `eager`, `cautious`,

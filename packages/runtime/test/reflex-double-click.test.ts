@@ -143,8 +143,8 @@ async function presses(mode: "guard" | "heal", used: boolean, plain: boolean, ga
 
 describe("five presses of a +1 button", () => {
   for (const mode of ["guard", "heal"] as const) {
-    it(`${mode}: 200 ms apart or more, all count, GraphQL or not`, async () => {
-      for (const used of [false, true]) for (const plain of [true, false]) for (const gap of [200, 240, 320]) expect([used, plain, gap, await presses(mode, used, plain, gap)]).toEqual([used, plain, gap, 5]);
+    it(`${mode}: 200 ms apart or more, also a second, all count, GraphQL or not`, async () => {
+      for (const used of [false, true]) for (const plain of [true, false]) for (const gap of [200, 240, 320, 1000]) expect([used, plain, gap, await presses(mode, used, plain, gap)]).toEqual([used, plain, gap, 5]);
     });
   }
 

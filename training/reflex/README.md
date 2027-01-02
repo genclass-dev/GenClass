@@ -47,7 +47,10 @@ What the data has to look like, learned the hard way:
   (`--unname DIR:trigger`). Until 1.0.0 was done, the writes of two presses got one answer; in the recorded visits that
   merge fixed 22 and broke 9, and the merges of writes with one origin (a login renewed by several parts of a page) fixed 3
   and broke none. Of the latter only the renewal of a login is left: two equal rows of an import have one origin too. The
-  press itself is asked about, when it comes less than 0.3 s after the one before it.
+  press itself is asked about, when it comes less than 0.3 s after the one before it, and only then.
+- **Rare moments are asked for by name.** `--triggers failure:w.look` labels only failed writes that are looked up before they
+  are sent again. With `VISITOR_PACE=3` people count three times as slowly: at the usual pace nobody in the simulator who means
+  it takes a second between two presses, and a network would learn that a slow press never is meant.
 - **Pages as customers have them.** Of the real apps' visits, 60% run "as installed": one line, no store handed over, and
   GenClass has only what automatic state discovery finds (`realapps/README.md`). `sight` in the cache says it: `auto`; the
   others are `atoms` and `none`. `versus.py` has a table and a line of names for each. A directory from before this has no
@@ -93,7 +96,24 @@ Time on an M-series Mac with the graphics chip to itself: cache 17 s, teachers 3
 gate 1 minute, export and parity 2 s; `columns` 10 minutes. The data takes the rest.
 
 `gate.json` and `cols-1.0.0.json` are the margins and the numbers of version 1.0.0, whose caches and checkpoints did not name
-them. `weights.ts` holds 1.1.0, written at 6 bits.
+them. `weights.ts` holds 1.2.0, written at 6 bits: 1.1.0, which runtime 1.0.0 shipped, with one row more.
+
+## One number more, and nothing else changed
+
+```bash
+python extend.py <cache.npz> <base.pt> <out.pt> --new w.look [--fold k/5]
+```
+
+`extend.py` teaches a finished network a number that marks moments nobody was asked about before (it is 1 there and unknown
+everywhere else). The number gets a row in the first layer, zero to begin with, and only that row is trained, on those moments. Every
+other moment is answered as before, to the last digit, also in the file that ships, and the margins stay. It takes seconds and only
+the rows that know the number (cut them out first: a whole cache takes 2 GB for each run). With `--fold` the base has to be the
+network that was trained without that fold.
+
+1.2.0 was made so. A whole round with the same rows was no better on apps left out and undid something: an order button
+pressed twice 0.28 s apart sent two orders again. A seed does not explain it (five networks trained on the new rows let it through, the four of 1.0.0's
+round that were checked did not), and what does was not found. So: a new sense first gets its own row; a whole round is for when the old
+answers have to change.
 
 A check that no table replaces: `packages/runtime/test/reflex-double-click.test.ts` presses a real order button twice.
 It caught a network of 1.1.0 whose tables were all better and that let a plain double order through: the harm limit counted

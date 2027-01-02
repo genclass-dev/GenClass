@@ -137,7 +137,7 @@ async function visit(runner: Runner, app: string, seed: number, twice: boolean, 
     if (o.earlier && !kept.has(way)) kept.set(way, await earlierVisits((x) => runner.run(x), scn, o.earlier, runs(scn, way)));
     const learned = kept.get(way);
     const t0 = Date.now();
-    const go = () => runner.run(runConfig(scn, { runId: "visit", visit, ...runs(scn, way), ...pins, ...(c === "careful" ? { altPicks: careful } : {}), ...(learned ? { learned } : {}), ...(way === "bare" && came ? { came } : {}) }), 180000, apps ? { apps } : {});
+    const go = () => runner.run(runConfig(scn, { runId: "visit", visit, ...(visit.whatif ? { net: { ...scn.net, whatif: visit.whatif } } : {}), ...runs(scn, way), ...pins, ...(c === "careful" ? { altPicks: careful } : {}), ...(learned ? { learned } : {}), ...(way === "bare" && came ? { came } : {}) }), 180000, apps ? { apps } : {});
     const x = await go();
     const ms = Date.now() - t0;
     if (!x.ok) {

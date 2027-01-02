@@ -4,7 +4,7 @@
 
 import { hashAll, Rng } from "../../../sim/src/rng.js";
 import { ACTION_PARA } from "../../../sim/src/run/transform.js";
-import { againHow, BURST, doubleClick, eagerness, gapsAgain, looks } from "../../../sim/src/app/again.js";
+import { againHow, BURST, doubleClick, eagerness, gapsAgain, looks, PACE } from "../../../sim/src/app/again.js";
 import { DEFAULT_DIAGNOSES as RT_DEFAULT_DIAGNOSES } from "@rt/questions";
 import type { AppManifest } from "../shared/manifest.js";
 import { endpointsOf } from "../shared/routes.js";
@@ -303,7 +303,7 @@ export function buildSession(app: AppManifest, rng: Rng, p: Persona, t0: number,
     if (a.burst) {
       const n = r.int(a.burst[0], a.burst[1]);
       for (let i = 0; i < n; i++) {
-        dur += r.float(150, 600);
+        dur += r.float(150, 600) * PACE;
         push({ ...base, t: t + dur, again: { of: first.i, how: "count" }, ...(value !== undefined ? { value } : {}) });
       }
     }
