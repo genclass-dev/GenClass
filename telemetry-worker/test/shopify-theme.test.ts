@@ -3,6 +3,7 @@
 // /account/new?via=shopify makes the store's app, and the app's card and Connect window give the two theme lines with
 // that app's own key (src/connect-ways.ts shopifyLines). The first line keeps Shopify's own background calls out
 // (requests.ignore, checked here with the runtime's own matcher), so they never show as the store's problems.
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
 import { connectWays, SHOPIFY_IGNORE, shopifyLines, WAYS_JS } from "../src/connect-ways.js";
@@ -177,6 +178,11 @@ describe("Shopify stores by hand: genclass.dev/shopify and /account/new?via=shop
     expect(html).toContain('href="https://apps.shopify.com/genclass"><span>Add to Shopify</span>');
     expect(html).toContain("Two clicks to set up, nothing to code.");
     expect(html).not.toContain("Set it up on your store");
+  });
+
+  it("production names the published app, so genclass.dev/shopify opens the App Store (published 2026-12-31)", () => {
+    const prod = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+    expect(prod).toMatch(/^SHOPIFY_LISTING_URL = "https:\/\/apps\.shopify\.com\/genclass"$/m);
   });
 
   it("/account/new?via=shopify keeps the way through sign-in, names the store and opens the new app on it", async () => {

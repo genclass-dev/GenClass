@@ -15,7 +15,8 @@
 //   purpose (the owner, 2026-12-23: too much text), and never a promise that a fix can be undone: a request that was
 //   held back or merged cannot be.
 // - The scripts only switch tabs and rewrite the wait line; the pages' own polls decide when the app is live.
-// - The Shopify way (until GenClass for Shopify is listed, src/shopify/pages.ts landingPage) is two lines for the
+// - The Shopify way is for a store kept in a GenClass account; genclass.dev/shopify sends a store owner to the app on
+//   the Shopify App Store instead (src/shopify/pages.ts landingPage), which has its own dashboard. It is two lines for the
 //   theme: requests.ignore for Shopify's own background calls (metrics, logs, analytics beacons, which are slow by
 //   design and are not the store's), then the script tag with what the Shopify app turns on (shopify-app's
 //   DEFAULT_SETTINGS: heal, visual fixes, recordings, analytics). ?via=shopify opens the card on it.
