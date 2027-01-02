@@ -31,7 +31,8 @@ you run or add any of them. Then load a page of the dev server.
    a submit is in flight, send an idempotency key, apply a response only if the state did not change since...). Do
    not hide the symptom.
 5. Replay again: "not reproduced" (with the same steps) is the evidence. Offer the regression test from
-   `genclass_explain`; add it to the repo's Playwright tests once the user says yes.
+   `genclass_explain`; add it to the repo's Playwright tests once the user says yes. Run it against the dev server
+   (`GENCLASS_APP_URL` is its address): it needs `connectAgent`, which a production build leaves out.
 6. Run explore once more (section 2) to check other orders.
 
 If nothing was recorded, reproduce it with explore (section 2), using the page and endpoint the user named
@@ -60,10 +61,11 @@ shows which pages and endpoints the GenClass dashboard flagged.
 
 `genclass_scan {url}` (the dev server's page, e.g. `http://localhost:5173/pricing`) loads it headless at desktop and
 phone sizes and lists what the measured visual checks found: unreadable text, broken images, fonts and stylesheets,
-sideways scrolling on a phone, controls under fixed bars, covered dialogs, template leaks. It works on sites you do not
-own too. If the user only asked what is wrong, report the list and wait for a yes before changing anything. If they
-asked for a fix, or this is a change you are making for them, fix each high-severity problem in the source, reload and
-scan again until it reports none.
+sideways scrolling on a phone, controls under fixed bars, covered dialogs, template leaks. It works on
+any page of the user's own site or one they have permission to check, never a government website. If the user only
+asked what is wrong, report the list and wait for a yes before changing anything. If they asked for a fix, or this is a
+change you are making for them, fix each high-severity problem in the source, reload and scan again until it reports
+none.
 
 When it says Playwright's Chromium is missing, ask which they want and wait for a yes: `npx playwright install chromium`
 (a browser download on their machine, with `npm i -D playwright` first if the project has no Playwright, which edits
@@ -87,7 +89,8 @@ for ...") is for the user to decide: tell them, and carry on with what was retur
 ## 5. Read production errors, traces and page speed
 
 When the user reports an error, a crash or a slow page or API in production, read what the app reported instead of
-guessing (all four need `GENCLASS_DASHBOARD` too, and only read):
+guessing, when your tool list has these four (they came after `@genclass/mcp` 0.2.8; they need `GENCLASS_DASHBOARD`
+too, and only read):
 
 - `genclass_issues` lists the errors grouped into issues, the most impact first (`status`, `sort`, `limit`).
 - `genclass_issue {id}` (an id from the list, its start, or `top`) gives one issue: the stack mapped to the source

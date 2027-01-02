@@ -625,7 +625,7 @@ describe("an app past what the plan covers waits on its plan page (Free: 3 apps;
     expect(page).not.toContain("Choose a project");
     expect(page).toContain('id="projects"');
     // Startup has no app limit since plans.json version 10: nothing points to Enterprise for more apps
-    expect(page).toContain("Free covers 3 apps; Solo Dev up to 10 apps, $25 / month; Startup every app, $79 / seat / month.</p>");
+    expect(page).toContain("Free covers 3 apps; Solo Dev up to 10 apps, $250 / year or $25 / month; Startup every app, $790 / seat / year or $79 / seat / month.</p>");
     expect(page).not.toContain("More apps come with Enterprise");
     // Free covers the account's first 3 (since plans.json version 10); the 4th needs a plan
     for (const n of ["Shop", "Blog", "Docs"]) expect(page).toContain(`<tr><td>${n}</td><td>Free</td>`);
@@ -689,7 +689,7 @@ describe("an app past what the plan covers waits on its plan page (Free: 3 apps;
     const page = await text(call(t.env, "GET", `/account/billing?project=${t.apps[solo]!.id}&start=1`, { cookie: t.cookie }));
     expect(page).toContain(`<h1>Choose a plan for App ${solo + 1}</h1>`);
     expect(page).toContain(`Your <b>Solo Dev</b> plan covers up to ${solo} apps, and <b>App ${solo + 1}</b> is one more. <b>Startup</b> covers every app.`);
-    expect(page).toContain('<button class="btn" type="button" data-plan="business" data-pick><span>Switch to Startup</span></button>');
+    expect(page).toContain('<button class="btn" type="button" data-yearly data-plan="business" data-pick><span>Switch to Startup</span></button>');
     expect(page).toContain("Or remove an app you no longer use, and this one takes its place.");
     expect(page).not.toContain("Email us about Enterprise");
     expect(page).not.toContain('type="button" data-continue>');
@@ -789,8 +789,8 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     expect(await back.text()).toContain("Your account is ready.");
     // the trial (Get started's third step) still opens the account's checkout at once (the billing page, go); links
     // name the plan as every screen does (plans.ts planParam), and one sent before, with the plan's id, still works
-    expect(await text(call(t.env, "GET", "/account/billing?plan=pro&start=1", { cookie: t.cookie }))).toContain('"go":true');
-    expect(await text(call(t.env, "GET", "/account/billing?plan=team&start=1", { cookie: t.cookie }))).toContain('"go":true');
+    expect(await text(call(t.env, "GET", "/account/billing?plan=pro&start=1&interval=yearly", { cookie: t.cookie }))).toContain('"go":true');
+    expect(await text(call(t.env, "GET", "/account/billing?plan=team&start=1&interval=monthly", { cookie: t.cookie }))).toContain('"go":true');
   });
 
   it("it stays on /account with an app, while a link is added (?claim, ?save) or for another notice; on Pro or where nothing is sold it goes on too", async () => {
@@ -847,17 +847,19 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     expect(made).toContain('aria-label="Copy the command that connects Shop"');
     expect(made).toContain(`<code id="wz-tag">${esc(`<script src="https://cdn.jsdelivr.net/npm/@genclass/runtime@${SNIPPET_RUNTIME}" data-token="${shop.token}" data-watch="on"></script>`)}</code>`);
     // no way but Shopify's starts fixing, and the card says so
-    expect(made).toContain('<span class="wz-first">At first GenClass only watches.</span> Visits from the EU, the UK, Switzerland and Quebec are never recorded.</p>');
+    expect(made).toContain('<span class="wz-first">At first GenClass only watches.</span>');
     expect(made.split('id="wz-p-shop"')[0]).not.toMatch(/--mode heal|data-mode=(?:"|&#34;)heal/);
     // what every way turns on is said on the card, with the privacy page and the way off
-    expect(made).toContain("Live Watch comes on, so you can watch and replay visits. What people type is hidden. Say in your privacy page that visits are recorded. To turn it off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.");
+    expect(made).toContain("Live Watch comes on and records visits, with what people type hidden. Say so in your privacy page.");
+    expect(made).toContain("Visits from the EU, the EEA, the UK, Switzerland and Quebec are never recorded. To turn Live Watch off, run <code>npx genclass live off</code>, or delete <code>data-watch=&#34;on&#34;</code> from a script tag.");
     expect(made).toContain('aria-label="Copy the prompt for your coding agent"');
     // waiting for the first visit, which the page follows; the command's whole setup folded under it
     expect(made).toContain(`<section class="wz wz-wait gl" id="wz-wait" data-app="${shop.id}"`);
-    expect(made).toContain(`<a href="/account/apps/${shop.id}">Skip for now and open the dashboard</a>`);
+    // (no "skip to the dashboard": while it waits, the dashboard is this same step)
+    expect(made).toContain('<a href="/dashboard/sample" target="_blank" rel="noopener">See a sample dashboard</a>');
     expect(made).toContain('<details class="gs-other gs-more gl" data-dev><summary>');
     expect(made).toContain('<button class="ob-go gl-btn" type="button" id="ob-make"><span>Get my command</span></button>');
-    expect(made).toContain('<span class="gs-prog" id="gs-prog"><b>2</b> of 4 done</span>');
+    expect(made).toContain('<span class="gs-prog" id="gs-prog"><b>1</b> of 3 done</span>');
     expect(rows(made)).toEqual([
       ["account", "done", "✔", "Account"],
       ["runtime", "next", "●", "Runtime"],
@@ -878,21 +880,26 @@ describe("the website: set up first, the trial last (the owner, 2026-11-24: \"se
     const live = await page();
     expect(rail(live)).toEqual([["Name your app", "done", "✔"], ["Add GenClass", "done", "✔"], ["See your first visit", "done", "✔"]]);
     expect(live).toContain("<span>Shop is connected</span></h2>");
-    // it starts by watching only, and one short line leads to live fixing, in the app's Connect window (2026-12-23)
-    expect(live).toContain(`For now it only reports, and changes nothing for your visitors. Want it to fix problems live too? <a href="/account/apps/${shop.id}#connect">See how</a>`);
+    // one short line, true whichever way the app was added, since the page does not read its mode: a new setup only
+    // reports, Shopify's fixes from the start; then live fixing, in the app's Connect window, and the payment requests
+    expect(live).toContain(`A new setup only reports, and changes nothing for your visitors. On Shopify, it fixes problems live from the start. Want live fixing on your app? <a href="/account/apps/${shop.id}#connect">See how</a>.`);
+    // requests.protect matches request addresses, not the pages they are sent from, so the line says requests
+    expect(live).toContain('Keep payment requests on report only with <a href="https://genclass.dev/docs/api#options"><code>requests.protect</code></a>.');
+    expect(live).not.toContain("payment pages");
+    expect(live).not.toContain("For now it only reports");
     // heal is never recommended there, and a held or merged request cannot be undone (2026-12-25)
     expect(live).not.toMatch(/--mode heal|reversible|undone/);
     expect(live).toContain(`<a class="wz-go gl-btn" href="/account/apps/${shop.id}">Open your dashboard</a>`);
     expect(live).not.toContain('id="wz-wait"');
     expect(live).toContain('<details class="gs-other gs-more gl" open data-dev><summary>');
     expect(rows(live).map((r) => r.slice(0, 2))).toEqual([["account", "done"], ["runtime", "done"], ["dashboard", "done"], ["workflow", "auto"], ["github", "auto"], ["agent", "auto"], ["plan", "done"], ["suggestions", "auto"]]);
-    expect(live).toContain('<span class="gs-prog" id="gs-prog"><b>4</b> of 4 done</span>');
+    expect(live).toContain('<span class="gs-prog" id="gs-prog"><b>3</b> of 3 done</span>');
     expect(live).toContain("signed in, here and in your terminal");
     expect(live).toContain(`<a class="ob-a" href="/account/apps/${shop.id}">Open</a>`);
     // on Pro: four of four, the plan's row named after it
     paidPro(t.sql, t.account.id);
     const pro = await page();
-    expect(pro).toContain('<span class="gs-prog" id="gs-prog"><b>4</b> of 4 done</span>');
+    expect(pro).toContain('<span class="gs-prog" id="gs-prog"><b>3</b> of 3 done</span>');
     expect(rows(pro).find((r) => r[0] === "plan")!.slice(1, 4)).toEqual(["done", "✔", "Solo Dev"]);
     // the script that draws the run the command reports
     expect(pro).toContain('fetch("/api/account/onboard"');
@@ -924,32 +931,33 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
       note: "0 of 3 apps",
       action: { label: "Start 7-day free trial", href: start, primary: false },
       steps: [
-        { key: "account", done: true },
+        { key: "app", done: false },
         { key: "runtime", done: false },
         { key: "dashboard", done: false },
-        { key: "plan", done: true },
       ],
       setup: expect.any(Array),
       first: null,
-      sold: { name: "Solo Dev", price: "$25 / month", days: 7, start },
+      sold: { name: "Solo Dev", price: "$250 / year or $25 / month", days: 7, start },
     });
     // the genclass command's setup, as this server sees it (the test workflow and the coding agent are the command's)
     const states = (g: any) => g.setup.map((x: any) => [x.key, x.state]);
     expect(states(await glance(t.env, t.cookie))).toEqual([["account", "done"], ["runtime", "next"], ["dashboard", "later"], ["workflow", "auto"], ["github", "auto"], ["agent", "auto"], ["plan", "done"], ["suggestions", "auto"]]);
     expect((await glance(t.env, t.cookie)).setup.find((x: any) => x.key === "plan")).toMatchObject({ title: "Free", state: "done", detail: "every feature, up to 3 apps", link: null });
-    // the start URL opens the account's checkout at once
-    expect(await text(call(t.env, "GET", start, { cookie: t.cookie }))).toContain('"go":true');
+    // the start URL names no interval (the card quotes both prices), so it opens the plans on Yearly for them to choose
+    const chooses = await text(call(t.env, "GET", start, { cookie: t.cookie }));
+    expect(chooses).not.toContain('"go"');
+    expect(chooses).toContain('id="plans" data-bill="yearly"');
     const shop = await createApp(t.env, t.cookie, "Shop");
     const made = await glance(t.env, t.cookie);
     // an app made on the website, with no terminal signed in yet: the command still has to add GenClass to its code
-    expect(made.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: true }]);
+    expect(made.steps).toEqual([{ key: "app", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }]);
     expect(made.setup.find((x: any) => x.key === "runtime")).toMatchObject({ state: "next", detail: "Shop is in your account: the command adds GenClass to its code" });
     expect(made.first).toEqual({ id: shop.id, name: "Shop", token: shop.token, live: false });
     expect([made.apps, made.note, made.action.primary]).toEqual([{ used: 1, of: 3 }, "1 of 3 apps", false]);
     // after the first event: connected
     await sendBatch(t.env, shop.token, [{ t: "session", host: "shop.example", route: "/" }]);
     const live = await glance(t.env, t.cookie);
-    expect(live.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }, { key: "plan", done: true }]);
+    expect(live.steps).toEqual([{ key: "app", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }]);
     expect(states(live)).toEqual([["account", "done"], ["runtime", "done"], ["dashboard", "done"], ["workflow", "auto"], ["github", "auto"], ["agent", "auto"], ["plan", "done"], ["suggestions", "auto"]]);
     expect(live.setup.find((x: any) => x.key === "plan").link).toBeNull();
     expect(live.first.live).toBe(true);
@@ -983,7 +991,7 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
     expect((await call(t.env, "POST", "/api/team/join", { body: { code: inv.url.split("/").pop() }, cookie: bob.cookie })).status).toBe(200);
     const g = await glance(t.env, bob.cookie);
     expect(g).toMatchObject({ plan: "Startup", status: "with your team", note: null, action: { label: "Plans and billing", href: "/account/billing", primary: false } });
-    expect(g.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }, { key: "plan", done: true }]);
+    expect(g.steps).toEqual([{ key: "app", done: true }, { key: "runtime", done: true }, { key: "dashboard", done: true }]);
     expect(g.setup.find((x: any) => x.key === "plan")).toMatchObject({ state: "done", detail: "with your team", link: null });
     expect(g.first).toMatchObject({ id: t.apps[0]!.id, name: "Shop", live: true });
   });
@@ -993,14 +1001,13 @@ describe("GET /api/account/glance: the sidebar's plan card and Get started's ste
     paidPro(t.sql, t.account.id);
     const pro = await glance(t.env, t.cookie);
     expect(pro).toMatchObject({ plan: "Solo Dev", status: "plan", trial: false, apps: { used: 1, of: 10 }, note: "1 of 10 apps", action: { label: "Plans and billing", href: "/account/billing", primary: false } });
-    expect(pro.steps).toEqual([{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: true }]);
+    expect(pro.steps).toEqual([{ key: "app", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }]);
     setPlan(t.sql, t.account.id, "team", { subscription_status: "trialing", current_period_end: "2026-10-15T12:00:00.000Z" });
     expect(await glance(t.env, t.cookie)).toMatchObject({ plan: "Solo Dev trial", status: "2 days left", trial: true });
     const g = await withApps(["Shop"]);
     setPlan(g.sql, g.account.id, "free", { comp_until: "9999-12-31T00:00:00.000Z" });
     const comp = await glance(g.env, g.cookie);
     expect(comp).toMatchObject({ status: "from GenClass", trial: false, action: { label: "Plans and billing", href: "/account/billing", primary: false } });
-    expect(comp.steps.find((s: { key: string }) => s.key === "plan").done).toBe(true);
   });
 });
 
@@ -1054,22 +1061,23 @@ describe("the website: an own app opens its dashboard at once (set up first, 202
     expect((await call(t.env, "GET", `/account/apps/${fifth.id}`, { cookie: t.cookie })).status).toBe(200);
   });
 
-  it("?plan=pro&start=1 (the pricing page, the genclass command's checkout_url) opens the account's billing page, which starts Pro's Checkout", async () => {
+  it("?plan=pro&start=1&interval=yearly (the pricing page) opens the account's billing page, which starts Pro's Checkout", async () => {
     const t = setup(LIVE);
     const a = await signedIn(t.env);
     // no app needed: Pro is the account's
-    const none = await call(t.env, "GET", "/account/billing?plan=pro&start=1", { cookie: a.cookie });
+    const none = await call(t.env, "GET", "/account/billing?plan=pro&start=1&interval=yearly", { cookie: a.cookie });
     expect(none.status).toBe(200);
     const html = await none.text();
     expect(html).toContain('"go":true');
     expect(html).toContain('data-plan="team" data-pick aria-label="Start Solo Dev with 7 days free"><span>Start 7 days free</span>');
     await createApp(t.env, a.cookie, "Shop");
-    expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1", { cookie: a.cookie })).status).toBe(200);
+    expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1&interval=yearly", { cookie: a.cookie })).status).toBe(200);
     // a plain link shows the page, and starts nothing
     const plain = await text(call(t.env, "GET", "/account/billing?plan=pro", { cookie: a.cookie }));
     expect(plain).not.toContain('"go"');
     // signed out: the plan survives the sign-in
-    expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1", {})).headers.get("location")).toBe("/login?next=%2Faccount%2Fbilling%3Fplan%3Dsolo-dev%26start%3D1");
+    expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1", {})).headers.get("location")).toBe("/login?next=%2Faccount%2Fbilling%3Fplan%3Dsolo-dev");
+    expect((await call(t.env, "GET", "/account/billing?plan=pro&start=1&interval=yearly", {})).headers.get("location")).toBe("/login?next=%2Faccount%2Fbilling%3Fplan%3Dsolo-dev%26interval%3Dyearly%26start%3D1");
     // (an old link, ?plan=pro, still reaches Solo Dev, and the sign-in comes back with its name now)
   });
 });

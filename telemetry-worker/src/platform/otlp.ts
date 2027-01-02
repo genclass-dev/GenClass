@@ -38,7 +38,7 @@
 // - Never throws: a body that is not OTLP gives null from decodeOtlp, and a payload of the wrong shape gives no
 //   records. Pure and synchronous: the time is the `now` passed in; no storage, no network.
 
-import { ADDRESS_ATTRS, addRecords, cleanLevel, emptyBatch, LIMITS, OTEL_ATTRS, SPAN_ATTRS } from "./model.js";
+import { ADDRESS_ATTRS, addRecords, cleanLevel, emptyBatch, LIMITS, OTEL_ATTRS, privateName, SPAN_ATTRS } from "./model.js";
 import type { Level, PBatch } from "./model.js";
 import { decodeMessage, encodeMessage, fromBase64, toHex } from "./protobuf.js";
 import type { FieldSpec, MessageSpec } from "./protobuf.js";
@@ -454,7 +454,10 @@ function attrMap(v: unknown, depth = 0, max = ATTRS_READ_MAX): Record<string, un
   return out;
 }
 
-/** A value as compact JSON, cut to `max` characters; what is past the cut is not walked. */
+/**
+ * A log body that is a map or a list, as compact JSON cut to `max` characters; what is past the cut is not walked. A
+ * field whose name says it is private (model.ts privateName) is left out, as it is from a log line's attributes.
+ */
 function compactJson(v: unknown, max: number): string {
   const parts: string[] = [];
   let len = 0;
@@ -479,6 +482,7 @@ function compactJson(v: unknown, max: number): string {
       let i = 0;
       for (const k in x) {
         if (len > max) break;
+        if (privateName(k.slice(0, 100))) continue;
         if (i++) push(",");
         push(`${JSON.stringify(k.slice(0, 200))}:`);
         walk((x as Obj)[k]);

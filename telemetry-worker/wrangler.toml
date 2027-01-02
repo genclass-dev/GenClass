@@ -67,6 +67,10 @@ UNSUBSCRIBE_NOTIFY = "mehar@genclass.dev"
 # where mail to karan@ goes on to once its routing rule names this worker, and FOUNDER_ADDRESS, the company's postal
 # address, in the emails' last lines. Both have been set since 2026-12-26.
 FOUNDER_EMAILS_FROM = "2026-12-26T05:00:00Z"
+# `genclass issues`, `traces`, `logs` and the rest (src/cli.ts platformFrom): only for terminals approved from this time
+# on, when the approval page listed them. Set it after the deploy that puts that page live, to a UTC time
+# not before it (2027-01-05T14:00:00Z), and deploy again (docs/platform/ROLLOUT.md step 6). Empty: no terminal reads them.
+CLI_PLATFORM_FROM = ""
 # GenClass on GenClass (src/self.ts): the key of GenClass's own app, "GenClass" in the owner's account. With it set,
 # genclass.dev's dashboard and account pages load the runtime (heal mode, visual fixes, Live Watch) and report to that
 # app; the sign-in and billing pages and every private link stay as they are. Public, like every app key. Not in
@@ -106,7 +110,9 @@ CYBER_MAX_SCRIPTS = "6"
 # Paid plans (README "Paid plans"), Worker secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
 # STRIPE_WEBHOOK_SECRET_TEST, STRIPE_PORTAL_CONFIGURATION and STRIPE_PORTAL_CONFIGURATION_TEST (GenClass's Billing
 # Portal configuration id; scripts/stripe-setup.mjs stores the ones for its key's mode), STRIPE_TEST_ACCOUNTS (who
-# can buy while the key is a test key), INTEGRATIONS_KEY (32 random bytes, base64) and, optionally, NOTIFY_WEBHOOK.
+# can buy while the key is a test key), STRIPE_PUBLISHABLE_KEY (pk_live_ for an sk_live_ key, pk_test_ for a test key;
+# public: with it Checkout is embedded in genclass.dev, without it Stripe's own page), INTEGRATIONS_KEY (32 random
+# bytes, base64) and, optionally, NOTIFY_WEBHOOK.
 # Without a live STRIPE_SECRET_KEY nothing is on sale to the public; the Free plan (the dashboard included) applies
 # anyway. GenClass has no trial.
 # The key is for GenClass's own Stripe account ("GenClass, Inc." since 2026-11-28); the worker and the setup script still touch only
@@ -161,8 +167,16 @@ name = "SESSION_LIMIT"
 namespace_id = "4803"
 simple = { limit = 30, period = 60 }
 
+# The platform's intake (src/platform/ingest.ts): requests that carry errors, 600 per 60 s per app and client IP (a hash
+# of both is the key; a server farm behind one address sends one every few seconds per process); past it a request's errors are dropped and counted as dropped, the rest of it is kept.
+[[ratelimits]]
+name = "ERROR_LIMIT"
+namespace_id = "4804"
+simple = { limit = 600, period = 60 }
+
 # Sign-up, sign-in (passwords too) and the CLI's device flow: 20 per 60 s per client IP and route (the key is a hash of
-# the route and the IP; the IP is never stored). Wrong passwords also slow down per account (src/password.ts).
+# the route and the IP; the IP is never stored). Wrong passwords also slow down per account (src/password.ts). The public
+# Cyber Safe check (src/cyber.ts) has the same budget per client IP.
 [[ratelimits]]
 name = "AUTH_LIMIT"
 namespace_id = "7302"

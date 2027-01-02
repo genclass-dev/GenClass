@@ -854,6 +854,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
   const clock = rt.clock;
   let id: string | null = null;
   let stopped = false;
+  /** Stopped by stop(), not by the page's end: what is still being packed is not sent. */
+  let forgot = false;
   if (!doc || !g.MutationObserver || typeof g.addEventListener !== "function") {
     ctx.done("unsupported");
     return { id: null, stop() {} };
@@ -1545,6 +1547,8 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     }
     sending = true;
     const gz = await gzip(g, json);
+    // turned off meanwhile (stop(), not a page that ends): what was waiting is dropped
+    if (forgot) return;
     const r = await post(params(s, gz ? 1 : 0, end), gz ?? json, false);
     sending = false;
     if (stopped) return;
@@ -2380,6 +2384,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     },
     at,
     stop(forget: boolean) {
+      forgot = forget;
       if (!stopped) {
         if (!forget && st && buf.length) void flush(true, true);
         stopped = true;

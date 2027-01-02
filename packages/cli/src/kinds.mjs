@@ -23,7 +23,7 @@ export const TYPES = {
   duplicate: {
     name: "Double submits",
     what: "The same request was sent again with no new intent behind it. Usually a second click on a button that stays enabled while the first request is still running.",
-    fix: "Disable the control while the request is in flight, or send an idempotency key so the server ignores the repeat. In guard mode GenClass can merge the repeat into the request already running.",
+    fix: "Disable the control while the request is in flight, or send an idempotency key so the server ignores the repeat. In guard mode GenClass can ignore the second press.",
   },
   stale: {
     name: "Stale responses",
@@ -144,7 +144,7 @@ export const ACTION_NAMES = {
   check_fix: "Fixed a measured check",
 };
 
-export const RANGE_IN = { "24h": "In the last 24 hours", "7d": "In the last 7 days", "30d": "In the last 30 days", "90d": "In the last 90 days", "1y": "In the last year" };
+export const RANGE_IN = { "24h": "In the last 24 hours", "7d": "In the last 7 days", "30d": "In the last 30 days", "90d": "In the last 90 days", "180d": "In the last 180 days", "1y": "In the last year" };
 
 /** Page loads the agent needs: it says what to do, then waits for them itself. */
 const WAIT =

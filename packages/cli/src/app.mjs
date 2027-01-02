@@ -14,12 +14,14 @@
 // - "Nothing to fix" is said only when the lists can say so: one the plan leaves out or holds back is not an empty one.
 // - Text from the server (app names, page routes, kinds) is data: it goes through tui.mjs clean() before printing.
 
+import { basename, resolve } from "node:path";
 import { readCredentialsFor } from "../../runtime/bin/lib/account.mjs";
 import { hostConfig, hostUrl } from "../../runtime/bin/lib/host.mjs";
 import { c, interactive, out, sym } from "../../runtime/bin/lib/ui.mjs";
 import { openBrowser, planNow, signIn } from "./actions.mjs";
 import { fetchApp, signInIsOld } from "./api.mjs";
 import { impactOf, infoOf, problemList, RAGE_FEW } from "./kinds.mjs";
+import { nameKey } from "./name.mjs";
 import { planName, readState } from "./state.mjs";
 import { ago, bad, clean, header, hint, linkLine, note, para, proBox, PROMPT, typed, visible, warn, width, wrap } from "./tui.mjs";
 
@@ -59,7 +61,7 @@ export const KINDS = {
   transient: "a one-off failure",
 };
 
-export const RANGE_WORDS = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", "1y": "last year" };
+export const RANGE_WORDS = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", "180d": "last 180 days", "1y": "last year" };
 const BARS = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 export const n = (v) => Number(v).toLocaleString("en-US");
 const plural = (v, one, many = `${one}s`) => `${n(v)} ${v === 1 ? one : many}`;
@@ -389,9 +391,11 @@ export const appArg = (p, projects) => {
 /**
  * Which app a command is about, for a signed-in account: --app by name or id, else this folder's app, else the
  * account's only one. Returns { state, creds, target } or, when there is none to act on, { code } after saying why
- * and what to type instead (signed out, no app yet, which app). `name`: the command, for those hints.
+ * and what to type instead (signed out, no app yet, which app). `name`: the command, for those hints. `guess`: a folder
+ * without a key may be taken for the one app with its name (`byName` in the answer); only for a command that reads and
+ * says which app it took, never for one that changes something.
  */
-export async function pickApp(o = {}, deps = {}, name = "dashboard") {
+export async function pickApp(o = {}, deps = {}, name = "dashboard", guess = false) {
   const state = await readState({ cwd: o.cwd }, deps);
   if (!state.signedIn) {
     // signed out, an app can still have a private dashboard link: the runtime CLI's own command knows it
@@ -411,7 +415,15 @@ export async function pickApp(o = {}, deps = {}, name = "dashboard") {
   // a web app here without GenClass is not the account's only app: on a terminal it is asked, not shown as if it
   // were this one (the 0.3.9 user stories: a second folder showed the first app's numbers)
   const unsetHere = !state.app.token && state.app.isApp && !o.json && !o.yes && interactive();
-  const wanted = byId.length ? byId : o.app ? projects.filter((p) => p.name.toLowerCase() === String(o.app).toLowerCase()) : state.app.token ? projects.filter((p) => p.token === state.app.token) : projects.length === 1 && !unsetHere ? projects : [];
+  let wanted = byId.length ? byId : o.app ? projects.filter((p) => p.name.toLowerCase() === String(o.app).toLowerCase()) : state.app.token ? projects.filter((p) => p.token === state.app.token) : projects.length === 1 && !unsetHere ? projects : [];
+  // a folder whose app has its key in the hosting's settings holds none: the one app with the folder's own name is it
+  // (its package's name, the folder's, or its repository's); two of them are asked about as before
+  let byName = false;
+  if (guess && !wanted.length && !o.app && !state.app.token) {
+    const keys = new Set([state.app.name, basename(resolve(o.cwd ?? ".")), state.git?.github?.split("/")[1]].filter(Boolean).map(nameKey).filter((k) => k.length > 2));
+    const same = projects.filter((p) => keys.has(nameKey(p.name)));
+    if (same.length === 1) [wanted, byName] = [same, true];
+  }
   // on a terminal: the apps as numbered choices, and the number picks one
   if (wanted.length !== 1 && projects.length && !o.json && !o.yes && interactive()) {
     const list = (wanted.length > 1 ? wanted : projects).slice(0, 30);
@@ -438,7 +450,7 @@ export async function pickApp(o = {}, deps = {}, name = "dashboard") {
     }
     return { code: projects.length ? 2 : 1 };
   }
-  return { state, creds, target: wanted[0] };
+  return { state, creds, target: wanted[0], byName };
 }
 
 /**
@@ -449,7 +461,7 @@ export async function pickApp(o = {}, deps = {}, name = "dashboard") {
  * @param {{ name: string, show: Function, json?: Function }} view
  */
 export async function appView(o = {}, deps = {}, view) {
-  const range = ["24h", "7d", "30d", "90d", "1y"].includes(o.range) ? o.range : "7d";
+  const range = ["24h", "7d", "30d", "90d", "180d", "1y"].includes(o.range) ? o.range : "7d";
   const picked = await pickApp(o, deps, view.name);
   if ("code" in picked) return picked.code;
   let { state } = picked;

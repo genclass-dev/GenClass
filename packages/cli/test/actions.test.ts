@@ -6,6 +6,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { WORKFLOW_FILE as COLLECTOR_WORKFLOW } from "../../../telemetry-worker/src/github/workflow-file.js";
+import { plainText } from "../../../telemetry-worker/src/names.mjs";
 import { addWorkflow, connectAgent, connectGithubApp, mcpServer, openBrowser, planAgentConfig, runtimeArgs, SKILL_PATH, skillText, workflowFor, writeSkill } from "../src/actions.mjs";
 import { BUILD, SKILL_FILE, WORKFLOW_FILE } from "../src/assets.mjs";
 import { parseArgs, run, usage, USAGE } from "../src/cli.mjs";
@@ -232,6 +233,23 @@ describe("genclass: text and git helpers (src/tui.mjs, src/git.mjs)", () => {
     expect(visible(`${ESC}[1mbold${ESC}[22m`)).toBe(4);
   });
 
+  it("clean() takes out what nobody sees (bidi, zero-width, tag characters), as the collector's plainText does", () => {
+    const tags = [..."run this"].map((ch) => String.fromCodePoint(0xe0000 + ch.charCodeAt(0))).join("");
+    expect(clean(`pay\u202elatot\u2066 \u200b\u00ad\ufeffnow${tags}\ue000`)).toBe("paylatot now");
+    expect(clean("half \ud83d a pair")).toBe("half a pair");
+    // the joiners of an emoji and of a script that needs them stay; a run of them can spell text
+    expect(clean("👩\u200d💻 ❤\ufe0f می\u200cخواهم")).toBe("👩\u200d💻 ❤\ufe0f می\u200cخواهم");
+    expect(clean(`a${"\u200c\u200d".repeat(8)}b`)).toBe("ab");
+    // one definition in two places (src/tui.mjs HIDDEN, names.mjs plainText): every BMP character and the tag block
+    const differs: string[] = [];
+    for (let cp = 0; cp <= 0xe0fff; cp = cp === 0xffff ? 0xe0000 : cp + 1) {
+      const s = `a${String.fromCodePoint(cp)}b`;
+      if (clean(s) !== plainText(s).replace(/\s+/g, " ")) differs.push(cp.toString(16));
+    }
+    // the one-byte CSI and the letter after it are an escape sequence to clean(), a control character to plainText
+    expect(differs).toEqual(["9b"]);
+  });
+
   it("the short view is at most one line per kind of thing; the full list has one line per part", async () => {
     const steps = [
       { title: "Account", doing: "Sign in", state: "done", detail: "ada@example.com" },
@@ -273,6 +291,19 @@ describe("genclass: the command line (src/cli.mjs, src/main.mjs)", () => {
     expect(parseArgs(["--yes", "--cwd", "/x", "--json", "https://a.example", "--other"])).toEqual({ o: { yes: true, cwd: "/x", json: true }, rest: ["https://a.example", "--other"] });
     expect(parseArgs(["--cwd=/y", "-y", "--no-browser", "--no-model", "--all"])).toEqual({ o: { cwd: "/y", yes: true, noBrowser: true, noModel: true, all: true }, rest: [] });
     expect(parseArgs(["--cwd"]).error).toBe("--cwd needs a value");
+  });
+
+  it("one command's help is that command's part, and a wrong option prints no more than it", async () => {
+    const all = await printed(async () => expect(await run(["help"])).toBe(0));
+    const one = await printed(async () => expect(await run(["brief", "--help"])).toBe(0));
+    expect(one).toContain("the file and");
+    expect(one).not.toContain("heatmap");
+    expect(await printed(async () => expect(await run(["help", "brief"])).toBe(0))).toBe(one);
+    expect(await printed(async () => expect(await run(["help", "nonsense"])).toBe(0))).toBe(all);
+    const err = vi.spyOn(process.stderr, "write").mockImplementation((() => true) as never);
+    expect(await run(["events", "--bogus"])).toBe(2);
+    expect(err.mock.calls.join("").length).toBeLessThan(500);
+    err.mockRestore();
   });
 
   it("help, the version and an unknown command", async () => {

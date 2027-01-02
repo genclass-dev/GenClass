@@ -1,7 +1,7 @@
 // Test helpers: the stand-in collector (a worker thread, see fixtures/collector-worker.mjs), small HTTP servers on
 // 127.0.0.1 with port 0, and waiting for a condition.
 
-import { Worker } from "node:worker_threads";
+import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
@@ -31,7 +31,8 @@ export interface Step {
 export interface Collector {
   url: string;
   port: number;
-  received: Received[];
+  /** Every request answered so far: one whose answer the SDK has is always in it. */
+  readonly received: Received[];
   /** The answers to the next requests, in order; after them every request gets 202. */
   plan(steps: Step[]): Promise<void>;
   reset(): Promise<void>;
@@ -43,24 +44,32 @@ export interface Collector {
 }
 
 export async function startCollector(): Promise<Collector> {
-  const worker = new Worker(new URL("./fixtures/collector-worker.mjs", import.meta.url));
-  const received: Received[] = [];
+  // the requests come on a port of their own that is read when a test asks: the worker posts one before it answers it,
+  // but an event for that message can come after the answer has, which made a test count one too few and the next one
+  // too many
+  const requests = new MessageChannel();
+  const worker = new Worker(new URL("./fixtures/collector-worker.mjs", import.meta.url), { workerData: { requests: requests.port2 }, transferList: [requests.port2] });
+  const seen: Received[] = [];
+  const received = (): Received[] => {
+    for (let m = receiveMessageOnPort(requests.port1); m; m = receiveMessageOnPort(requests.port1)) {
+      const r = m.message as Received;
+      let body: Record<string, unknown> = {};
+      try {
+        body = JSON.parse(r.text);
+      } catch {
+        body = {};
+      }
+      seen.push({ ...r, body });
+    }
+    return seen;
+  };
   const acks = new Map<number, () => void>();
   let ackId = 0;
   const port = await new Promise<number>((resolve, reject) => {
     worker.once("error", reject);
-    worker.on("message", (m: { type: string; port?: number; id?: number } & Partial<Received>) => {
+    worker.on("message", (m: { type: string; port?: number; id?: number }) => {
       if (m.type === "ready") resolve(m.port!);
       else if (m.type === "ack") acks.get(m.id!)?.();
-      else if (m.type === "req") {
-        let body: Record<string, unknown> = {};
-        try {
-          body = JSON.parse(m.text!);
-        } catch {
-          body = {};
-        }
-        received.push({ ...(m as Received), body });
-      }
     });
   });
   const send = (msg: Record<string, unknown>): Promise<void> =>
@@ -72,14 +81,16 @@ export async function startCollector(): Promise<Collector> {
   const c: Collector = {
     url: `http://127.0.0.1:${port}`,
     port,
-    received,
+    get received() {
+      return received();
+    },
     plan: (steps) => send({ type: "plan", steps }),
     reset: async () => {
-      received.length = 0;
       await send({ type: "reset" });
+      received().length = 0;
     },
-    all: <T>(kind: string) => received.flatMap((r) => (Array.isArray(r.body[kind]) ? (r.body[kind] as T[]) : [])),
-    until: (pred, timeoutMs = 5000) => waitFor(() => (pred(received) ? true : undefined), timeoutMs).then(() => undefined),
+    all: <T>(kind: string) => received().flatMap((r) => (Array.isArray(r.body[kind]) ? (r.body[kind] as T[]) : [])),
+    until: (pred, timeoutMs = 5000) => waitFor(() => (pred(received()) ? true : undefined), timeoutMs).then(() => undefined),
     close: async () => {
       worker.postMessage({ type: "close" });
       await worker.terminate();

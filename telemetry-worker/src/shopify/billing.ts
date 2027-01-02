@@ -77,10 +77,11 @@ const byChargeName = (name: unknown): StorePlan | null =>
 /**
  * The ranges the store's dashboard shows through its private link: 30 days at most (every private link's rule,
  * dashboard.ts RANGES), unless the app has a plan of its own with no account behind it, which only a store has (its
- * Shopify plan, or GenClass's grant for a pilot, plans.ts projectAccess): then its plan's own ranges.
+ * Shopify plan, or GenClass's grant for a pilot, plans.ts projectAccess): then its plan's own ranges, but the 180 days,
+ * which the plans in the Shopify App Store do not name (Grow: 90 days).
  */
 export function linkRanges(a: Access, accountless: boolean): Range[] {
-  const own = viewRanges(a.plan);
+  const own = viewRanges(a.plan).filter((x) => x !== "180d");
   return (a.source === "paid" || a.source === "comp") && accountless ? own : own.filter((x) => RANGES.includes(x));
 }
 

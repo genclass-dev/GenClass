@@ -216,8 +216,54 @@ describe("sqlShape", () => {
     expect(sqlShape("  SELECT\n\t1  ")).toBe("SELECT ?");
   });
 
+  // the same cases as the collector's, telemetry-worker/test/platform-model.test.ts: the two have the same rules
+  it("a value goes when it is cut short, in double or dollar quotes, and behind a quote in a comment", () => {
+    expect(sqlShape("INSERT INTO notes (author, body) VALUES (7, 'My name is Alice Smith and")).toBe("INSERT INTO notes (author, body) VALUES (?, ?");
+    expect(sqlShape(`INSERT INTO notes (body) VALUES ('${"Alice Smith ".repeat(400)}')`)).toBe("INSERT INTO notes (body) VALUES (?");
+    expect(sqlShape('SELECT * FROM users WHERE last_name = "Smith"')).toBe("SELECT * FROM users WHERE last_name = ?");
+    expect(sqlShape('INSERT INTO users (last_name, city) VALUES ("Smith", "Oslo")', "mysql")).toBe("INSERT INTO users (last_name, city) VALUES (?)");
+    expect(sqlShape('INSERT INTO `users` (`last_name`) VALUES ("Smith")')).toBe("INSERT INTO `users` (`last_name`) VALUES (?)");
+    expect(sqlShape("/* it's */ SELECT * FROM users WHERE name = 'Alice Smith'")).toBe("SELECT * FROM users WHERE name = ?");
+    expect(sqlShape("SELECT * -- it's the owner\nFROM users WHERE name = 'Alice Smith'")).toBe("SELECT * FROM users WHERE name = ?");
+    expect(sqlShape("SELECT $$Alice Smith$$, $tag$it's Bob$tag$ FROM t WHERE a = $1")).toBe("SELECT ?, ? FROM t WHERE a = ?");
+    expect(sqlShape("INSERT INTO t (a, b) VALUES ('it\\'s Alice', 'x')")).toBe("INSERT INTO t (a, b) VALUES (?)");
+    expect(sqlShape("SELECT * FROM files WHERE dir = 'C:\\' AND owner = 'Alice Smith'")).toBe("SELECT * FROM files WHERE dir = ?");
+    expect(sqlShape("AUTH hunter2")).toBe("AUTH ?");
+    expect(sqlShape("SET cart:48213 opaquevalue EX 60", "redis")).toBe("SET cart:?");
+  });
+
+  it("names, placeholders, operators and casts stay, and a shape is its own shape", () => {
+    for (const q of [
+      'SELECT "a"."id", "b"."name" AS "n" FROM "a" JOIN "b" ON "a"."id" = "b"."a_id" WHERE "b"."x" = ?',
+      'UPDATE "t" SET "status" = ?::"OrderStatus" WHERE "id" = ?',
+      "SELECT data->>? FROM events WHERE tags @> ? AND data #>> ? IS NOT NULL",
+      "SELECT `id` FROM `shop`.`orders` WHERE `ref` = ?",
+    ]) {
+      expect(sqlShape(q)).toBe(q);
+    }
+    expect(sqlShape("-- name: GetUser :one\nSELECT * FROM users WHERE id = $1")).toBe("SELECT * FROM users WHERE id = ?");
+    // the database's name is a part of what is remembered
+    expect(sqlShape('SELECT "id" FROM t')).toBe('SELECT "id" FROM t');
+    expect(sqlShape('SELECT "id" FROM t', "mysql")).toBe("SELECT ? FROM t");
+  });
+
+  it("a backtick and a # are read as the statement's own database reads them", () => {
+    expect(sqlShape("UPDATE \"posts\" SET \"body\" = 'run `npm i`' WHERE \"id\" = 5", "postgresql")).toBe('UPDATE "posts" SET "body" = ? WHERE "id" = ?');
+    expect(sqlShape("SELECT a # b FROM t WHERE x = 5", "postgresql")).toBe("SELECT a # b FROM t WHERE x = ?");
+    expect(sqlShape("SELECT serial# FROM v WHERE sid = 5", "oracle")).toBe("SELECT serial# FROM v WHERE sid = ?");
+    expect(sqlShape("SELECT * FROM users #secret comment", "mysql")).toBe("SELECT * FROM users");
+    expect(sqlShape("SELECT * FROM users # secret comment")).toBe("SELECT * FROM users");
+    expect(sqlShape("SELECT q'[it's secret]', nq'{more's here}' FROM dual", "oracle")).toBe("SELECT q?");
+    // a quote behind a backslash: whether it ends the text depends on the database's settings, so what follows goes
+    expect(sqlShape("SELECT * FROM t WHERE p = 'C:\\' AND r = 'SECRET' AND h = '/*'", "postgresql")).toBe("SELECT * FROM t WHERE p = ?");
+    expect(sqlShape("#'SECRET' x SELECT 'a", "mysql")).toBe("?");
+    // SQLite takes text in double quotes, so there a backtick still means that they may hold some
+    expect(sqlShape('INSERT INTO `t` (`a`) VALUES ("Alice")', "sqlite")).toBe("INSERT INTO `t` (`a`) VALUES (?)");
+  });
+
   it("is bounded on hostile input", () => {
     const t0 = performance.now();
+    for (const w of ["'\\\\", "\\\\'", "$$", "$a", "--", "/*", "`", '"a" ']) sqlShape(w.repeat(3000));
     sqlShape("'".repeat(5000));
     sqlShape("(?".repeat(3000));
     sqlShape("1".repeat(5000));

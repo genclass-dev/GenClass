@@ -88,7 +88,7 @@ import { PLATFORM_STORES } from "./platform/stores.js";
 import { platformAlerts } from "./platform/alerts.js";
 import { readItems, sentryRateLimitHeader, sentryToBatch } from "./platform/sentry-items.js";
 import { routePlatform } from "./platform/api.js";
-import { teeUpstream } from "./platform/upstream.js";
+import { carryBefore, teeUpstream } from "./platform/upstream.js";
 import { dashboardPage, notFoundPage, openSourcePage, ownEndpoint, securityHeaders, setupCommand, setupPage, startPage } from "./pages.js";
 import { lockedLink } from "./locked.js";
 import { querySource, sourceParams, withSource } from "./source.js";
@@ -125,6 +125,8 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   LIMIT?: RateLimiterLike;
   /** Workers Rate Limiting binding for batches per session id (the `sid` in the body). */
   SESSION_LIMIT?: RateLimiterLike;
+  /** Requests with errors a minute, per app and address, on the platform's intake (src/platform/ingest.ts holdErrors). */
+  ERROR_LIMIT?: RateLimiterLike;
   /** Service binding to the site worker (`genclass-site`), for genclass.dev paths this worker does not serve. */
   SITE?: { fetch(request: Request): Promise<Response> };
   /** Origin used in dashboard links (default https://genclass.dev). */
@@ -159,6 +161,10 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
    * stores the one for its key's mode. Without it the portal answers 503. */
   STRIPE_PORTAL_CONFIGURATION?: string;
   STRIPE_PORTAL_CONFIGURATION_TEST?: string;
+  /** The publishable key (pk_live_ or pk_test_, the same mode as STRIPE_SECRET_KEY; public, a var or a secret): with
+   * it, Checkout is embedded in genclass.dev (/account/billing/start, Stripe's Embedded Checkout); without it, or in
+   * the other mode, Checkout stays on Stripe's own page (src/stripe.ts publishableKey). */
+  STRIPE_PUBLISHABLE_KEY?: string;
   /** Worker var (wrangler.toml, "off" until verified): "on" makes the Checkout of a plan marked managed_payments in
    * billing/plans.json (none today) use Stripe Managed Payments (Stripe, through Link, is the merchant of record).
    * Unset or "off" sells every plan on standard Checkout (src/stripe.ts managedPayments). */
@@ -197,6 +203,8 @@ export interface Env extends GithubEnv, SelfEnv, ShopifyEnv {
   EMAIL?: EmailBinding;
   /** Where a short notice goes when someone unsubscribes on /unsubscribe (src/unsubscribe.ts); none when unset. */
   UNSUBSCRIBE_NOTIFY?: string;
+  /** The ISO time from which a terminal's approval covers the platform's routes (src/cli.ts platformFrom). Unset: none does. */
+  CLI_PLATFORM_FROM?: string;
   /** The emails from Karan (src/founder.ts): the ISO date since when a new account gets them. Unset: none are sent. */
   FOUNDER_EMAILS_FROM?: string;
   /** The inbox mail to karan@genclass.dev goes on to (a secret; an address Email Routing has verified). */
@@ -351,8 +359,7 @@ async function serve(request: Request, env: Env, opts: HandleOptions): Promise<R
   // the GitHub App's routes first: /account/github and /api/account/github sit under the account routes' prefixes
   const github = await routeGithub(request, url, path, env, opts);
   if (github) return github;
-  // GenClass for Shopify (src/shopify/*): /shopify*, and /account/shopify/<code> + /api/account/shopify/<code>, before
-  // the account routes take those prefixes
+  // GenClass for Shopify (src/shopify/*): /shopify*
   const shopify = await routeShopify(request, url, path, env, opts);
   if (shopify) return shopify;
   // the `genclass` command's routes (src/cli.ts): /api/cli/*
@@ -575,6 +582,8 @@ async function sentryIngest(request: Request, url: URL, store: boolean, env: Env
   if (read.events.length) {
     // per app and client address: an app stuck in an error loop is told to back off (the SDK reads Retry-After)
     if (!(await allowed(env.SESSION_LIMIT, `err:${(await sha256Hex(`${token}:${ip}`)).slice(0, 32)}`))) return slow();
+    // the errors this app had before the platform kept issues, so none of them is announced as new
+    await carryBefore(db, token, now);
     try {
       await aggregate(db, token, { sid: id, runtime: "sentry", model: null, events: read.events, errors: true }, now);
     } catch {

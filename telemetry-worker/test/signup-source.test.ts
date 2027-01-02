@@ -562,7 +562,7 @@ const SENT_ON: [string, string][] = [
   ["/account/new?name=Shop", `/login?next=${encodeURIComponent("/account/new?name=Shop")}`],
   ["/account/apps/0123456789abcdef", "/login?next=%2Faccount%2Fapps%2F0123456789abcdef"],
   ["/account/billing", "/login?next=%2Faccount%2Fbilling"],
-  ["/account/billing?plan=solo-dev&start=1", `/login?next=${encodeURIComponent("/account/billing?plan=solo-dev&start=1")}`],
+  ["/account/billing?plan=solo-dev&interval=yearly&start=1", `/login?next=${encodeURIComponent("/account/billing?plan=solo-dev&interval=yearly&start=1")}`],
   ["/account/billing?project=0123456789abcdef&start=1", `/login?next=${encodeURIComponent("/account/billing?project=0123456789abcdef&start=1")}`],
   ["/account/trial", "/signup?next=%2Faccount"],
   ["/account/report", "/login?next=%2Faccount%2Freport"],
@@ -624,7 +624,7 @@ describe("sign-up source: a signed-out visitor sent on to /login, /signup or /st
 
   it("a plan button on the site (/account/billing?plan=...&start=1): the sign-in page it lands on carries them, and the account made there keeps them", async () => {
     const { env, sql } = setup({ ...GOOGLE, ...GITHUB });
-    const next = "/account/billing?plan=solo-dev&start=1";
+    const next = "/account/billing?plan=solo-dev&interval=yearly&start=1";
     const sent = await call(env, "GET", `${next}&${CAME}`, { origin: null });
     const to = sent.headers.get("location")!;
     expect(to).toBe(`/login?next=${encodeURIComponent(next)}&${ADDED}`);
@@ -796,7 +796,7 @@ describe("sign-up source: with no from= on the address, the host of the Referer 
 
   it("the signed-out /account/billing reached by a link on another site: the redirect carries that site's host", async () => {
     const { env } = setup();
-    const path = "/account/billing?plan=solo-dev&start=1";
+    const path = "/account/billing?plan=solo-dev&interval=yearly&start=1";
     const plain = `/login?next=${encodeURIComponent(path)}`;
     const to = async (p: string, headers: Record<string, string>) => (await call(env, "GET", p, { origin: null, headers })).headers.get("location");
     expect(await to(path, HN)).toBe(`${plain}&from=news.ycombinator.com`);

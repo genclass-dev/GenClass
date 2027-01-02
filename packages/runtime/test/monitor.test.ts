@@ -656,6 +656,25 @@ describe("one session per page load (PROTOCOL.md 2.6)", () => {
     expect(crashed.all("sessions").map((s) => s.status)).toEqual(["crashed"]);
   });
 
+  it("a ResizeObserver notice, an extension's script and a request given up are no error and no crash; the app's own still are", async () => {
+    const p = await page();
+    const loop = "ResizeObserver loop completed with undelivered notifications.";
+    p.win.dispatch("error", { message: loop, error: null, filename: "http://app.test/search", lineno: 0 });
+    const ext = Object.assign(new TypeError("Cannot read properties of null"), { stack: "TypeError: Cannot read properties of null\n    at hook (chrome-extension://aapbdbdo/content.js:3:9)" });
+    p.throwError(ext);
+    p.win.dispatch("unhandledrejection", { reason: Object.assign(new Error("The user aborted a request."), { name: "AbortError" }) });
+    p.hide();
+    expect(p.all("errors")).toEqual([]);
+    expect(p.all("sessions").map((s) => s.status)).toEqual(["ok"]);
+    // what the app reports itself is kept, whatever it is; an error of its own is a crash
+    const q = await page();
+    q.rt.reportError(ext);
+    q.throwError(new Error(loop));
+    q.hide();
+    expect(q.all("errors").map((e) => [e.type, e.handled])).toEqual([["TypeError", true], ["Error", false]]);
+    expect(q.all("sessions").map((s) => s.status)).toEqual(["crashed"]);
+  });
+
   it("sessions: false, errors: false, requests: false and vitals: false each leave their part out", async () => {
     const p = await page({ monitor: { sessions: false, errors: false, requests: false, vitals: false, traces: 1 } });
     p.server.on("GET", "/api/x", { status: 500, body: {}, latency: 10 });
@@ -861,6 +880,26 @@ describe("batches: when they go, how big, how many (PROTOCOL.md sections 1 and 3
     expect(new TextEncoder().encode(JSON.stringify({ ...b, beacon: undefined, url: undefined, type: undefined })).length).toBeLessThanOrEqual(60_000);
     expect(b.errors?.length).toBe(5);
     expect((b.spans ?? []).length).toBeLessThan(15);
+  });
+
+  it(`hidden: one batch of at most ${chunk.HIDE_MAX} bytes, so the app's own last sendBeacon still fits; the session is in it`, async () => {
+    const p = await page({ monitor: { traces: 1 } });
+    p.server.on("GET", "/api/fast", { body: {}, latency: 5 });
+    for (let i = 0; i < 30; i++) void p.fetch("/api/fast");
+    for (let i = 0; i < 12; i++) {
+      const stack = Array.from({ length: 40 }, (_, j) => `    at step${j} (http://app.test/assets/${"m".repeat(60)}.js:${i + 1}:${j + 1})`).join("\n");
+      p.throwError(Object.assign(new Error(`failed ${i}`), { stack: `Error: failed ${i}\n${stack}` }));
+    }
+    await p.clock.advance(10);
+    const before = net.calls.length;
+    p.hide();
+    // the monitor's own requests: telemetry sends its batch to /v1/events at the same moment, as before
+    const sent = net.calls.slice(before).filter((c) => c.url.endsWith("/v1/ingest"));
+    expect(sent.map((c) => c.beacon)).toEqual([true]);
+    expect(sent[0].body.length).toBeLessThanOrEqual(chunk.HIDE_MAX);
+    const body = JSON.parse(sent[0].body) as { errors: { message: string }[]; sessions: { status: string }[] };
+    expect(body.sessions.map((s) => s.status)).toEqual(["crashed"]);
+    expect(body.errors[body.errors.length - 1].message).toBe("failed 11");
   });
 
   it("at most 30 requests per page load", async () => {

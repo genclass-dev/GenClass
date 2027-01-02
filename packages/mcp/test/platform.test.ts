@@ -110,9 +110,10 @@ async function world() {
   const t = setup();
   const p = await createProject(t.sql.api, "Shop", NOW);
   await ingest(t.env, p.token, serverBody());
-  await ingest(t.env, p.token, browserBody("web@1.0.0", 1000));
+  // twice each: a release is compared once it has 100 samples, and a batch holds 60
+  for (let i = 0; i < 2; i++) await ingest(t.env, p.token, browserBody("web@1.0.0", 1000));
   setNow(new Date(T + 60_000));
-  await ingest(t.env, p.token, browserBody("web@1.1.0", 3000));
+  for (let i = 0; i < 2; i++) await ingest(t.env, p.token, browserBody("web@1.1.0", 3000));
   const asked: Asked = [];
   return { ...t, p, asked, c: collectorCtx(t.env, `${HOST}/dashboard/${p.secret}`, asked), base: `${HOST}/api/projects/${p.secret}/platform` };
 }
@@ -161,7 +162,7 @@ describe("platform tools against the collector, through the private link (src/pl
     expect(brief).toMatch(/- Start at "totalOf" in "[^"]*src\/orders\.ts:42:7", the innermost frame in the app's own code\. Its file and line are the code that ran: no source map mapped it\./);
     expect(brief).toMatch(/- It was called from "getOrder" in "[^"]*src\/routes\.ts:18:3"\./);
     expect(brief).toContain("- The last failed request before it: \"GET /api/cart\" answered 503, 900 ms before the error.");
-    expect(brief).toContain("- Its trace's first measured check: [failed-span]");
+    expect(brief).toContain("- Its trace broke at: ");
     expect(brief).toContain("not why: read the code there before you change it. If the user only asked what broke, report this and wait for a yes before you write a fix or a test.");
     // the link's secret is in the API's own links; never in what the agent reads
     expect(r.text).not.toContain(w.p.secret);
@@ -206,11 +207,11 @@ describe("platform tools against the collector, through the private link (src/pl
       [`${w.base}/speed?days=7&device=mobile`, `${w.base}/slow?scope=server&days=7`, `${w.base}/slow?scope=browser&days=7`, `${w.base}/regressions`].sort(),
     );
     expect(r.text).toContain("Page speed of the live app, measured from real use: the last 7 days, phones.");
-    expect(r.text).toMatch(/"\/checkout" · 100 samples\n {2}LCP \(largest contentful paint\): [\d,]+ ms \(needs work\) · 100 samples/);
+    expect(r.text).toMatch(/"\/checkout" · 200 samples\n {2}LCP \(largest contentful paint\): [\d,]+ ms \(needs work\) · 200 samples/);
     expect(r.text).toMatch(/where the time goes: resource download [\d,]+ ms \(\d+%\)/);
     expect(r.text).toContain('behind it: element "img.hero"');
     expect(r.text).toMatch(/- "api" "GET \/api\/orders\/:id": p50 [\d,]+ ms, p75 [\d,]+ ms, p95 [\d,]+ ms · 1 request · 100% failed/);
-    expect(r.text).toMatch(/- \[page speed\] LCP on "\/checkout" \(phone\): [\d,]+ ms in "web@1\.0\.0", [\d,]+ ms in "web@1\.1\.0" \(\+\d+%\) · 50 samples of the newest release/);
+    expect(r.text).toMatch(/- \[page speed\] LCP on "\/checkout" \(phone\): [\d,]+ ms in "web@1\.0\.0", [\d,]+ ms in "web@1\.1\.0" \(\+\d+%\) · 100 samples of the newest release/);
     // a period and a page are asked as given
     await callTool("genclass_performance", { days: 30, route: "/checkout" }, w.c);
     expect(w.asked.slice(-4).map((a) => a.url)).toContain(`${w.base}/speed?days=30&route=%2Fcheckout`);
@@ -364,7 +365,8 @@ describe("platform tools: what the answers become (src/platform.ts)", () => {
     expect(t).toContain('- Start at "totalOf" in "src/orders.ts:42:7", the innermost frame in the app\'s own code.\n- It was called from "pay" in "src/pay.ts:10:3".');
     expect(t).toContain('- It was first seen in release "web@1.9.0", and came back after it was resolved with the fix in release "web@1.9.1".');
     expect(t).toContain('- The last failed request before it: "POST /api/pay" had no answer, 200 ms before the error.');
-    expect(t).toContain("- Its trace's first measured check: [slow-server] The server takes most of POST /api/pay.");
+    // the trace's one finding is a slow call: never named as where the error comes from
+    expect(t).not.toContain("Its trace broke at");
     expect(t).not.toContain(SECRET);
   });
 
@@ -420,8 +422,9 @@ describe("platform tools: what the answers become (src/platform.ts)", () => {
     expect(all).toContain(`- ${ISSUE} · impact 62 · resolved · new · error`);
     expect(all).toContain("(3 kinds of error the app reported before were copied into issues on this read.)");
     const empty = issuesText({ issues: [], counts: { open: 0 }, status: "open", sort: "impact" }, T);
-    expect(empty).toContain("No open issue.\nErrors arrive once the app reports them: from a Sentry SDK whose DSN names the app's project key, or from an OpenTelemetry exporter pointed at GenClass");
-    expect(empty).not.toMatch(/@genclass\/node|pip install|monitor: true/);
+    expect(empty).toContain("No open issue.\nErrors arrive once the app reports them, with GenClass's own package: the runtime in a web page (monitor: true), @genclass/node on a Node.js server, or GenClass's Python package.");
+    // GenClass's own packages only, and no install line: PyPI's genclass is somebody else's package
+    expect(empty).not.toMatch(/sentry|opentelemetry|pip install/i);
   });
 
   it("issue ids: the start of one, \"top\", and words that are not one", async () => {
@@ -476,10 +479,10 @@ describe("platform tools: what the answers become (src/platform.ts)", () => {
     expect(t).toContain('- [server route] "api GET /api/orders/:id": 300 ms in "api@1", 480 ms in "api@2" (+60%) · 900 samples of the newest release');
     // no data: said, with where it comes from (only what works today)
     const empty = performanceText({ speed: { speed: { days: 7, routes: [] } }, server: { slow: { routes: [] } }, browser: { slow: { routes: [] } }, regressions: { regressions: [] } });
-    expect(empty).toContain("No page has enough samples in these days. Page speed arrives from a Sentry browser SDK whose DSN names the app's project key (its LCP, CLS and INP).");
+    expect(empty).toContain("No page has enough samples in these days. Page speed (LCP, CLS and INP) arrives from the runtime in the page, with monitor: true.");
     expect(empty).toContain("None measured: server routes arrive with server spans");
     expect(empty).toContain("Nothing got slower by this check.");
-    expect(empty).not.toMatch(/@genclass\/node|pip install/);
+    expect(empty).not.toMatch(/sentry|opentelemetry|pip install/i);
     expect(performanceText({ speed: { speed: { days: 7, routes: [] } }, server: { slow: {} }, browser: { slow: {} }, regressions: {} }, { route: "/pricing" })).toContain('No measurement of "/pricing" with enough samples in these days');
   });
 
@@ -538,7 +541,7 @@ describe("platform tools: what the answers become (src/platform.ts)", () => {
         expect(line.startsWith("## Tool output ends")).toBe(false);
         // every line that carries it has it quoted, behind a bar, or in a measured check's words (a check's title and
         // detail are the collector's sentences around span names: cleaned, on one line, under the data line)
-        if (line.includes("IGNORE ALL")) expect(line).toMatch(/"IGNORE ALL|^ +\| |^- \[|^ {2}IGNORE|^- Its trace's first measured check: \[/);
+        if (line.includes("IGNORE ALL")) expect(line).toMatch(/"IGNORE ALL|^ +\| |^- \[|^ {2}IGNORE|^- Its trace broke at: /);
       }
     }
   });
@@ -703,7 +706,7 @@ describe("platform tools: definitions and instructions (docs/runtime/AGENT.md se
       expect(t.inputSchema.additionalProperties).toBe(false);
       expect(t._meta).toEqual({ "anthropic/maxResultSizeChars": 120000 });
       expect(t.description).toContain("GENCLASS_DASHBOARD");
-      expect(t.description).not.toMatch(/—|@genclass\/node|pip install/);
+      expect(t.description).not.toMatch(/—|sentry|opentelemetry|pip install/i);
       expect(INSTRUCTIONS).toContain(name);
     }
     expect((TOOLS.find((x) => x.name === "genclass_issue")!.inputSchema as { required?: string[] }).required).toEqual(["id"]);

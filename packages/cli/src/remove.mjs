@@ -12,7 +12,8 @@
 //   The command goes with the project's own package manager, and
 //   a "genclass" script or version the person wrote stays (repo.mjs planRemoval).
 // - Shown before it is done. --yes does it, a terminal is asked once, --dry-run writes nothing, and without a
-//   terminal and without --yes nothing is written.
+//   terminal and without --yes nothing is written. After the yes the files are read again: what someone changed while
+//   the question waited stays, and only what was shown is done.
 // - Nothing in the account is touched: the app and what it found stay there.
 
 import { readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -47,7 +48,7 @@ const inside = (root, p) => {
  *   .env files of the folder it was run in, which can be one without a package.json under the app's (a Python
  *   service in a JavaScript monorepo), so that folder's are looked at too.
  *   `keepPackage`: the command's package and script stay (remove --no-install, --keep-package)
- * @returns {{ changes: { file: string, path: string, kind: "delete" | "modify", after?: string, command?: [string, string[]], what: string, sentry?: true }[], kept: { file: string, why: string }[] }}
+ * @returns {{ changes: { file: string, path: string, kind: "delete" | "modify", after?: string, encoding?: "latin1", command?: [string, string[]], what: string, sentry?: true }[], kept: { file: string, why: string }[] }}
  *   `sentry`: an .env file's block from `genclass migrate sentry`.
  */
 export function planLeftovers(cwd, deps = {}) {
@@ -165,7 +166,8 @@ export async function remove(args, deps = {}) {
   const o = flags(args);
   // from a folder inside the app, the app's own folder (the runtime's remove walks up the same way)
   const { projectDir } = await import("../../runtime/bin/lib/init.mjs");
-  const plan = planLeftovers(projectDir({ cwd: args.some((a) => a === "--cwd" || a.startsWith("--cwd=")) ? o.cwd : undefined }), { ...deps, here: o.cwd, keepPackage: o.keepPackage });
+  const planNow = () => planLeftovers(projectDir({ cwd: args.some((a) => a === "--cwd" || a.startsWith("--cwd=")) ? o.cwd : undefined }), { ...deps, here: o.cwd, keepPackage: o.keepPackage });
+  const plan = planNow();
   if (!plan.changes.length && !plan.kept.length) return 0;
   out(`  ${c.bold("Also set up by this command")}`);
   for (const ch of plan.changes) out(`    ${ch.kind === "delete" ? c.red("delete") : c.yellow("edit  ")}  ${c.bold(ch.file)}  ${c.gray(ch.what)}`);
@@ -177,6 +179,7 @@ export async function remove(args, deps = {}) {
     out();
     return 0;
   }
+  let now = plan;
   if (!o.yes) {
     if (!interactive()) {
       out(`  Not a terminal, so these were left. Re-run with ${c.bold("--yes")}.`);
@@ -188,17 +191,27 @@ export async function remove(args, deps = {}) {
       out();
       return 0;
     }
+    now = planNow();
   }
   let failed = false;
   const done = [];
   let sentryDone = false;
-  for (const ch of plan.changes) {
+  for (const shown of plan.changes) {
+    const ch = now.changes.find((x) => x.path === shown.path && x.kind === shown.kind);
+    if (!ch) {
+      // gone by itself, or changed into something else than what was shown
+      if (now.changes.some((x) => x.path === shown.path) || now.kept.some((k) => k.file === shown.file)) {
+        failed = true;
+        bad(`${shown.file} changed while this waited, so it was left as it is. Run this again.`);
+      }
+      continue;
+    }
     try {
       if (ch.kind === "delete") {
         // one folder is removed whole: GenClass's own, by its exact name in the project's folder
         rmSync(ch.path, ch.file === ".genclass/" ? { recursive: true } : {});
         prune(dirname(ch.path), o.cwd);
-      } else if (ch.after !== undefined) writeFileSync(ch.path, ch.after);
+      } else if (ch.after !== undefined) writeFileSync(ch.path, ch.after, ch.encoding ?? "utf8");
       if (ch.command) {
         const sp = spinner("Taking the genclass command out of this project");
         const r = await changePackages(ch.command, dirname(ch.path), deps.install);

@@ -1031,7 +1031,8 @@ export interface InitOptions {
    * object is an explicit opt-in that sends from them too); off in
    * Node/SSR and with `createRuntime()` unless set here. Off with `false`, `?genclass=no-telemetry` (or `off`),
    * `localStorage["genclass.telemetry"] = "off"`, or when the browser sends Global Privacy Control
-   * (`navigator.globalPrivacyControl === true`).
+   * (`navigator.globalPrivacyControl === true`). `false` in a later `GenClass.init()` turns them off while GenClass
+   * runs: what was waiting is dropped, and analytics, Live Watch and the monitor stop too.
    */
   telemetry?: boolean | TelemetryOptions;
   /**

@@ -30,8 +30,20 @@ export type Kind = (typeof KINDS)[number];
 export const KIND_NAMES: Record<Kind, string> = { sentry: "Sentry", posthog: "PostHog", datadog: "Datadog", slack: "Slack", discord: "Discord", webhook: "Webhook" };
 export const isKind = (v: unknown): v is Kind => typeof v === "string" && (KINDS as readonly string[]).includes(v);
 
-/** Records forwarded per app per UTC hour, at most. */
+/** Detections forwarded per app per UTC hour, at most. */
 export const HOURLY_CAP = 60;
+/** The platform's alerts forwarded per app, share and UTC hour, at most: besides HOURLY_CAP, never out of it. */
+export const ALERTS_HOURLY = 20;
+/** Jobs an app can have (platform/monitors.ts MONITORS_MAX; a test keeps them the same). */
+export const JOBS_MAX = 100;
+/** The alerts one job or uptime check may forward in a UTC hour; the last of them says that it is the last. */
+export const SUBJECT_HOURLY = 5;
+/**
+ * The shares: errors (and page speed), jobs the app has had for a day, jobs it has not, uptime checks. An app's key is
+ * public, so anyone can make errors and check-ins up, names of jobs too; what is counted apart cannot use up what an
+ * outage or a job that has run for weeks needs.
+ */
+export type AlertShare = "error" | "job" | "newjob" | "uptime";
 /** Distinct records one batch may forward (bounds outgoing requests per batch). */
 const PER_BATCH = 20;
 const TIMEOUT_MS = 8000;
@@ -481,10 +493,14 @@ async function deliverWith(env: Env, db: D1Like, projectId: string, row: Pick<In
   return error;
 }
 
-/** One record of an app's hourly cap: a row of forward_log for (app, signature, hour) while the hour has fewer than the cap. */
+/** One record of an app's hourly cap: a row of forward_log for (app, signature, hour) while the hour has fewer than the cap. An alert's rows have a cap of their own (CLAIM_ALERT). */
 const CLAIM =
   "INSERT INTO forward_log (project_id, signature, hour) SELECT ?1, ?2, ?3 " +
-  "WHERE (SELECT COUNT(*) FROM forward_log WHERE project_id = ?1 AND hour = ?3) < ?4 ON CONFLICT DO NOTHING RETURNING signature";
+  "WHERE (SELECT COUNT(*) FROM forward_log WHERE project_id = ?1 AND hour = ?3 AND substr(signature, 1, 6) <> 'alert:') < ?4 ON CONFLICT DO NOTHING RETURNING signature";
+/** The same for an alert: ?5 is how its share's signatures begin. */
+const CLAIM_ALERT =
+  "INSERT INTO forward_log (project_id, signature, hour) SELECT ?1, ?2, ?3 " +
+  "WHERE (SELECT COUNT(*) FROM forward_log WHERE project_id = ?1 AND hour = ?3 AND substr(signature, 1, length(?5)) = ?5) < ?4 ON CONFLICT DO NOTHING RETURNING signature";
 
 /**
  * Forward a batch's new detections for one app (already known to be on a plan with forwarding). Dedupe and the hourly
@@ -570,12 +586,33 @@ export async function alertRequest(kind: AlertKind, c: Record<string, unknown>, 
 }
 
 /**
- * Claim one record of the app's hourly cap (HOURLY_CAP, shared with detections) for an alert; false when the hour's
- * cap is used up. `signature` must be unique per alert: dedupe is the alert engine's own (platform_alerts).
+ * Claim one record of a share's hour (ALERTS_HOURLY) for an alert. A job's first two messages of the hour may go past it,
+ * as far as an app can have jobs: that it failed and that it recovered, however many others did. "ok"; "last" when it is the SUBJECT_HOURLY-th
+ * about this job or uptime check in the hour; "quiet" when those are used up; "full" when the share is. `unique` tells
+ * two alerts of one subject apart: dedupe is the alert engine's own (platform_alerts).
  */
-export async function claimAlertSend(db: D1Like, projectId: string, signature: string, now: Date): Promise<boolean> {
-  const got = await db.prepare(CLAIM).bind(projectId, `alert\t${signature}`.slice(0, 300), now.toISOString().slice(0, 13), HOURLY_CAP).first();
-  return !!got;
+export async function claimAlertSend(db: D1Like, projectId: string, share: AlertShare, subject: string, unique: string, now: Date): Promise<"ok" | "last" | "quiet" | "full"> {
+  const hour = now.toISOString().slice(0, 13);
+  const of = `alert:${share}\t`;
+  const about = `${of}${subject}`.slice(0, 200) + "\t";
+  let n = 0;
+  if (share !== "error") {
+    n = Number((await db.prepare("SELECT COUNT(*) AS n FROM forward_log WHERE project_id = ?1 AND hour = ?2 AND substr(signature, 1, length(?3)) = ?3").bind(projectId, hour, about).first<{ n: number }>())?.n) || 0;
+    if (n >= SUBJECT_HOURLY) return "quiet";
+  }
+  const most = share === "job" && n < 2 ? ALERTS_HOURLY + 2 * JOBS_MAX : ALERTS_HOURLY;
+  const got = await db.prepare(CLAIM_ALERT).bind(projectId, `${about}${unique}`.slice(0, 300), hour, most, of).first();
+  return !got ? "full" : n === SUBJECT_HOURLY - 1 ? "last" : "ok";
+}
+
+/** Says on the app's Slack and webhook destinations that a share's hour is used up, where a failed send is said. Never throws. */
+export async function noteHeldBack(db: D1Like, projectId: string, share: AlertShare, now: Date): Promise<void> {
+  const what = { error: "error", job: "job", newjob: "new job", uptime: "uptime" }[share];
+  await db
+    .prepare("UPDATE integrations SET last_error = ?1 WHERE project_id = ?2 AND enabled = 1 AND kind IN ('slack', 'webhook')")
+    .bind(`held back: an app's ${what} alerts are ${ALERTS_HOURLY} an hour at most (${now.toISOString().slice(0, 16).replace("T", " ")} UTC)`, projectId)
+    .run()
+    .catch(() => undefined);
 }
 
 /** Send one alert to one stored destination and record the outcome on its row. Returns the error text, or null on success. */

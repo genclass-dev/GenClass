@@ -6,8 +6,8 @@
 // - A worker thread makes the request. `sendSync`: the main thread waits with Atomics.wait for at most `waitMs`, then
 //   goes on whatever happened. `sendDetached`: nothing waits; the answer comes back as a message if the process is
 //   still running.
-// - The worker prints nothing (its stdout and stderr are not piped to the process's), runs no preload
-//   (`execArgv: []`), and is unref'd, so it never keeps the process alive.
+// - The worker prints nothing (its stdout and stderr are not piped to the process's), runs no preload (`execArgv: []`,
+//   and NODE_OPTIONS without the options that name one), and is unref'd, so it never keeps the process alive.
 // - Never throws: any failure is `false` (or status 0).
 
 import { Worker } from "node:worker_threads";
@@ -29,6 +29,26 @@ try {
 } catch { done(2, 0, null); }
 `;
 
+/** Options that make Node run a file of the app's before anything else, with their value after a space or a "=". */
+const PRELOAD = /^(?:-r|--require|--import|--loader|--experimental-loader)(=|$)/;
+
+/**
+ * NODE_OPTIONS without what loads the app's own files: a worker reads the variable again, and the app's
+ * instrumentation file would run a second time while the process ends. The rest stays (a proxy or DNS option decides
+ * whether the report arrives). With quotes or escapes in it, nothing is kept: its words cannot be told apart simply.
+ */
+export function withoutPreloads(options: string | undefined): string {
+  if (!options || /["'\\]/.test(options)) return "";
+  const out: string[] = [];
+  const words = options.split(/\s+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    const m = PRELOAD.exec(words[i]!);
+    if (!m) out.push(words[i]!);
+    else if (!m[1]) i++; // its value is the next word
+  }
+  return out.join(" ");
+}
+
 function start(url: string, headers: Record<string, string>, body: Uint8Array | string, ms: number, reply: boolean): { worker: Worker; flag: Int32Array } {
   const shared = new SharedArrayBuffer(4);
   const flag = new Int32Array(shared);
@@ -38,6 +58,7 @@ function start(url: string, headers: Record<string, string>, body: Uint8Array | 
     stdout: true,
     stderr: true,
     execArgv: [],
+    ...(process.env.NODE_OPTIONS ? { env: { ...process.env, NODE_OPTIONS: withoutPreloads(process.env.NODE_OPTIONS) } } : {}),
   });
   return { worker, flag };
 }

@@ -5,7 +5,8 @@
 // - Read-only on the page and the runtime (AGENTS.md rules 1 to 3): passive listeners, no preventDefault, no DOM
 //   writes, in every mode. It never calls rt.user, rt.emit or rt.op and never writes to the event log; nothing it
 //   computes reaches a situation, a fact, the gate or the model. It reads route changes from `nav` events
-//   (rt.on("event")) and location.pathname, and queues its own telemetry events (TelemetryClient.push).
+//   (rt.on("event")) and location.pathname, and queues its own telemetry events (TelemetryClient.push); stop()
+//   removes those not sent yet from the client's queue.
 // - Counts per page view, sent as `interactions` events whose counts are deltas since the view's previous event:
 //   page views, engaged time, scroll milestones, and clicks, rage clicks and dead clicks per element key. Never element
 //   text, input values, coordinates, the order or timing of clicks, the query string or a visitor id.
@@ -851,10 +852,14 @@ export function startAnalytics(rt: RuntimeImpl, t: TelemetryClient, ignored: (e:
   rt.addTeardown(off);
   return {
     stop() {
-      // consent withdrawn: nothing more is recorded, the counts not sent yet are dropped and the visit flag removed
+      // consent withdrawn: nothing more is recorded, the counts not sent yet are dropped (also this chunk's events
+      // still in telemetry's queue: no method on the first-load client for it, the queue is filtered in place) and
+      // the visit flag removed
       view = 0;
       off();
       store(null);
+      const q = (t as unknown as { queue?: { t?: unknown }[] }).queue;
+      if (q) for (let i = q.length; i--; ) if (q[i].t === "interactions") q.splice(i, 1);
     },
   };
 }

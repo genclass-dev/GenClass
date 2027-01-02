@@ -32,8 +32,9 @@ sample dashboard's secret, `sample`, answers `{ "sample": true }` for every reso
 reads. A `link` or `trace` field in an answer read this way holds the secret.
 
 **The `genclass` command.** The command's own session (a bearer token), never the browser's (403 "this is for the
-genclass command"). The session must have been approved on or after `CLI_PLATFORM_FROM` (2026-12-06T00:00:00.000Z),
-when the approval page began to list these reads and changes; an older one gets 403 with `"reauth": true` and is asked
+genclass command"). The session must have been approved on or after `CLI_PLATFORM_FROM` (a setting in
+`wrangler.toml`, the time the approval page began to list these reads and changes; while it is empty no terminal gets
+in, 403); an older one gets 403 with `"reauth": true` and is asked
 to sign in again (AGENTS.md rule 12). The app is `?app=<id>` (`?id=<id>` works too). An app the session cannot read
 (missing, deleted or another account's, never told apart) is 404 with `"code": "app_not_found"`. It runs the browser
 route's own code, so the app check, the plan's rules and the limits are the same; changes are the owner's here too
@@ -74,8 +75,8 @@ What is happening, what is breaking, what caused it, what was resolved, what nee
   that are new in 24 hours, back after a resolve in 7 days, or not caught by the app with an event in 7 days (by
   impact), then the measured regressions. An item is `{ kind, id, slug?, title, detail, since, link, why?, impact?,
   culprit?, check? }`; `kind` is `uptime`, `job`, `issue` or `check`.
-- `cause` has one entry per listed issue: where it is raised, its newest sample's trace and that trace's first
-  measured finding (`type: "check"`), or `null`.
+- `cause` has one entry per listed issue: where it is raised, its newest sample's trace and the first failed
+  step measured in that trace (`type: "check"`, `kind: "failed-span"`), or `null`.
 - `fixed` holds what was resolved. `resolved7d` counts the issues resolved in the last 7 days that are still
   resolved; of them, `resolvedByPerson7d` counts the ones a person marked resolved (`resolvedBy: "user"`) and
   `closedQuiet7d` the ones closed by the daily sweep after 14 days without an event (`resolvedBy: "auto"`). All three
@@ -130,7 +131,8 @@ trace (32 hex) with up to 3 traces linked to it, as a tree in start order. Each 
 
 `{ "speed": { "days", "device", "from", "to", "routes": [ { "route", "samples", "vitals": [ vital ] } ] } }`. A
 vital: `name`, `unit`, `p75`, `rating` (`good`, `needs-improvement`, `poor`, or `null` for a measurement without
-standard thresholds), `samples`, `trend`, `causes` (at most 3), `parts`, `dominant`. Only measurements with at least
+standard thresholds), `samples`, `trend` (`null` for a change that chance alone could make), `causes` (at most 3),
+`parts`, `dominant`. Only measurements with at least
 20 samples are listed; at most 50 routes, the busiest first.
 
 ### slow
@@ -138,15 +140,16 @@ standard thresholds), `samples`, `trend`, `causes` (at most 3), `parts`, `domina
 `?scope=server|browser` (default `server`), `&days` (1 to 366, default 7).
 
 `{ "slow": { "scope", "days", "from", "to", "routes": [ { "key", "service", "route", "p50", "p75", "p95", "count", "errorRate", "previous", "changePct" } ] } }`,
-the slowest p75 first, at most 100.
+the slowest p75 first, at most 100. `count` and `errorRate` are of the requests the SDKs sent: a sample of the ordinary
+ones, and every one that failed or was slow. `changePct` is null for a change that chance alone could make.
 
 ### regressions
 
 `?days` (1 to 366, default 30).
 
 `{ "regressions": [ { "kind": "check", "scope", "key", "name"?, "route"?, "device"?, "release", "previous", "before", "after", "changePct", "samples" } ] }`:
-what got slower with the newest release, each release with at least 50 samples on the key; the largest change
-first, at most 100. A measured check, never a model's finding.
+what got slower with the newest release, each release with at least 100 samples on the key and by more than chance
+makes (4 standard errors); the largest change first, at most 100. A measured check, never a model's finding.
 
 ### logs
 
@@ -155,8 +158,9 @@ first, at most 100. A measured check, never a model's finding.
 nothing), `&service`, `&search` (a plain substring, its first 80 characters), `&cursor` (the `next` of the page
 before), `&limit` (1 to 500, default 100).
 
-`{ "lines": [ { "ts", "seq", "level", "body", "attrs"?, "traceId"?, "spanId"?, "service"?, "release"?, "environment"? } ], "next" }`,
-newest first. `next` is `null` on the last page. A filter on the lines themselves reads a bounded number of lines per
+`{ "lines": [ { "ts", "seq", "level", "body", "attrs"?, "traceId"?, "spanId"?, "service"?, "release"?, "environment"? } ], "next", "usage" }`,
+newest first. `next` is `null` on the last page. `usage`: `{ "day", "used", "dropped", "quota" }`, today's lines (UTC) kept
+and left out by the daily quota. A filter on the lines themselves reads a bounded number of lines per
 call, so a page can hold fewer than `limit` and still have a `next`.
 
 ### logs/counts
@@ -170,7 +174,8 @@ oldest first, every hour listed, at most 744.
 
 `?since` (default 7 days ago).
 
-`{ "metrics": [ { "name", "type", "unit", "tagKeys", "series", "last", "lastTs" } ] }`, by name, at most 500.
+`{ "metrics": [ { "name", "type", "unit", "tagKeys", "series", "last", "lastTs" } ], "usage" }`, by name, at most 500.
+`usage`: `{ "day", "series", "kept", "dropped", "seriesMax" }`, today's points (UTC) kept and left out by the series limit.
 
 ### metrics/&lt;name&gt;
 
@@ -242,7 +247,8 @@ refuses first, too large, not an envelope or over the limit per address, is not;
 - Every read needs a plan with a dashboard. Without one the answer is the stats route's: 402 with
   `{ "ok": false, "error", "locked": true, "upgrade_url" }` through the browser and the command (with
   `"needs_plan": true` when the app is past the apps the plan covers), and `{ "ok": false, "error", "locked": true }`
-  through a private link. Changes in the browser and the command are held back the same way.
+  through a private link. Changes in the browser and the command are held back the same way, but for two:
+  the owner may always delete an uptime check and a source map.
 - Issue lists and issues need the `problems` entitlement, as the dashboard's errors list does. Without it `issues`
   answers an empty list with its `counts`, `overview` lists no issue in `breaking`, `cause` or `fixed.resolved`, and
   both carry `locked.problems`: `{ "plan", "upgrade_url", "trial_days", "price" }`, the first plan that has them.

@@ -28,7 +28,8 @@ CommonJS builds.
 - **Tracing** from Node's diagnostics channels, with no module patched: server spans for inbound requests (Express
   route templates, `setRoute` for anything else, an incoming `traceparent` continued), client spans for `fetch` and
   `http.request` with a `traceparent` header for hosts `propagateTo` allows (private names by default),
-  `Server-Timing: traceparent;desc="..."` on responses, `withSpan`, `startSpan`, and `instrumentDb` for pg, mysql2
+  `Server-Timing: traceparent;desc="..."` on responses (added as the headers are written, to whatever form the app
+  gives `writeHead`; every other header arrives unchanged, each `Set-Cookie` included), `withSpan`, `startSpan`, and `instrumentDb` for pg, mysql2
   and clients of that shape (statements sent without their literals). `tracesSampleRate` 0.2; a trace with an error
   or a server span of 1 s or more is always sent.
 - **Logs** (`logger.debug/info/warn/error` with trace ids; `captureConsole` for `console.warn` and `console.error`),
@@ -58,7 +59,9 @@ CommonJS builds.
   already ran a `node:http` server, with the SDK's defaults, 68.4 MB and 88.1 MB (58.4 to 59.1 MB before); in such a
   process that had also made 26 `fetch` calls of its own, 86.5 MB and 89.3 MB (82.3 to 82.5 MB before). Only the
   worker thread of a report sent as the process ends, or of one kept on disk, still uses `fetch`.
-- **Ending**: a process that ends by itself sends what is held from a worker thread, waiting at most `crashFlushMs`,
-  else it goes to the spool; reports kept from an earlier start are sent from a worker that does not hold a short
+- **Ending**: a process that ends by itself sends what is held once, at `exit`, from a worker thread, waiting at most
+  `crashFlushMs`, else it goes to the spool. Nothing is started at `beforeExit`, so an app that logs in its own
+  `beforeExit` listener ends as it does without the SDK. The worker does not run a preload named in `NODE_OPTIONS`;
+  reports kept from an earlier start are sent from a worker that does not hold a short
   script. The spool directory is used only when it is the user's own and writable by no one else; links in it are
   never read.

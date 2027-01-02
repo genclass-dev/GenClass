@@ -45,12 +45,14 @@ function page(html: string): { body: string; script: string } {
  * mode, the Connect dialog's project list). `opts` as dashboardPage takes them: with `account` the account-mode page
  * (/account/apps/<id>: the Connect dialog's ways in, the period controls in #period, no #ptok or #snips).
  */
-async function render(stats: Stats, opts: DashboardOptions = {}, o: { url?: string; copied?: string[]; glance?: Glance; sample?: Stats } = {}) {
+async function render(stats: Stats, opts: DashboardOptions = {}, o: { url?: string; copied?: string[]; glance?: Glance; sample?: Stats; saved?: string } = {}) {
   const html = dashboardPage("NONCE", { name: stats.name, token: stats.token, created: stats.created, lastEvent: stats.lastEvent }, opts);
   const { body, script } = page(html);
   const win = new Window({ url: o.url ?? (opts.account ? `https://genclass.dev/account/apps/${opts.id}` : "https://genclass.dev/dashboard/sample") });
   const doc = win.document;
   doc.body.innerHTML = body;
+  // the period picked last time, as the page keeps it
+  if (o.saved) win.localStorage.setItem("gc.dash.range", o.saved);
   const urls: string[] = [], writes: string[] = [];
   const fetch = async (u: string, init?: { method?: string }) => {
     urls.push(u);
@@ -258,6 +260,37 @@ describe("dashboard page: account mode (/account/apps/<id>) with live stats", ()
     await r.close();
   });
 
+  it("the period picked last time is the one it opens on, every period the plan has; one the plan has not is left", async () => {
+    const ranges = ["24h", "7d", "30d", "90d", "180d"] as const;
+    for (const saved of ranges) {
+      const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", ranges: [...ranges] }, { saved });
+      expect(r.doc.querySelector('.seg button[aria-pressed="true"]')!.getAttribute("data-r")).toBe(saved);
+      expect(r.urls.some((u) => u.includes(`range=${saved}`)), saved).toBe(true);
+      await r.close();
+    }
+    const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", ranges: [...ranges] }, { saved: "1y" });
+    expect(r.doc.querySelector('.seg button[aria-pressed="true"]')!.getAttribute("data-r")).toBe("7d");
+    await r.close();
+  });
+
+  it("while the app waits it looks like Get started: the painting, the steps, the glass card; no tour opens over it (the owner, 2026-12-29)", async () => {
+    const st = { ...sampleStats("7d", NOW), lastEvent: null };
+    const r = await render(st, { account, id: "0123456789abcdef", firstEvent: null });
+    expect(r.doc.querySelector("#main.gl-main > .gl-bg")).not.toBeNull();
+    expect([...r.doc.querySelectorAll("#nodata .wz-rail li")].map((l) => l.className)).toEqual(["done", "now", "todo"]);
+    expect(r.doc.querySelector("#nodata .wz.gl #wz-prompt")).not.toBeNull();
+    // glass is the setup's alone: no menu label or anything else of the frame carries its class
+    expect([...r.doc.querySelectorAll(".gl")].filter((n) => !n.closest("#nodata")).map((n) => n.outerHTML)).toEqual([]);
+    await r.close();
+    // an app with data: none of it, and the tour as before
+    const live = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef" });
+    expect(live.doc.querySelector(".gl-bg, .gl, .wz-rail, .nd-sub")).toBeNull();
+    await live.close();
+    const html = (lastEvent: string | null) => dashboardPage("n", { name: "Shop", token: "gc_TestToken0123456789abc", created: "", lastEvent }, { account, id: "0123456789abcdef" });
+    expect(html(null)).not.toContain("data-tour-auto=");
+    expect(html(NOW.toISOString())).toContain(' data-tour-auto="dashboard"');
+  });
+
   it("while the app waits for its first event: Getting started shows, the period controls and stats stay hidden, nothing throws", async () => {
     const st = { ...sampleStats("7d", NOW), lastEvent: null };
     const r = await render(st, { account, id: "0123456789abcdef", firstEvent: null });
@@ -294,6 +327,15 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     const links = (sel: string) => [...doc.querySelectorAll(sel)].map((a) => [words(a), a.getAttribute("href")]);
     return { doc, words, links, close: () => win.happyDOM.close() };
   }
+
+  it("on the Apps page, whose own menu has the plans, the words people type for them still find that one entry", () => {
+    const { doc, close } = parse(accountPage("n", view));
+    const plans = [...doc.querySelectorAll('#m-cmd a[href="/account/billing"]')];
+    expect(plans).toHaveLength(1);
+    const words = `${plans[0]!.textContent} ${plans[0]!.getAttribute("data-also")}`.toLowerCase();
+    for (const typed of ["price", "pricing", "refund", "cancel"]) expect(words).toContain(typed);
+    close();
+  });
 
   it("signed in: the brand, the workspace switcher, Get started, Home, the page's own menu, the plan card, Documentation and Help (no app list)", async () => {
     const { doc, words, links, close } = parse(accountPage("n", view));
@@ -368,10 +410,9 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
       note: "1 of 3 apps",
       action: { label: "Plans and billing", href: "/account/billing", primary: false },
       steps: [
-        { key: "account", done: true },
+        { key: "app", done: true },
         { key: "runtime", done: true },
         { key: "dashboard", done: false },
-        { key: "plan", done: true },
       ],
     });
     const r = await render(sampleStats("7d", NOW), { account: acct, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true }, { glance });
@@ -389,7 +430,7 @@ describe("the frame (src/studio.ts, 2026-11-24): a full-height sidebar; the head
     expect(r.text("#sbp-p")).toBe("1 of 3 apps");
     const a = r.doc.getElementById("sbp-a")!;
     expect([a.textContent, a.getAttribute("href"), a.className]).toEqual(["Plans and billing", "/account/billing", "btn sm ghost"]);
-    expect(r.text("#gs-n")).toBe("3/4");
+    expect(r.text("#gs-n")).toBe("2/3");
     expect(r.doc.getElementById("gs-n")!.classList.contains("done")).toBe(false);
     await r.close();
   });
@@ -485,11 +526,11 @@ function glanceOf(over: Partial<Glance> = {}): Glance {
       { key: "workflow", title: "Test workflow", state: "auto", detail: "the command adds it when your app has Playwright tests", link: null },
       { key: "github", title: "GitHub App", state: "auto", detail: "comments on a pull request when a page ends up wrong", link: null },
       { key: "agent", title: "Coding agent", state: "auto", detail: "the command adds GenClass's tools to Claude Code, Cursor and others in your project", link: null },
-      { key: "plan", title: "Solo Dev", state: "later", detail: "$25 / month, 7 days free, after the setup", link: { label: "Start 7-day free trial", href: "/account/billing?plan=pro&start=1" } },
+      { key: "plan", title: "Solo Dev", state: "later", detail: "$250 / year or $25 / month, 7 days free, after the setup", link: { label: "Start 7-day free trial", href: "/account/billing?plan=pro&start=1" } },
       { key: "suggestions", title: "Suggestions", state: "later", detail: "npx genclass suggest: what your app is missing, most important first", link: null },
     ],
     first: null,
-    sold: { name: "Solo Dev", price: "$25 / month", days: 3, start: "/account/billing?plan=pro&start=1" },
+    sold: { name: "Solo Dev", price: "$250 / year or $25 / month", days: 3, start: "/account/billing?plan=pro&start=1" },
     ...over,
   };
 }
@@ -837,7 +878,7 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     const { doc, text, hidden, close } = await render(st);
     expect(hidden("prolock")).toBe(false);
     expect(text("#prolock b")).toBe("Free shows the totals");
-    expect(text("#prolockmsg")).toBe("Every problem, the pages it happens on, what GenClass did about it and a fix prompt for your coding agent come with Solo Dev. 7 days free, then $25 / month. Cancel any time.");
+    expect(text("#prolockmsg")).toBe("Every problem, the pages it happens on, what GenClass did about it and a fix prompt for your coding agent come with Solo Dev. 7 days free, then $250 / year or $25 / month. Cancel any time.");
     expect(doc.getElementById("prolocka")!.getAttribute("href")).toBe("https://genclass.dev/account/billing?project=p1");
     expect(text("#prolocka")).toBe("Start your 7-day free trial");
     // the lists give way to the banner, so an empty list never reads as "no problems"
@@ -921,9 +962,12 @@ describe("dashboard page: interaction analytics (docs/runtime/ANALYTICS.md secti
     await close();
   });
 
-  it("the copied prompt: install @beta, analytics on with this app's token in each kind of config, consent, dev server, where to look", () => {
+  it("the copied prompt: install the newest release, analytics on with this app's token in each kind of config, consent, dev server, where to look", () => {
     const p = analyticsPrompt("gc_TestToken0123456789abc", "this app's GenClass dashboard, under Visitors (https://genclass.dev/account/apps/0123456789abcdef#visits)");
     expect(p).toContain(`npm install ${RUNTIME_PKG}`);
+    // npm's beta tag stays on an older runtime than latest: a prompt that says "beta" would install that one
+    expect(p).toContain("to the newest release with");
+    expect(p).not.toMatch(/beta/i);
     expect(p).toContain("0.2.x has no analytics");
     expect(p).toContain(`npx ${RUNTIME_PKG} init`);
     expect(p).toContain('GenClass.init({ token: "gc_TestToken0123456789abc", analytics: true })');
@@ -1183,10 +1227,33 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     await p.close();
   });
 
+  it("the command menu finds setup, privacy, plans and help from any page, by the words people type", async () => {
+    const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
+    const box = r.doc.getElementById("m-cmd")!, q = box.querySelector("input")! as unknown as HTMLInputElement;
+    const found = (typed: string) => {
+      q.value = typed;
+      q.dispatchEvent(new (r.doc.defaultView as unknown as { Event: typeof Event }).Event("input", { bubbles: true }));
+      return [...box.querySelectorAll("li:not(.grp):not(.hidden) a")].map((a) => a.getAttribute("href"));
+    };
+    expect(found("install")).toContain("https://genclass.dev/docs#start");
+    expect(found("localhost")).toContain("https://genclass.dev/docs#localhost");
+    expect(found("privacy")).toEqual(expect.arrayContaining(["https://genclass.dev/docs/telemetry", "https://genclass.dev/privacy"]));
+    expect(found("gdpr")).toContain("https://genclass.dev/privacy");
+    expect(found("billing")).toContain("/account/billing");
+    expect(found("support")).toContain("https://genclass.dev/help");
+    expect(found("zzqx")).toEqual([]);
+    await r.close();
+    // a private link has no account: the plans are not offered there
+    const p = await render(sampleStats("7d", NOW));
+    expect(p.doc.querySelector('#m-cmd a[href="/account/billing"]')).toBeNull();
+    expect(p.doc.querySelector('#m-cmd a[href="https://genclass.dev/help"]')).not.toBeNull();
+    await p.close();
+  });
+
   it("the rail in Studio's order; its links switch views, with the view's title and its product menu", async () => {
     const r = await render(sampleStats("7d", NOW), { account, id: "0123456789abcdef", firstEvent: "2026-10-12T09:00:00.000Z", runtimeReady: true });
     expect([...r.doc.querySelectorAll(".snav a .lbl")].map((x) => x.textContent)).toEqual(
-      ["Project overview", "Inbox", "Issues", "Traces", "Performance", "Logs", "Metrics", "Jobs and uptime", "Releases", "Live Watch", "Recordings", "Heatmap", "Problems", "Pages", "Actions", "Cyber Safe", "Visitors", "Health", "MCP", "Closed loop", "Source maps", "Sentry", "Project Settings"],
+      ["Project overview", "Live Watch", "Recordings", "Heatmap", "Problems", "Pages", "Actions", "Cyber Safe", "Visitors", "Health", "MCP", "Closed loop", "Project Settings"],
     );
     const vh = (sel: string) => r.doc.querySelector(sel)!.classList.contains("vh");
     // the overview first: the name, its parts; no product menu
@@ -1289,7 +1356,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(g).toContain(`const rt = GenClass.init({ token: "${t}", autoState: true, mode: "heal", visual: { on: true, fix: true }, watch: true });`);
     expect(g).toContain(`<script src="${CDN_SCRIPT}" data-token="${t}" data-mode="heal" data-visual="fix" data-watch="on" data-devtools></script>`);
     expect(g).toContain(`npx ${RUNTIME_PKG} init --token ${t} --mode heal --yes does steps 1 and 2`);
-    expect(g).toContain("3. Mode heal, as chosen on the dashboard: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, merges or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos.");
+    expect(g).toContain("3. Mode heal, as chosen on the dashboard: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, ignores an accidental second press or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos.");
     // the mode is an option the script tag carries: no GENCLASS_CONFIG line, and no aggressiveness anywhere
     expect(g).not.toContain("GENCLASS_CONFIG");
     expect(g).not.toContain("aggressiveness");
@@ -1303,7 +1370,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     expect(gd).toContain(`const rt = GenClass.init({ token: "${t}", autoState: true, mode: "guard", visual: { on: true, fix: true }, watch: true });`);
     expect(gd).toContain(`<script src="${CDN_SCRIPT}" data-token="${t}" data-mode="guard" data-visual="fix" data-watch="on" data-devtools="local"></script>`);
     expect(gd).toContain(`npx ${RUNTIME_PKG} init --token ${t} --mode guard --yes does steps 1 and 2`);
-    expect(gd).toContain("3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response or fixes a CSS bug on the page) and never changes a response.");
+    expect(gd).toContain("3. Mode guard, as chosen on the dashboard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page).");
     // neither is observe, with no mode flag; heal only with guard
     expect(installPrompt(t)).toContain("3. Mode observe, as chosen on the dashboard: GenClass reports and never changes what the app does.");
     expect(installPrompt(t)).not.toContain("--mode");
@@ -1573,7 +1640,7 @@ describe("dashboard page: the Supabase Studio frame (src/studio.ts): header, rai
     // the banner says what Free has, and the trial
     expect(r.hidden("prolock")).toBe(false);
     expect(r.text("#prolockt")).toBe("Free shows the problems. Solo Dev shows how to fix them");
-    expect(r.text("#prolockmsg")).toBe("How to fix each one, with a prompt for your coding agent, comes with Solo Dev. 7 days free, then $25 / month. Cancel any time.");
+    expect(r.text("#prolockmsg")).toBe("How to fix each one, with a prompt for your coding agent, comes with Solo Dev. 7 days free, then $250 / year or $25 / month. Cancel any time.");
     expect(r.doc.getElementById("advisor")!.getAttribute("data-tour")).toBe("60|To fix|The problems to look at first: what stops visitors comes before what only looks wrong.");
     // Copy as Markdown: the problems, their meaning and pages, no Fix: line
     (r.doc.getElementById("mdcopy") as unknown as HTMLElement).click();
@@ -1822,7 +1889,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     expect(p.indexOf('import "@genclass/runtime/discover"')).toBeLessThan(p.indexOf('import { GenClass } from "@genclass/runtime"'));
     // the diagnostics stay on, and the public files come from jsDelivr unless the app serves them; the prompt says so
     expect(p).toContain(
-      "with GenClass's anonymous diagnostics on (the default: its decisions and counts go to genclass.dev from public hosts, never from local ones); the browser downloads its model and onnxruntime-web, public files, from cdn.jsdelivr.net",
+      "with GenClass's anonymous diagnostics on (the default: its decisions and counts go to genclass.dev from public hosts, never from local ones); its model, GenClass 1, is part of the package and runs in the page",
     );
     expect(p).toContain(`<script src="${CDN_SCRIPT}" data-devtools="local"></script>`);
     expect(p).toContain(`npx ${RUNTIME_PKG} init --yes does steps 1 and 2`);
@@ -1835,7 +1902,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     expect(h).toContain(`npx ${RUNTIME_PKG} init --mode heal --yes does steps 1 and 2`);
     expect(h).toContain('and adds step 3\'s dev-only overlay; the handle is then GenClass.runtime; add visual: { on: true, fix: true } to the option file it writes (data-visual="fix" on the tag it writes; Astro gets a <meta name="genclass"> line instead: add visual=fix to its content).)');
     expect(h).toContain(
-      "3. Mode heal, as chosen: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, merges or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos. In development builds also mount the devtools overlay",
+      "3. Mode heal, as chosen: when GenClass is sure, it acts with minimal steps that it logs: it drops a stale response, ignores an accidental second press or blocks a duplicate submit, fixes a CSS bug on the page, retries a failed request or serves its cached answer, hedges a slow call, and rolls back a bad write or asks your store to resync; discards and rollbacks can be undone, and a breaker steps the mode down after repeated undos. In development builds also mount the devtools overlay",
     );
     expect(h.split("\n").length).toBe(p.split("\n").length);
     // nothing turns the diagnostics off, and no aggressiveness or GENCLASS_CONFIG line is left
@@ -1857,7 +1924,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     expect(p).toContain("In your next conversation, reload a dev page and genclass_status lists it.");
     // discovery covers React state, Redux through its DevTools hooks and Zustand with devtools; the prompt says so
     expect(p).toContain("Zustand stores made with the devtools middleware are found automatically");
-    expect(p).toContain("(about 13 MB, 18 MB on WebGPU devices, then cached)");
+    expect(p).toContain("its model, GenClass 1, is part of the package");
     // nothing that needs an account, a token to paste or the hosted dashboard
     expect(p).not.toMatch(/token: "|data-token|--token|gc_[A-Za-z0-9]/);
     expect(p).not.toContain("GENCLASS_DASHBOARD=");
@@ -1886,7 +1953,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     // --no-telemetry means no token: init creates no project
     expect(p).toContain(`npx ${RUNTIME_PKG} init --no-telemetry --mode heal --yes does steps 1 and 2`);
     // no data is sent, but the public files still come from jsDelivr unless the app serves them; the prompt says so
-    expect(p).toContain("with GenClass's anonymous diagnostics off (telemetry: false), so it sends no data anywhere; the browser still downloads its model and onnxruntime-web, public files, from cdn.jsdelivr.net");
+    expect(p).toContain("with GenClass's anonymous diagnostics off (telemetry: false), so it sends no data anywhere; its model, GenClass 1, is part of the package and runs in the page");
     expect(p).not.toContain("sends nothing anywhere");
     expect(p).toContain("3. Mode heal, as chosen: when GenClass is sure");
     expect(p).toMatch(/\n8\. Tell me what you changed, that the app sets no GenClass token and has telemetry off, what it downloads from outside this network, and that a new conversation with you has the GenClass tools\./);
@@ -1920,7 +1987,7 @@ describe("/start/open-source: the open-source parts with no account; observe (20
     expect(g).toContain(`<script src="${CDN_SCRIPT}" data-mode="guard" data-visual="fix" data-devtools="local"></script>`);
     expect(g).toContain(`npx ${RUNTIME_PKG} init --mode guard --yes does steps 1 and 2`);
     expect(g).toContain('; add visual: { on: true, fix: true } to the option file it writes (data-visual="fix" on the tag it writes; Astro gets a <meta name="genclass"> line instead: add visual=fix to its content).)');
-    expect(g).toContain("3. Mode guard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response or fixes a CSS bug on the page) and never changes a response. In development builds");
+    expect(g).toContain("3. Mode guard: when GenClass is sure, it acts with minimal, reversible steps (it drops a stale response, ignores an accidental second press or fixes a CSS bug on the page). In development builds");
     expect(p).toContain("the webhook sink sends batched POSTs there instead");
     expect(p).toContain('sinks: [webhook({ url: "<the endpoint>" })], requests: { ignore: ["<the endpoint>"] }');
     expect(p).toContain(`npx ${RUNTIME_PKG} fetch-model public/genclass-model`);
@@ -2107,6 +2174,18 @@ describe("the site the visitor checked names their first app (the owner, 2026-11
       expect((doc.querySelector("#namehint") as unknown as { hidden: boolean }).hidden).toBe(true);
       close();
     }
+  });
+
+  it("Get started step 2: an app name with quotes and markup stays text in the Copy buttons' labels (no injected element)", () => {
+    const name = '"><meta http-equiv=refresh content=0;url=//evil.tld>';
+    const g = glanceOf({ first: { id: shop.id, name, token: "gc_TestToken0123456789abc", live: false }, steps: [{ key: "account", done: true }, { key: "runtime", done: false }, { key: "dashboard", done: false }, { key: "plan", done: false }] });
+    const html = getStartedPage("n", { account, projects: [{ id: shop.id, name }], glance: g, command: "npx genclass init gc_TestToken0123456789abc" });
+    expect(html).not.toContain("<meta http-equiv=refresh");
+    const { doc, close } = run(html, undefined);
+    expect(doc.querySelector("meta")).toBeNull();
+    const labels = [...doc.querySelectorAll(".wz-copy")].map((b) => b.getAttribute("aria-label"));
+    expect(labels).toEqual([`Copy the command that connects ${name}`, `Copy the script tag for ${name}`]);
+    close();
   });
 
   it("Get started with an app already: no site script on the page", () => {

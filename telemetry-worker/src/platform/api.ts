@@ -50,8 +50,8 @@ import { countryOf, hasDashboard, hasProblems, problemsLock, projectAccess, type
 import { SAMPLE_SECRET } from "../sample.js";
 import { forgetMonitorAlerts } from "./alert-rows.js";
 import { backfillFromErrors, countsFor, getIssue, ISSUE_STATUSES, LIST_MAX as ISSUES_LIST_MAX, listIssues, setIssueStatus, type IssueStatus, type IssueSummary } from "./issues.js";
-import { LOG_LIST_MAX, logCounts, queryLogs } from "./logs.js";
-import { listMetrics, queryMetric } from "./metrics.js";
+import { LOG_LIST_MAX, LOG_QUOTA, logCounts, logUsage, queryLogs } from "./logs.js";
+import { listMetrics, METRIC_SERIES_CAP, metricUsage, queryMetric } from "./metrics.js";
 import { deleteMonitor, getMonitor, listMonitors, upsertUptime, type MonitorView } from "./monitors.js";
 import { DAYS_MAX, pageSpeed, regressions, slowRoutes, type PerfRegression } from "./perf.js";
 import { listReleases, markDeploy } from "./releases.js";
@@ -172,6 +172,14 @@ async function change(w: Way, act: (access: Access | null) => Promise<Response>)
   const access = await w.access();
   if (!hasDashboard(access)) return w.locked(access);
   return act(access);
+}
+
+/**
+ * A delete: allowed for this request, on any plan. What GenClass goes on doing (an uptime check asks the app's site for
+ * as long as it exists) or keeping for an app whose plan has no dashboard can always be stopped by its owner.
+ */
+async function remove(w: Way, act: () => Promise<Response>): Promise<Response> {
+  return w.deny ?? act();
 }
 
 /** What an issue list or issue says on a plan without the `problems` entitlement: which plan has them. */
@@ -336,7 +344,8 @@ async function logs(w: Way): Promise<Response> {
     ...(q.get("search") ? { search: q.get("search")! } : {}),
     ...(q.get("cursor") ? { before: q.get("cursor")! } : {}),
   };
-  return read(w, () => queryLogs(w.db, w.p.token, query), (page) => json(200, page));
+  // what today's quota left out: an app must be told, or it reads a quiet hour where its lines were dropped
+  return read(w, () => Promise.all([queryLogs(w.db, w.p.token, query), logUsage(w.db, w.p.token, w.now)]), ([page, usage]) => json(200, { ...page, usage: { ...usage, quota: LOG_QUOTA } }));
 }
 
 async function logHours(w: Way): Promise<Response> {
@@ -348,7 +357,7 @@ async function logHours(w: Way): Promise<Response> {
 
 async function metrics(w: Way): Promise<Response> {
   const since = timeParam(w.url.searchParams.get("since")) ?? w.now.getTime() - 7 * DAY_MS;
-  return read(w, () => listMetrics(w.db, w.p.token, { since }), (list) => json(200, { metrics: list }));
+  return read(w, () => Promise.all([listMetrics(w.db, w.p.token, { since }), metricUsage(w.db, w.p.token, w.now)]), ([list, usage]) => json(200, { metrics: list, usage: { ...usage, seriesMax: METRIC_SERIES_CAP } }));
 }
 
 async function metricOne(w: Way, name: string): Promise<Response> {
@@ -387,9 +396,9 @@ async function uptimeSave(w: Way): Promise<Response> {
 
 async function monitorDelete(w: Way, slug: string): Promise<Response> {
   if (!SLUG_RE.test(slug)) return notFound();
-  return change(w, async () => {
+  return remove(w, async () => {
     if (!(await deleteMonitor(w.db, w.p.token, slug))) return notFound();
-    // its alert rows go with it, apart from the monitor's batch: a database without platform_alerts (migration 0059)
+    // its alert rows go with it, apart from the monitor's batch: a database without platform_alerts (migration 0060)
     // still deletes the monitor
     await forgetMonitorAlerts(w.db, w.p.token, slug).catch(() => undefined);
     return json(200, { ok: true });
@@ -434,7 +443,7 @@ async function mapUpload(w: Way): Promise<Response> {
 
 async function mapDelete(w: Way, id: string): Promise<Response> {
   if (!MAP_ID_RE.test(id)) return notFound();
-  return change(w, async () => ((await deleteSourceMap(w.db, w.env.BUCKET, w.p.token, id)) ? json(200, { ok: true }) : notFound()));
+  return remove(w, async () => ((await deleteSourceMap(w.db, w.env.BUCKET, w.p.token, id)) ? json(200, { ok: true }) : notFound()));
 }
 
 // --------------------------------------------------------------------------------------------- the upstream DSN
@@ -486,7 +495,7 @@ export interface BreakingItem {
   check?: "page-speed" | "request-time";
 }
 
-/** What the newest sample of a listed issue points at: where it is raised and its trace's first measured finding. */
+/** What the newest sample of a listed issue points at: where it is raised and where its trace broke. A timing of the trace (a slow call, a repeated query) is never given as the cause of an error. */
 export interface IssueCause {
   issue: string;
   culprit: string;
@@ -621,7 +630,7 @@ async function overview(w: Way): Promise<Response> {
       .slice(0, BREAKING_MAX);
     const ids = await newestTraces(db, t, items.map((i) => i.id)).catch(() => new Map<string, string>());
     const traces = await Promise.all(items.map((i) => (ids.has(i.id) ? getTrace(db, t, ids.get(i.id)!).catch(() => null) : Promise.resolve(null))));
-    const causes = new Map<string, IssueCause>(items.map((i, k) => [i.id, { issue: i.id, culprit: i.culprit ?? "", traceId: ids.get(i.id) ?? null, finding: traces[k]?.findings[0] ?? null }]));
+    const causes = new Map<string, IssueCause>(items.map((i, k) => [i.id, { issue: i.id, culprit: i.culprit ?? "", traceId: ids.get(i.id) ?? null, finding: traces[k]?.findings.find((f) => f.kind === "failed-span") ?? null }]));
     return { counts: rows[1], items, causes, carried };
   };
   const [access, sumRows, issues, monitors, regs, usage] = await Promise.all([
@@ -655,7 +664,7 @@ async function overview(w: Way): Promise<Response> {
   if (problems) items.push(...(issues?.items ?? []));
   for (const r of regs ?? []) items.push(checkItem(w, r));
   const breaking = items.slice(0, BREAKING_MAX);
-  // where each listed issue comes from: its culprit and, when its newest sample has a trace, that trace's first finding
+  // where each listed issue comes from: its culprit and, when its newest sample has a trace, that trace's first failed span
   const cause: IssueCause[] = breaking.filter((b) => b.kind === "issue").map((b) => issues?.causes.get(b.id) ?? { issue: b.id, culprit: b.culprit ?? "", traceId: null, finding: null });
 
   const resolvedRows = ((sumRows?.[4] as { results?: Record<string, unknown>[] } | undefined)?.results ?? []) as Record<string, unknown>[];

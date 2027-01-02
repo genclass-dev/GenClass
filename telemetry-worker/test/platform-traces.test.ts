@@ -1,4 +1,4 @@
-// The trace store and the trace view (src/platform/traces.ts, migration 0053): parts that add up in any order and
+// The trace store and the trace view (src/platform/traces.ts, migration 0054): parts that add up in any order and
 // from any service, the limits of a trace and of a request, the hourly keep rule (the same decision for one trace id
 // in every request and service), linked traces both ways, each measured check with a case that finds it and one that
 // does not, a 1,000-span trace within time bounds, hostile input, the list's filters, retention and round trips.
@@ -23,6 +23,7 @@ import {
   PART_BYTES,
   PARTS_MAX,
   recordSpans,
+  RESERVE_SPANS,
   SPANS_MAX,
   SWEEP_MAX,
   sweepTraces,
@@ -31,7 +32,7 @@ import {
   TRACES_PER_REQUEST,
   traceUsage,
 } from "../src/platform/traces.js";
-import type { TraceFinding } from "../src/platform/traces.js";
+import type { Holds, TraceFinding } from "../src/platform/traces.js";
 import { d1 } from "./d1.js";
 
 const TOK = "gc_tracetracetracetrace01";
@@ -102,13 +103,14 @@ function counting(api: D1Like) {
 }
 
 /** What the keep rule keeps of a request's new traces: the share as the request began, the budget in order. */
-function expectedKept(groups: { id: string; important: boolean }[], used: number, budget: number): string[] {
-  const order = [...groups.filter((g) => g.important), ...groups.filter((g) => !g.important)].slice(0, TRACES_PER_REQUEST);
+function expectedKept(groups: { id: string; holds: Holds }[], used: number, budget: number, minute: number): string[] {
+  const order = (["error", "slow", null] as const).flatMap((h) => groups.filter((g) => g.holds === h)).slice(0, TRACES_PER_REQUEST);
   const out: string[] = [];
   let ahead = 0;
   for (const g of order) {
-    if (!keepsNew(g.id, used, budget, g.important)) continue;
-    if (used + ahead < budget) out.push(g.id);
+    // the share is that of the request's beginning, the room is used up in order
+    if (g.holds === null && !keepsNew(g.id, used, budget, null, minute)) continue;
+    if (keepsNew("", used + ahead, budget, g.holds ?? "slow", minute)) out.push(g.id);
     ahead++;
   }
   return out.sort();
@@ -132,7 +134,7 @@ function checkout(id: string) {
 
 const ROW = "SELECT trace_id, started, ended, ms, name, kind, op, root_ms, root_rank, route, services, spans, errors, parts, dropped, flags FROM traces WHERE token = ? AND trace_id = ?";
 
-describe("traces: storage (migration 0053)", () => {
+describe("traces: storage (migration 0054)", () => {
   it("costs one batch, one row per trace and one part per trace and request, never a row per span", async () => {
     const sql = d1();
     const { db, log } = counting(sql.api);
@@ -232,22 +234,24 @@ describe("traces: limits of a trace and of a request", () => {
     const kids = (n: number) => Array.from({ length: n }, () => S(id, { parentId: root.spanId }));
     expect((await recordSpans(sql.api, TOK, batch([root, ...kids(399)]), NOW)).spans).toBe(400);
     expect((await recordSpans(sql.api, TOK, batch(kids(400)), NOW)).spans).toBe(400);
-    // 200 of these 400 fit: the part holds the first 200, the failed span among them
+    // 175 of these 400 fit (the last RESERVE_SPANS wait for a part with a root): the first 175, the failed span among them
     const third = kids(400);
     third[399] = { ...third[399]!, status: "error", name: "failed child" };
     const out = await recordSpans(sql.api, TOK, batch(third), NOW);
-    expect(out).toEqual({ traces: 1, spans: 200, dropped: 200 });
+    expect(out).toEqual({ traces: 1, spans: 175, dropped: 225 });
     const part = sql.rows("SELECT n, spans FROM trace_parts WHERE trace_id = ? AND part = 3", id)[0]!;
-    expect(part.n).toBe(200);
+    expect(part.n).toBe(175);
     const list = JSON.parse(String(part.spans)) as { n: string; e?: number }[];
-    expect(list).toHaveLength(200);
+    expect(list).toHaveLength(175);
     expect(list[0]).toMatchObject({ n: "failed child", e: 1 });
-    // full: nothing more is stored, no part is added, all is counted
+    // full for it: nothing more is stored, no part is added, all is counted; a root's part takes the last of them
     expect(await recordSpans(sql.api, TOK, batch(kids(50)), NOW)).toEqual({ traces: 0, spans: 0, dropped: 50 });
+    expect(await recordSpans(sql.api, TOK, batch([S(id, { name: "late root", start: T0 + 1 }), ...kids(29)]), NOW)).toEqual({ traces: 1, spans: RESERVE_SPANS, dropped: 5 });
+    expect(await recordSpans(sql.api, TOK, batch([S(id, { name: "later root" })]), NOW)).toEqual({ traces: 0, spans: 0, dropped: 1 });
     const row = sql.rows(ROW, TOK, id)[0]!;
-    expect(row).toMatchObject({ spans: SPANS_MAX, errors: 1, parts: 3, dropped: 250 });
+    expect(row).toMatchObject({ name: "root", spans: SPANS_MAX, errors: 1, parts: 4, dropped: 281 });
     expect(Number(row.flags) & FLAG_CUT).toBe(FLAG_CUT);
-    expect(sql.rows("SELECT SUM(n) AS n, COUNT(*) AS c FROM trace_parts WHERE trace_id = ?", id)[0]).toEqual({ n: SPANS_MAX, c: 3 });
+    expect(sql.rows("SELECT SUM(n) AS n, COUNT(*) AS c FROM trace_parts WHERE trace_id = ?", id)[0]).toEqual({ n: SPANS_MAX, c: 4 });
     expect((await getTrace(sql.api, TOK, id))!.spans).toHaveLength(SPANS_MAX);
   });
 
@@ -319,53 +323,62 @@ describe("traces: limits of a trace and of a request", () => {
 // --------------------------------------------------------------------------------------------- the keep rule
 
 describe("traces: the hourly keep rule", () => {
-  it("keeps every ordinary trace below half the budget, then a share that shrinks by a tenth every twentieth", () => {
+  it("keeps every ordinary trace below half the budget, then a share that shrinks by a fifth every twentieth, to 70%", () => {
     const b = 3000;
-    expect([0, 1499, 1500, 1649, 1650, 2699, 2700, 2849, 2850, 2999, 3000, 5000].map((u) => keepShare(u, b))).toEqual([1, 1, 0.9, 0.9, 0.8, 0.2, 0.1, 0.1, 0, 0, 0, 0]);
+    expect([0, 1499, 1500, 1649, 1650, 1949, 1950, 2099, 2100, 2999, 3000, 5000].map((u) => keepShare(u, b))).toEqual([1, 1, 0.8, 0.8, 0.6, 0.4, 0.2, 0.2, 0, 0, 0, 0]);
     expect(keepShare(0)).toBe(1);
-    expect(keepShare(TRACE_BUDGET / 2)).toBe(0.9);
+    expect(keepShare(TRACE_BUDGET / 2)).toBe(0.8);
     // a budget that is not a number falls back to the default
-    expect(keepShare(1500, Number.NaN)).toBe(0.9);
+    expect(keepShare(1500, Number.NaN)).toBe(0.8);
     expect(keepShare(1, 0)).toBe(1);
   });
 
   it("decides by a hash of the trace id alone, spread evenly", () => {
     const ids = Array.from({ length: 20_000 }, (_, i) => tid(i + 1));
     expect(traceHash(ids[7]!)).toBe(traceHash(ids[7]!));
-    const kept = ids.filter((id) => keepsNew(id, 2400, 3000, false)).length / ids.length; // 80%: share 0.3
-    expect(kept).toBeGreaterThan(0.28);
-    expect(kept).toBeLessThan(0.32);
-    // a trace with an error or a slow root is kept until the budget is reached, and then not
-    expect(ids.every((id) => keepsNew(id, 2999, 3000, true))).toBe(true);
-    expect(ids.some((id) => keepsNew(id, 3000, 3000, true))).toBe(false);
-    expect(ids.some((id) => keepsNew(id, 2850, 3000, false))).toBe(false);
+    const kept = ids.filter((id) => keepsNew(id, 1800, 3000, null, 0)).length / ids.length; // 60%: share 0.4
+    expect(kept).toBeGreaterThan(0.38);
+    expect(kept).toBeLessThan(0.42);
+    // a slow root is kept until 80% of the budget is used, and then nothing but an error is
+    const all = (used: number, holds: Holds, minute: number) => [ids.every((id) => keepsNew(id, used, 3000, holds, minute)), ids.some((id) => keepsNew(id, used, 3000, holds, minute))];
+    expect(all(2399, "slow", 0)).toEqual([true, true]);
+    expect(all(2400, "slow", 59)).toEqual([false, false]);
+    expect(all(2400, null, 59)).toEqual([false, false]);
+    // the rest opens by the minute, for errors: 10 a minute of 3,000 an hour
+    expect(all(2409, "error", 0)).toEqual([true, true]);
+    expect(all(2410, "error", 0)).toEqual([false, false]);
+    expect(all(2410, "error", 1)).toEqual([true, true]);
+    expect(all(2999, "error", 59)).toEqual([true, true]);
+    expect(all(3000, "error", 59)).toEqual([false, false]);
   });
 
-  it("applies the same rule in SQL as keepsNew, at every level of the budget", async () => {
+  it("applies the same rule in SQL as keepsNew, at every level of the budget and at the start and end of the hour", async () => {
     const budget = 200;
-    for (const used of [0, 99, 100, 110, 150, 170, 185, 190, 195, 199, 200]) {
-      const sql = d1();
-      if (used) setUsed(sql, used);
-      const groups = [
-        ...Array.from({ length: 40 }, (_, i) => ({ id: tid(10_000 + used * 100 + i), important: false })),
-        ...Array.from({ length: 6 }, (_, i) => ({ id: tid(90_000 + used * 100 + i), important: true })),
-      ];
-      const spans = groups.map((g) => S(g.id, g.important ? { status: "error" } : {}));
-      const out = await recordSpans(sql.api, TOK, batch(spans), NOW, budget);
-      const want = expectedKept(groups, used, budget);
-      expect(stored(sql), `used ${used}`).toEqual(want);
-      expect(out.traces).toBe(want.length);
-      const hour = sql.rows("SELECT kept, dropped FROM trace_hours WHERE hour = ?", HOUR)[0] ?? { kept: 0, dropped: 0 };
-      expect(hour).toEqual({ kept: used + want.length, dropped: groups.length - want.length });
-      expect(used + want.length).toBeLessThanOrEqual(Math.max(used, budget));
-    }
+    for (const minute of [0, 59])
+      for (const used of [0, 99, 100, 110, 125, 135, 139, 140, 155, 159, 160, 170, 195, 199, 200]) {
+        const sql = d1();
+        if (used) setUsed(sql, used);
+        const groups = [
+          ...Array.from({ length: 34 }, (_, i) => ({ id: tid(10_000 + used * 100 + i), holds: null as Holds })),
+          ...Array.from({ length: 6 }, (_, i) => ({ id: tid(80_000 + used * 100 + i), holds: "slow" as Holds })),
+          ...Array.from({ length: 6 }, (_, i) => ({ id: tid(90_000 + used * 100 + i), holds: "error" as Holds })),
+        ];
+        const spans = groups.map((g) => S(g.id, g.holds === "error" ? { status: "error" } : g.holds === "slow" ? { ms: 1500 } : {}));
+        const out = await recordSpans(sql.api, TOK, batch(spans), new Date(NOW.getTime() + minute * 60_000), budget);
+        const want = expectedKept(groups, used, budget, minute);
+        expect(stored(sql), `used ${used} at minute ${minute}`).toEqual(want);
+        expect(out.traces).toBe(want.length);
+        const hour = sql.rows("SELECT kept, dropped FROM trace_hours WHERE hour = ?", HOUR)[0] ?? { kept: 0, dropped: 0 };
+        expect(hour).toEqual({ kept: used + want.length, dropped: groups.length - want.length });
+        expect(used + want.length).toBeLessThanOrEqual(Math.max(used, budget));
+      }
   });
 
   it("gives the same decision for one trace id in every request and every service", async () => {
     const budget = 1000;
-    const used = 610; // share 0.7; 20 more new traces stay below 650, where it would turn 0.6
+    const used = 560; // share 0.6; 20 more new traces stay below 600, where it would turn 0.4
     const ids = Array.from({ length: 20 }, (_, i) => tid(40_000 + i));
-    const want = ids.filter((id) => keepsNew(id, used, budget, false)).sort();
+    const want = ids.filter((id) => keepsNew(id, used, budget, null, 0)).sort();
     expect(want.length).toBeGreaterThan(5);
     expect(want.length).toBeLessThan(20);
     // all in one request from the browser
@@ -379,9 +392,9 @@ describe("traces: the hourly keep rule", () => {
     expect(stored(one)).toEqual(want);
     expect(stored(two)).toEqual(want);
     // a refused trace's later part from another service is refused too; a kept trace's part is added at any share
-    one.db.prepare("UPDATE trace_hours SET kept = 940 WHERE token = ?").run(TOK); // share 0.1
+    one.db.prepare("UPDATE trace_hours SET kept = 690 WHERE token = ?").run(TOK); // share 0.2
     const refused = ids.find((id) => !want.includes(id))!;
-    const kept = want.find((id) => traceHash(id) >= 100_000) ?? want[0]!;
+    const kept = want.find((id) => traceHash(id) >= 200_000) ?? want[0]!;
     await recordSpans(one.api, TOK, batch([S(refused), S(kept)], { service: "worker" }), NOW, budget);
     expect(stored(one)).toEqual(want);
     expect(one.rows("SELECT parts, services FROM traces WHERE trace_id = ?", kept)[0]).toEqual({ parts: 2, services: '["worker"]' });
@@ -390,13 +403,15 @@ describe("traces: the hourly keep rule", () => {
   it("refuses every new trace once the budget is reached, still adds to kept ones, and starts again the next hour", async () => {
     const sql = d1();
     const budget = 10;
+    // the last minute of the hour: all of the budget is open to traces with an error
+    const last = new Date(NOW.getTime() + 59 * 60_000);
     const first = Array.from({ length: 10 }, (_, i) => tid(60_000 + i));
-    await recordSpans(sql.api, TOK, batch(first.map((id) => S(id))), NOW, budget);
+    await recordSpans(sql.api, TOK, batch(first.map((id) => S(id, { status: "error" }))), last, budget);
     expect(stored(sql)).toHaveLength(10);
     const failing = tid(60_100);
-    expect(await recordSpans(sql.api, TOK, batch([S(failing, { status: "error" }), S(first[0]!)]), NOW, budget)).toMatchObject({ traces: 1, spans: 1, dropped: 1 });
+    expect(await recordSpans(sql.api, TOK, batch([S(failing, { status: "error" }), S(first[0]!)]), last, budget)).toMatchObject({ traces: 1, spans: 1, dropped: 1 });
     expect(stored(sql)).not.toContain(failing);
-    expect(await traceUsage(sql.api, TOK, NOW, budget)).toEqual({ hour: HOUR, kept: 10, dropped: 1, budget: 10, share: 0 });
+    expect(await traceUsage(sql.api, TOK, last, budget)).toEqual({ hour: HOUR, kept: 10, dropped: 1, budget: 10, share: 0 });
     const next = new Date(NOW.getTime() + 3_600_000);
     expect((await recordSpans(sql.api, TOK, batch([S(failing, { status: "error", start: next.getTime() - 1000 })]), next, budget)).traces).toBe(1);
     expect(await traceUsage(sql.api, TOK, next, budget)).toMatchObject({ kept: 1, dropped: 0, share: 1 });
@@ -405,12 +420,13 @@ describe("traces: the hourly keep rule", () => {
   it("counts only the new traces that pass ahead of a trace against the budget", async () => {
     const sql = d1();
     const budget = 100;
+    const last = new Date(NOW.getTime() + 59 * 60_000);
     const old = Array.from({ length: 5 }, (_, i) => tid(70_000 + i));
-    await recordSpans(sql.api, TOK, batch(old.map((id) => S(id, { status: "error" }))), NOW, budget);
+    await recordSpans(sql.api, TOK, batch(old.map((id) => S(id, { status: "error" }))), last, budget);
     sql.db.prepare("UPDATE trace_hours SET kept = ? WHERE token = ?").run(budget - 3, TOK);
     // five kept traces come first in the request, then three new ones: all three fit
     const fresh = Array.from({ length: 4 }, (_, i) => tid(70_100 + i));
-    await recordSpans(sql.api, TOK, batch([...old.map((id) => S(id, { status: "error" })), ...fresh.map((id) => S(id, { status: "error" }))]), NOW, budget);
+    await recordSpans(sql.api, TOK, batch([...old.map((id) => S(id, { status: "error" })), ...fresh.map((id) => S(id, { status: "error" }))]), last, budget);
     const ids = stored(sql);
     expect(fresh.filter((id) => ids.includes(id))).toEqual(fresh.slice(0, 3));
     expect(sql.rows("SELECT kept, dropped FROM trace_hours")).toEqual([{ kept: budget, dropped: 1 }]);
@@ -701,7 +717,7 @@ describe("traces: measured checks (analyse)", () => {
   it("findings come with the view, on the spans of the asked trace and those linked to it", async () => {
     const sql = d1();
     const p = linkedPair(tid(1_200), tid(1_201), { requestMs: 1000, serverMs: 950 });
-    const reps = Array.from({ length: 5 }, (_, i) => S(tid(1_201), { parentId: p.server.spanId, start: p.server.start + 200 + i * 10, ms: 8, ...DB("SELECT * FROM a WHERE id = ?") }));
+    const reps = Array.from({ length: 5 }, (_, i) => S(tid(1_201), { parentId: p.server.spanId, start: p.server.start + 200 + i * 15, ms: 12, ...DB("SELECT * FROM a WHERE id = ?") }));
     await recordSpans(sql.api, TOK, batch(p.browser), NOW);
     await recordSpans(sql.api, TOK, batch([...p.api, ...reps]), NOW);
     const v = (await getTrace(sql.api, TOK, tid(1_201)))!;
@@ -723,8 +739,9 @@ describe("traces: a 1,000-span trace within time bounds", () => {
     );
     const all = [root, ...kids];
     const t1 = performance.now();
-    await recordSpans(db, TOK, batch(all.slice(0, 500), { service: "api" }), NOW);
+    // the root ends last, so its part comes last
     await recordSpans(db, TOK, batch(all.slice(500), { service: "api" }), NOW);
+    await recordSpans(db, TOK, batch(all.slice(0, 500), { service: "api" }), NOW);
     const t2 = performance.now();
     const v = (await getTrace(db, TOK, id))!;
     const t3 = performance.now();

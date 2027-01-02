@@ -7,6 +7,7 @@
 #
 # Invariants:
 # - Every repeat in these patterns has a limit and the text is at most TEXT_MAX characters, so the time is bounded.
+# - A pattern is skipped when a character it needs is not in the text, which is most of the time for most of them.
 # - The patterns are applied until a pass changes nothing, at most PASSES passes; never raises (the text is returned
 #   cut to "" when a pattern fails).
 
@@ -64,20 +65,31 @@ def _settle(once: Callable[[str], str], value: Any) -> str:
 
 
 def _name_once(s: str) -> str:
-    s = _URL_SCHEME.sub("<url>", s)
-    s = _HOME_WINDOWS.sub("~", s)
-    return _HOME.sub("~", s)
+    if ":" in s:
+        s = _URL_SCHEME.sub("<url>", s)
+    return _homes(s)
+
+
+def _homes(s: str) -> str:
+    if "\\" in s or ":" in s:
+        s = _HOME_WINDOWS.sub("~", s)
+    return _HOME.sub("~", s) if "/" in s else s
 
 
 def _text_once(s: str) -> str:
-    s = _URL_SCHEME.sub("<url>", s)
-    s = _HOST_PATH.sub("<url>", s)
-    s = _QUERY.sub("?<query>", s)
-    s = _SECRET.sub(lambda m: m.group(1) + m.group(2) + "[redacted]", s)
-    s = _JWT.sub("[redacted]", s)
-    s = _EMAIL.sub("<email>", s)
-    s = _HOME_WINDOWS.sub("~", s)
-    return _HOME.sub("~", s)
+    if ":" in s:
+        s = _URL_SCHEME.sub("<url>", s)
+    if "/" in s:
+        s = _HOST_PATH.sub("<url>", s)
+    if "?" in s:
+        s = _QUERY.sub("?<query>", s)
+    if "=" in s or ":" in s:
+        s = _SECRET.sub(lambda m: m.group(1) + m.group(2) + "[redacted]", s)
+    if "eyJ" in s:
+        s = _JWT.sub("[redacted]", s)
+    if "@" in s or "%40" in s:
+        s = _EMAIL.sub("<email>", s)
+    return _homes(s)
 
 
 def scrub(value: Any) -> str:

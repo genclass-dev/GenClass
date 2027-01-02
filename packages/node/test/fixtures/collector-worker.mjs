@@ -1,8 +1,9 @@
 // A stand-in collector on 127.0.0.1, run in a worker thread so the SDK's HTTP hooks in the test's thread never see
-// its inbound requests. It answers each request with the next planned step (default 202) and posts what it received
-// to the parent: path, headers, the decoded body, whether it was gzipped, and the most requests it held at once.
+// its inbound requests. It answers each request with the next planned step (default 202) and, before it does, posts
+// what it received to the parent on a port of its own: path, headers, the decoded body, whether it was gzipped, and the
+// most requests it held at once.
 
-import { parentPort } from "node:worker_threads";
+import { parentPort, workerData } from "node:worker_threads";
 import http from "node:http";
 import { gunzipSync } from "node:zlib";
 
@@ -27,7 +28,7 @@ const server = http.createServer((req, res) => {
     }
     const step = plan.length ? plan.shift() : { status: 202 };
     const answer = () => {
-      parentPort.postMessage({ type: "req", n: ++n, path: req.url, method: req.method, headers: req.headers, text, gzip, rawLength: raw.length, status: step.destroy ? 0 : step.status, maxActive });
+      workerData.requests.postMessage({ n: ++n, path: req.url, method: req.method, headers: req.headers, text, gzip, rawLength: raw.length, status: step.destroy ? 0 : step.status, maxActive });
       if (step.destroy) {
         req.socket.destroy();
       } else {

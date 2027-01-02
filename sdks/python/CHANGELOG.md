@@ -49,3 +49,19 @@ The first version.
   calls the server's function and remembers what it returned; when the app returns that object, the middleware
   returns it as it is, so uWSGI sends the file with sendfile again. Before, only a wrapper that is a class was
   recognised: uWSGI got the middleware's own iterable and read the file through it line by line.
+- Database spans: a statement's values go before it is cut, also from a statement given as bytes, a text longer than
+  what is read, a dollar-quoted text, and one with an apostrophe in a comment. Nothing is kept after a text whose end
+  is not certain. A digit in a column's name stays (`col12`). A statement seen before is shaped once.
+- `logging_handler`: an app with no logging of its own still gets its warnings on stderr, with or without a key.
+- A process that forks without telling Python (uWSGI) no longer leaves a worker silent or waiting for ever, a child
+  forked while another thread entered a span can enter spans, and a `multiprocessing` child sends what it recorded
+  last.
+- Middlewares: `start_response(..., exc_info=...)` by name; a second middleware on the same request adds nothing; an
+  ASGI request's time ends with its response, so background tasks make no slow request and no false
+  `DuplicateRequest`; response headers given as an iterator are never lost; a request its worker was stopped in
+  (gunicorn's timeout) counts as errored.
+- Traces: a request with 300 or more spans keeps its server span. Work that outlives its request sends at most 300
+  more spans in that trace, and its errors get the request's route for 10 s only.
+- `RequestStalled` is reported at most once a minute per method and route, so long polling does not fill the queue of
+  errors. One exception object raised again by a later request is reported again.
+- `instrument_dbapi` returns an async connection as it is.

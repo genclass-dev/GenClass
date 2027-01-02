@@ -80,6 +80,13 @@ describe("PROTOCOL 2.5 check-ins", () => {
     ]);
   });
 
+  it("withMonitor: a promise with fields of its own still gives its real outcome, never an early ok", async () => {
+    const boom = new Error("upload failed");
+    await expect(withMonitor("upload", () => Object.assign(new Promise((_, no) => setTimeout(() => no(boom), 5)), { cancel: () => undefined }))).rejects.toBe(boom);
+    await settle(client!, () => checkins().length === 2);
+    expect(checkins().map((c) => c.status)).toEqual(["in_progress", "error"]);
+  });
+
   it("without a client the job still runs and its result comes back", async () => {
     await close();
     expect(withMonitor("x", () => 3)).toBe(3);

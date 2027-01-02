@@ -1,13 +1,16 @@
-// Structured logs of the platform (owner request, 2026-12-05; migration 0054): the log lines an app's SDKs report,
+// Structured logs of the platform (owner request, 2026-12-05; migration 0055): the log lines an app's SDKs report,
 // kept per app for a few days, read newest first with filters and a cursor, and counted per hour and level for a
 // small chart. What arrives is a PBatch that src/platform/model.ts already cut down (a body scrubbed and cut to 1,000
 // characters, at most 16 short attributes); nothing is stored here that is not in it, and nothing is scrubbed again.
 //
 // Invariants:
 // - A daily quota per app: at most `quota` lines (LOG_QUOTA, 200,000, by default; a parameter) are kept per UTC day
-//   of the collector's clock. One upsert on log_quota hands a call the slots that are left, in the same transaction
-//   as its inserts, so calls at the same time never keep more than the quota between them. The first `granted` of a
-//   call's lines are kept; the rest are not stored and are counted in log_quota.dropped and in the answer.
+//   of the collector's clock, and past it only lines at fatal and error, up to a tenth of the quota more (at most
+//   220,000 lines in all): a level that logs every request must not cost the app the lines that say what broke. One
+//   upsert on log_quota hands a call the slots that are left, in the same transaction as its inserts, so calls at the
+//   same time never keep more than that between them. `granted` lines of a call are kept: its fatal and error lines
+//   first, then the others, each in their order; the rest are not stored and are counted in log_quota.dropped and in
+//   the answer. The kept lines take the slots in the order they were sent, whatever their level.
 // - Order. A line's place is (ts, seq), newest first. seq is the receiving day's number times SEQ_DAY plus the
 //   line's slot that day, so it is unique per app, and a cursor "ts:seq" names exactly one line. Walking the pages
 //   of a query with its cursors gives every line once.
@@ -18,8 +21,8 @@
 //   index) and stops after `limit` + 1 lines. With one (minLevel, service, search) it reads at most LOG_SCAN
 //   (10,000) lines per call: a page may then hold fewer than `limit` lines and still have a next cursor, which goes
 //   on after the oldest line looked at. logCounts is one statement over at most LOG_COUNT_HOURS_MAX (744) hours.
-// - Search is a plain substring of the body, at most LOG_SEARCH_MAX (80) characters, with %, _ and \ escaped for
-//   LIKE. SQLite's LIKE ignores case for ASCII letters only.
+// - Search is a plain substring of the body, at most LOG_SEARCH_MAX (80) characters, compared with instr() in lower
+//   case (SQLite's lower() changes ASCII letters only). Never with LIKE: D1 refuses a LIKE pattern over 50 bytes.
 // - Retention. sweepLogs deletes the lines more than keepDays back (7 by default), at most `max` (LOG_SWEEP_MAX) per
 //   call, and says whether more are left; forgetLogs deletes all of an app's lines and counters. One db.batch each.
 // - Time is the `now` passed in; no clock is read here.
@@ -32,9 +35,11 @@ import type { Level, PBatch, PLog } from "./model.js";
 
 /** Lines an app may keep per UTC day by default; the rest of the day's lines are dropped and counted. */
 export const LOG_QUOTA = 200_000;
+/** Past the quota, fatal and error lines go on for one part in this many of it. */
+const URGENT_PART = 10;
 /** Days a line is kept by default (sweepLogs). */
 export const LOG_KEEP_DAYS = 7;
-/** seq = day number × SEQ_DAY + the line's slot that day; a quota is held below it. */
+/** seq = day number × SEQ_DAY + the line's slot that day; a quota is held to half of it at most. */
 export const SEQ_DAY = 1_000_000_000;
 /** Lines one page holds by default. */
 export const LOG_LIST_DEFAULT = 100;
@@ -59,6 +64,8 @@ const PER_LINE = 4; // body, attrs, trace_id, span_id
 export const LINES_PER_INSERT = Math.floor((100 - SHARED) / PER_LINE);
 
 const LEVEL_SET: ReadonlySet<string> = new Set(LEVELS);
+/** The levels that have room of their own past the quota. */
+const URGENT: ReadonlySet<string> = new Set<Level>(["fatal", "error"]);
 const COLS = "ts, seq, level, body, attrs, trace_id, span_id, service, release, environment";
 
 // --------------------------------------------------------------------------------------------- types
@@ -183,10 +190,9 @@ function parseCursor(v: unknown): { ts: number; seq: number } | undefined {
   return Number.isSafeInteger(ts) && Number.isSafeInteger(seq) ? { ts, seq } : undefined;
 }
 
-/** A search as a LIKE pattern: its first LOG_SEARCH_MAX characters (whole code points), with \, % and _ escaped. */
-export function likePattern(search: string): string {
-  const s = [...search].slice(0, LOG_SEARCH_MAX).join("");
-  return `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+/** What a search looks for: its first LOG_SEARCH_MAX characters (whole code points). */
+export function searchText(search: string): string {
+  return [...search.slice(0, LOG_SEARCH_MAX * 2)].slice(0, LOG_SEARCH_MAX).join("");
 }
 
 interface Row {
@@ -227,8 +233,8 @@ const cursorOf = (l: { ts: number; seq: number }): string => `${l.ts}:${l.seq}`;
 
 /**
  * Stores a batch's log lines for an app, within its daily quota: at most `quota` lines per UTC day of `now`
- * (LOG_QUOTA by default). The lines past the quota, past LIMITS.logs in this call, and any that are not valid lines
- * are not stored; they are counted in `dropped` (the quota's in log_quota.dropped too). One db.batch of at most 23
+ * (LOG_QUOTA by default), and a tenth of it more for lines at fatal and error. The lines past that, past LIMITS.logs
+ * in this call, and any that are not valid lines are not stored; they are counted in `dropped` (the quota's in log_quota.dropped too). One db.batch of at most 23
  * statements; no round trip when no line is valid.
  */
 export async function recordLogs(db: D1Like, token: string, batch: PBatch, now: Date, quota: number = LOG_QUOTA): Promise<LogWrite> {
@@ -243,38 +249,51 @@ export async function recordLogs(db: D1Like, token: string, batch: PBatch, now: 
   }
   const invalid = list.length - lines.length;
   if (!lines.length) return { kept: 0, dropped: invalid };
-  const q = intIn(quota, 0, SEQ_DAY) ?? LOG_QUOTA;
+  const q = intIn(quota, 0, SEQ_DAY / 2) ?? LOG_QUOTA;
   const dayNum = Math.floor(nowMs / D);
   const day = dayOf(dayNum * D);
   const base = dayNum * SEQ_DAY;
   const n = lines.length;
+  const urgent = lines.reduce((k, l) => k + (URGENT.has(l.level) ? 1 : 0), 0);
+  // the day's lines after this call when they were `used` before: the urgent ones up to ?4, then the others up to ?6
+  const after = (used: string): string => {
+    const u = `max(${used}, min(${used} + ?3, ?4))`;
+    return `max(${u}, min(${u} + ?5, ?6))`;
+  };
   const stmts: D1Stmt[] = [
     db
       .prepare(
-        "INSERT INTO log_quota (token, day, used, dropped, granted) VALUES (?1, ?2, min(?3, ?4), ?3 - min(?3, ?4), min(?3, ?4)) " +
-          "ON CONFLICT (token, day) DO UPDATE SET used = max(used, min(used + ?3, ?4)), granted = max(used, min(used + ?3, ?4)) - used, " +
-          "dropped = dropped + ?3 - (max(used, min(used + ?3, ?4)) - used) RETURNING granted",
+        `INSERT INTO log_quota (token, day, used, dropped, granted) VALUES (?1, ?2, ${after("0")}, ?3 + ?5 - ${after("0")}, ${after("0")}) ` +
+          `ON CONFLICT (token, day) DO UPDATE SET used = ${after("used")}, granted = ${after("used")} - used, ` +
+          `dropped = dropped + ?3 + ?5 - (${after("used")} - used) RETURNING granted`,
       )
-      .bind(token, day, n, q),
+      .bind(token, day, urgent, q + Math.floor(q / URGENT_PART), n - urgent, q),
   ];
   const shared = [token, day, str(batch.service) ?? null, str(batch.release) ?? null, str(batch.environment) ?? null];
+  // what was granted went to the urgent lines first; a kept line's slot is the number of kept lines before it
+  const forUrgent = `min(${urgent}, q.granted)`;
+  const forOthers = `(q.granted - ${forUrgent})`;
+  let urgentBefore = 0;
   for (let i = 0; i < n; i += LINES_PER_INSERT) {
     const params: unknown[] = [...shared];
     const rows: string[] = [];
     for (let j = i; j < Math.min(n, i + LINES_PER_INSERT); j++) {
       const l = lines[j]!;
       const k = params.length;
-      // ts, the slot and the level are written as literals: a whole number checked above, a counter, a LEVELS name
-      rows.push(`(${l.ts}, ${j}, '${l.level}', ?${k + 1}, ?${k + 2}, ?${k + 3}, ?${k + 4})`);
+      const isUrgent = URGENT.has(l.level);
+      // ts, the lines before it of either kind, its kind and the level are written as literals: a whole number checked
+      // above, two counters, 1 or 0, a LEVELS name
+      rows.push(`(${l.ts}, ${urgentBefore}, ${j - urgentBefore}, ${isUrgent ? 1 : 0}, '${l.level}', ?${k + 1}, ?${k + 2}, ?${k + 3}, ?${k + 4})`);
+      if (isUrgent) urgentBefore++;
       params.push(l.body, l.attrs, l.traceId, l.spanId);
     }
     stmts.push(
       db
         .prepare(
           `INSERT INTO logs (token, ${COLS}) ` +
-            `SELECT ?1, v.column1, ${base} + q.used - q.granted + v.column2, v.column3, v.column4, v.column5, v.column6, v.column7, ?3, ?4, ?5 ` +
+            `SELECT ?1, v.column1, ${base} + q.used - q.granted + min(v.column2, ${forUrgent}) + min(v.column3, ${forOthers}), v.column5, v.column6, v.column7, v.column8, v.column9, ?3, ?4, ?5 ` +
             `FROM (VALUES ${rows.join(", ")}) AS v, log_quota AS q ` +
-            "WHERE q.token = ?1 AND q.day = ?2 AND v.column2 < q.granted ON CONFLICT DO NOTHING",
+            `WHERE q.token = ?1 AND q.day = ?2 AND CASE WHEN v.column4 THEN v.column2 < ${forUrgent} ELSE v.column3 < ${forOthers} END ON CONFLICT DO NOTHING`,
         )
         .bind(...params),
     );
@@ -304,19 +323,23 @@ export async function queryLogs(db: D1Like, token: string, query: LogQuery = {})
   const params: unknown[] = [token, since, until];
   let where = "token = ?1 AND ts >= ?2 AND ts <= ?3";
   let from = "logs";
+  if (o.before !== undefined && o.before !== null && o.before !== "") {
+    const c = parseCursor(o.before);
+    if (!c) return empty;
+    // the page starts at the cursor when that is the earlier of the two ends: with one end, not two, the index goes
+    // straight to it and no line of an earlier page is read again
+    if (c.ts <= until) {
+      params[2] = c.ts;
+      params.push(c.seq);
+      where = "token = ?1 AND ts >= ?2 AND (ts, seq) < (?3, ?4)";
+    }
+  }
   if (o.traceId !== undefined && o.traceId !== null && o.traceId !== "") {
     const t = typeof o.traceId === "string" ? o.traceId.toLowerCase() : "";
     if (!/^[0-9a-f]{32}$/.test(t)) return empty;
     params.push(t);
     where += ` AND trace_id = ?${params.length}`;
     from = "logs INDEXED BY logs_by_trace";
-  }
-  if (o.before !== undefined && o.before !== null && o.before !== "") {
-    const c = parseCursor(o.before);
-    if (!c) return empty;
-    params.push(c.ts, c.seq);
-    const a = params.length - 1;
-    where += ` AND ts <= ?${a} AND (ts < ?${a} OR seq < ?${a + 1})`;
   }
   const filters: string[] = [];
   if (typeof o.minLevel === "string" && o.minLevel) {
@@ -329,8 +352,8 @@ export async function queryLogs(db: D1Like, token: string, query: LogQuery = {})
     filters.push(`service = ?${params.length}`);
   }
   if (typeof o.search === "string" && o.search) {
-    params.push(likePattern(o.search));
-    filters.push(`body LIKE ?${params.length} ESCAPE '\\'`);
+    params.push(searchText(o.search));
+    filters.push(`instr(lower(body), lower(?${params.length})) > 0`);
   }
 
   if (!filters.length) {

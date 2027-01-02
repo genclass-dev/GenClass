@@ -104,7 +104,8 @@ file (not a link). These sends from a worker thread use the worker's own `fetch`
 dispatcher or proxy your app set, and they follow a redirect, which the SDK's other requests do not.
 
 Then Node ends the process as it would without the SDK: same exit code, same output on stderr. The SDK writes
-nothing to stdout or stderr unless `debug` is on.
+nothing to stdout or stderr unless `debug` is on. An error thrown through a response's `writeHead`, or on Node 24 by a
+listener on a request or response, has the SDK's own call in its stack.
 
 If your app has its own `process.on("uncaughtException")` or `process.on("unhandledRejection")` handler, Node does
 not end the process for what that handler takes, so it is not a crash: the error is reported with `handled: false`
@@ -113,10 +114,10 @@ documentation suggests, still finds it held, and it is sent the way a crash repo
 on a later turn can cut that send off while it is under way: `await flush()` before `process.exit()` waits for it.
 An `unhandledRejection` listener that throws the rejection again makes it a crash, reported once at level `fatal`.
 
-When the process ends by itself (`beforeExit`), what is held is sent the way a crash report is: a worker thread sends
-it while the main thread waits, for at most `crashFlushMs`, else it goes to the spool. Starting that worker makes Node
-turn the event loop once more, so your own `beforeExit` listeners run a second time, as they do after any async work
-in a `beforeExit` listener. A regular send already in flight when the app finishes (every `flushMs`) is waited for:
+When the process ends by itself, what is held is sent the way a crash report is: a worker thread sends
+it while the main thread waits, for at most `crashFlushMs`, else it goes to the spool. That happens once, at Node's
+`exit` event, after your own `beforeExit` listeners and any work they start, so what they log or report is sent too.
+A regular send already in flight when the app finishes (every `flushMs`) is waited for:
 a collector that never answers, or an address that drops packets, can hold the process up to the 5 s request time
 limit, when the request and its connection are cut. On an explicit `process.exit()` with errors or check-ins still
 held, they are sent the same way as a crash report, with the same `crashFlushMs` limit.
@@ -141,13 +142,18 @@ promises), so an error, a log line or a span made while handling it belongs to i
   written; `fetch` gets both on every version. An `http.request` span ends when its response headers arrive (what
   Node's channel announces); a `fetch` span ends when its body has been read.
 - **Server-Timing.** Each response gets `Server-Timing: traceparent;desc="00-<trace id>-<span id>-01"`, so the
-  GenClass browser runtime can link a page's request to this trace without adding a header to it. It is added when
-  the request arrives: a value your app adds later with `res.appendHeader("Server-Timing", ...)` comes after it, and
-  one it sets with `res.setHeader("Server-Timing", ...)` replaces it. A cross-origin page needs `Timing-Allow-Origin` from your app to read it. `serverTiming: false` turns
-  it off.
+  GenClass browser runtime can link a page's request to this trace without adding a header to it. It is added at the
+  moment the response's headers are written, after what your app set with `setHeader` or `appendHeader`, and in the form
+  your app passes to `writeHead` (an object, a flat list, a list of pairs), so everything else arrives as it would
+  without the SDK. It is left out when `writeHead` itself is given a `Server-Timing`, a value of another kind, or is
+  not Node's own. A cross-origin page needs `Timing-Allow-Origin` from your app to read it. `serverTiming: false`
+  turns it off.
 - **Sampling.** `tracesSampleRate` (0.2) picks traces by their id, so every service with the same rate picks the same
   ones. A trace is always sent when an error was captured in it, a span in it failed, or its server span took 1 s or
-  more.
+  more. For that, the spans of requests still open are held in memory: 300 for one request, 5,000 in all (past that the
+  request that has held longest loses its earlier ones).
+- **Work that outlives its request.** A loop a request started (a poller, a cache refresher) belongs to that request's
+  trace for a minute after it ended; from then on each of its spans starts a trace of its own, sampled like any other.
 
 Your own spans:
 
@@ -163,6 +169,10 @@ const span = startSpan("publish", { op: "queue", attrs: { "msg.system": "sqs" } 
 // ...
 span.end();
 ```
+
+`withSpan` gives back what your function returns. For a plain promise that is a promise that settles the same way; a query
+that runs only when it is awaited, or a promise with methods of its own, comes back as the same object and is never
+started by the SDK (the span of a query you never await is not sent).
 
 A span's attributes are kept only under these names: `method`, `route`, `status`, `host`, `db`, `db.op`, `db.query`,
 `db.name`, `rows`, `msg.system`, `msg.dest`, `rpc.system`, `rpc.method`, `error`, `bytes`, `cache`, `fn`, `retry`,

@@ -1,17 +1,16 @@
 // The platform's read API and settings end to end through the worker's own handler (src/platform/api.ts,
-// src/platform/upstream.ts, migration 0058; collector.ts routes them and tees Sentry envelopes; cli.ts the terminal's
+// src/platform/upstream.ts, migration 0059; collector.ts routes them and tees Sentry envelopes; cli.ts the terminal's
 // routes): the four ways in and who each lets read or change what, every resource on data an SDK sent, the overview,
 // the plan rules, the one-time copy of `errors` into issues, the app's own Sentry DSN (sealed, masked, the copy of
 // each envelope), and the round trips the overview waits for.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handle, type Env } from "../src/collector.js";
-import { CLI_PLATFORM_FROM } from "../src/cli.js";
 import { createProject, resetTokenCache } from "../src/dashboard.js";
 import { INGEST_SCHEMA } from "../src/platform/model.js";
 import { clearSourceMapCache } from "../src/platform/sourcemaps.js";
 import { TEE_HEADER } from "../src/platform/sentry-tee.js";
 import { clearUpstreamCache, forgetPlatformSettings } from "../src/platform/upstream.js";
-import { advance, call, cliToken, createApp, now, ORIGIN, resetClock, sendBatch, setNow, setup, signedIn, type Fetch } from "./account-helpers.js";
+import { advance, call, CLI_PLATFORM_FROM, cliToken, createApp, now, ORIGIN, resetClock, sendBatch, setNow, setup, signedIn, type Fetch } from "./account-helpers.js";
 
 const NOW = new Date("2026-12-06T12:00:00Z");
 const T = NOW.getTime();
@@ -357,7 +356,7 @@ describe("platform API: changes through the account", () => {
     const left = () => w.sql.rows("SELECT token, rule, subject FROM platform_alerts").map((r) => `${r.token === w.app.token ? "app" : "other"} ${r.rule} ${r.subject}`).sort();
     expect((await call(w.env, "DELETE", `${w.base}/monitors/nightly-export`, { cookie: w.s.cookie })).status).toBe(200);
     expect(left()).toEqual(["app issue.new nightly-export", "app job billing-sync", "other job nightly-export"]);
-    // a database without migration 0059: the monitor goes all the same
+    // a database without migration 0060: the monitor goes all the same
     await ingest(w.env, w.app.token, nodeBody());
     w.sql.db.exec("DROP TABLE platform_alerts");
     expect((await call(w.env, "DELETE", `${w.base}/monitors/nightly-export`, { cookie: w.s.cookie })).status).toBe(200);
@@ -592,6 +591,18 @@ describe("platform API: the genclass command (/api/cli/platform, CLI_PLATFORM_FR
     expect(await body(r)).toMatchObject({ reauth: true });
   });
 
+  it("no terminal gets in until the setting holds the time the approval page went live", async () => {
+    for (const from of [undefined, "", " ", "soon", "1", "TODO 5", "2020-01-01", "2020-01-01T10:00", "2020-13-01T10:00Z"]) {
+      const t = setup({ CLI_PLATFORM_FROM: from });
+      const s = await signedIn(t.env);
+      const app = await createApp(t.env, s.cookie);
+      const r = await call(t.env, "GET", `/api/cli/platform/issues?app=${app.id}`, { bearer: await cliToken(t.env, s.cookie), origin: null });
+      expect(r.status, String(from)).toBe(403);
+      // signing in again would not help, so it does not say so
+      expect(await body(r)).toEqual({ ok: false, error: "errors, traces and monitors are not open to the genclass command yet; the app's dashboard shows them" });
+    }
+  });
+
   it("the approval page lists what a terminal can do here", async () => {
     const t = setup();
     const s = await signedIn(t.env);
@@ -616,7 +627,7 @@ describe("platform API: the genclass command (/api/cli/platform, CLI_PLATFORM_FR
   });
 });
 
-describe("platform API: the app's own Sentry DSN (upstream.ts, migration 0058)", () => {
+describe("platform API: the app's own Sentry DSN (upstream.ts, migration 0059)", () => {
   it("is saved sealed and shown masked, in the browser, only with INTEGRATIONS_KEY", async () => {
     const plain = await world();
     const url = `${plain.base}/upstream`;
@@ -700,6 +711,26 @@ describe("platform API: the app's own Sentry DSN (upstream.ts, migration 0058)",
     const after = upstreamFetch(200);
     await envelope(w.env, w.app.token, { fetch: after.f }).res;
     expect(after.calls.filter((c) => c.url.includes("sentry.io"))).toEqual([]);
+  });
+
+  it("so can an uptime check and a source map: what GenClass goes on doing or keeping for a locked app, its owner can stop", async () => {
+    const w = await world();
+    w.sql.db.prepare("INSERT INTO monitors (token, slug, kind, created, updated, url, interval_min, state, was, since) VALUES (?1, 'home', 'uptime', ?2, ?2, 'https://shop.test/', 1, 'ok', 'ok', ?2)").run(w.app.token, "2026-12-01T00:00:00Z");
+    setNow(new Date(T - 86_400_000));
+    for (const name of ["A", "B", "C"]) await createApp(w.env, w.s.cookie, name);
+    setNow(NOW);
+    const del = (sub: string, over: Record<string, unknown> = {}) => call(w.env, "DELETE", `${w.base}/${sub}`, { cookie: w.s.cookie, ...over });
+    expect((await w.get("monitors")).status).toBe(402);
+    expect((await call(w.env, "POST", `${w.base}/monitors`, { cookie: w.s.cookie, body: { url: "https://shop.test/", intervalMin: 5 } })).status).toBe(402);
+    // still only from GenClass's own pages and only the owner
+    expect((await del("monitors/home", { origin: null })).status).toBe(403);
+    const eve = await signedIn(w.env, "eve@example.com");
+    expect((await call(w.env, "DELETE", `${w.base}/monitors/home`, { cookie: eve.cookie })).status).toBe(404);
+    expect(w.sql.rows("SELECT slug FROM monitors WHERE kind = 'uptime'")).toHaveLength(1);
+    expect((await del("monitors/home")).status).toBe(200);
+    expect(w.sql.rows("SELECT slug FROM monitors WHERE kind = 'uptime'")).toEqual([]);
+    // a map that is not there is "not found", no longer "your plan has no dashboard"
+    expect((await del(`sourcemaps/${"0".repeat(32)}`)).status).toBe(404);
   });
 
   it("goes with the app: deleting the app deletes its settings row (the sealed DSN) and its alert rows", async () => {

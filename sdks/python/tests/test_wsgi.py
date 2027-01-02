@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import sys
+import time
 import types
 import unittest
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -307,6 +308,68 @@ class WsgiTest(unittest.TestCase):
         env = environ("/own", **{"wsgi.file_wrapper": server_file_wrapper})
         wsgi.Middleware(replacing)(env, Recorder())
         self.assertIs(env["wsgi.file_wrapper"], own_wrapper)
+
+    def test_start_response_takes_exc_info_by_name(self) -> None:
+        def app(env: Dict[str, Any], start_response: Any) -> List[bytes]:
+            try:
+                raise ValueError("no such order")
+            except ValueError:
+                start_response("500 Internal Server Error", [("Content-Type", "text/plain")], exc_info=sys.exc_info())
+            return [b"sorry"]
+
+        given: List[Any] = []
+
+        def server(status: str, headers: List[Tuple[str, str]], exc_info: Any = None) -> None:
+            given.append((status, exc_info))
+
+        self.assertEqual(wsgi.Middleware(app)(environ("/pay"), server), [b"sorry"])
+        self.assertEqual(given[0][0], "500 Internal Server Error")
+        self.assertIs(given[0][1][0], ValueError)
+
+    def test_two_middlewares_on_one_request_are_one_request(self) -> None:
+        def app(env: Dict[str, Any], start_response: Any) -> Iterator[bytes]:
+            start_response("200 OK", [])
+            yield b"ok"
+
+        def mount(env: Dict[str, Any], start_response: Any) -> Any:
+            # as werkzeug's DispatcherMiddleware hands a request to a mounted app
+            return inner({**env, "SCRIPT_NAME": "/api", "PATH_INFO": "/things/7"}, start_response)
+
+        inner = wsgi.Middleware(app)
+        for outer in (inner, mount):
+            rec, body = run(outer, environ("/api/things/7", "POST", CONTENT_LENGTH="2"))
+            self.assertEqual(body, b"ok")
+            self.assertEqual([k for k, _ in rec.calls[0][1]], ["Server-Timing"])
+        self.flushed()
+        self.assertEqual(self.stub.records("errors"), [], "a request is not a duplicate of itself")
+        self.assertEqual(len(self.stub.records("spans")), 2)
+        self.assertEqual(sum(s["count"] for s in self.stub.records("sessions")), 2)
+
+    def test_a_request_the_worker_was_stopped_in_is_errored(self) -> None:
+        def app(env: Dict[str, Any], start_response: Any) -> List[bytes]:
+            raise SystemExit(env["test.code"])  # as gunicorn's timeout does, in the request
+
+        for code in (1, 0):
+            with self.assertRaises(SystemExit):
+                run(app, environ("/report", **{"test.code": code}))
+        self.flushed()
+        self.assertEqual(self.stub.records("errors"), [], "an exit is not an exception to report")
+        self.assertEqual(sorted((s["status"], s["count"]) for s in self.stub.records("sessions")), [("errored", 1), ("ok", 1)])
+        self.assertEqual([s["status"] for s in self.stub.records("spans")], ["error", "ok"])
+
+    def test_one_exception_object_raised_in_each_request_is_reported_for_each(self) -> None:
+        shared = TimeoutError("the stock service did not answer")
+
+        def app(env: Dict[str, Any], start_response: Any) -> List[bytes]:
+            genclass.capture_exception(shared)
+            raise shared
+
+        for _ in range(3):
+            time.sleep(0.002)
+            with self.assertRaises(TimeoutError):
+                run(app, environ("/stock"))
+        self.flushed()
+        self.assertEqual(len(self.stub.records("errors")), 3)
 
     def test_start_response_gets_the_apps_own_arguments(self) -> None:
         import sys

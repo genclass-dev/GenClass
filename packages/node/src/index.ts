@@ -138,7 +138,8 @@ export function checkIn(slug: string, status: CheckInStatus, options?: CheckInOp
 
 /**
  * Runs a scheduled job between check-ins: "in_progress" before, then "ok" or "error" with its duration. Returns what
- * `fn` returns (a promise settles the same way) and rethrows what it throws.
+ * `fn` returns (a promise settles the same way; one with methods of its own comes back without them, so that the
+ * check-in has its real outcome) and rethrows what it throws.
  */
 export function withMonitor<T>(slug: string, fn: () => T, config?: MonitorConfig): T {
   if (typeof fn !== "function") return undefined as T;
@@ -149,7 +150,8 @@ export function withMonitor<T>(slug: string, fn: () => T, config?: MonitorConfig
 
 /**
  * Runs `fn` in a span of its own, a child of the active span. The span ends when `fn` returns or its promise
- * settles, with status "error" when it throws or rejects. Returns what `fn` returns.
+ * settles, with status "error" when it throws or rejects. Returns what `fn` returns: a query that runs only when it
+ * is awaited is not started here, and a promise with methods of its own keeps them (its span ends at once).
  */
 export function withSpan<T>(name: string, fn: (span: Span) => T, options?: SpanOptions): T {
   if (typeof fn !== "function") return undefined as T;

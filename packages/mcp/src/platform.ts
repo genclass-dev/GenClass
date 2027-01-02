@@ -223,7 +223,7 @@ export function issuesText(j: Record<string, unknown>, now: number, o: { status?
     out.push(
       none,
       status === "open" && !int(c.open)
-        ? "Errors arrive once the app reports them: from a Sentry SDK whose DSN names the app's project key, or from an OpenTelemetry exporter pointed at GenClass (an exception on a span or a log line)."
+        ? "Errors arrive once the app reports them, with GenClass's own package: the runtime in a web page (monitor: true), @genclass/node on a Node.js server, or GenClass's Python package."
         : "genclass_issues {status:\"all\"} lists every issue.",
     );
     return out.join("\n");
@@ -414,7 +414,9 @@ function brief(d: Record<string, unknown>, s: Record<string, unknown>, rev: Fram
   if (str(d.firstRelease)) out.push(`- It was first seen in release ${q(d.firstRelease, 80)}${int(d.regressions) && str(d.resolvedRelease) ? `, and came back after it was resolved with the fix in release ${q(d.resolvedRelease, 80)}` : ""}.`);
   const failed = crumbs.filter((c) => c.kind === "request" && fin(c.status) !== null && (c.status === 0 || int(c.status) >= 400)).at(-1);
   if (failed) out.push(`- The last failed request before it: ${q(failed.label, 160)} ${failed.status === 0 ? "had no answer" : `answered ${int(failed.status)}`}, ${msText(failed.ago)} before the error.`);
-  if (findings[0]) out.push(`- Its trace's first measured check: [${word(findings[0].kind, 30) || "check"}] ${clean(findings[0].title, 200)}.`);
+  // a slow call or a repeated query of the trace is no cause of an error: only a failed span is named here
+  const broke = findings.find((f) => f.kind === "failed-span");
+  if (broke) out.push(`- Its trace broke at: ${clean(broke.title, 200)}.`);
   out.push(
     "",
     "This says where the error is raised and what came before it, not why: read the code there before you change it. If the user only asked what broke, report this and wait for a yes before you write a fix or a test.",
@@ -513,7 +515,7 @@ export function tracesText(j: Record<string, unknown>, now: number, o: { route?:
     out.push(
       filters.length
         ? "No kept trace matches: genclass_trace without filters lists every kept trace."
-        : "No trace is kept. Traces arrive from a Sentry SDK whose DSN names the app's project key (its transactions and spans), or from an OpenTelemetry exporter pointed at GenClass.",
+        : "No trace is kept. Traces arrive from GenClass's own package: the runtime in a web page (monitor: true), @genclass/node on a Node.js server, or GenClass's Python package.",
     );
     return out.join("\n");
   }
@@ -589,7 +591,7 @@ function slowLines(j: Record<string, unknown>, scope: "server" | "browser", max 
   const routes = list(s.routes);
   const days = int(s.days) || 7;
   const head = scope === "server" ? "Slowest server routes (the app's server spans with a route), the slowest p75 first:" : "Slowest requests the browser makes (to any server), the slowest p75 first:";
-  if (!routes.length) return [head, scope === "server" ? "None measured: server routes arrive with server spans (a Sentry SDK's transactions, or an OpenTelemetry exporter's traces)." : "None measured."];
+  if (!routes.length) return [head, scope === "server" ? "None measured: server routes arrive with server spans (@genclass/node on a Node.js server, or GenClass's Python package)." : "None measured."];
   const out = [head];
   for (const r of routes.slice(0, max)) {
     const change = fin(r.changePct);
@@ -641,7 +643,7 @@ export function performanceText(p: PerformanceParts, o: { days?: number; route?:
     const routes = list(speed?.routes);
     out.push(THRESHOLDS_TEXT);
     if (!routes.length)
-      out.push(o.route ? `No measurement of ${q(o.route, 160)} with enough samples in these days: genclass_performance without route lists the pages that have them.` : "No page has enough samples in these days. Page speed arrives from a Sentry browser SDK whose DSN names the app's project key (its LCP, CLS and INP).");
+      out.push(o.route ? `No measurement of ${q(o.route, 160)} with enough samples in these days: genclass_performance without route lists the pages that have them.` : "No page has enough samples in these days. Page speed (LCP, CLS and INP) arrives from the runtime in the page, with monitor: true.");
     for (const r of routes.slice(0, 30)) {
       out.push(`${q(r.route, 160)} · ${many(r.samples, "sample")}`);
       for (const v of list(r.vitals)) out.push(...vitalLines(v, days));

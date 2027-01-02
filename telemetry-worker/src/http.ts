@@ -44,3 +44,19 @@ export async function readCapped(request: Request, cap: number): Promise<Uint8Ar
 export function mediaType(request: Request): string {
   return (request.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
 }
+
+/**
+ * Whether a JSON text holds more than `max` values, counted before it is parsed: a few kilobytes of gzip can hold
+ * millions of empty objects, which take a hundred times their text in memory once parsed. One pass over the bytes,
+ * counting what starts or parts values outside strings; it stops at the limit.
+ */
+export function tooManyValues(json: Uint8Array, max: number): boolean {
+  let n = 0;
+  for (let i = 0; i < json.length; i++) {
+    const c = json[i];
+    if (c === 0x22) {
+      for (i++; i < json.length && json[i] !== 0x22; i++) if (json[i] === 0x5c) i++;
+    } else if ((c === 0x2c || c === 0x5b || c === 0x7b) && ++n > max) return true;
+  }
+  return false;
+}

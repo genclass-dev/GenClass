@@ -7,9 +7,12 @@ import asyncio
 import contextlib
 import http.client
 import io
+import json
 import logging
 import os
+import signal
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -17,7 +20,7 @@ import unittest
 from typing import Any, Dict, List
 from unittest import mock
 
-from collector_stub import KEY, Stub, closed_port
+from collector_stub import HERE, KEY, SRC, Stub, closed_port
 
 import genclass
 from genclass import asgi, wsgi
@@ -56,6 +59,7 @@ def exercise_everything() -> List[Any]:
     out.append(genclass.install_asyncio())
     logger = logging.getLogger("inert-test")
     logger.propagate = False
+    logger.addHandler(logging.NullHandler())  # the app's own: with none, Python prints the record on stderr itself
     handler = genclass.logging_handler()
     logger.addHandler(handler)
     try:
@@ -247,6 +251,127 @@ class CollectorDownTest(unittest.TestCase):
 
 
 
+C_FORK_SCRIPT = """
+import ctypes, json, os, sys, threading, time
+from collector_stub import KEY, Stub
+import genclass, genclass.wsgi
+state = sys.argv[1]
+stub = Stub()
+client = genclass.init(key=KEY, endpoint=stub.url, traces_sample_rate=1.0, flush_seconds=0.2)
+if state != "nothing recorded":
+    genclass.log("warning", "while the app loads")
+    assert genclass.flush(5)
+def app(environ, start_response):
+    start_response("200 OK", [])
+    return [b"x"]
+served = genclass.wsgi.Middleware(app)
+held = threading.Event()
+if state == "the locks held":
+    # as the sender thread may hold them at the moment of the fork
+    def hold():
+        with client.transport._cond, client.tracer._lock, client.checks._lock, client._lock:
+            held.set()
+            time.sleep(1)
+    threading.Thread(target=hold, daemon=True).start()
+    held.wait(5)
+pid = ctypes.PyDLL(None).fork()
+if pid == 0:
+    for _ in range(5):
+        served({"REQUEST_METHOD": "GET", "PATH_INFO": "/w"}, lambda *a: None)
+    genclass.log("warning", "in the worker")
+    genclass.flush(5)
+    os._exit(0)
+deadline = time.monotonic() + 8
+while time.monotonic() < deadline and os.waitpid(pid, os.WNOHANG) == (0, 0):
+    time.sleep(0.02)
+genclass.flush(5)
+logs = [l["body"] for l in stub.records("logs")]
+print(json.dumps({"sessions": sum(s["count"] for s in stub.records("sessions")), "worker logs": logs.count("in the worker"), "master logs": logs.count("while the app loads")}))
+sys.stdout.flush()
+try:
+    os.kill(pid, 9)
+except OSError:
+    pass
+os._exit(0)
+"""
+
+SCOPE_FORK_SCRIPT = """
+import json, os, threading, time
+from collector_stub import KEY, closed_port
+import genclass
+from genclass import _trace
+genclass.init(key=KEY, endpoint="http://127.0.0.1:%d" % closed_port())
+held = threading.Event()
+def hold():
+    with _trace._SCOPES_LOCK:
+        held.set()
+        time.sleep(1)
+threading.Thread(target=hold, daemon=True).start()
+held.wait(5)
+pid = os.fork()
+if pid == 0:
+    with genclass.span("in the child"):
+        pass
+    os._exit(0)
+print(json.dumps({"code": os.waitpid(pid, 0)[1]}))
+"""
+
+HUNG_CHILD_SCRIPT = """
+import json, multiprocessing, socket, sys, time
+import genclass
+from collector_stub import KEY
+# takes connections and never answers
+silent = socket.socket()
+silent.bind(("127.0.0.1", 0))
+silent.listen(16)
+genclass.init(key=KEY, endpoint="http://127.0.0.1:%d" % silent.getsockname()[1])
+def job():
+    genclass.capture_exception(ValueError("job"))
+    sys.excepthook(ValueError, ValueError("told by hand"), None)
+p = multiprocessing.get_context("fork").Process(target=job)
+at = time.monotonic()
+p.start()
+p.join()
+print(json.dumps({"code": p.exitcode, "seconds": time.monotonic() - at}), flush=True)
+"""
+
+# written to a file: spawn and forkserver read the main module again in the child
+CHILDREN_SCRIPT = """
+import json, os, runpy, sys, tempfile
+source = '''
+import json, multiprocessing, sys
+import genclass
+from collector_stub import KEY, Stub
+def job(i, url):
+    genclass.init(key=KEY, endpoint=url) if genclass.get_client() is None else None
+    genclass.capture_exception(ValueError("job %d" % i))
+if __name__ == "__main__":
+    multiprocessing.set_start_method(sys.argv[1])
+    stub = Stub()
+    if sys.argv[1] == "fork":
+        genclass.init(key=KEY, endpoint=stub.url)
+    children = [multiprocessing.Process(target=job, args=(i, stub.url)) for i in range(3)]
+    for p in children:
+        p.start()
+    for p in children:
+        p.join()
+    stub.wait_for("errors", 3, 2)
+    print(json.dumps({"errors": sorted(e["message"] for e in stub.records("errors")), "codes": [p.exitcode for p in children]}))
+'''
+folder = tempfile.mkdtemp()
+path = os.path.join(folder, "jobs.py")
+with open(path, "w") as f:
+    f.write(source)
+sys.stdout.flush()
+import subprocess
+try:
+    sys.exit(subprocess.run([sys.executable, "-W", "ignore", path, sys.argv[1]]).returncode)
+finally:
+    os.remove(path)
+    os.rmdir(folder)
+"""
+
+
 @unittest.skipUnless(hasattr(os, "fork"), "no fork on this platform")
 class ForkTest(unittest.TestCase):
     def test_a_forked_child_sends_its_own_records(self) -> None:
@@ -273,6 +398,47 @@ class ForkTest(unittest.TestCase):
         finally:
             genclass.close(1)
             stub.close()
+
+    def run_script(self, script: str, *args: str) -> Dict[str, Any]:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GENCLASS_")}
+        env["PYTHONPATH"] = os.pathsep.join([SRC, HERE])
+        # -W ignore: a fork with threads running warns on 3.12 and later
+        proc = subprocess.Popen([sys.executable, "-W", "ignore", "-c", script, *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            out, err = proc.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            self.fail("a forked child never ended")
+        self.assertEqual(proc.returncode, 0, err)
+        return json.loads(out.strip().splitlines()[-1])
+
+    def test_a_fork_python_does_not_know_of(self) -> None:
+        # uWSGI forks its workers in C, without Python's at-fork handlers, after the app was loaded in the master
+        for state in ("nothing recorded", "one line sent", "the locks held"):
+            out = self.run_script(C_FORK_SCRIPT, state)
+            self.assertEqual(out["sessions"], 5, state)
+            self.assertEqual(out["worker logs"], 1, state)
+            self.assertEqual(out["master logs"], 0 if state == "nothing recorded" else 1, state + ": the master's line is sent once")
+
+    def test_a_child_forked_while_a_span_is_entered_can_enter_spans(self) -> None:
+        self.assertEqual(self.run_script(SCOPE_FORK_SCRIPT), {"code": 0})
+
+    def test_what_a_multiprocessing_child_recorded_last_is_sent(self) -> None:
+        import multiprocessing
+
+        for method in multiprocessing.get_all_start_methods():
+            out = self.run_script(CHILDREN_SCRIPT, method)
+            self.assertEqual(out["errors"], ["job 0", "job 1", "job 2"], method)
+            self.assertEqual(out["codes"], [0, 0, 0], method)
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs fork")
+    def test_a_multiprocessing_child_waits_a_second_at_most_for_a_collector_that_hangs(self) -> None:
+        out = self.run_script(HUNG_CHILD_SCRIPT)
+        self.assertEqual(out["code"], 0)
+        self.assertGreater(out["seconds"], 0.5)
+        self.assertLess(out["seconds"], 1.8)
+
 
 
 if __name__ == "__main__":

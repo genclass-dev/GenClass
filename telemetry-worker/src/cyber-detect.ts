@@ -45,8 +45,17 @@ export interface Found {
 }
 
 const SEMVER = String.raw`\d+\.\d+\.\d+(?:[-+][\w.-]+)?`;
+const keyOf = (eco: string | null, name: string, version: string): string => `${eco}|${name}|${version}`;
+/** What each list holds already: a page or a lockfile can name tens of thousands, too many to look through for each. */
+const known = new WeakMap<Found[], Set<string>>();
 const add = (out: Found[], from: string, eco: string | null, name: string, version: string): void => {
-  if (name && version && !out.some((x) => x.eco === eco && x.name === name && x.version === version)) out.push({ name, version, eco, from });
+  if (!name || !version) return;
+  let has = known.get(out);
+  if (!has) known.set(out, (has = new Set(out.map((x) => keyOf(x.eco, x.name, x.version)))));
+  const k = keyOf(eco, name, version);
+  if (has.has(k)) return;
+  has.add(k);
+  out.push({ name, version, eco, from });
 };
 
 // ----------------------------------------------------------------------------------------------------- lockfiles
@@ -56,7 +65,7 @@ export function parseLockfile(name: string, text: string): Found[] {
   const out: Found[] = [];
   const from = name;
   if (name === "requirements.txt") {
-    for (const m of text.matchAll(/^\s*([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?\s*==\s*([\w.+!-]+)/gm)) add(out, from, "PyPI", m[1]!.toLowerCase(), m[2]!);
+    for (const m of text.matchAll(/^[ \t]*([A-Za-z0-9_.-]+)(?:\[[^\]\r\n\u2028\u2029]*\])?[ \t]*==[ \t]*([\w.+!-]+)/gm)) add(out, from, "PyPI", m[1]!.toLowerCase(), m[2]!);
   } else if (name === "yarn.lock") {
     let cur: string | null = null;
     for (const line of text.split(/\r?\n/)) {
@@ -141,6 +150,19 @@ export function fromScriptText(text: string, from: string): Found[] {
   return out;
 }
 
+/**
+ * What the page's generator tag names, or "". One tag at a time, and at most 2,000 characters of it: the site read is
+ * anyone's choice, and one pattern over the whole page went back over it for every `<meta` in it.
+ */
+function generatorOf(html: string): string {
+  for (const [tag] of html.matchAll(/<meta\b[^>]{0,2000}/gi)) {
+    if (!/(?<![\w-])name=["']generator["']/i.test(tag)) continue;
+    const content = /(?<![\w-])content=["']([^"']+)["']/i.exec(tag);
+    if (content) return content[1]!;
+  }
+  return "";
+}
+
 /** Products a site names in its headers and generator tag (no exact version check: KEV has none). */
 export function fromHeadersAndHtml(headers: Headers, html: string, from: string): Found[] {
   const out: Found[] = [];
@@ -151,7 +173,7 @@ export function fromHeadersAndHtml(headers: Headers, html: string, from: string)
   if ((m = /Microsoft-IIS\/(\d[\w.]*)/i.exec(server))) add(out, from, null, "Microsoft Internet Information Services", m[1]!);
   if ((m = /PHP\/(\d[\w.]*)/i.exec(powered + " " + server))) add(out, from, null, "PHP", m[1]!);
   if (/ASP\.NET/i.test(powered)) add(out, from, null, "Microsoft ASP.NET", headers.get("x-aspnet-version") ?? "?");
-  const gen = /<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)["']/i.exec(html)?.[1] ?? /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']generator["']/i.exec(html)?.[1] ?? "";
+  const gen = generatorOf(html);
   if ((m = /WordPress\s*(\d[\w.]*)/i.exec(gen))) add(out, from, null, "WordPress", m[1]!);
   else if ((m = /Drupal\s*(\d[\w.]*)/i.exec(gen))) add(out, from, null, "Drupal Core", m[1]!);
   else if ((m = /Joomla!?\s*(\d[\w.]*)?/i.exec(gen))) add(out, from, null, "Joomla!", m[1] ?? "?");
@@ -310,6 +332,21 @@ function reader(f: Fetch, o: SiteScanOptions) {
   return { get, note, used: () => pace.used, lim, skipped };
 }
 
+/** The addresses of a page's <script> and <link> tags, absolute. At most 8,000 characters of a tag are read. */
+function addressesIn(html: string, base: URL): string[] {
+  const out: string[] = [];
+  for (const [tag] of html.matchAll(/<(?:script|link)\b[^>]{0,8000}/gi)) {
+    const at = /(?:src|href)=["']([^"']+)["']/i.exec(tag);
+    if (!at) continue;
+    try {
+      out.push(new URL(at[1]!.replace(/&amp;/g, "&"), base).href);
+    } catch {
+      // not an address
+    }
+  }
+  return out;
+}
+
 /** Reads a public site's home page and up to `scripts` of its own scripts, within the limits above. */
 export async function siteScan(f: Fetch, host: string, o: SiteScanOptions = {}): Promise<SiteScan> {
   if (isGovernmentHost(host)) return { found: [], government: true, note: GOV_MESSAGE, requests: 0, skipped: { government: 0 } };
@@ -319,13 +356,7 @@ export async function siteScan(f: Fetch, host: string, o: SiteScanOptions = {}):
   if (!home || "refused" in home) return { found: [], government: false, note: rd.note(), requests: rd.used(), skipped: rd.skipped };
   const from = host;
   const base = new URL(home.url);
-  const urls = [...home.text.matchAll(/<(?:script|link)\b[^>]*?(?:src|href)=["']([^"']+)["']/gi)].map((m) => {
-    try {
-      return new URL(m[1]!.replace(/&amp;/g, "&"), base).href;
-    } catch {
-      return "";
-    }
-  }).filter(Boolean);
+  const urls = addressesIn(home.text, base);
   const out = [...fromHeadersAndHtml(home.r.headers, home.text, from), ...fromUrls(urls, from), ...fromScriptText(home.text, from)];
   const own = urls.filter((u) => u.startsWith(base.origin) && /\.js(?:[?#]|$)/.test(u));
   const rank = (u: string) => (/main|framework|app|vendor|webpack|index|jquery|bootstrap/i.test(u) ? 0 : 1);

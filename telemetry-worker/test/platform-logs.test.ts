@@ -1,11 +1,11 @@
-// Structured logs (src/platform/logs.ts, migration 0054) against the real SQL in node:sqlite: what a line keeps, the
+// Structured logs (src/platform/logs.ts, migration 0055) against the real SQL in node:sqlite: what a line keeps, the
 // daily quota at its edges and under calls at the same time, the cursor walking every line once, LIKE escaping, the
 // filters, the hourly counts, retention, and that the work per call stays bounded whatever arrives.
 import { describe, expect, it } from "vitest";
 import type { D1Like, D1Stmt } from "../src/dashboard.js";
 import {
   forgetLogs,
-  likePattern,
+  searchText,
   LINES_PER_INSERT,
   LOG_COUNT_HOURS_MAX,
   LOG_LIST_MAX,
@@ -263,6 +263,34 @@ describe("logs: the daily quota per app", () => {
     expect(await recordLogs(sql.api, TOK, batchOf(lines(5)), NOW, 12)).toEqual({ kept: 2, dropped: 3 });
   });
 
+  it("past the quota fatal and error lines are still kept, up to a tenth of it more", async () => {
+    const sql = d1();
+    expect(await recordLogs(sql.api, TOK, batchOf(lines(120, () => ({ level: "debug" }))), NOW, 100)).toEqual({ kept: 100, dropped: 20 });
+    expect(await recordLogs(sql.api, TOK, batchOf([...lines(3, () => ({ level: "warning" })), { body: "payments are down", level: "fatal", ts: T }]), NOW, 100)).toEqual({ kept: 1, dropped: 3 });
+    expect((await queryLogs(sql.api, TOK, { minLevel: "error" })).lines.map((l) => l.body)).toEqual(["payments are down"]);
+    // a flood of errors is bounded as well
+    expect(await recordLogs(sql.api, TOK, batchOf(lines(50, () => ({ level: "error" }))), NOW, 100)).toEqual({ kept: 9, dropped: 41 });
+    expect(await recordLogs(sql.api, TOK, batchOf(lines(1, () => ({ level: "fatal" }))), NOW, 100)).toEqual({ kept: 0, dropped: 1 });
+    expect(await logUsage(sql.api, TOK, NOW)).toEqual({ day: "2026-12-05", used: 110, dropped: 65 });
+    expect(sql.rows("SELECT COUNT(*) AS n, COUNT(DISTINCT seq) AS seqs FROM logs")).toEqual([{ n: 110, seqs: 110 }]);
+  });
+
+  it("a call that crosses the quota keeps its error lines first; the lines keep the order they were sent in", async () => {
+    const sql = d1();
+    // one millisecond, an error at every tenth place: 60 lines, 6 of them errors, and room for 50
+    const mixed = lines(60, (i) => ({ body: `m${i}`, level: i % 10 === 9 ? "error" : "info", ts: T }));
+    expect(await recordLogs(sql.api, TOK, batchOf(lines(50)), NOW, 100)).toEqual({ kept: 50, dropped: 0 });
+    expect(await recordLogs(sql.api, TOK, batchOf(mixed), NOW, 100)).toEqual({ kept: 50, dropped: 10 });
+    const got = sql.rows("SELECT body, seq FROM logs WHERE body LIKE 'm%' ORDER BY seq");
+    // the 6 errors and the first 44 others
+    const want = mixed.filter((l, i) => l.level === "error" || i - Math.floor(i / 10) < 44).map((l) => l.body);
+    expect(got.map((r) => r.body)).toEqual(want);
+    expect(got.map((r) => Number(r.seq) % SEQ_DAY)).toEqual(Array.from({ length: 50 }, (_, i) => 50 + i));
+    // the slots after it are free: a later line loses to none of them
+    expect(await recordLogs(sql.api, TOK, batchOf(lines(5, () => ({ level: "error", ts: T }))), NOW, 100)).toEqual({ kept: 5, dropped: 0 });
+    expect(sql.rows("SELECT COUNT(*) AS n, COUNT(DISTINCT seq) AS seqs FROM logs")).toEqual([{ n: 105, seqs: 105 }]);
+  });
+
   it("a quota of 0 keeps nothing and counts everything; a quota that is not a number is the default", async () => {
     const sql = d1();
     expect(await recordLogs(sql.api, TOK, batchOf(lines(4)), NOW, 0)).toEqual({ kept: 0, dropped: 4 });
@@ -354,12 +382,21 @@ describe("logs: reading newest first with a cursor (queryLogs)", () => {
     expect(await find("A_B")).toEqual(["a_b"]); // ASCII letters in either case
     expect(await find("done")).toEqual(["100% done", "1000 done"]);
     expect(await find("' OR 1=1 --")).toEqual([]);
-    expect(likePattern("50%_\\")).toBe("%50\\%\\_\\\\%");
     // the first 80 characters are used
     const long = `${"x".repeat(80)}y`;
     await recordLogs(sql.api, TOK, batchOf([{ body: long, level: "info", ts: T - 500 }]), NOW);
     expect(await find(`${"x".repeat(80)}zzzz`)).toEqual([long]);
-    expect(likePattern("\u{1f600}".repeat(100))).toBe(`%${"\u{1f600}".repeat(80)}%`);
+    expect(searchText("\u{1f600}".repeat(100))).toBe("\u{1f600}".repeat(80));
+  });
+
+  it("finds a whole sentence: D1 refuses a LIKE pattern over 50 bytes, so no search is one", async () => {
+    const sql = d1();
+    const body = "payment for order o_8842 was declined by the bank: insufficient funds, retry later";
+    await recordLogs(sql.api, TOK, batchOf([{ body, level: "error", ts: T - 1000 }]), NOW);
+    const asked: string[] = [];
+    const db = { ...sql.api, prepare: (q: string) => (asked.push(q), sql.api.prepare(q)) };
+    expect((await queryLogs(db, TOK, { search: "ORDER o_8842 was declined by the bank: insufficient funds" })).lines.map((l) => l.body)).toEqual([body]);
+    expect(asked.join("\n")).not.toMatch(/\bLIKE\b/);
   });
 
   it("filters by level, service, trace and time, together", async () => {
@@ -400,9 +437,27 @@ describe("logs: reading newest first with a cursor (queryLogs)", () => {
     const [timeOrder, trace, filtered] = s.sql;
     expect(plan(sql, timeOrder!, TOK, 0, 8.64e15)).toMatch(/SEARCH logs USING PRIMARY KEY \(token=\? AND ts>\? AND ts<\?\)/);
     expect(plan(sql, timeOrder!, TOK, 0, 8.64e15)).not.toMatch(/TEMP B-TREE/);
-    expect(plan(sql, trace!, TOK, 0, 8.64e15, TRACE, T, 0)).toMatch(/USING INDEX logs_by_trace \(token=\? AND trace_id=\?/);
-    expect(plan(sql, trace!, TOK, 0, 8.64e15, TRACE, T, 0)).not.toMatch(/TEMP B-TREE/);
+    expect(plan(sql, trace!, TOK, 0, T, 0, TRACE)).toMatch(/USING INDEX logs_by_trace \(token=\? AND trace_id=\?/);
+    expect(plan(sql, trace!, TOK, 0, T, 0, TRACE)).not.toMatch(/TEMP B-TREE/);
     expect(plan(sql, filtered!, TOK, 0, 8.64e15, TRACE, "%line%")).toMatch(/USING INDEX logs_by_trace/);
+  });
+
+  it("a page after a cursor starts at the cursor in the index: no line of an earlier page is read again", async () => {
+    const sql = d1();
+    await recordLogs(sql.api, TOK, batchOf(lines(50, (i) => ({ traceId: TRACE, ts: T - Math.floor(i / 5) * 1000 }))), NOW);
+    const first = await queryLogs(sql.api, TOK, { limit: 20 });
+    const { db, s } = spy(sql.api);
+    for (const q of [{}, { traceId: TRACE }, { search: "line" }, { until: T + 5 }]) {
+      const page = await queryLogs(db, TOK, { ...q, before: first.next!, limit: 20 });
+      expect(page.lines.length).toBe(20);
+      const p = plan(sql, s.sql.at(-1)!);
+      expect(p).toMatch(/\(ts,seq\)<\(\?,\?\)\)/);
+      expect(p).not.toMatch(/ts<\?/);
+      expect(p).not.toMatch(/TEMP B-TREE FOR ORDER BY.*SEARCH logs/);
+    }
+    // a cursor later than `until` leaves nothing out: the page starts at `until`
+    expect((await queryLogs(sql.api, TOK, { until: T - 3000, before: first.next!, limit: 50 })).lines.length).toBe(30);
+    expect((await queryLogs(sql.api, TOK, { until: T - 8000, before: first.next!, limit: 50 })).lines.length).toBe(10);
   });
 
   it("a hostile query reads nothing it should not and never throws", async () => {

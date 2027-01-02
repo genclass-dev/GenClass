@@ -7,6 +7,31 @@ GenClass in an app, read the [package README](packages/runtime/README.md) instea
 
 Thanks for looking. Issues and pull requests are welcome.
 
+## Your first change
+
+You need Node 20 or newer. You don't need an account, a GPU or the model's training data.
+
+```bash
+git clone --depth 1 https://github.com/genclass-dev/GenClass.git
+cd GenClass
+ONNXRUNTIME_NODE_INSTALL=skip npm ci --no-audit --no-fund
+cd packages/runtime
+npx vitest run test/delivery.test.ts
+```
+
+If that passes, you're set up. Change something in `packages/runtime/src/`, run the tests again and open a pull request.
+Good places to start:
+
+- **GenClass was wrong about your page.** That's the most useful thing you can bring. Open an issue with the "GenClass was
+  wrong" form, or add the page as a test in `packages/runtime/test/reflex-correct-apps.test.ts`, where every case is a correct
+  page that GenClass has to leave alone.
+- **A bug we should show.** Add a small page to [`examples/`](examples/README.md). They run with plain Node, with nothing to
+  install.
+- **A page of the docs that's wrong or hard to follow.** Fix the sentence and send it. No tests needed.
+
+Read [the rules](#the-rules) before you change how the library decides anything, and open an issue first for something big,
+so that nobody does the work twice. The rest of this page is for when you go further.
+
 ## Where things are
 
 - `packages/runtime/` is the library: `src/` (observers, causality, stores, facts, triage, the policy gate, actions,
@@ -53,6 +78,10 @@ cd packages/runtime
 NODE_OPTIONS=--expose-gc npx vitest run --exclude "test/browser/**" --exclude test/review-perf.test.ts
 NODE_OPTIONS=--expose-gc npx vitest run test/review-perf.test.ts --retry=2   # timing budgets; reported, not blocking
 ```
+
+The docs are checked too, against the source of this branch (`test/docs-samples.test.ts`): a
+`` ```ts `` block in a README or in `docs/runtime/` is a sample and must compile, a `` ```ts reference `` block lists
+types whose names must exist, and a command may only be shown with flags it takes.
 
 One test: `npx vitest run test/delivery.test.ts -t "<name>"`. `@genclass/playwright` has its own workflow,
 `playwright-reporter.yml` (typecheck, build, vitest; it runs when `packages/playwright/` or the lockfile changes and
@@ -117,8 +146,9 @@ Say in the PR which of them you could not run.
    green, and the first-load limits in `test/bundle.test.ts` match the README and `docs/runtime/RESULTS.md`. Every place
    a reader sees the version says the same: the version notes at the top of `docs/runtime/API.md`,
    `docs/runtime/OPTIONS-SPEC.md`, `packages/runtime/TELEMETRY.md` and `packages/runtime/INTERCEPTION.md` (and any other
-   page that opens with one), the CDN pins and the `@beta` commands in both READMEs, and the Versions lines in both
-   READMEs (`README.md` and `packages/runtime/README.md`).
+   page that opens with one), the CDN pins (and any `@beta` commands) in `README.md`, `docs/runtime/OVERVIEW.md` and
+   `packages/runtime/README.md`, the status line in `docs/runtime/OVERVIEW.md`, the Versions line in
+   `packages/runtime/README.md`, and the script tags in `examples/`.
 2. The previous release is on npm as `latest` (`npm view @genclass/runtime dist-tags`) and
    `https://cdn.jsdelivr.net/npm/@genclass/runtime@<that version>` answers 200.
 3. Merge the release branch into `main` by pull request, with CI green: the READMEs link `TELEMETRY.md`,
@@ -130,11 +160,13 @@ Say in the PR which of them you could not run.
    tag: a worker older than 0.3.0 counts possible detections as detections.
 5. Tag `v<version>` on that `main` commit and push the tag; approve the `npm-publish` environment run of
    `release.yml`.
-6. Check the release: the dist-tags (a prerelease lands on the tag named after it and `latest` stays), the "Verify
-   the registry signature and provenance" step, `npm view @genclass/runtime@<version> version`, and that jsDelivr
-   serves `@<version>`, `/dist/cdn/worker.js` and `/dist/sinks/webhook.js` (HTTP 200). Then set `RUNTIME_ON_NPM` to
-   the version in `telemetry-worker/wrangler.toml` and in `telemetry-worker/wrangler.selfhost.toml` (the config
-   self-hosters deploy; its Connect panel names the runtime that sends tokens), and deploy the worker again.
+6. Check the release: the dist-tags (a prerelease lands on the tag named after it and `latest` stays; a version older
+   than the one its tag names, such as a `0.2.x` backport after `0.3.0`, lands on its line's tag, `latest-0.2`, and
+   `latest` stays), the "Verify the registry signature and provenance" step, `npm view @genclass/runtime@<version>
+   version`, and that jsDelivr serves `@<version>`, `/dist/cdn/worker.js` and `/dist/sinks/webhook.js` (HTTP 200).
+   Then (not for a backport) set `RUNTIME_ON_NPM` to the version in `telemetry-worker/wrangler.toml` and in
+   `telemetry-worker/wrangler.selfhost.toml` (the config self-hosters deploy; its Connect panel names the runtime that
+   sends tokens), and deploy the worker again.
 7. Site: genclass.dev is built in the private repository genclass-dev/genclass-site, which has this repository as
    its `lib/` submodule. After the merge, ask its maintainer to move that submodule, and the runtime version the
    site's pages name, to this release, so `/docs/telemetry` and `/privacy` match the released `TELEMETRY.md` and
@@ -142,8 +174,8 @@ Say in the PR which of them you could not run.
 
 ## Reporting a false flag
 
-GenClass flagged or acted on code that was right? That is a bug we want: use the "False flag or false
-intervention" issue template and include the console group and `rt.explain(id)`.
+GenClass flagged or acted on code that was right? That is a bug we want: use the "GenClass was wrong"
+issue form and include the console group and `rt.explain(id)`.
 
 ## Security
 

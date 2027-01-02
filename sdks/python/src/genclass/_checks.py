@@ -5,9 +5,10 @@
 #   client (the address, the first X-Forwarded-For hop when there is one, and the same Cookie and Authorization
 #   headers, compared in memory and never sent), the second arriving while the first is in flight and at most
 #   DUPLICATE_WINDOW_SECONDS after it, neither carrying an Idempotency-Key header. Reported when the second finishes,
-#   at most once per DUPLICATE_EVERY_SECONDS per method and route.
-# - RequestStalled: a request that has not started its response STALL_SECONDS after it arrived. Reported once per
-#   request, by the watchdog that runs in the sender thread while requests are in flight.
+#   at most once per REPORT_EVERY_SECONDS per method and route.
+# - RequestStalled: a request that has not started its response STALL_SECONDS after it arrived. Reported by the
+#   watchdog that runs in the sender thread while requests are in flight, at most once per REPORT_EVERY_SECONDS per
+#   method and route: an endpoint that waits on purpose (long polling) must not fill the queue of errors.
 #
 # Invariants:
 # - Memory is bounded: at most INFLIGHT_MAX requests are tracked (the rest are not checked), at most REPORTED_MAX routes
@@ -28,7 +29,7 @@ import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 DUPLICATE_WINDOW_SECONDS = 2.0
-DUPLICATE_EVERY_SECONDS = 60.0
+REPORT_EVERY_SECONDS = 60.0
 STALL_SECONDS = 30.0
 INFLIGHT_MAX = 10000
 REPORTED_MAX = 1000
@@ -79,7 +80,7 @@ class Checks:
         self._inflight: Dict[int, Any] = {}
         # identical requests in flight by their key, in the order they arrived
         self._by_key: Dict[Tuple[Any, ...], Dict[int, Any]] = {}
-        self._reported: Dict[str, float] = {}
+        self._reported: Dict[Tuple[str, str], float] = {}
 
     def arrive(self, req: Any) -> None:
         """A request arrived: it is tracked, and compared with the identical requests in flight."""
@@ -143,28 +144,38 @@ class Checks:
                 if not req.responded and not req.stall_reported and not req.done and now - req.arrival >= STALL_SECONDS:
                     req.stall_reported = True
                     stalled.append(req)
+        reported = 0
         for req in stalled:
             waited = now - req.arrival
             route = req.route()
+            if not self._due("RequestStalled", "%s %s" % (req.method, route)):
+                continue
+            reported += 1
             self._client.capture_check(
                 "RequestStalled",
                 "%s %s: no response %d s after the request arrived" % (req.method, route, int(waited)),
                 ["check", "request-stalled", "%s %s" % (req.method, route)],
                 req,
             )
-        return len(stalled)
+        return reported
+
+    def _due(self, kind: str, name: str) -> bool:
+        """Whether a check may report this method and route now: once per REPORT_EVERY_SECONDS."""
+        now = self._client.clock.monotonic()
+        with self._lock:
+            last = self._reported.get((kind, name))
+            if last is not None and now - last < REPORT_EVERY_SECONDS:
+                return False
+            if len(self._reported) >= REPORTED_MAX:
+                self._reported.clear()
+            self._reported[(kind, name)] = now
+            return True
 
     def _report_duplicate(self, req: Any) -> None:
         route = req.route()
         name = "%s %s" % (req.method, route)
-        now = self._client.clock.monotonic()
-        with self._lock:
-            last = self._reported.get(name)
-            if last is not None and now - last < DUPLICATE_EVERY_SECONDS:
-                return
-            if len(self._reported) >= REPORTED_MAX:
-                self._reported.clear()
-            self._reported[name] = now
+        if not self._due("DuplicateRequest", name):
+            return
         length = req.dup_key[3] if req.dup_key else "0"
         self._client.capture_check(
             "DuplicateRequest",

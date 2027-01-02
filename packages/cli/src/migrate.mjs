@@ -13,6 +13,10 @@
 //   a variable wins in dotenv, python-dotenv, Vite and Next.js, so the block points the SDK at GenClass, and taking it
 //   out (planSentryRemoval, for `genclass remove`) gives the file back byte for byte. Code is never edited: a DSN
 //   written in code is named, with the value to put there.
+// - What is written comes from the file as it is after the yes, never from what was read before the question (the
+//   person was in the browser for step 1 in between), and byte for byte, whatever its encoding (BYTES).
+// - A file "already has" the lines only when its variables hold this app's DSN. An untouched block with another app's
+//   key is replaced; one a person edited is named with what to change, never written over.
 // - The app's Sentry DSN is set in the browser only: a terminal's route refuses it (telemetry-worker/src/platform/
 //   api.ts upstream, AGENTS.md rule 12). Step 1 links the app's page; nothing here sends a Sentry DSN anywhere.
 // - A variable is named (in the plan, and --json's `variables` and `lines`) only when it holds the DSN: an init call's
@@ -23,7 +27,7 @@
 // - Reads at most WALK_MAX files of at most FILE_MAX bytes, 8 folders deep, never in node_modules, build output or a
 //   virtual environment.
 
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { appendEnd } from "../../runtime/bin/lib/edit.mjs";
 import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
@@ -50,13 +54,18 @@ const DSN_RE = /^https?:\/\/[^\s@/]+@[^\s/]+\/(?:[^\s]*\/)?\d+$/;
 
 const room = () => width() - 2;
 const posix = (p) => p.split(sep).join("/");
-const read = (path) => {
+const read = (path, encoding = "utf8") => {
   try {
-    return statSync(path).size <= FILE_MAX ? readFileSync(path, "utf8") : null;
+    return statSync(path).size <= FILE_MAX ? readFileSync(path, encoding) : null;
   } catch {
     return null;
   }
 };
+/**
+ * How an .env file is read and written when it is changed: one character per byte, so a file that is not UTF-8 keeps
+ * every byte. The block and all this looks for in the file are ASCII.
+ */
+const BYTES = "latin1";
 /** A DSN with its key masked: https://…@o1.ingest.sentry.io/42. */
 export const maskDsn = (v) => clean(String(v).replace(/\/\/[^@/\s]+@/, "//…@"), 120);
 /** Text with the key (the user part) of every address in it masked, before it is cut to length. */
@@ -223,7 +232,8 @@ export function envValues(text) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
     if (!m) continue;
     let v = m[2];
-    const q = /^(['"`])(.*)\1$/.exec(v);
+    // the closing quote may have a comment after it
+    const q = /^(['"`])(.*?)\1\s*(?:#.*)?$/.exec(v);
     v = q ? q[2] : v.replace(/\s+#.*$/, "");
     vals[m[1]] = v;
   }
@@ -264,6 +274,11 @@ export function detectSentry(cwd) {
       if (inits.length >= 50) break;
     }
   }
+  return { packages, python, inits, env: envDsns(cwd) };
+}
+
+/** The variables with DSN in their name that the folder's .env files set (detectSentry's `env`). */
+function envDsns(cwd) {
   const env = [];
   for (const f of ENV_FILES) {
     const text = read(join(cwd, f));
@@ -275,7 +290,7 @@ export function detectSentry(cwd) {
       env.push({ file: f, name, value: sentry ? maskDsn(value) : null, sentry, raw: sentry ? value : null });
     }
   }
-  return { packages, python, inits, env };
+  return env;
 }
 
 /**
@@ -295,25 +310,48 @@ function variablesOf(found) {
 
 /** Whether a value already points at this GenClass with this app's key. */
 const ours = (value, dsn) => value === dsn;
+/** A DSN with a GenClass project key, whichever app's and host's. */
+const GENCLASS_DSN = /^https?:\/\/gc_[A-Za-z0-9_-]{8,64}@[^\s/]+(?:\/[^\s]*)?\/1$/;
+/** Where an .env file's Sentry DSN points, in words: another app's key is masked, so its address says nothing. */
+const pointsAt = (e, dsn) => (ours(e.raw, dsn) ? "GenClass's DSN already" : GENCLASS_DSN.test(e.raw) ? "another GenClass app's DSN" : e.value);
+
+/** The file an .env file is a link to, null when it is a file of its own. */
+function linkedTo(cwd, e) {
+  try {
+    const real = realpathSync(e.path);
+    return real === join(realpathSync(cwd), e.file) ? null : real;
+  } catch {
+    return null;
+  }
+}
 
 /**
- * What to change in each .env file: the variables it sets to a Sentry DSN that does not point at GenClass yet, in a
- * file without the block. `has`: files that have the block already.
+ * What to change in each .env file, read from the disk now: the variables it sets to a Sentry DSN that is not this
+ * app's GenClass DSN. `edits`: the file's text without the block it may have (`text`, in BYTES), the variables the new
+ * block sets, and whether it takes the place of another app's (`replaces`). `has`: files where they all hold this
+ * app's DSN by the block. `edited`: files whose block a person changed and whose variables point somewhere else.
  */
-function editsFor(cwd, found, vars, dsn) {
-  const byFile = new Map();
+function editsFor(cwd, env, vars, dsn) {
+  const edits = [];
   const has = [];
+  const edited = [];
   for (const f of ENV_FILES) {
-    const text = read(join(cwd, f));
+    const path = join(cwd, f);
+    const text = read(path, BYTES);
     if (text === null) continue;
-    if (text.includes(SENTRY_START)) {
-      has.push(f);
-      continue;
-    }
-    const names = found.env.filter((e) => e.file === f && e.sentry && vars.includes(e.name) && !ours(e.raw, dsn)).map((e) => e.name);
-    if (names.length) byFile.set(f, { file: f, path: join(cwd, f), text, names });
+    const away = env.filter((e) => e.file === f && e.sentry && vars.includes(e.name) && !ours(e.raw, dsn));
+    const names = away.map((e) => e.name);
+    const b = blockIn(text);
+    if (!b) {
+      if (names.length) edits.push({ file: f, path, text, names, replaces: false });
+    } else if (b.why) {
+      if (names.length) edited.push({ file: f, names, value: pointsAt(away[0], dsn) });
+      else has.push(f);
+    } else if (names.length || b.lines.some(([, value]) => !ours(value, dsn))) {
+      edits.push({ file: f, path, text: b.after, names: [...new Set([...b.lines.map(([name]) => name), ...names])], replaces: true });
+    } else has.push(f);
   }
-  return { edits: [...byFile.values()], has };
+  return { edits, has, edited };
 }
 
 /** The block appended to an .env file. */
@@ -335,11 +373,11 @@ export async function migrate(o = {}, deps = {}) {
   const found = detectSentry(cwd);
   const any = found.packages.length || found.python.length || found.inits.length || found.env.some((e) => e.sentry);
   const vars = any ? variablesOf(found) : [];
-  const { edits, has } = any ? editsFor(cwd, found, vars, dsn) : { edits: [], has: [] };
+  const { edits, has, edited } = any ? editsFor(cwd, found.env, vars, dsn) : { edits: [], has: [], edited: [] };
   // the app's Sentry setting itself (the dashboard's #sentry view, under Project Settings)
   const page = target.dashboard_url ? `${target.dashboard_url}#sentry` : `${creds.host}/account`;
   if (o.json) {
-    out(JSON.stringify({ ok: true, app: target.name, found: { packages: found.packages, python: found.python, inits: found.inits, env: found.env.map(({ raw: _raw, ...e }) => e) }, dsn, variables: vars, lines: vars.map((v) => `${v}=${dsn}`), steps: { keepSentry: { where: "browser", url: page }, files: edits.map((e) => e.file), already: has }, written: [], dryRun: !!o.dryRun }, null, 2));
+    out(JSON.stringify({ ok: true, app: target.name, found: { packages: found.packages, python: found.python, inits: found.inits, env: found.env.map(({ raw: _raw, ...e }) => e) }, dsn, variables: vars, lines: vars.map((v) => `${v}=${dsn}`), steps: { keepSentry: { where: "browser", url: page }, files: edits.map((e) => e.file), already: has, edited: edited.map((e) => e.file) }, written: [], dryRun: !!o.dryRun }, null, 2));
     return 0;
   }
   header({ app: target.name, framework: state.app.token === target.token ? state.app.framework : null, account: state.account?.label, plan: planName(state, target.token), host: state.host });
@@ -355,6 +393,7 @@ export async function migrate(o = {}, deps = {}) {
   foundRows(found, dsn);
   steps(found, vars, dsn, page, edits, !!target.shared);
   if (has.length) note(`${has.join(", ")} already ${has.length === 1 ? "has" : "have"} the lines this writes.`);
+  for (const e of edited) note(`${e.file} is left as it is: the lines this wrote there were edited, and ${e.names.join(", ")} point${e.names.length === 1 ? "s" : ""} at ${e.value}. Set ${e.names.length === 1 ? "it" : "them"} to the value above, or take those lines out and run this again.`);
   if (o.dryRun) {
     note("Dry run: nothing was written.");
     out();
@@ -371,6 +410,12 @@ export async function migrate(o = {}, deps = {}) {
   }
   out();
   block(`Step 2 can go into ${edits.map((e) => e.file).join(", ")}: a few lines at the end, which npx genclass remove takes out again. Until step 1 is done, Sentry gets nothing once you deploy them.`, "  ", "  ", c.gray);
+  const moved = edits.filter((e) => e.replaces).map((e) => e.file);
+  if (moved.length) block(`${moved.join(", ")} ${moved.length === 1 ? "has" : "have"} these lines already, with another DSN: they are replaced.`, "  ", "  ", c.gray);
+  for (const e of edits) {
+    const real = linkedTo(cwd, e);
+    if (real) block(`${e.file} is a link to ${clean(real, 300)}: every app that reads that file gets these lines.`, "  ", "  ", c.gray);
+  }
   out();
   const i = await pick("Is step 1 done?", ["Yes: write step 2 into the files", "Not now"], 1);
   if (i !== 0) {
@@ -381,9 +426,18 @@ export async function migrate(o = {}, deps = {}) {
   }
   out();
   let failed = 0;
-  for (const e of edits) {
+  // the question can wait for minutes (step 1 is in the browser): the files are read again, so that a change made in
+  // the meantime stays, and one that no longer needs these lines is left alone
+  const fresh = editsFor(cwd, envDsns(cwd), vars, dsn);
+  for (const { file } of edits) {
+    const e = fresh.edits.find((x) => x.file === file);
+    if (!e) {
+      const why = fresh.has.includes(file) ? "it has these lines now" : fresh.edited.some((x) => x.file === file) ? "these lines were edited there" : "it sets no Sentry DSN now";
+      note(`${file} changed while this waited (${why}), so it was left as it is.`);
+      continue;
+    }
     try {
-      writeFileSync(e.path, appendEnd(e.text, blockLines(e.names, dsn)));
+      writeFileSync(e.path, appendEnd(e.text, blockLines(e.names, dsn)), BYTES);
       good(`${e.file}: ${e.names.join(", ")} now point${e.names.length === 1 ? "s" : ""} at GenClass.`);
     } catch (err) {
       failed++;
@@ -407,7 +461,7 @@ function foundRows(found, dsn) {
     block(`${c.cyan(`${clean(i.file, 80)}:${i.line}`)}  ${call} ${from}`, "    ", "      ");
   }
   if (found.inits.length > 12) out(`    ${c.gray(`and ${found.inits.length - 12} more init calls`)}`);
-  for (const e of found.env.filter((x) => x.sentry)) block(`${c.cyan(e.file)}  sets ${clean(e.name, 60)} to ${ours(e.raw, dsn) ? "GenClass's DSN already" : e.value}`, "    ", "      ");
+  for (const e of found.env.filter((x) => x.sentry)) block(`${c.cyan(e.file)}  sets ${clean(e.name, 60)} to ${pointsAt(e, dsn)}`, "    ", "      ");
 }
 
 /**
@@ -457,47 +511,51 @@ function steps(found, vars, dsn, page, edits, shared = false) {
 }
 
 /**
+ * The block `migrate sentry` appended to an .env file's text: null when there is none; { why } when it has no end line
+ * or a person edited it; else its lines as [name, value] and the text without it, as it was before (the line break
+ * before a block at the end of a file without one goes too, as appendEnd added it).
+ * @param {string} text
+ * @returns {{ why: string, lines?: undefined, after?: undefined } | { why: null, lines: [string, string][], after: string } | null}
+ */
+function blockIn(text) {
+  let i = text.indexOf(SENTRY_START);
+  while (i > 0 && text[i - 1] !== "\n") i = text.indexOf(SENTRY_START, i + 1);
+  if (i < 0) return null;
+  const startEnd = text.indexOf("\n", i);
+  const j = startEnd < 0 ? -1 : text.indexOf(SENTRY_END, startEnd);
+  if (j < 0 || text[j - 1] !== "\n") return { why: "its genclass block has no end line; take it out by hand" };
+  const inner = text
+    .slice(startEnd + 1, j)
+    .split(/\r?\n/)
+    .filter((l) => l !== "")
+    .map((l) => /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(l));
+  const endLine = text.indexOf("\n", j);
+  const tail = text.slice(j + SENTRY_END.length, endLine < 0 ? text.length : endLine).replace(/\r$/, "");
+  if (tail !== "" || !inner.length || !inner.every((m) => m && GENCLASS_DSN.test(m[2]))) return { why: "its genclass block was edited; take it out by hand" };
+  const lines = inner.map((m) => [m[1], m[2]]);
+  if (endLine >= 0) return { why: null, lines, after: text.slice(0, i) + text.slice(endLine + 1) };
+  // at the end of a file that had no line break there: appendEnd added the one before the block
+  const cut = i >= 2 && text.slice(i - 2, i) === "\r\n" ? i - 2 : i >= 1 ? i - 1 : i;
+  return { why: null, lines, after: text.slice(0, cut) };
+}
+
+/**
  * What `genclass remove` takes out of the .env files: the block `migrate sentry` appended, the rest of each file as it
- * was (the line break before a block at the end of a file without one goes too, as appendEnd added it). A block whose
- * lines were edited is kept and named.
+ * was. A block whose lines were edited is kept and named.
  * @param {string} cwd
- * @returns {{ changes: { file: string, path: string, kind: "modify", after: string, what: string }[], kept: { file: string, why: string }[] }}
+ * @returns {{ changes: { file: string, path: string, kind: "modify", after: string, encoding: "latin1", what: string }[], kept: { file: string, why: string }[] }}
+ *   `after` is to be written with `encoding`, one character per byte.
  */
 export function planSentryRemoval(cwd) {
   const changes = [];
   const kept = [];
   for (const file of ENV_FILES) {
     const path = join(cwd, file);
-    const text = read(path);
-    if (text === null) continue;
-    let i = text.indexOf(SENTRY_START);
-    while (i > 0 && text[i - 1] !== "\n") i = text.indexOf(SENTRY_START, i + 1);
-    if (i < 0) continue;
-    const startEnd = text.indexOf("\n", i);
-    const j = startEnd < 0 ? -1 : text.indexOf(SENTRY_END, startEnd);
-    if (j < 0 || text[j - 1] !== "\n") {
-      kept.push({ file, why: "its genclass block has no end line; take it out by hand" });
-      continue;
-    }
-    const inner = text
-      .slice(startEnd + 1, j)
-      .split(/\r?\n/)
-      .filter((l) => l !== "");
-    const endLine = text.indexOf("\n", j);
-    const tail = text.slice(j + SENTRY_END.length, endLine < 0 ? text.length : endLine).replace(/\r$/, "");
-    if (tail !== "" || !inner.length || !inner.every((l) => /^[A-Za-z_][A-Za-z0-9_]*=https?:\/\/gc_[A-Za-z0-9_-]{8,64}@[^\s/]+(?:\/[^\s]*)?\/1$/.test(l))) {
-      kept.push({ file, why: "its genclass block was edited; take it out by hand" });
-      continue;
-    }
-    let after;
-    if (endLine >= 0) after = text.slice(0, i) + text.slice(endLine + 1);
-    else {
-      // at the end of a file that had no line break there: appendEnd added the one before the block
-      const cut = i >= 2 && text.slice(i - 2, i) === "\r\n" ? i - 2 : i >= 1 ? i - 1 : i;
-      after = text.slice(0, cut);
-    }
-    changes.push({ file, path, kind: "modify", after, what: "the Sentry DSN lines genclass migrate sentry wrote; the rest of the file stays" });
+    const text = read(path, BYTES);
+    const b = text === null ? null : blockIn(text);
+    if (!b) continue;
+    if (b.why) kept.push({ file, why: b.why });
+    else changes.push({ file, path, kind: "modify", after: b.after, encoding: BYTES, what: "the Sentry DSN lines genclass migrate sentry wrote; the rest of the file stays" });
   }
   return { changes, kept };
 }
-

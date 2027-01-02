@@ -16,7 +16,8 @@ import { recordingSweep, watchRetention } from "./watch.js";
 import { storySweep } from "./watch-heat.js";
 import { shareSweep } from "./share-store.js";
 import { MONITOR_CRON, platformMinute, platformRetention, platformSweeps } from "./platform/lifecycle.js";
-import { dailyAlerts, monitorAlerts } from "./platform/alerts.js";
+import { dailyAlerts, monitorAlerts, resendAlerts } from "./platform/alerts.js";
+import { sizeNotice } from "./platform/usage.js";
 // Live Watch's rooms: a Durable Object class must be a named export of the main module (wrangler.toml WATCH)
 export { WatchRoom } from "./watch.js";
 
@@ -66,11 +67,15 @@ export default {
     const db = env.DB;
     if (!db) return;
     if (event?.cron === SWEEP_CRON) {
-      ctx.waitUntil(githubSweep(env).catch(() => undefined));
+      const bucket = env.BUCKET;
+      const reviews = githubSweep(env).catch(() => undefined);
+      ctx.waitUntil(reviews);
       // recordings past their 30 days, the oldest first (src/watch.ts recordingSweep)
-      if (env.BUCKET) ctx.waitUntil(recordingSweep(db, env.BUCKET, new Date()).catch(() => undefined));
-      // recordings' stories, made ahead of the dashboard so the Heatmap and the lists do not wait for them
-      if (env.BUCKET) ctx.waitUntil(storySweep(db, env.BUCKET, new Date()).catch(() => undefined));
+      const old = bucket ? recordingSweep(db, bucket, new Date()).catch(() => undefined) : undefined;
+      if (old) ctx.waitUntil(old);
+      // recordings' stories, made ahead of the dashboard so the Heatmap and the lists do not wait for them. After the two
+      // above: it computes the most, and past its limit Cloudflare stops the whole run
+      if (bucket) ctx.waitUntil(Promise.all([reviews, old]).then(() => storySweep(db, bucket, new Date())).catch(() => undefined));
       // Cluks's suggestions from recordings, made ahead for the accounts that have them (src/cluks-insights.ts)
       ctx.waitUntil(insightSweep(env, (u, i) => fetch(u, i), new Date()).catch(() => 0));
       return;
@@ -78,7 +83,13 @@ export default {
     if (event?.cron === MONITOR_CRON) {
       // jobs whose check-in is late and uptime checks that are due (src/platform/monitors.ts), then their alerts
       const now = new Date();
-      ctx.waitUntil(platformMinute(db, now, async (changes) => void (await monitorAlerts(env, changes, now))).catch(() => undefined));
+      // and after it, so that what is over is known to be, the problems of the minutes before that nobody was told of
+      ctx.waitUntil(
+        platformMinute(db, now, async (changes) => void (await monitorAlerts(env, changes, now)))
+          .catch(() => undefined)
+          .then(() => resendAlerts(env, now))
+          .catch(() => undefined),
+      );
       return;
     }
     if (event?.cron === REPORT_CRON) {
@@ -88,6 +99,8 @@ export default {
       // the platform's sweeps with a cap per call across every app, every hour as well as daily, so that what they
       // delete keeps up with what apps may write (src/platform/lifecycle.ts)
       ctx.waitUntil(platformSweeps(db, env.BUCKET, now).catch(() => undefined));
+      // and a word to us once a day while the database is filling up (src/platform/usage.ts)
+      ctx.waitUntil(sizeNotice(env, now));
       return;
     }
     const now = new Date();

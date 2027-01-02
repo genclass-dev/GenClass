@@ -6,9 +6,12 @@ from __future__ import annotations
 import contextlib
 import io
 import logging
+import os
+import subprocess
+import sys
 import unittest
 
-from collector_stub import Stub, make_client
+from collector_stub import KEY, SRC, Stub, closed_port, make_client
 
 import genclass
 
@@ -22,9 +25,13 @@ class LoggingTest(unittest.TestCase):
         self.logger.setLevel(logging.DEBUG)
         self.handler = genclass.logging_handler()
         self.logger.addHandler(self.handler)
+        # the app's own handler: with none, Python prints a warning on stderr itself (OwnLogsTest)
+        self.own = logging.NullHandler()
+        self.logger.addHandler(self.own)
 
     def tearDown(self) -> None:
         self.logger.removeHandler(self.handler)
+        self.logger.removeHandler(self.own)
         self.client.close(2)
         self.stub.close()
 
@@ -82,6 +89,85 @@ class LoggingTest(unittest.TestCase):
         self.client.close(1)
         self.logger.error("after close")
         self.assertEqual(self.stub.records("logs"), [])
+
+
+OWN_LOGS_SCRIPT = """
+import logging, sys
+import genclass
+how, key, endpoint = sys.argv[1:4]
+log = logging.getLogger("shop.orders")
+if how.startswith("with"):
+    genclass.init(key=key or None, endpoint=endpoint)
+    handler = genclass.logging_handler(logging.ERROR if "error" in how else logging.WARNING)
+if how == "with":
+    logging.getLogger().addHandler(handler)
+elif how == "with twice at error":
+    logging.getLogger().addHandler(handler)
+    log.addHandler(genclass.logging_handler())
+if "null" in how:
+    log.addHandler(logging.NullHandler())
+    if how.startswith("with"):
+        logging.getLogger().addHandler(handler)
+if "basic" in how:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if how.startswith("with"):
+        logging.getLogger().addHandler(handler)
+log.info("server started")
+log.warning("stock low for %d items", 3)
+try:
+    raise ValueError("card declined")
+except ValueError:
+    log.exception("payment failed for order 12")
+genclass.close(0.1)
+"""
+
+
+class OwnLogsTest(unittest.TestCase):
+    """The app's own log output is the same with and without the handler."""
+
+    def output(self, how: str, key: str = KEY) -> str:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GENCLASS_")}
+        env["PYTHONPATH"] = SRC
+        done = subprocess.run([sys.executable, "-W", "error", "-c", OWN_LOGS_SCRIPT, how, key, "http://127.0.0.1:%d" % closed_port()], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout + done.stderr
+
+    def test_an_app_that_configures_no_logging_still_prints_its_warnings(self) -> None:
+        plain = self.output("without")
+        self.assertIn("payment failed for order 12", plain)
+        self.assertIn("stock low for 3 items", plain)
+        for key in (KEY, ""):
+            self.assertEqual(self.output("with", key), plain, "key %r" % key)
+        self.assertEqual(self.output("with twice at error"), plain, "printed once, also below the handler's own level")
+
+    def test_an_app_with_handlers_prints_what_it_did(self) -> None:
+        for own in ("basic", "null"):
+            plain = self.output("without, " + own)
+            self.assertEqual("payment failed" in plain, own == "basic")
+            for key in (KEY, ""):
+                self.assertEqual(self.output("with, " + own, key), plain, own)
+
+    def test_the_level_it_was_given_is_the_level_it_reports_from(self) -> None:
+        stub = Stub()
+        client = make_client(stub)
+        logger = logging.getLogger("shop.levels")
+        logger.propagate = False
+        logger.setLevel(logging.DEBUG)
+        logger.addHandler(logging.NullHandler())
+        handler = genclass.logging_handler("ERROR")
+        logger.addHandler(handler)
+        try:
+            logger.warning("not sent")
+            logger.error("sent")
+            handler.setLevel(logging.INFO)
+            logger.debug("not sent either")
+            logger.info("sent too")
+            self.assertTrue(genclass.flush(5))
+        finally:
+            logger.handlers.clear()
+            client.close(2)
+            stub.close()
+        self.assertEqual([l["body"] for l in stub.records("logs")], ["sent", "sent too"])
 
 
 if __name__ == "__main__":

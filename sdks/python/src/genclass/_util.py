@@ -200,36 +200,99 @@ def route_template(value: Any) -> str:
     return out
 
 
-_SQL_SINGLE = re.compile(r"'(?:[^'\\]|\\.|''){0,2000}'")
-_SQL_DOUBLE = re.compile(r'"(?:[^"\\]|\\.){0,2000}"')
-_SQL_IDENT = re.compile(r'^"[A-Za-z_][A-Za-z0-9_.]{0,62}"$')
-_SQL_HEX = re.compile(r"\b0x[0-9a-f]{1,64}\b", re.IGNORECASE | re.ASCII)
-_SQL_NUMBER = re.compile(r"(?<![A-Za-z_$.])-?[0-9]{1,40}(?:\.[0-9]{1,40})?(?:e[+-]?[0-9]{1,4})?\b", re.IGNORECASE | re.ASCII)
-_SQL_LIST = re.compile(r"\(\s?\?(?:\s?,\s?\?){1,2000}\s?\)")
-_SQL_DOLLAR = re.compile(r"\$[0-9]{1,4}\b", re.ASCII)
+#: Characters of a statement that are read, built (before a list of values is folded) and kept.
+SQL_READ_MAX = 20000
+SQL_BUILT_MAX = 1000
+SQL_SHAPE_MAX = 300
+
+
+def _sql_cut(comments: str) -> "re.Pattern[str]":
+    """
+    A value, a quoted name or a comment, where a statement read from left to right has come to: a quote inside one of
+    them opens nothing. Each repeat ends at a character the next part cannot start with, so a statement is read once.
+    """
+    return re.compile(
+        r"(?P<text>(?<![qQ])'[^'\\]*(?:(?:''|\\[^'])[^'\\]*)*')"
+        r'|(?P<name>"[^"\\]*(?:(?:""|\\[^"])[^"\\]*)*"|`[^`]*`)'
+        r"|(?P<comment>" + comments + r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)"
+        r"|(?P<number>(?:(?<![\w$.)])-)?\.?\d[\w.]*(?:(?<=[eE])[+-]\d+)?|\$\d+)"
+        r"|(?P<dollar>\$(?P<tag>(?:[^\W\d]\w*)?)\$)"
+        r"""|(?P<open>['"`]|/\*)"""
+        r"|(?P<other>[^\w])"
+    )
+
+
+# Words (with the digits, dots and dollar signs in them) and signs that start nothing _sql_cut looks for.
+_SQL_PLAIN = re.compile(r"""(?:[^\W\d][\w$.]*|[^\w'"`$/#.\-]+)*""")
+_SQL_CUT = _sql_cut(r"--[^\n]*|")
+_SQL_CUT_MYSQL = _sql_cut(r"--[^\n]*|#[^\n]*|")
+_SQL_NAME = re.compile(r"""^(?:"[A-Za-z_][A-Za-z0-9_.]{0,62}"|`[^`'"]{1,80}`)$""")
+# What stands before a value and not before a name: many databases read "Alice" as a text when it names no column.
+_SQL_COMPARES = re.compile(r"(?:[=<>\[]|\b(?:like|ilike|regexp|rlike))\s*$", re.IGNORECASE)
+_SQL_LIST = re.compile(r"\(\s?\?(?:\s?,\s?\?){1,1000}\s?(?:\)|,?\s?$)")
 _SQL_OP = re.compile(r"^\s*([A-Za-z]{1,12})\b", re.ASCII)
 
 
-def sql_shape(value: Any) -> str:
+def _statement_text(value: Any) -> str:
+    """The first SQL_READ_MAX characters of a statement given as text or bytes; "" for anything else (its text form may hold values)."""
+    try:
+        if isinstance(value, str):
+            return value[:SQL_READ_MAX]
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            return bytes(value[:SQL_READ_MAX]).decode("utf-8", "replace")
+    except Exception:
+        pass
+    return ""
+
+
+def _is_value(s: str, start: int, end: int) -> bool:
+    """Whether a word in double quotes stands where a value does: after a comparison, and not in front of a column (`"t"."id"`)."""
+    return s[end : end + 1] != "." and _SQL_COMPARES.search(s[max(0, start - 20) : start]) is not None
+
+
+def sql_shape(value: Any, mysql: bool = False) -> str:
     """
-    A database statement without its literals: quoted text and numbers become `?`, a list of them one `?`, cut to
-    300 characters. A quoted identifier ("orders") stays. The same rules as the collector's sqlShape.
+    A database statement (text or bytes) without its values: quoted text, dollar-quoted text and numbers become `?`, a
+    list of them one `?`, comments go. A quoted name ("orders") stays, but not right after a comparison and not with
+    `mysql`, where double quotes hold text (and `#` starts a comment). The values go first, then the shape is cut to 300 characters. Nothing is kept
+    after a text whose end is not certain: one still open where reading stops, or one with a backslash before a quote,
+    which ends the text in some databases and not in others.
     """
-    s = one_line(value, TEXT_MAX)
-    if not s:
-        return ""
-    s = _SQL_SINGLE.sub("?", s)
-    s = _SQL_DOUBLE.sub(lambda m: m.group(0) if _SQL_IDENT.match(m.group(0)) else "?", s)
-    s = _SQL_HEX.sub("?", s)
-    s = _SQL_NUMBER.sub("?", s)
-    s = _SQL_LIST.sub("(?)", s)
-    s = _SQL_DOLLAR.sub("?", s)
-    return s[:300].strip()
+    s = _statement_text(value)
+    cut = _SQL_CUT_MYSQL if mysql else _SQL_CUT
+    out = []
+    at = built = 0
+    while built < SQL_BUILT_MAX:
+        plain = _SQL_PLAIN.match(s, at)
+        end = plain.end() if plain is not None else at
+        out.append(s[at:end])
+        built += end - at
+        m = cut.match(s, end)
+        if m is None:
+            break
+        at = m.end()
+        what, found, piece, certain = m.lastgroup, m.group(0), "?", True
+        if what == "comment":
+            # some databases nest comments and others do not
+            piece, certain = " ", "/*" not in found[2:]
+        elif what == "other" or (what == "name" and _SQL_NAME.match(found) and not (found[0] == '"' and (mysql or _is_value(s, end, at)))):
+            piece = found
+        elif what == "dollar":
+            end = s.find(found, at)
+            at, certain = end + len(found), end >= 0
+        elif what == "open":
+            piece, certain = "" if found == "/*" else "?", False
+        out.append(piece)
+        built += len(piece)
+        if not certain:
+            break
+    shaped = " ".join("".join(out).split())
+    return _SQL_LIST.sub("(?)", shaped)[:SQL_SHAPE_MAX].strip()
 
 
 def sql_op(value: Any) -> str:
     """The first word of a statement in capitals (SELECT, INSERT); "" when it does not start with a word."""
-    m = _SQL_OP.match(text(value, 200))
+    m = _SQL_OP.match(_statement_text(value)[:200])
     return m.group(1).upper() if m else ""
 
 
@@ -289,7 +352,8 @@ def span_attrs(values: Optional[Mapping[Any, Any]]) -> Dict[str, Any]:
             if number is not None:
                 out[key] = number
         else:
-            s = one_line(value, 300)
+            # a statement loses its values before any cut, never after one
+            s = sql_shape(value) if key == "db.query" else one_line(value, 300)
             if s:
                 out[key] = s
     return out

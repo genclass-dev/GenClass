@@ -65,7 +65,7 @@
 // the server's name; the installed modules; a breadcrumb's message and data (but a click's or an input's selector, a
 // request's method, address and status, a navigation's target and a console line's level); and of log and metric
 // attributes Sentry's own (`sentry.*`) and those that name the user, the client, a header, a cookie, an address, the
-// machine or a secret (model.ts PRIVATE_KEY, which model.ts's cleaner applies to every dialect too).
+// machine or a secret (model.ts privateName, which model.ts's cleaner applies to every dialect too).
 //
 // Bounded work, whatever the envelope holds: one pass over the body to frame it; each payload parsed at most once and
 // only up to SENTRY_MAX_EVENT bytes (the body itself is at most SENTRY_MAX_DECODED); of each record kind at most twice
@@ -77,7 +77,7 @@
 // Pure: no clock but `now`, no storage (so no retention sweep: nothing is kept here), no network. It never throws.
 
 import { SENTRY_MAX_EVENT, SENTRY_MAX_HEADER, SENTRY_MAX_ITEMS } from "../sentry.js";
-import { ADDRESS_ATTRS, addRecords, cleanLevel, cleanRoute, CRUMBS_MAX, emptyBatch, FRAMES_MAX, LIMITS, obj, OTEL_ATTRS, PRIVATE_KEY, type PBatch } from "./model.js";
+import { ADDRESS_ATTRS, addRecords, cleanLevel, cleanRoute, CRUMBS_MAX, emptyBatch, FRAMES_MAX, LIMITS, obj, OTEL_ATTRS, privateName, type PBatch } from "./model.js";
 
 type Obj = Record<string, unknown>;
 type Kind = keyof typeof LIMITS;
@@ -220,10 +220,10 @@ function attrsOf(v: unknown): Obj {
   return out;
 }
 
-/** The attributes of a log line or a metric that an app set, without the PRIVATE_KEY ones (model.ts's cleaner drops them too). */
+/** The attributes of a log line or a metric that an app set, without the private ones (privateName; model.ts's cleaner drops them too). */
 function appAttrs(a: Obj): Obj {
   const out: Obj = {};
-  for (const k in a) if (k.length <= 100 && !PRIVATE_KEY.test(k)) out[k] = a[k];
+  for (const k in a) if (k.length <= 100 && !privateName(k)) out[k] = a[k];
   return out;
 }
 
@@ -362,6 +362,8 @@ function errorOf(e: Obj, now: number): Obj | null {
   const msg = obj(e.message);
   const formatted = str(entry.formatted) ?? str(msg.formatted) ?? str(entry.message) ?? str(msg.message) ?? str(e.message);
   if (!ex && !formatted) return null;
+  // the text before its values were filled in, when the SDK sent both: what tells one log message from another
+  const template = ex ? undefined : (str(entry.message) ?? str(msg.message));
   let sent = ex ? arr(obj(ex.stacktrace).frames) : [];
   if (!sent.length) sent = threadFrames(e);
   const kept = sent.slice(-FRAMES_MAX).map(obj);
@@ -404,6 +406,7 @@ function errorOf(e: Obj, now: number): Obj | null {
     crumbs,
     debugIds,
     ...(ownPrint ? { fingerprint } : {}),
+    ...(template && template !== formatted ? { template } : {}),
   };
 }
 
@@ -622,12 +625,17 @@ const AGGREGATE_FIELDS = [
   ["abnormal", "abnormal"],
 ] as const;
 
+/** Aggregates read from one `sessions` item (one per minute and user: an SDK sends a few); the rest are counted as dropped. */
+const AGGREGATES_MAX = 100;
+
 function readAggregates(c: Ctx, p: Obj): void {
   const attrs = obj(p.attrs);
   offer(c, 2, "release", attrs.release);
   offer(c, 2, "environment", attrs.environment);
   const groups = new Map<string, { status: string; count: number; ts: number | undefined }>();
-  for (const b0 of arr(p.aggregates).slice(0, 100)) {
+  const list = arr(p.aggregates);
+  drop(c, "sessions", list.length - AGGREGATES_MAX);
+  for (const b0 of list.slice(0, AGGREGATES_MAX)) {
     const b = obj(b0);
     const ts = msOf(b.started);
     const day = ts === undefined ? "" : String(Math.floor(ts / 86_400_000));
@@ -687,13 +695,13 @@ function readMetrics(c: Ctx, item: SentryItem, p: Obj | null): void {
   });
 }
 
-/** `#k:v,k2:v2` of a statsd line as tags, without the PRIVATE_KEY names; the first 50. */
+/** `#k:v,k2:v2` of a statsd line as tags, without the private names (privateName); the first 50. */
 function statsdTags(s: string): Obj {
   const out: Obj = {};
   for (const pair of s.split(",", 50)) {
     const i = pair.indexOf(":");
     const k = i < 0 ? pair : pair.slice(0, i);
-    if (k && k !== "__proto__" && k.length <= 100 && !PRIVATE_KEY.test(k)) out[k] = i < 0 ? "" : pair.slice(i + 1);
+    if (k && k !== "__proto__" && k.length <= 100 && !privateName(k)) out[k] = i < 0 ? "" : pair.slice(i + 1);
   }
   return out;
 }

@@ -157,10 +157,12 @@ without it.
 ## 2. How it is built in the runtime
 
 - **Opt-in, lazy chunk.** `InitOptions.analytics` (section 4). Off means nothing: no listener, no import. On, a small
-  stub in `src/telemetry/` imports `src/analytics/` (a separate chunk, like the visual checks) once telemetry has
-  started. CI fails a first-load growth of 0.5 KB (`test/first-load-size.mjs`); the stub is the only first-load cost.
+  stub, `src/analytics/start.ts`, imports `src/analytics/index.ts` (a separate chunk, like the visual checks) once
+  telemetry has started. CI fails a first-load growth of 0.6 KB (`test/first-load-size.mjs`); the stub is the only
+  first-load cost.
 - **Own listeners, outside the trace.** The chunk adds passive capture listeners (`click`, `pointerdown`, `pointermove`,
-  `keydown`, `wheel`, `touchstart`, `scroll`, `visibilitychange`, `pagehide`, `popstate`, `hashchange`). It reads
+  `keydown`, `focusin`, `wheel`, `touchstart`, `scroll`, `visibilitychange`, `prerenderingchange`, `pagehide`,
+  `pageshow`, `popstate`). It reads
   route changes from `rt.on("event")` (`nav` events) and, when the nav observer is off, from `location.pathname` at
   each input. It never calls `rt.user`, `rt.emit` or `rt.op`, never writes to the event log, and nothing it computes
   reaches a situation, a fact, the gate or the model. `src/observe/dom-user.ts` and every model-visible string stay
@@ -252,6 +254,8 @@ from your pages, no IP addresses and no user agents are stored."
 ## 4. How an app turns it on
 
 ```ts
+import { GenClass } from "@genclass/runtime";
+
 GenClass.init({ token: "gc_…", analytics: true });
 ```
 
@@ -261,8 +265,9 @@ GenClass.init({ token: "gc_…", analytics: true });
 - **Needs telemetry and a token.** Analytics only feed a dashboard, so they are sent only on batches that carry the
   app's token, or to a custom `telemetry.endpoint`. Without either, `analytics: true` warns once and stays off.
 - **After consent.** `rt.analytics.start()` turns it on later, `rt.analytics.stop()` turns it off and drops the
-  counts not sent yet. `rt.analytics` reports `{ enabled, reason? }` (`option`, `telemetry-off`, `no-token`,
-  `stopped`).
+  counts not sent yet, also the `interactions` events already queued for the next batch (a request already on its way
+  is not recalled, and goes again if the collector asks the page to wait). `rt.analytics` reports `{ enabled, reason? }`
+  (`option`, `telemetry-off`, `no-token`, `stopped`).
 - `telemetry.sample` below 1 samples analytics with the page load; the dashboard does not scale counts up.
 
 ### 4.1 Which runtime: loud, never silent
@@ -321,6 +326,13 @@ page text."), both READMEs, `packages/runtime/CHANGELOG.md`, `docs/runtime/API.m
 `billing/plans.json` (Free's "Interaction analytics (coming next)" becomes available once a runtime with it is on npm).
 
 ## 7. genclass.dev adopting it
+
+**Done 2026-12-29**, with the runtime 1.0.0 the pages already ran, for GenClass's own app. Point 4's rule holds: no banner,
+so nobody is counted from the EU, the EEA, the UK or Switzerland, and since Live Watch also not from Quebec or a place
+Cloudflare cannot tell (`CONSENT_COUNTRIES`, `telemetry-worker/src/watch.ts`). The pages are built with analytics off;
+`data-analytics="on"` is added to the script tag per request, by the site's worker on the public pages
+(`site/src/visitor-counts.js` in genclass-site) and by `telemetry-worker/src/self.ts` (`selfCounts`) on the dashboard and
+account pages. The list below is the plan as written on 2026-10-17.
 
 The site pins runtime 0.2.2, so this needs a runtime release through `release.yml` (asked separately; never by hand).
 Then:

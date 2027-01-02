@@ -12,10 +12,13 @@
 // leading "www."; a missing or failing binding lets the read through, as the other limiters do). A read that was cut
 // short (CYBER_LIMIT used up, the site's strain, the request budget: `note` set) is answered but never saved over the
 // project's report: only the stack is kept, so the saved report and its time stay, and the next read tries again.
+// The public check needs no account, so its work is bounded: a body of PUBLIC_BODY_CAP at most, AUTH_LIMIT's 20 checks a
+// minute per network (keyed by a hash of the address, which is not kept), names of MAX_NAME characters, and no pattern,
+// here or in src/cyber-detect.ts, that goes back over what it read (test/cyber-limits.test.ts times them).
 import { authenticate, fail, readJson, type C } from "./auth.js";
 import { browserWrite } from "./billing.js";
 import { dayKey, PROJECT_ID_RE, sha256Hex, type D1Like } from "./dashboard.js";
-import { json } from "./http.js";
+import { json, readCapped } from "./http.js";
 import { countKeys } from "./rows.js";
 import { cyberLimits, publicHost, scanRepo, siteScan, skippedWords, toComponents, type CyberLimitVars, type Found, type SiteScan } from "./cyber-detect.js";
 import { GOV_MESSAGE, isGovernmentHost } from "../../packages/runtime/bin/lib/safeguards.mjs";
@@ -29,6 +32,8 @@ export const OSV_VULN = "https://api.osv.dev/v1/vulns/";
 export const AI_WINDOW_H = 24;
 const FRESH_DAYS = 30;
 const MAX_COMPONENTS = 1500;
+/** Characters of a component's name and version that are kept (an npm name has at most 214). */
+const MAX_NAME = 300;
 const MAX_DETAILS = 60;
 const PURL_ECO: Record<string, string> = { npm: "npm", pypi: "PyPI", maven: "Maven", golang: "Go", cargo: "crates.io", gem: "RubyGems", composer: "Packagist", nuget: "NuGet", hex: "Hex", pub: "Pub" };
 const LINE_ECO: Record<string, string> = { ...PURL_ECO, go: "Go", crates: "crates.io", rubygems: "RubyGems", packagist: "Packagist" };
@@ -124,7 +129,8 @@ export function parseStack(text: string): Component[] {
     }
   } else {
     for (const raw of t.split(/\r?\n/)) {
-      const line = raw.replace(/#.*$/, "").trim();
+      const note = raw.indexOf("#");
+      const line = (note < 0 ? raw : raw.slice(0, note)).trim();
       if (!line) continue;
       if (line.startsWith("pkg:")) {
         const p = fromPurl(line);
@@ -145,6 +151,8 @@ export function parseStack(text: string): Component[] {
   }
   const seen = new Set<string>();
   return out.filter((c) => {
+    c.name = c.name.slice(0, MAX_NAME);
+    c.version = String(c.version).slice(0, MAX_NAME);
     const k = `${c.eco}|${c.name.toLowerCase()}|${c.version}`;
     if (!c.name || seen.has(k)) return false;
     seen.add(k);
@@ -166,14 +174,22 @@ export interface KevEntry {
   knownRansomwareCampaignUse?: string;
 }
 
+/** The words a KEV entry is matched by. */
+interface KevWords {
+  vendor: Set<string>;
+  product: Set<string>;
+}
+const kevWords = (k: KevEntry): KevWords => ({ vendor: tokens(k.vendorProject), product: tokens(k.product) });
+/** A component's name as words. A site's own pages can name one of any length. */
+const nameWords = (c: Component): Set<string> => tokens(c.name.slice(0, MAX_NAME));
+
 /** A product line ("Fortinet FortiOS") matches a KEV entry when the vendor and the product words line up. */
-export function matchesKev(c: Component, k: KevEntry): boolean {
-  const all = tokens(c.name);
-  const vendor = tokens(k.vendorProject);
-  const product = tokens(k.product);
-  const rest = new Set([...all].filter((w) => !vendor.has(w)));
+export const matchesKev = (c: Component, k: KevEntry): boolean => wordsMatch(nameWords(c), kevWords(k));
+
+function wordsMatch(all: Set<string>, { vendor, product }: KevWords): boolean {
   const vendorOk = [...vendor].some((w) => all.has(w)) || subset(product, all);
   if (!vendorOk || product.size === 0) return false;
+  const rest = new Set([...all].filter((w) => !vendor.has(w)));
   if (rest.size === 0) return subset(product, all) && subset(all, new Set([...vendor, ...product]));
   return subset(product, rest) || subset(rest, product);
 }
@@ -211,6 +227,8 @@ function steps(kind: Finding["kind"], c: Component, fixed: string | null, requir
 /** Findings for a stack, from OSV results (per component) and the KEV catalog. Pure: same inputs, same output. */
 export function analyze(components: Component[], osv: Map<number, OsvVuln[]>, kev: KevEntry[], now: Date): Finding[] {
   const kevBy = new Map(kev.map((k) => [k.cveID.toUpperCase(), k]));
+  // each name and each entry is split into words once, not once per pair
+  const words = components.some((c) => !c.eco) ? kev.map(kevWords) : [];
   const out: Finding[] = [];
   const nowMs = now.getTime();
   components.forEach((c, i) => {
@@ -232,8 +250,9 @@ export function analyze(components: Component[], osv: Map<number, OsvVuln[]>, ke
       });
     }
     if (c.eco) return;
-    for (const k of kev) {
-      if (!matchesKev(c, k)) continue;
+    const all = nameWords(c);
+    for (const [j, k] of kev.entries()) {
+      if (!wordsMatch(all, words[j]!)) continue;
       const added = k.dateAdded ? Date.parse(`${k.dateAdded}T00:00:00Z`) : nowMs;
       if (c.recentOnly && nowMs - added > 180 * 864e5) continue;
       const hours = Math.max(0, (nowMs - added) / 3.6e6);
@@ -316,6 +335,8 @@ export async function check(f: Fetch, components: Component[], now: Date): Promi
 
 const STACK_CAP = 256 * 1024;
 const PUBLIC_CAP = 80;
+/** The public check's body: STACK_CAP of text, escaped as JSON, with room. */
+const PUBLIC_BODY_CAP = 1024 * 1024;
 const FRESH_MS = 6 * 3.6e6;
 const KEEP_FINDINGS = 300;
 
@@ -374,6 +395,8 @@ async function repoFound(c: C, projectId: string, f: Fetch): Promise<{ repo: str
 export interface CyberEnv extends CyberLimitVars {
   /** Workers Rate Limiting binding: reads of one site a minute, across all users (wrangler.toml CYBER_LIMIT). */
   CYBER_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> };
+  /** Workers Rate Limiting binding: public checks a minute from one network (wrangler.toml AUTH_LIMIT). */
+  AUTH_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> };
 }
 export interface CyberDeps {
   env?: CyberEnv;
@@ -393,6 +416,18 @@ async function siteAllowed(env: CyberEnv | undefined, host: string): Promise<boo
   if (!lim) return true;
   try {
     return (await lim.limit({ key: await cyberLimitKey(host) })).success;
+  } catch {
+    return true;
+  }
+}
+
+/** Whether one more public check from this network fits AUTH_LIMIT. Best effort, as siteAllowed. */
+async function callerAllowed(env: CyberEnv | undefined, request: Request): Promise<boolean> {
+  const lim = env?.AUTH_LIMIT;
+  if (!lim) return true;
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+  try {
+    return (await lim.limit({ key: (await sha256Hex(`cyber:${ip}`)).slice(0, 32) })).success;
   } catch {
     return true;
   }
@@ -438,9 +473,13 @@ function dedupe(comps: Component[]): Component[] {
 export async function routeCyber(c: C | null, request: Request, path: string, f: Fetch, d: CyberDeps = {}): Promise<Response | null> {
   if (path === "/api/cyber/check") {
     if (request.method !== "POST") return json(405, { ok: false, error: "method not allowed" });
+    if (!(await callerAllowed(d.env, request))) return json(429, { ok: false, error: "too many checks from your network; try again in a minute" }, { "retry-after": "60" });
+    const raw = await readCapped(request, PUBLIC_BODY_CAP);
+    if (raw === null) return json(413, { ok: false, error: "that is too much to check at once; paste 256 KB at most" });
     let body: { stack?: unknown; site?: unknown };
     try {
-      body = (await request.json()) as { stack?: unknown; site?: unknown };
+      body = JSON.parse(new TextDecoder().decode(raw)) as { stack?: unknown; site?: unknown };
+      if (!body || typeof body !== "object") throw new Error("not an object");
     } catch {
       return json(400, { ok: false, error: "send JSON: {\"site\": \"example.com\"} or {\"stack\": \"...\"}" });
     }

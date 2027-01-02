@@ -79,6 +79,12 @@ export const FLUSH_AT = 20;
 export const ERROR_DEBOUNCE_MS = 2_000;
 /** Bytes per request (the oldest spans are left out first). */
 export const BODY_MAX = 60_000;
+/**
+ * Bytes of the batch sent as the page is hidden, one per hide. The browser lets a page have 64 KiB of such bodies on
+ * their way at a time, the app's own `sendBeacon` and `keepalive` requests included, and refuses what is over: the
+ * app's last save has to find room.
+ */
+export const HIDE_MAX = 16_000;
 /** Requests to the collector per page load. */
 export const REQUESTS_MAX = 30;
 /** A request this slow always becomes a span. */
@@ -104,8 +110,8 @@ export type EarlyError = [handled: boolean, raw: unknown, at: number, ev?: unkno
 export interface MonitorController {
   /** A raw error seen at clock time `at`; `handled`: it came through runtime.reportError. */
   error(handled: boolean, raw: unknown, at: number, ev?: unknown): void;
-  /** Remove every listener and observer, put runtime.scopeOf back, send what is queued. */
-  stop(): void;
+  /** Remove every listener and observer, put runtime.scopeOf back, and send what is queued or drop it. */
+  stop(send: boolean): void;
 }
 
 /** What the stub hands the chunk. */
@@ -217,6 +223,27 @@ export function normalizeError(raw: unknown, ev: unknown, origin: string | undef
   }
   if (!frames.length && /^Script error\.?$/.test(message)) return undefined;
   return { type, message, frames };
+}
+
+/** An extension's script, by its address: chrome-, moz-, safari-web-extension:, and what Safari shows in its place. */
+const EXTENSION_RE = /^(?:[a-z-]{1,40}-extension:|webkit-masked-url:)/i;
+
+/**
+ * What the window reports as an uncaught error although nothing of the app failed. It is no error record and does not
+ * make the session a crash. Told by facts of the event, never by a guess:
+ * - the browser's own notice that a ResizeObserver's callback changed sizes again: its text, on an event that carries
+ *   no thrown value (an app's own error with these words has one, and counts);
+ * - a script of a browser extension, which is not the app's code: the frame that raised has an extension's address and
+ *   no frame of the stack is a file of the page's own (then the app is part of it, and it counts);
+ * - an AbortError or CanceledError: a request the app itself gave up.
+ * The runtime's own error lines leave the same three out (src/observe/errors.ts).
+ */
+export function notTheApps(raw: unknown, n: { type: string; message: string; frames: readonly Frame[] }): boolean {
+  // a string the app threw is named by its class only (normalizeError), so this text is the browser's
+  if (typeof raw === "string" && /^ResizeObserver loop /.test(n.message)) return true;
+  const top = n.frames[n.frames.length - 1];
+  if (top?.file && EXTENSION_RE.test(top.file) && !n.frames.some((f) => f.app)) return true;
+  return /^(?:Abort|Cancel+ed)Error$/.test(n.type);
 }
 
 /** Method, normalised route and (cross-origin) host of a request address. */
@@ -405,7 +432,7 @@ export function startMonitor(rt: RuntimeImpl, ctx: MonitorContext): MonitorContr
     q = { errors: [], spans: [], vitals: [], sessions: [] };
     // paused (a back-off) or over the page load's budget: what is held is dropped, never kept for later
     if (stopped || clock.now() < pausedUntil || L.sends >= REQUESTS_MAX) return;
-    const fit = fitBatch(body, BODY_MAX);
+    const fit = fitBatch(body, beacon ? HIDE_MAX : BODY_MAX);
     if (!fit) return;
     L.sends++;
     try {
@@ -432,8 +459,10 @@ export function startMonitor(rt: RuntimeImpl, ctx: MonitorContext): MonitorContr
       /* a transport that throws loses this batch only */
     }
   };
+  /** The page is being hidden: everything goes in the one batch at the end of onHidden. */
+  let hiding = false;
   const added = (): void => {
-    if (queued() >= FLUSH_AT) flush(false);
+    if (!hiding && queued() >= FLUSH_AT) flush(false);
   };
 
   // --------------------------------------------------------------------------------------------- crumbs
@@ -513,7 +542,8 @@ export function startMonitor(rt: RuntimeImpl, ctx: MonitorContext): MonitorContr
     if ((!o.errors || L.errors >= MAX_ERRORS) && (handled ? L.handled : L.crashed && view.crashed)) return;
     try {
       const n = normalizeError(raw, ev, origin);
-      if (n) capture(n, handled, at);
+      // what the app reported itself (handled) is always kept
+      if (n && (handled || !notTheApps(raw, n))) capture(n, handled, at);
     } catch {
       /* never into the app */
     }
@@ -790,11 +820,16 @@ export function startMonitor(rt: RuntimeImpl, ctx: MonitorContext): MonitorContr
   const onHidden = (): void => {
     if (stopped) return;
     firstHidden = Math.min(firstHidden, clock.now());
-    settle(true);
-    reportLoad();
-    reportInp(view, false);
-    emitView(view);
-    session();
+    hiding = true;
+    try {
+      settle(true);
+      reportLoad();
+      reportInp(view, false);
+      emitView(view);
+      session();
+    } finally {
+      hiding = false;
+    }
     flush(true);
   };
 
@@ -950,5 +985,5 @@ export function startMonitor(rt: RuntimeImpl, ctx: MonitorContext): MonitorContr
     pending.length = 0;
   }
 
-  return { error, stop: () => stop(true) };
+  return { error, stop };
 }

@@ -1,4 +1,4 @@
-// An app's platform settings (migration 0058, platform_settings): the app's own Sentry DSN, to which each Sentry
+// An app's platform settings (migration 0059, platform_settings): the app's own Sentry DSN, to which each Sentry
 // envelope GenClass accepts from the app is passed on unchanged (sentry-tee.ts teeEnvelope, called by collector.ts
 // sentryIngest through teeUpstream; an envelope refused before that, too large, not an envelope or over the limit per
 // address, is not passed on), and the flag that the app's old `errors` rows were copied into issues once.
@@ -25,6 +25,7 @@
 import type { Env, HandleOptions } from "../collector.js";
 import type { D1Like } from "../dashboard.js";
 import { integrationsKey, openConfig, sealConfig } from "../forward.js";
+import { backfillFromErrors } from "./issues.js";
 import { parseUpstreamDsn, TEE_HEADER, teeEnvelope } from "./sentry-tee.js";
 
 /** How long an isolate keeps an app's DSN (or that it has none) before reading it again. */
@@ -65,8 +66,13 @@ const cache = new Map<string, Cached>();
 
 /** For the tests, and after a change: forget one app's cached DSN, or every app's. */
 export function clearUpstreamCache(token?: string): void {
-  if (token === undefined) cache.clear();
-  else cache.delete(token);
+  if (token === undefined) {
+    cache.clear();
+    carried.clear();
+  } else {
+    cache.delete(token);
+    carried.delete(token);
+  }
 }
 
 /** The additional data a sealed DSN is bound to: the app, the account that saved it, and that it is this setting. */
@@ -189,19 +195,25 @@ export async function forgetPlatformSettings(db: D1Like, token: string): Promise
 
 // --------------------------------------------------------------------------------------------- the backfill flag
 
+/** Where an app stands with its old `errors` rows. Throws when that cannot be read (no such table yet, a D1 error). */
+async function backfillState(db: D1Like, token: string): Promise<"done" | "due" | "none"> {
+  const out = await db.batch([
+    db.prepare("SELECT backfilled FROM platform_settings WHERE token = ?").bind(token),
+    db.prepare("SELECT 1 AS x FROM errors WHERE token = ? LIMIT 1").bind(token),
+  ]);
+  const rows = (i: number): Record<string, unknown>[] => ((out[i] as { results?: Record<string, unknown>[] } | undefined)?.results ?? []) as Record<string, unknown>[];
+  const done = rows(0)[0]?.backfilled;
+  if (typeof done === "string" && done) return "done";
+  return rows(1).length > 0 ? "due" : "none";
+}
+
 /**
  * Whether the app's old `errors` rows still need copying into issues: they exist and the copy has not run. One
  * db.batch of 2 reads; a database without the `errors` table answers false.
  */
 export async function backfillDue(db: D1Like, token: string): Promise<boolean> {
   try {
-    const out = await db.batch([
-      db.prepare("SELECT backfilled FROM platform_settings WHERE token = ?").bind(token),
-      db.prepare("SELECT 1 AS x FROM errors WHERE token = ? LIMIT 1").bind(token),
-    ]);
-    const rows = (i: number): Record<string, unknown>[] => ((out[i] as { results?: Record<string, unknown>[] } | undefined)?.results ?? []) as Record<string, unknown>[];
-    const done = rows(0)[0]?.backfilled;
-    return !(typeof done === "string" && done) && rows(1).length > 0;
+    return (await backfillState(db, token)) === "due";
   } catch {
     return false;
   }
@@ -213,6 +225,34 @@ export async function markBackfilled(db: D1Like, token: string, now: Date): Prom
     .prepare("INSERT INTO platform_settings (token, backfilled) VALUES (?1, ?2) ON CONFLICT (token) DO UPDATE SET backfilled = excluded.backfilled")
     .bind(token, now.toISOString())
     .run();
+}
+
+/** Apps whose old errors this isolate knows are carried over (or that had none): no read for their next envelopes. */
+const carried = new Set<string>();
+const CARRIED_MAX = 5_000;
+/** `backfilled` of an app that had no old errors: long before any hour an alert compares. */
+const NOTHING_TO_CARRY = new Date(0);
+
+/**
+ * Before the platform keeps an app's first error from its Sentry SDK: carry over the errors the app had already (the
+ * `errors` table, kept since before this engine). Without it every known error would be a new issue on the platform's
+ * first day: announced as new, with that day as the day it was first seen. Called before the envelope's own errors are
+ * counted, so an app's very first error is still new. An app that had none is marked too, with NOTHING_TO_CARRY, so that
+ * its first errors are never taken for old ones later and hold back no spike (alerts.ts spikeCounts). At most one
+ * db.batch of 2 reads per app and isolate, and the copy once per app. Never throws: an app whose state could not be
+ * read, or whose copy failed, is tried again with its next error.
+ */
+export async function carryBefore(db: D1Like, token: string, now: Date): Promise<void> {
+  if (carried.has(token)) return;
+  try {
+    const state = await backfillState(db, token);
+    if (state === "due") await backfillFromErrors(db, token, now);
+    if (state !== "done") await markBackfilled(db, token, state === "due" ? now : NOTHING_TO_CARRY);
+    if (carried.size >= CARRIED_MAX) carried.clear();
+    carried.add(token);
+  } catch {
+    /* the next envelope tries again */
+  }
 }
 
 // --------------------------------------------------------------------------------------------- the copy

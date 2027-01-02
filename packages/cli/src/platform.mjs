@@ -20,8 +20,8 @@
 //   gzipped and sent as it is.
 // - Every line fits the window (tui.mjs width(), 58 columns at the narrowest).
 // - No dead end: an older sign-in is approved once more on the spot (session.mjs asking), a plan that leaves a part
-//   out says which plan has it, and an empty list says how the data gets here today: a Sentry SDK with the app's DSN,
-//   or an OpenTelemetry exporter.
+//   out says which plan has it, and an empty list says which of GenClass's own packages sends that data, never another
+//   maker's SDK (the owner's rule, 2026-12-29: `migrate sentry` is for an app that has Sentry already).
 // - Never throws into the terminal: every call resolves, and a failed one says why.
 
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
@@ -36,7 +36,7 @@ import { BUILD } from "./assets.mjs";
 import { copyText, findAgents, SESSION_MCP, sessionMcp, startAgent } from "./fix.mjs";
 import { asking, refused } from "./session.mjs";
 import { planName } from "./state.mjs";
-import { ago, bad, clean, good, header, linkLine, note, proBox, PROMPT, typed, visible, warn, width, wrap } from "./tui.mjs";
+import { ago, bad, clean, good, header, linkLine, note, proBox, PROMPT, seen, typed, visible, warn, width, wrap } from "./tui.mjs";
 
 const room = () => width() - 2;
 const unicode = process.platform !== "win32" || !!process.env.WT_SESSION || !!process.env.TERM_PROGRAM;
@@ -57,8 +57,13 @@ const MAP_MAX = 32 * 1024 * 1024;
 const MAPS_MAX = 2000;
 const RATING = { good: ["Good", c.green], "needs-improvement": ["Needs work", c.yellow], poor: ["Poor", c.red] };
 /** `--range` as days; releases are counted 90 days at most. */
-const RANGE_DAYS = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365 };
-const PERIOD = (days) => (days === 1 ? "last 24 hours" : days === 365 ? "last year" : `last ${days} days`);
+const RANGE_DAYS = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "180d": 180, "1y": 365 };
+/**
+ * The period in words. Page speed and releases are counted per UTC day, today included (perf.ts, releases.ts), so one
+ * day is today since 00:00 UTC and never the last 24 hours; page speed is kept 90 days, so a year is those.
+ */
+const PERIOD = (days) => (days === 1 ? "today (UTC)" : `last ${Math.min(90, days)} days`);
+const IN_PERIOD = (days) => (days === 1 ? PERIOD(days) : `in the ${PERIOD(days)}`);
 const DEVICE = { phone: "mobile", mobile: "mobile", tablet: "tablet", desktop: "desktop" };
 const DEVICE_WORD = { mobile: "phone", tablet: "tablet", desktop: "desktop" };
 
@@ -110,16 +115,17 @@ const ESC = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001
 const CODE_BAD = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
 /**
- * One line of an app's source as it can be printed: escape sequences, control and direction characters out, a tab
- * as two spaces, the indent kept, at most `max` characters.
+ * One line of an app's source as it can be printed: escape sequences, control, direction and invisible characters
+ * out, a tab as two spaces, the indent kept, at most `max` characters.
  */
 export function codeLine(text, max = 200) {
-  const s = String(text ?? "")
-    .replace(ESC, "")
-    .replace(/\r?\n/g, " ")
-    .replace(/\t/g, "  ")
-    .replace(CODE_BAD, " ")
-    .trimEnd();
+  const s = seen(
+    String(text ?? "")
+      .replace(ESC, "")
+      .replace(/\r?\n/g, " ")
+      .replace(/\t/g, "  ")
+      .replace(CODE_BAD, " "),
+  ).trimEnd();
   return s.length > max ? `${s.slice(0, Math.max(1, max - 1))}…` : s;
 }
 
@@ -288,15 +294,15 @@ function ownerOnly(target, o, what) {
   return 1;
 }
 
-/** How errors, traces or logs get to GenClass today: a Sentry SDK with the app's DSN, or an OpenTelemetry exporter. */
-function arrive(host, token, what) {
+/** How errors, traces or log lines get to GenClass: its own packages, with the app's project key. */
+function arrive(token, what) {
   title(`How ${what} get here`);
-  block("A Sentry SDK, with this DSN:", "    ", "    ", c.gray);
-  out(`    ${c.cyan(dsnOf(host, token))}`);
-  // the endpoint under /api, as the dashboard gives it: genclass.dev sends only /api/* to the collector (PROTOCOL.md 6)
-  block(`Or an OpenTelemetry exporter (OTLP over HTTP) with its endpoint set to ${host}/api/v1/otlp and the header:`, "    ", "    ", c.gray);
-  out(`    ${c.cyan(`authorization: Bearer ${token}`)}`);
-  out(`    ${c.gray("Moving from Sentry")}  ${c.cyan("npx genclass migrate sentry")}`);
+  block("GenClass's own package sends them, with this project key:", "    ", "    ", c.gray);
+  out(`    ${c.cyan(token)}`);
+  // the browser's monitor sends no log lines (packages/runtime/src/monitor/)
+  if (what !== "log lines") out(`    ${c.gray("Web page")}        the runtime, with monitor: true`);
+  out(`    ${c.gray("Node.js server")}  @genclass/node`);
+  out(`    ${c.gray("Python")}          GenClass's Python package`);
 }
 
 // --------------------------------------------------------------------------------------------- issues
@@ -375,7 +381,7 @@ export async function issues(o = {}, deps = {}) {
     block(status === "open" ? "No open issue." : status === "all" ? "No issue yet." : `No ${status} issue.`, "  ", "  ", c.gray);
     // nothing open: whether anything ever came, to say how it does when nothing has
     const any = status === "open" ? await platformCall(creds, target.id, "issues", { status: "all", limit: 1 }, deps) : { ok: true, json: { issues: [] } };
-    if (status === "all" || (any.ok && !arr(any.json.issues).length)) arrive(creds.host, target.token, "errors");
+    if (status === "all" || (any.ok && !arr(any.json.issues).length)) arrive(target.token, "errors");
     else if (any.ok) hintLine("Resolved and ignored ones", "npx genclass issues --all");
     out();
     return 0;
@@ -543,7 +549,9 @@ function crumbRows(sample, o, allCmd) {
   }
 }
 
-const dataText = (s, max) => clean(s, max).replace(/\b(BEGIN|END) DATA\b/gi, "$1-DATA");
+/** Text that cannot write the prompt's fence lines, nor a look-alike with a joiner in it (clean() keeps those). */
+const unfenced = (s) => s.replace(/[\u200c\u200d\ufe0e\ufe0f]/g, "").replace(/\b(BEGIN|END)\s+DATA\b/gi, "$1-DATA");
+const dataText = (s, max) => unfenced(clean(s, max));
 
 /**
  * The prompt for a coding agent: the error, its stack with the source lines, what happened before it and the trace's
@@ -576,7 +584,7 @@ export function issuePrompt(d, frames, trace = null) {
       const rows = contexts < 3 ? contextRows(f.orig) : [];
       if (rows.length) contexts++;
       const w = rows.length ? String(Math.max(...rows.map(([no]) => no))).length : 0;
-      for (const [no, text, here] of rows) L.push(`    ${here ? ">" : " "} ${String(no).padStart(w)} | ${codeLine(text, 300).replace(/\b(BEGIN|END) DATA\b/gi, "$1-DATA")}`.trimEnd());
+      for (const [no, text, here] of rows) L.push(`    ${here ? ">" : " "} ${String(no).padStart(w)} | ${unfenced(codeLine(text, 300))}`.trimEnd());
     }
   }
   const crumbs = crumbsOf(s).slice(-15);
@@ -617,7 +625,7 @@ async function handOff(prompt, o, deps, id) {
   };
   if (o.copy) return copy();
   const agents = (deps.agents ?? findAgents)(o.agent ?? null);
-  if (!agents.length) note(o.agent ? `No ${clean(o.agent, 20)} command on this machine.` : "No coding agent's command found on this machine (claude, codex, cursor-agent, gemini).");
+  if (!agents.length) note(o.agent ? `No ${clean(o.agent, 20)} command on this machine.` : "No coding agent's command found on this machine (claude, codex, cursor-agent, gemini, grok).");
   out(`  ${c.bold("A prompt for this error is ready.")}`);
   note("It gives your coding agent the error, its stack and what happened before it, and asks for a fix with a test. GenClass changes no code: the agent does, with you watching. Run this in the app's folder.");
   const agentLine = agents.length ? `${c.bold("Enter")} ${c.gray(`start ${agents[0].name} ·`)} ` : "";
@@ -850,7 +858,7 @@ export async function traces(o = {}, deps = {}) {
   if (!list.length) {
     out();
     block(o.slow || o.errors ? "None kept (a trace is kept 14 days)." : "No trace yet.", "  ", "  ", c.gray);
-    if (!o.slow && !o.errors) arrive(creds.host, target.token, "traces");
+    if (!o.slow && !o.errors) arrive(target.token, "traces");
     out();
     return 0;
   }
@@ -1026,7 +1034,7 @@ function vitalRows(v, o) {
 
 /**
  * `genclass speed`: Web Vitals per page with their causes, the slowest server routes and browser requests, and what
- * got slower with a release (measured checks). --range 24h | 7d | 30d | 90d | 1y; --device phone | tablet | desktop.
+ * got slower with a release (measured checks). --range 24h | 7d | 30d | 90d | 180d | 1y; --device phone | tablet | desktop.
  * Exit code 0; 1 when it could not be read.
  */
 export async function speed(o = {}, deps = {}) {
@@ -1049,9 +1057,8 @@ export async function speed(o = {}, deps = {}) {
   title("Page speed", `${PERIOD(days)} · 75th percentile${device ? ` · ${DEVICE_WORD[device]}` : ""}`);
   if (!routes.length && !slowServer.length && !slowBrowser.length && !regressions.length) {
     out();
-    block(`Nothing measured in the ${PERIOD(days)}.`, "  ", "  ", c.gray);
-    block("Page speed comes from a Sentry browser SDK with browser tracing on, pointed at GenClass; route timings from the spans of a Sentry or OpenTelemetry SDK. A page is listed once it has 20 measurements of one kind.", "  ", "  ", c.gray);
-    hintLine("Moving from Sentry", "npx genclass migrate sentry");
+    block(`Nothing measured ${IN_PERIOD(days)}.`, "  ", "  ", c.gray);
+    block("Page speed comes from the runtime in the page, with monitor: true; server route timings from @genclass/node or GenClass's Python package. A page is listed once it has 20 measurements of one kind.", "  ", "  ", c.gray);
     out();
     return 0;
   }
@@ -1139,7 +1146,7 @@ export async function logs(o = {}, deps = {}) {
     out(JSON.stringify({ ok: true, app: target.name, search, level, lines, next, hours }, null, 2));
     return 0;
   }
-  title("Logs", `newest first${level ? ` · ${level} and above` : ""}`);
+  title("Logs", `newest first, times in UTC${level ? ` · ${level} and above` : ""}`);
   if (search) block(`Lines with "${clean(search, 60)}"`, "  ", "  ", c.gray);
   const perHour = hours.map((h) => LEVELS.reduce((s, k) => s + num(h[k]), 0));
   const line = spark(perHour);
@@ -1148,7 +1155,7 @@ export async function logs(o = {}, deps = {}) {
     out();
     // `next` here: older lines were not looked at, so "none matches" would claim more than was read
     block(search || level ? (next ? "No line matches among the newest lines read. Older lines are searched in the browser." : "No line matches.") : "No log line in the last 7 days.", "  ", "  ", c.gray);
-    if (!search && !level) arrive(creds.host, target.token, "log lines");
+    if (!search && !level) arrive(target.token, "log lines");
     else if (next) linkLine("In the browser", target.dashboard_url ? `${target.dashboard_url}#logs` : `${creds.host}/account`);
     out();
     return 0;
@@ -1222,7 +1229,7 @@ export async function monitors(o = {}, deps = {}) {
   title("Monitors", [jobs ? many(jobs, "job") : null, list.length - jobs ? many(list.length - jobs, "uptime check") : null].filter(Boolean).join(" · "));
   if (!list.length) {
     out();
-    block("No monitor yet. A scheduled job shows here once it checks in (a Sentry SDK's cron check-ins, with the app's DSN). An uptime check requests a page of your site every few minutes:", "  ", "  ", c.gray);
+    block("No monitor yet. A scheduled job shows here once it checks in, through @genclass/node or GenClass's Python package. An uptime check requests a page of your site every few minutes:", "  ", "  ", c.gray);
     out(`    ${c.cyan("npx genclass monitors add <address>")}`);
     out();
     return 0;
@@ -1321,7 +1328,7 @@ export async function releases(o = {}, deps = {}) {
   title("Releases", PERIOD(days));
   if (!list.length) {
     out();
-    block(`No release in the ${PERIOD(days)}. Sessions per release come from a Sentry SDK that names its release; errors and traces also name one from OpenTelemetry's service.version.`, "  ", "  ", c.gray);
+    block(`No release ${IN_PERIOD(days)}. A release shows here once the app names its release to GenClass's package: the runtime with monitor: true, @genclass/node or the Python package.`, "  ", "  ", c.gray);
     out();
     return 0;
   }

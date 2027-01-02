@@ -1134,6 +1134,12 @@ describe("OTLP hostile bodies: never throws, bounded time", () => {
     expect(decodeOtlp("logs", new TextEncoder().encode("[".repeat(200_000)), JSON_CT)).toBeNull();
   });
 
+  it("a log body that is a map loses its private fields and the addresses in the others", () => {
+    const body = { kvlistValue: { values: [kv("event", str("login")), kv("userName", str("Alice Smith")), kv("remoteIp", str("203.0.113.7")), kv("accessToken", str("opaque99")), kv("client", { kvlistValue: { values: [kv("ip", str("203.0.113.8")), kv("peer", str("203.0.113.9:80")), kv("app", str("ios"))] } })] } };
+    const [b] = viaJson("logs", { resourceLogs: [{ scopeLogs: [{ logRecords: [{ body }] }] }] });
+    expect(b!.logs[0]!.body).toBe('{"event":"login","client":{"peer":"<ip>:80","app":"ios"}}');
+  });
+
   it("JSON of the wrong shape gives no records and no error", () => {
     const shapes: unknown[] = [
       { resourceSpans: "x" },

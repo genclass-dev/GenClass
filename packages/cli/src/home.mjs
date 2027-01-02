@@ -38,6 +38,7 @@ export const COMMANDS = [
   ["suggest", "what your app is missing", true],
   ["profile", "your account and plan, and upgrade", true],
   ["recordings", "visits, each one as a story", false],
+  ["brief", "what goes wrong, with its code", false],
   ["sessions", "every visit read: where they stop", false],
   ["heatmap", "where they click, FCP and LCP per page", false],
   ["live", "who is on your site right now", false],
@@ -88,6 +89,9 @@ export const FREE_MENU = [
 /** Words in front of a command that change nothing ("show problems", "open dashboard"). */
 const VERBS = new Set(["show", "open", "see", "run", "view", "go", "list"]);
 
+/** Commands that take one word at most and are common first words of a sentence: "speed of my site" is a question. */
+const ONE_WORD = new Set(["issues", "issue", "traces", "trace", "speed", "releases", "resolve", "ignore", "reopen"]);
+
 /** A typed line as arguments: spaces separate, single or double quotes keep words together. */
 export function words(line) {
   const out = [];
@@ -117,6 +121,7 @@ export function read(line, known = NAMES, numbered = COMMANDS) {
     return cmd ? { command: [cmd[0].split(" ")[0]] } : { unknown: head, number: true };
   }
   if (head === "help" || head === "?" || head === "commands") return { help: true, all: true };
+  if (ONE_WORD.has(head) && argv.length >= 3 && argv.length === words(text).length && !argv.some((a) => a.startsWith("-"))) return { question: text };
   if (known.includes(head)) return { command: [head, ...argv.slice(1)] };
   // "show problems": a verb in front of a command is that command
   if (VERBS.has(head) && argv[1] && known.includes(argv[1].toLowerCase())) return { command: [argv[1].toLowerCase(), ...argv.slice(2)] };

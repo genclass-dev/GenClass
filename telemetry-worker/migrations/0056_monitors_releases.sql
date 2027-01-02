@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS monitors (
 -- the minute sweep reads due jobs and due uptime checks each on their own, so checks waiting for a request never hold
 -- up the jobs
 CREATE INDEX IF NOT EXISTS monitors_kind_due ON monitors (kind, due_at) WHERE due_at IS NOT NULL;
+-- the minute cron's read of what went wrong in the last hours, for a problem nobody was told of (alerts.ts resendAlerts)
+CREATE INDEX IF NOT EXISTS monitors_trouble ON monitors (since) WHERE state IN ('failing', 'missed', 'down');
 
 -- monitor_runs: the last 30 runs of a job and the last 30 requests of an uptime check, for the strip chart. A run that
 -- was expected and did not start is a row too (status 'missed'). Trimmed to 30 per monitor by the write that adds a
@@ -56,8 +58,8 @@ CREATE INDEX IF NOT EXISTS monitor_runs_recent ON monitor_runs (token, slug, at)
 CREATE INDEX IF NOT EXISTS monitor_runs_open ON monitor_runs (deadline) WHERE status = 'in_progress';
 
 -- releases: the releases an app's records named or a deploy mark gave, at most 200 per app (a new one replaces the one
--- seen longest ago, with its sessions). Deleted after the retention days with no record. releases_age finds the one
--- seen longest ago.
+-- seen longest ago, with its sessions), at most 30 new names a UTC day. Deleted after the retention days with no record.
+-- releases_age finds the one seen longest ago.
 CREATE TABLE IF NOT EXISTS releases (
   token TEXT NOT NULL, -- the app's project key
   release TEXT NOT NULL, -- the release's name as the SDK gave it, cleaned

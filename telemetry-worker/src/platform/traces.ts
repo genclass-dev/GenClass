@@ -1,4 +1,4 @@
-// The trace store and the trace view (owner request, 2026-12-05; migration 0053): the spans an app's SDKs report,
+// The trace store and the trace view (owner request, 2026-12-05; migration 0054): the spans an app's SDKs report,
 // kept per trace, listed, and shown as one tree with measured checks on it. What arrives is a PBatch that
 // src/platform/model.ts already cut down; nothing is stored here that is not in it, and nothing is scrubbed again.
 //
@@ -11,29 +11,35 @@
 // - Limits: SPANS_MAX spans and PARTS_MAX parts per trace, PART_BYTES of JSON per part, TRACES_PER_REQUEST traces per
 //   request. Spans past a limit are not stored; they are counted in the trace's `dropped` (a trace past
 //   TRACES_PER_REQUEST included, when it already has a row; a new one is not created, and counts as a new trace not
-//   kept in the hour) and in the answer. When a part must be cut, spans with an error go first and the root next, so
-//   those are the last to be lost. A part cut at SPANS_MAX still counts whole toward the row's start, end and root:
-//   the row describes the trace as it arrived, the parts hold what was kept of it.
+//   kept in the hour) and in the answer. When a part must be cut, spans with an error go first (at most ERRORS_FIRST
+//   ahead of the root) and the root next, so those are the last to be lost. A part cut at SPANS_MAX still counts whole
+//   toward the row's start, end and root: the row describes the trace as it arrived, the parts hold what was kept.
+// - A root ends last, so in a trace past its limits it would be the one span left out, with the failure that ended the
+//   trace. So the last 2 * RESERVE_SPANS spans and 2 * RESERVE_PARTS parts of a trace are only for a part that holds an
+//   error or a root, and the last half of that only for a root (a span with no parent, or a server span whose caller
+//   is elsewhere): a trace holds at most 950 ordinary spans in 60 ordinary parts.
 // - The limits hold under concurrent requests: they are checked in SQL, in the statement that writes.
 //
 // What is kept when an app sends a lot (the keep rule)
 // - Each app has a budget of new traces per UTC hour of the collector's clock (TRACE_BUDGET; a parameter). `used` is
 //   the number kept so far in the hour.
 // - A trace that already has a row is always added to: it costs no budget, so a kept trace stays whole.
-// - A new trace is refused once the budget is reached, whatever it holds.
-// - Below that, a new trace whose part holds an error span, or a root that took SLOW_ROOT_MS or more, is kept.
+// - Of the budget, 80% is for every trace. The last 20% is for traces with an error only, and opens a sixtieth of it
+//   with every minute of the hour: a flood early in the hour, of failures or of anything else, leaves room for the
+//   failures of its last minutes. Past what is open, a new trace is refused, whatever it holds.
+// - Within that, a new trace whose part holds an error span, or a root that took SLOW_ROOT_MS or more, is kept.
 // - Any other new trace is kept while less than half of the budget is used. From half on, it is kept only when
-//   traceHash(trace id) / HASH_SPACE is below a share that shrinks by a tenth with every twentieth of the budget
-//   used: 0.9 from 50%, 0.8 from 55%, down to 0.1 from 90% and 0 from 95%. The last twentieth is for traces with
-//   an error or a slow root only. keepShare gives the share, keepsNew the whole rule; the SQL applies the same one.
+//   traceHash(trace id) / HASH_SPACE is below a share that shrinks by a fifth with every twentieth of the budget
+//   used: 0.8 from 50%, 0.6 from 55%, 0.4 from 60%, 0.2 from 65% and 0 from 70%, so that what is left up to 80% is for
+//   slow ones. keepShare gives the share, keepsNew the whole rule; the SQL applies the same one.
 // - Within one request, `used` is what was used when the request began, and the new traces that pass the rule are
-//   counted against the budget in order (those with an error or a slow root first), so a request takes at most what
-//   is left of the budget and refuses no trace that fits in it.
+//   counted against the budget in order (those with an error first, then those with a slow root), so a request takes
+//   at most what is left of the budget and refuses no trace that fits in it.
 // - The hash depends on the trace id alone, and the share only on how much of the budget is used, so every request
 //   and every service decides the same way about one trace while the share stands. The share only shrinks within an
-//   hour: a trace refused once stays refused in that hour. Two cases keep a trace in part, and both are stated here
-//   because no rule without a buffer avoids them: a later part that holds the error after an earlier ordinary part
-//   was refused, and parts on both sides of the end of an hour.
+//   hour: a trace refused once stays refused in that hour, one with an error excepted, whose room grows. Two cases keep
+//   a trace in part, and both are stated here because no rule without a buffer avoids them: a later part that holds the
+//   error after an earlier part was refused, and parts on both sides of the end of an hour.
 //
 // The view
 // - getTrace merges a trace's parts, adds the spans of at most LINKED_TRACES other traces linked to it (a span's
@@ -52,7 +58,8 @@
 //     bottleneck           per trace of two spans or more, the span with the most time of its own, when that is at
 //                          least 30% of the trace's root span and at least 100 ms
 //     repeated-query       5 or more database spans with the same statement shape under one parent (the N+1
-//                          pattern); ms is their total time (Sentry: more than five spans and over 50 ms in all)
+//                          pattern) that took 50 ms or more in all; ms is that total (Sentry: more than five spans
+//                          and over 50 ms in all)
 //     slow-query           a database span of 500 ms or more, grouped by statement shape (Sentry: 1,000 ms for a
 //                          SELECT, seen 100 times)
 //     sequential-requests  3 or more client HTTP spans under one parent, each 100 ms or more, each starting when
@@ -69,7 +76,8 @@
 //   HTTP span is a span of kind "client" or "browser" (the browser's own span of a request) that is not a database
 //   span and has op "http" or "http.*" or a `method` attribute. A caller span is any client span but a database's,
 //   or a browser span of a request; a page load is not one. At most 5 findings per kind and 20 in all, sorted by ms
-//   (time lost or to be saved), largest first; of failed spans the 5 deepest are reported, each with its own ms.
+//   (time lost or to be saved), largest first; of failed spans the 5 deepest are reported, each with its own ms, and
+//   none of them is among those past the 20 (a failure is often fast, and it is what an error is traced to).
 //   Equal ms keep this order of kinds: failed-span, bottleneck, repeated-query, slow-query, sequential-requests,
 //   slow-server, slow-network.
 //
@@ -90,6 +98,11 @@ import { AHEAD_MS, cleanRoute, hexId, LIMITS, PAST_MS, SPAN_KINDS, type PBatch, 
 export const SPANS_MAX = 1000;
 /** Parts kept per trace: one per request that carried spans of it. */
 export const PARTS_MAX = 64;
+/** Of those, what is kept for a part with an error or a root, and as much again for one with a root (the header). */
+export const RESERVE_SPANS = 25;
+export const RESERVE_PARTS = 2;
+/** Failed spans a part puts ahead of its root when it must be cut: fewer than the spans kept for the root's part. */
+export const ERRORS_FIRST = 20;
 /** UTF-8 bytes of JSON one part may hold. */
 export const PART_BYTES = 200_000;
 /** Traces one request may write to; spans of further traces are dropped. */
@@ -123,6 +136,7 @@ export const CHECKS = {
   bottleneckShare: 0.3,
   bottleneckMs: 100,
   repeatedQueries: 5,
+  repeatedQueryMs: 50,
   slowQueryMs: 500,
   sequentialCount: 3,
   sequentialMs: 100,
@@ -266,25 +280,37 @@ export function traceHash(traceId: string): number {
 
 const cleanBudget = (budget: number): number => (Number.isFinite(budget) && budget >= 1 ? Math.min(Math.floor(budget), 1_000_000) : TRACE_BUDGET);
 
+/** What a new trace's part holds that the keep rule looks at: an error span, a root of SLOW_ROOT_MS or more, neither. */
+export type Holds = "error" | "slow" | null;
+/** Twentieths of the budget that ordinary traces may use, and slow ones too; the rest is for traces with an error. */
+const ORDINARY = 14;
+const COMMON = 16;
+
 /** Ordinary new traces are kept while their hash is below this (the header's rule, in hash units). */
 function keepLimit(used: number, budget: number): number {
-  if (used >= budget) return 0;
   const q = Math.floor((20 * Math.max(0, used)) / budget);
-  return q < 10 ? HASH_SPACE : Math.max(0, 19 - q) * (HASH_SPACE / 10);
+  return q < 10 ? HASH_SPACE : Math.max(0, ORDINARY - q) * (HASH_SPACE / 5);
 }
 
-/** The share of ordinary new traces kept when `used` of the hour's `budget` is taken: 1, then 0.9 down to 0. */
+/** The new traces an app may have by `minute` (0 to 59) of the hour: with an error, and of any other kind. */
+function roomOf(budget: number, minute: number): { error: number; other: number } {
+  const other = Math.floor((budget * COMMON) / 20);
+  return { error: other + Math.floor(((budget - other) * (Math.min(59, Math.max(0, minute)) + 1)) / 60), other };
+}
+
+/** The share of ordinary new traces kept when `used` of the hour's `budget` is taken: 1, then 0.8 down to 0. */
 export function keepShare(used: number, budget: number = TRACE_BUDGET): number {
   return keepLimit(used, cleanBudget(budget)) / HASH_SPACE;
 }
 
 /**
- * Whether a trace with no row yet is kept when `used` of the hour's `budget` is taken. `important`: its part holds an
- * error span or a root of SLOW_ROOT_MS or more. recordSpans decides the same way, in SQL.
+ * Whether a trace with no row yet is kept when `used` of the hour's `budget` is taken in that minute (0 to 59) of the
+ * hour. recordSpans decides the same way, in SQL.
  */
-export function keepsNew(traceId: string, used: number, budget: number, important: boolean): boolean {
+export function keepsNew(traceId: string, used: number, budget: number, holds: Holds, minute: number): boolean {
   const b = cleanBudget(budget);
-  return used < b && (important || traceHash(traceId) < keepLimit(used, b));
+  const room = roomOf(b, minute);
+  return used < (holds === "error" ? room.error : room.other) && (holds !== null || traceHash(traceId) < keepLimit(used, b));
 }
 
 // --------------------------------------------------------------------------------------------- stored spans
@@ -361,7 +387,7 @@ interface Plan {
 interface Group {
   id: string;
   spans: PSpan[];
-  important: boolean;
+  holds: Holds;
   /** The best root, or -1; and whether a root took SLOW_ROOT_MS or more. */
   root: number;
   rank: number;
@@ -398,17 +424,20 @@ function groupSpans(spans: PSpan[]): Group[] {
         rank = r;
       }
     }
-    out.push({ id, spans: list, important: failed || slow, root, rank, slow });
+    out.push({ id, spans: list, holds: failed ? "error" : slow ? "slow" : null, root, rank, slow });
   }
   return out;
 }
 
-/** A group as a row and a part: spans with an error first, the root next, the rest as sent; cut at the limits. */
+/**
+ * A group as a row and a part: spans with an error first (ERRORS_FIRST of them ahead of the root), the root next, the
+ * rest as sent; cut at the limits.
+ */
 function planOf(g: Group, batch: PBatch, nowMs: number): Plan | null {
   const rootSpan = g.root >= 0 ? g.spans[g.root]! : null;
   const ordered: PSpan[] = [];
-  for (const s of g.spans) if (s.status === "error") ordered.push(s);
-  if (rootSpan && rootSpan.status !== "error") ordered.push(rootSpan);
+  for (const s of g.spans) if (s.status === "error" && s !== rootSpan) ordered.push(s);
+  if (rootSpan) ordered.splice(rootSpan.status === "error" ? 0 : Math.min(ERRORS_FIRST, ordered.length), 0, rootSpan);
   for (const s of g.spans) if (s.status !== "error" && s !== rootSpan) ordered.push(s);
 
   const pieces: string[] = [];
@@ -466,7 +495,7 @@ function planOf(g: Group, batch: PBatch, nowMs: number): Plan | null {
       er: errors,
       d: dropped,
       f: (g.slow ? FLAG_SLOW : 0) | (dropped ? FLAG_CUT : 0) | (targets.size ? FLAG_LINKED : 0),
-      k: g.important ? 1 : 0,
+      k: g.holds === "error" ? 2 : g.holds === "slow" ? 1 : 0,
       h: traceHash(g.id),
     },
     json: `[${pieces.join(",")}]`,
@@ -490,22 +519,25 @@ const J = (key: string): string => `json_extract(j.value, '$.${key}')`;
 /** Twentieths of the budget used when the request began. */
 const Q = "CAST(20 * u.used / ?4 AS INTEGER)";
 /**
- * A new trace passes the keep rule's share: it holds an error or a slow root, or less than half is used, or its hash is
- * low enough. An entry with no spans to store (a trace past TRACES_PER_REQUEST) never does: it only counts on a row.
+ * A new trace passes the keep rule's share: it holds an error or a slow root (k 2 or 1), or less than half is used, or
+ * its hash is low enough. An entry with no spans to store (a trace past TRACES_PER_REQUEST) never does: it only counts on a row.
  */
-const FITS = `(${J("n")} > 0 AND (${J("k")} = 1 OR ${Q} < 10 OR ${J("h")} < (19 - ${Q}) * ${HASH_SPACE / 10}))`;
+const FITS = `(${J("n")} > 0 AND (${J("k")} > 0 OR ${Q} < 10 OR ${J("h")} < (${ORDINARY} - ${Q}) * ${HASH_SPACE / 5}))`;
+/** Shares of the reserve (the header) the incoming part may not use: none for a root, one for an error, else both. */
+const KEPT_BACK = "(CASE WHEN excluded.root_rank = 2 OR excluded.kind = 'server' THEN 0 WHEN excluded.errors > 0 THEN 1 ELSE 2 END)";
 /** Spans of the incoming part that still fit the trace. */
-const TAKE = `(CASE WHEN traces.parts >= ${PARTS_MAX} THEN 0 ELSE max(0, min(excluded.spans, ${SPANS_MAX} - traces.spans)) END)`;
+const TAKE = `(CASE WHEN traces.parts >= ${PARTS_MAX} - ${RESERVE_PARTS} * ${KEPT_BACK} THEN 0 ELSE max(0, min(excluded.spans, ${SPANS_MAX} - ${RESERVE_SPANS} * ${KEPT_BACK} - traces.spans)) END)`;
 /** The incoming part's root replaces the row's. */
 const ROOT = `(${TAKE} > 0 AND (excluded.root_rank > traces.root_rank OR (excluded.root_rank = traces.root_rank AND excluded.root_rank > 0 AND excluded.root_at < traces.root_at)))`;
 const rootCol = (c: string): string => `${c} = CASE WHEN ${ROOT} THEN excluded.${c} ELSE traces.${c} END`;
 
 /**
  * Every trace of a request in one statement. ?1 token, ?2 a JSON array of Plan.row (then the rows of traces past
- * TRACES_PER_REQUEST, which have no spans to store), ?3 the hour, ?4 the budget, ?5 now.
+ * TRACES_PER_REQUEST, which have no spans to store), ?3 the hour, ?4 the budget, ?5 now, ?6 and ?7 the new traces
+ * there is room for at this minute of the hour: with an error, and of any other kind (roomOf).
  * A trace with a row (`old`) is always updated; one without is inserted when it passes the keep rule's share (`fits`)
- * and the new traces that pass it ahead of it in the request (`ahead`; those to keep first come first) leave room in
- * the budget. So one request never takes more than is left of the budget, and never refuses a trace that fits it.
+ * and the new traces that pass it ahead of it in the request (`ahead`; those to keep first come first) leave room for
+ * it. So one request never takes more than is left of the budget, and never refuses a trace that fits it.
  * A trace past TRACES_PER_REQUEST is never inserted; when it has a row, its spans are added to the row's `dropped`.
  * Every expression in DO UPDATE reads the row as it was before the statement.
  */
@@ -515,7 +547,7 @@ r AS (SELECT key, value, old, fits, COALESCE(SUM(fits AND NOT old) OVER (ORDER B
 INSERT INTO traces (token, trace_id, started, ended, ms, name, kind, op, root_ms, root_rank, root_at, route, services, spans, errors, parts, seen, took, dropped, flags, received)
 SELECT ?1, ${J("id")}, ${J("s")}, ${J("e")}, ${J("e")} - ${J("s")}, ${J("rn")}, ${J("rk")}, ${J("ro")}, ${J("rm")}, ${J("rr")}, ${J("ra")}, ${J("rt")}, ${J("sv")}, ${J("n")}, ${J("er")}, 1, 1, ${J("n")}, ${J("d")}, ${J("f")}, ?5
 FROM r AS j, u
-WHERE j.old OR (j.fits AND u.used + j.ahead < ?4)
+WHERE j.old OR (j.fits AND u.used + j.ahead < CASE WHEN ${J("k")} = 2 THEN ?6 ELSE ?7 END)
 ON CONFLICT (token, trace_id) DO UPDATE SET
   seen = traces.seen + 1,
   took = ${TAKE},
@@ -535,11 +567,12 @@ RETURNING trace_id, took`;
 /**
  * The hour's counter, after UPSERT. ?1 token, ?2 the same JSON, ?3 the hour, ?4 traces past TRACES_PER_REQUEST that
  * the JSON does not hold (none for a batch model.ts made). A row with `seen` 1 was made by this request; a trace with
- * no row was a new trace refused. Writes nothing when both counts are 0.
+ * no row was a new trace refused. Writes nothing when both counts are 0. CROSS JOIN, which SQLite never turns round:
+ * with a plain JOIN it read every trace the app keeps, once per trace of the request (test/platform-plans.test.ts).
  */
 const COUNT = `INSERT INTO trace_hours (token, hour, kept, dropped)
 SELECT c.token, c.hour, c.kept, c.dropped FROM (SELECT ?1 AS token, ?3 AS hour,
-  (SELECT COUNT(*) FROM json_each(?2) AS j JOIN traces AS t ON t.token = ?1 AND t.trace_id = ${J("id")} WHERE t.seen = 1) AS kept,
+  (SELECT COUNT(*) FROM json_each(?2) AS j CROSS JOIN traces AS t ON t.token = ?1 AND t.trace_id = ${J("id")} WHERE t.seen = 1) AS kept,
   ?4 + (SELECT COUNT(*) FROM json_each(?2) AS j WHERE NOT EXISTS (SELECT 1 FROM traces AS t WHERE t.token = ?1 AND t.trace_id = ${J("id")})) AS dropped) AS c
 WHERE c.kept > 0 OR c.dropped > 0
 ON CONFLICT (token, hour) DO UPDATE SET kept = trace_hours.kept + excluded.kept, dropped = trace_hours.dropped + excluded.dropped`;
@@ -571,8 +604,8 @@ export async function recordSpans(db: D1Like, token: string, batch: PBatch, now:
   if (!total) return { traces: 0, spans: 0, dropped: 0 };
   const nowMs = now.getTime();
   const groups = groupSpans(batch.spans);
-  // traces with an error or a slow root first: they are the last to be turned away by a limit
-  const order = [...groups.filter((g) => g.important), ...groups.filter((g) => !g.important)];
+  // traces with an error first, then those with a slow root: they are the last to be turned away by a limit
+  const order = (["error", "slow", null] as const).flatMap((h) => groups.filter((g) => g.holds === h));
   const plans: Plan[] = [];
   for (const g of order.slice(0, TRACES_PER_REQUEST)) {
     const p = planOf(g, batch, nowMs);
@@ -583,8 +616,10 @@ export async function recordSpans(db: D1Like, token: string, batch: PBatch, now:
   const past = order.slice(TRACES_PER_REQUEST, TRACES_PER_REQUEST + PAST_ROWS).map((g) => pastRow(g, nowMs));
   const list = JSON.stringify([...plans.map((p) => p.row), ...past]);
   const hour = hourOf(now);
+  const b = cleanBudget(budget);
+  const room = roomOf(b, now.getUTCMinutes());
   const stmts: D1Stmt[] = [
-    db.prepare(UPSERT).bind(token, list, hour, cleanBudget(budget), nowMs),
+    db.prepare(UPSERT).bind(token, list, hour, b, nowMs, room.error, room.other),
     db.prepare(COUNT).bind(token, list, hour, Math.max(0, order.length - TRACES_PER_REQUEST - past.length)),
   ];
   for (const p of plans) stmts.push(db.prepare(PART).bind(token, p.row.id, batch.service, batch.release, batch.environment, nowMs, p.n, p.json));
@@ -1049,6 +1084,7 @@ function check(a: Arranged): TraceFinding[] {
     if (list.length < CHECKS.repeatedQueries) continue;
     const n = nodes[list[0]!]!;
     const total = sum(list);
+    if (total < CHECKS.repeatedQueryMs) continue;
     const under = n.parent !== -1 ? ` under ${nameOf(nodes[n.parent]!)}` : " under one parent";
     add("repeated-query", `The same query runs ${list.length} times`, `${shapeOf(n)} ran ${list.length} times${under}, ${fmt(total)} in all. One query for all the rows would replace them.`, ids(list), total, n);
   }
@@ -1109,12 +1145,12 @@ function check(a: Arranged): TraceFinding[] {
     if (j !== undefined && j !== i && nodes[j]!.s.kind === "server") pair(i, j);
   }
 
-  const out: TraceFinding[] = [];
-  for (const kind of Object.keys(by) as TraceCheckKind[]) {
-    const list = kind === "failed-span" ? by[kind] : by[kind].sort((x, y) => y.ms - x.ms);
-    out.push(...list.slice(0, CHECKS.perKind));
-  }
-  return out.sort((x, y) => y.ms - x.ms).slice(0, CHECKS.max);
+  const timed: TraceFinding[] = [];
+  for (const kind of Object.keys(by) as TraceCheckKind[]) if (kind !== "failed-span") timed.push(...by[kind].sort((x, y) => y.ms - x.ms).slice(0, CHECKS.perKind));
+  timed.sort((x, y) => y.ms - x.ms);
+  // the failures always stay; the order is by ms, a failure before a timing of the same ms
+  const broken = by["failed-span"].slice(0, CHECKS.perKind);
+  return [...broken, ...timed.slice(0, CHECKS.max - broken.length)].sort((x, y) => y.ms - x.ms);
 }
 
 /**

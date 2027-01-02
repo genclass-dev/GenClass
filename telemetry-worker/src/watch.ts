@@ -24,9 +24,9 @@
 //   Recordings and their rows are kept RECORDING_DAYS: recordingSweep deletes older ones, the oldest first, every 20
 //   minutes and in the daily run (the bucket's lifecycle rule on watch/ is a second net), and no read answers for one.
 // - A chunk in R2 is found by its recording's row: whatever deletes a recording deletes the chunks first, then the row.
-// - Abuse: the app's token is public, so a chunk is capped (MAX_BODY compressed, MAX_JSON plain, MAX_EVENTS events),
-//   checked to be a JSON array of arrays, rate-limited per IP with ingest's limiter; the dashboard plays chunks in a
-//   sandboxed frame without scripts (src/watch-ui.ts, /dashboard-frame).
+// - Abuse: the app's token is public, so a chunk is capped (MAX_BODY compressed, MAX_JSON plain, MAX_EVENTS events,
+//   MAX_LISTS lists), checked to be a JSON array of arrays, rate-limited per IP with ingest's limiter; the dashboard
+//   plays chunks in a sandboxed frame without scripts (src/watch-ui.ts, /dashboard-frame).
 
 import type { BucketLike, Env, RateLimiterLike } from "./collector.js";
 import { canonicalToken, TOKEN_RE, type D1Like } from "./dashboard.js";
@@ -44,6 +44,11 @@ export const WATCH_RUNTIME = "0.3.5";
 export const MAX_BODY = 1024 * 1024;
 export const MAX_JSON = 8 * 1024 * 1024;
 export const MAX_EVENTS = 5000;
+/**
+ * Lists and objects in one chunk. 8 MB of "[]," is a few KB on the way and over 100 MB once read, and a Worker has 128 MB
+ * for everything it does. A page of 60,000 elements, the most a story reads, has under 200,000.
+ */
+export const MAX_LISTS = 500_000;
 export const MAX_SEQ = 100_000;
 export const RECORDING_DAYS = 30;
 /** A recording with a chunk this recent counts as someone on the site now. */
@@ -234,8 +239,21 @@ export async function gunzip(bytes: Uint8Array, max: number): Promise<string | n
   }
 }
 
+/** How many lists and objects a JSON text opens (brackets in its strings count too), which is what reading it costs. */
+export function listsIn(text: string): number {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    // [ and {
+    if (c === 91 || c === 123) n++;
+  }
+  return n;
+}
+
 /** A chunk's events: a JSON array of arrays whose first item is a short string; null otherwise. */
 export function parseEvents(text: string): unknown[][] | null {
+  // the shortest list is two characters, so most chunks need no count
+  if (text.length > 2 * MAX_LISTS && listsIn(text) > MAX_LISTS) return null;
   let v: unknown;
   try {
     v = JSON.parse(text);

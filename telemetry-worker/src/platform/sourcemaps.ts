@@ -1,6 +1,6 @@
 // Source maps (owner request, 2026-12-05; docs/platform/STATUS.md): an app uploads the maps of its built files, and a
 // minified frame of an error is shown as the place in the app's own source. Decoding (pure), storage (D1 rows,
-// migration 0056, and the maps in R2) and symbolication.
+// migration 0057, and the maps in R2) and symbolication.
 //
 // Decoding (buildSourceMapIndex, parseSourceMap; ECMA-426, https://tc39.es/ecma426/):
 // - A version 3 map, or an index map with `sections` (each section a regular map at an offset; an index map inside a
@@ -30,30 +30,33 @@
 //
 // Storage:
 // - A map is stored gzip-compressed in R2 under "sourcemaps/<token>/<id>.json.gz", as it was uploaded when it was
-//   gzip already. Its row (migration 0056) holds its debug id, the generated file's name as a frame keeps it
+//   gzip already. Its row (migration 0057) holds its debug id, the generated file's name as a frame keeps it
 //   (src/sentry.ts filePath) and the last part of it (`base`), the release (as src/platform/model.ts cleans a batch's
 //   release), the stored and the decoded size, the upload's time and when a frame was last looked up in it.
 // - The id is the first 32 hex characters of a SHA-256 over the app's token, the debug id, the release, the file and
 //   a SHA-256 of the map's bytes: the same upload gives the same id, any other upload another id, so an object is
 //   never overwritten with other content.
-// - An upload of the same debug id, or of the same release and base name, replaces the maps that had them; of the
-//   same release and base name only when the upload or the old map has no debug id, because two maps of two debug ids
-//   are two files (a framework writes a "page.js" for every route of one release) and each is found by its own. An app
+// - An upload of the same debug id, or of the same release and file, replaces the maps that had them; of the same
+//   release and file only when the upload or the old map has no debug id. Two files of one base name are kept next to
+//   each other (tsc writes an "index.js" in every folder, a framework a "page.js" for every route). An app
 //   keeps at most MAPS_MAX maps and APP_BYTES_MAX stored bytes: an upload past that removes the maps used longest
 //   ago (at most EVICT_SCAN looked at); when that is not enough the upload is refused. Two uploads at the same moment
 //   can pass the limits by one map each.
-// - The map is refused when it is not gzip or JSON, is over MAP_MAX_BYTES (decoded), is not a valid map (decoded in
+// - The map is refused when it is not gzip or JSON, is over MAP_MAX_BYTES (decoded), holds more than VALUES_MAX values
+//   (counted before it is parsed: a few KB of gzip can hold millions of empty objects), is not a valid map (decoded in
 //   full, so the person uploading learns it now), or has neither a debug id nor a file name (it could never be found).
 //
 // Symbolication (symbolicate): a frame's map is found by its debug id (hints.debugIds[file]), else by the release and
-// the file's base name (the newest), else by the base name alone when exactly one map of the app has it. A frame whose
-// debug id is known falls back only to a map with no debug id: a map of another debug id is another file's or another
-// build's, and its places would be wrong. Of the release and each base name the read gives two maps at most (the
-// newest with a debug id and the newest without), so many maps of one release and base name never crowd out the frames'
-// debug ids. At most MAPS_PER_CALL
-// maps are read per call (the frames nearest the raise first); the rest stay as they were. A small cache per isolate
-// keeps CACHE_MAPS decoded maps (of at most CACHE_RAW_MAX bytes each) by id. A mapped frame's function is the name the
-// map gives at its caller's mapped position (the call site names the function called), as source-map-support reads
+// the file's base name, else by the base name alone when exactly one map of the app has it. A place in the wrong source
+// is worse than none, so: of several maps of one release and base name the one whose path ends most like the frame's is
+// taken, and none when two files fit as well (nearest); a map of another release only under a name with a content hash
+// (a "server.js" holds other code in each release), unless the frame or the map names no release; and a frame whose
+// debug id is known falls back only to a map with no debug id, because a map of another debug id is another file's or
+// another build's. Of the release and each base name the read gives at most 2 x MAPS_PER_NAME maps (the newest with a
+// debug id and the newest without), the frames' debug ids first, so many maps of one name never crowd those out. At most
+// MAPS_PER_CALL maps are read per call (the frames nearest the raise first); the rest stay as they were. A small cache
+// per isolate keeps CACHE_MAPS decoded maps (of at most CACHE_RAW_MAX bytes each, and CACHE_BYTES_MAX decoded, together)
+// by id. A mapped frame's function is the name the map gives at its caller's mapped position (the call site names the function called), as source-map-support reads
 // it. Context lines come from `sourcesContent`: the app's own source, from the map its developer uploaded. They are
 // for showing the frame; nothing in this module stores them, and model.ts never keeps source lines an SDK sends.
 // Never throws: a missing, unreadable or broken map leaves its frames as they were. Reading up to MAPS_PER_CALL maps
@@ -80,7 +83,9 @@
 
 import type { BucketLike } from "../collector.js";
 import type { D1Like } from "../dashboard.js";
+import { tooManyValues } from "../http.js";
 import { cut, filePath, inflate } from "../sentry.js";
+import { stableFile } from "./issues.js";
 import { cleanName, FRAMES_MAX, isAndroidSdk, isAppSdk, type PBatch, type PError, type PFrame } from "./model.js";
 import { R8Index, r8Of, retitle, shortJavaName } from "./r8.js";
 
@@ -94,9 +99,13 @@ export const MAPS_MAX = 2000;
 export const APP_BYTES_MAX = 2 * 1024 * 1024 * 1024;
 /** Distinct maps read by one symbolicate call. */
 export const MAPS_PER_CALL = 4;
+/** Maps of one release and base name looked at for a frame, with a debug id and without: the newest. */
+const MAPS_PER_NAME = 50;
 /** Decoded maps kept in memory per isolate, and the largest map (decoded bytes) that is kept. */
 export const CACHE_MAPS = 2;
 export const CACHE_RAW_MAX = 8 * 1024 * 1024;
+/** What the decoded maps in that memory weigh together at most: the segments and lines of each, and the bytes of its JSON. */
+export const CACHE_BYTES_MAX = 24 * 1024 * 1024;
 /** The largest map of an Android build's names (decoded bytes). It is kept, though larger than others are: it is two strings. */
 export const R8_MAX_BYTES = 16 * 1024 * 1024;
 /** Such maps over CACHE_RAW_MAX that are read for one report: a phone's has one build, and reading one takes much of the memory there is. */
@@ -111,18 +120,23 @@ export const SWEEP_MAX = 500;
 /** Sections of an index map. */
 export const SECTIONS_MAX = 10_000;
 /**
+ * Values a map's JSON may hold outside its strings (src/http.ts tooManyValues), counted before it is parsed. A map of
+ * thousands of sources has some ten thousand; a million parsed take 30 to 80 MB, whatever they are.
+ */
+export const VALUES_MAX = 1_000_000;
+/**
  * Generated lines and segments a map may have, over all its sections. The decoded index takes 4 bytes a line and 20
- * bytes a segment, so whatever a map holds it takes at most 16 MB and 80 MB; a map past either is refused.
+ * bytes a segment, so whatever a map holds it takes at most 16 MB and 40 MB; a map past either is refused.
  */
 export const LINES_MAX = 4_000_000;
-export const SEGMENTS_MAX = 4_000_000;
+export const SEGMENTS_MAX = 2_000_000;
 /** Lines of one source that are indexed for context lines (4 bytes each); a position past them gets none. */
 export const SOURCE_LINES_MAX = 100_000;
 /** Line starts one decoded map keeps over all its sources; past this the ones kept are dropped and worked out again. */
 const LINE_INDEX_MAX = 1_000_000;
 /** Characters kept of a source's name (with sourceRoot) and of a name from a map. */
 const SOURCE_NAME_MAX = 2000;
-/** Maps an upload replaces at most (the same debug id, or the same release and base name). */
+/** Maps an upload replaces at most (the same debug id, or the same release and file). */
 export const REPLACE_MAX = 50;
 /** Maps used longest ago that an upload looks at to stay within the limits. */
 export const EVICT_SCAN = 60;
@@ -182,6 +196,18 @@ function textOf(bytes: Uint8Array): string {
   if (!s.startsWith(")]}'")) return s;
   const nl = s.indexOf("\n");
   return nl < 0 ? "" : s.slice(nl + 1);
+}
+
+/** A map's bytes decoded. Its text is let go before the index is built, and never parsed past VALUES_MAX. */
+function indexOf(bytes: Uint8Array): SourceMapResult {
+  if (tooManyValues(bytes, VALUES_MAX)) return { ok: false, error: `the map holds more than ${VALUES_MAX} values` };
+  let map: unknown;
+  try {
+    map = JSON.parse(textOf(bytes));
+  } catch {
+    return { ok: false, error: "the map is not JSON" };
+  }
+  return buildSourceMapIndex(map);
 }
 
 /** At most n UTF-16 units of a line, never half of a pair. */
@@ -314,6 +340,8 @@ export class SourceMapIndex {
   readonly debugId?: string;
   /** Segments decoded, over every section. */
   readonly segments: number;
+  /** Bytes the segments and the lines' starts take in memory. */
+  readonly bytes: number;
   /**
    * The map is of a program, not of a script (`"x_genclass": "native"`, written by `npx genclass symbols`): a segment's
    * name is the function the place is in, and its second line, when there is one, why the program stops there.
@@ -335,8 +363,13 @@ export class SourceMapIndex {
     if (file) this.file = file;
     if (debugId) this.debugId = debugId;
     let n = 0;
-    for (const p of parts) n += p.segs.length / 5;
+    let bytes = 0;
+    for (const p of parts) {
+      n += p.segs.length / 5;
+      bytes += p.segs.byteLength + p.lineStart.byteLength;
+    }
     this.segments = n;
+    this.bytes = bytes;
   }
 
   /** Sections of an index map; 1 for a regular map. */
@@ -668,22 +701,30 @@ export function parseSourceMap(text: string): SourceMapResult {
 
 // --------------------------------------------------------------------------------------------- the cache
 
-/** Decoded maps by "<token>/<id>", the one used last at the end; null for a map that could not be decoded. */
-const cache = new Map<string, SourceMapIndex | null>();
+/** Decoded maps by "<token>/<id>" with what each weighs, the one used last at the end; null for a map that could not be decoded. */
+const cache = new Map<string, { index: SourceMapIndex | null; bytes: number }>();
 
 function cached(key: string): SourceMapIndex | null | undefined {
-  if (!cache.has(key)) return undefined;
-  const v = cache.get(key)!;
+  const v = cache.get(key);
+  if (!v) return undefined;
   cache.delete(key);
   cache.set(key, v);
-  return v;
+  return v.index;
 }
 
-function remember(key: string, v: SourceMapIndex | null, rawBytes: number): void {
-  if (rawBytes > (v?.r8 ? R8_MAX_BYTES : CACHE_RAW_MAX)) return;
+function remember(key: string, index: SourceMapIndex | null, rawBytes: number): void {
+  // the JSON's bytes stand for the sources, names and texts the index keeps; the segments can be ten times the JSON
+  const bytes = rawBytes + (index?.bytes ?? 0);
+  if (rawBytes > (index?.r8 ? R8_MAX_BYTES : CACHE_RAW_MAX) || bytes > CACHE_BYTES_MAX) return;
   cache.delete(key);
-  cache.set(key, v);
-  while (cache.size > CACHE_MAPS) cache.delete(cache.keys().next().value!);
+  cache.set(key, { index, bytes });
+  let total = 0;
+  for (const e of cache.values()) total += e.bytes;
+  for (const [k, e] of cache) {
+    if (cache.size <= CACHE_MAPS && total <= CACHE_BYTES_MAX) break;
+    cache.delete(k);
+    total -= e.bytes;
+  }
 }
 
 /** Empties this isolate's cache of decoded maps (all of them, or one app's). */
@@ -727,7 +768,7 @@ export async function putSourceMap(db: D1Like, bucket: BucketLike, token: string
       if (typeof r === "string") return fail("the map is not valid gzip");
       raw = r;
     }
-    const parsed = parseSourceMap(textOf(raw));
+    const parsed = indexOf(raw);
     if (!parsed.ok) return fail(`not a source map: ${parsed.error}`);
     if (parsed.index.r8 && raw.byteLength > R8_MAX_BYTES) return fail("the names of an Android build are over 16 MiB");
     let debugId: string | undefined;
@@ -747,11 +788,10 @@ export async function putSourceMap(db: D1Like, bucket: BucketLike, token: string
     const [replacedR, totalsR, oldestR] = (await db.batch([
       db
         .prepare(
-          // the same release and base name replaces unless both maps have a debug id: two debug ids are two files
-          // (a framework's many "page.js" of one release), each found by its own
-          "SELECT id, size FROM sourcemaps WHERE token = ?1 AND id != ?2 AND ((?3 IS NOT NULL AND debug_id = ?3) OR (?4 IS NOT NULL AND base = ?4 AND release IS ?5 AND (?3 IS NULL OR debug_id IS NULL))) LIMIT ?6",
+          // the same release and file replaces unless both maps have a debug id: each is then found by its own
+          "SELECT id, size FROM sourcemaps WHERE token = ?1 AND id != ?2 AND ((?3 IS NOT NULL AND debug_id = ?3) OR (?4 IS NOT NULL AND base = ?4 AND file IS ?7 AND release IS ?5 AND (?3 IS NULL OR debug_id IS NULL))) LIMIT ?6",
         )
-        .bind(token, id, debugId ?? null, where?.base ?? null, release, REPLACE_MAX),
+        .bind(token, id, debugId ?? null, where?.base ?? null, release, REPLACE_MAX, where?.file ?? null),
       db
         .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes, COALESCE(SUM(CASE WHEN id = ?2 THEN size ELSE 0 END), 0) AS same_size, COALESCE(SUM(id = ?2), 0) AS same FROM sourcemaps WHERE token = ?1")
         .bind(token, id),
@@ -953,11 +993,39 @@ interface MapRow {
   id: string;
   debug_id: string | null;
   base: string | null;
+  file: string | null;
   release: string | null;
   raw: number;
   last_used: string;
   uniq: number;
 }
+
+/**
+ * Of an app's maps of one base name, the one of a frame's file: its path shares the most last parts with the frame's,
+ * and of those a path that is matched whole goes first ("index.js" for /app/dist/index.js, before "users/index.js").
+ * undefined when two different files fit as well; of two maps of one file the first given (the newest).
+ */
+function nearest(rows: MapRow[], file: string): MapRow | undefined {
+  const want = file.split("/").reverse();
+  let best: MapRow | undefined;
+  let most = 0;
+  let tie = false;
+  for (const r of rows) {
+    const have = (r.file ?? "").split("/").reverse();
+    let n = 0;
+    while (n < want.length && n < have.length && want[n] === have[n]) n++;
+    const fit = 2 * n + (n === have.length ? 1 : 0);
+    if (fit > most) {
+      best = r;
+      most = fit;
+      tie = false;
+    } else if (fit === most && r.file !== best?.file) tie = true;
+  }
+  return tie ? undefined : best;
+}
+
+/** The file's own name holds a content hash: the same name is the same content, whatever the release is called. */
+const hashed = (file: string | null): boolean => file !== null && baseOf(stableFile(file)) !== baseOf(file);
 
 /** The last Android build's names one call read: the errors of a phone's report share a build, however large it is. */
 interface Held {
@@ -989,7 +1057,7 @@ async function loadMap(bucket: BucketLike, token: string, row: MapRow, held: Hel
     remember(key, null, 0);
     return null;
   }
-  const parsed = parseSourceMap(textOf(raw));
+  const parsed = indexOf(raw);
   const index = parsed.ok ? parsed.index : null;
   remember(key, index, raw.byteLength);
   if (index?.r8) Object.assign(held, { key, index });
@@ -1030,29 +1098,29 @@ export async function symbolicate(
     const debugIds = [...new Set(want.map((w) => w.debugId).filter((d): d is string => !!d))];
     const bases = [...new Set(want.map((w) => w.base).filter(Boolean))];
     // the maps of the frames' debug ids; of each base name and the release, the newest with a debug id and the newest
-    // without one (several maps of one release and base name have debug ids of their own); the base names one map has
+    // without one (one of them is the frame's own file, by its path); the base names one map has
     const { results } = await db
       .prepare(
         "WITH d(v) AS (SELECT value FROM json_each(?2)), b(v) AS (SELECT value FROM json_each(?3)), " +
           "u(base) AS (SELECT base FROM sourcemaps WHERE token = ?1 AND base IN (SELECT v FROM b) GROUP BY base HAVING COUNT(*) = 1), " +
           "r(id, k) AS (SELECT id, ROW_NUMBER() OVER (PARTITION BY base, debug_id IS NULL ORDER BY uploaded DESC, id) FROM sourcemaps WHERE token = ?1 AND base IN (SELECT v FROM b) AND release IS ?4) " +
-          "SELECT id, debug_id, base, release, raw, last_used, (base IN (SELECT base FROM u)) AS uniq FROM sourcemaps " +
-          "WHERE token = ?1 AND (debug_id IN (SELECT v FROM d) OR id IN (SELECT id FROM r WHERE k = 1) OR base IN (SELECT base FROM u)) " +
-          "ORDER BY uploaded DESC, id LIMIT 300",
+          "SELECT id, debug_id, base, file, release, raw, last_used, (base IN (SELECT base FROM u)) AS uniq FROM sourcemaps " +
+          "WHERE token = ?1 AND (debug_id IN (SELECT v FROM d) OR id IN (SELECT id FROM r WHERE k <= ?5) OR base IN (SELECT base FROM u)) " +
+          "ORDER BY debug_id IS NOT NULL AND debug_id IN (SELECT v FROM d) DESC, uploaded DESC, id LIMIT 600",
       )
-      .bind(token, JSON.stringify(debugIds), JSON.stringify(bases), release)
+      .bind(token, JSON.stringify(debugIds), JSON.stringify(bases), release, MAPS_PER_NAME)
       .all<MapRow>();
     const byDebug = new Map<string, MapRow>();
-    const byRelease = new Map<string, MapRow>();
-    const byReleasePlain = new Map<string, MapRow>();
+    const byRelease = new Map<string, MapRow[]>();
     const byBase = new Map<string, MapRow>();
     for (const r of results) {
       if (r.debug_id && !byDebug.has(r.debug_id)) byDebug.set(r.debug_id, r);
       if (r.base && (r.release ?? null) === release) {
-        if (!byRelease.has(r.base)) byRelease.set(r.base, r);
-        if (!r.debug_id && !byReleasePlain.has(r.base)) byReleasePlain.set(r.base, r);
+        const same = byRelease.get(r.base);
+        if (same) same.push(r);
+        else byRelease.set(r.base, [r]);
       }
-      if (r.base && Number(r.uniq) === 1 && !byBase.has(r.base)) byBase.set(r.base, r);
+      if (r.base && Number(r.uniq) === 1 && (release === null || (r.release ?? null) === null || r.release === release || hashed(r.file))) byBase.set(r.base, r);
     }
     // a map per frame, the frames nearest the raise first; at most MAPS_PER_CALL maps. A frame whose debug id is known
     // is never given a map of another debug id: that map is another build's or another file's, whatever its name
@@ -1060,10 +1128,11 @@ export async function symbolicate(
     // an Android error is of one build
     let build: string | undefined;
     for (const w of want) {
+      const own = w.debugId ? byDebug.get(w.debugId) : undefined;
+      const fits = (r: MapRow | undefined): r is MapRow => !!r && (!w.debugId || !r.debug_id);
+      const same = (byRelease.get(w.base) ?? []).filter(fits);
       const only = byBase.get(w.base);
-      const row = w.debugId
-        ? (byDebug.get(w.debugId) ?? byReleasePlain.get(w.base) ?? (only && !only.debug_id ? only : undefined))
-        : (byRelease.get(w.base) ?? only);
+      const row = own ?? (same.length ? nearest(same, out[w.j]!.file!) : fits(only) ? only : undefined);
       if (!row) continue;
       if (DEX.test(w.base) && (build ??= row.id) !== row.id) continue;
       let c = chosen.get(row.id);

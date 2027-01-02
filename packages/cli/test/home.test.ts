@@ -178,6 +178,13 @@ describe("genclass: the home (src/home.mjs)", () => {
     // a sentence, or anything that ends in a question mark, is a question about the app
     expect(read("what is going wrong on my site")).toEqual({ question: "what is going wrong on my site" });
     expect(read("why?")).toEqual({ question: "why?" });
+    // a command that takes one word at most, in front of a sentence: the sentence is a question
+    for (const q of ["speed of my site", "issue with checkout", "releases since last friday"]) expect(read(q)).toEqual({ question: q });
+    expect(read("issue 3")).toEqual({ command: ["issue", "3"] });
+    expect(read("speed --range 7d")).toEqual({ command: ["speed", "--range", "7d"] });
+    expect(read("resolve 3 --release web@2")).toEqual({ command: ["resolve", "3", "--release", "web@2"] });
+    expect(read("logs payment failed now")).toEqual({ command: ["logs", "payment", "failed", "now"] });
+    expect(read("npx genclass issue 3 4")).toEqual({ command: ["issue", "3", "4"] });
     expect(read("problms")).toEqual({ unknown: "problms" });
     // a command typed whole, as a screen printed it, is that command and not a question
     expect(read("npx genclass fix 2")).toEqual({ command: ["fix", "2"] });
@@ -200,7 +207,7 @@ describe("genclass: the home (src/home.mjs)", () => {
 
   it("a row keeps its number: commands added later come after every older row (people type these numbers)", () => {
     // the full list as it stood before the platform's commands, in order: each keeps its number
-    const before = ["dashboard", "problems", "analytics", "events", "fix", "ask", "connections", "suggest", "profile", "recordings", "sessions", "heatmap", "live", "health", "report", "export", "agent", "funnels", "scan <url>", "site <url>", "apps", "plan", "upgrade", "team", "status", "setup", "login", "remove", "wrapped"];
+    const before = ["dashboard", "problems", "analytics", "events", "fix", "ask", "connections", "suggest", "profile", "recordings", "brief", "sessions", "heatmap", "live", "health", "report", "export", "agent", "funnels", "scan <url>", "site <url>", "apps", "plan", "upgrade", "team", "status", "setup", "login", "remove", "wrapped"];
     expect(COMMANDS.slice(0, before.length).map(([n]) => n)).toEqual(before);
     before.forEach((name, i) => expect(read(String(i + 1)), `${i + 1}`).toEqual({ command: [name.split(" ")[0]] }));
     // the platform's come after them, each with a number of its own

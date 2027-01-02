@@ -4,8 +4,10 @@
 # - A trace is sent whole or not at all, decided when its first span in this process (its root here) ends: sent when
 #   it was sampled (the caller's sampled flag, or `traces_sample_rate` applied to the trace id, so every service with
 #   the same rate picks the same traces), when one of its spans failed or an error was captured in it, or when its
-#   server span took SLOW_MS or more. Until then its finished spans are held, at most HELD_MAX of them.
-# - An error seen in a trace that was not going to be sent turns sending on from then on.
+#   server span took SLOW_MS or more. Until then its finished spans are held, at most HELD_MAX of them and the root,
+#   which is never the one left out.
+# - An error seen in a trace that was not going to be sent turns sending on from then on. Work that outlives the root (a
+#   task the first request started) sends at most HELD_MAX more spans in its trace.
 # - A span ends once; ending it again does nothing. Nothing here raises into the app: a span that cannot be recorded
 #   is dropped.
 # - Only the attribute names the collector keeps (docs/platform/PROTOCOL.md 2.2) are recorded on a span, cut as the
@@ -50,6 +52,12 @@ _HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}")
 # signal handler may enter a span while its thread is in `_take`; it appends and takes its own entry, so the list is
 # as it was when the handler returns.
 _SCOPES_LOCK = threading.RLock()
+
+
+def reset_scopes_after_fork() -> None:
+    """In a forked child: another thread of the parent may have held the lock at the fork."""
+    global _SCOPES_LOCK
+    _SCOPES_LOCK = threading.RLock()
 
 
 def attr_text(key: str, value: str) -> str:
@@ -122,7 +130,7 @@ def in_sample(trace_id: str, rate: float) -> bool:
 class Trace:
     """One trace as this process sees it."""
 
-    __slots__ = ("trace_id", "sampled", "keep", "held")
+    __slots__ = ("trace_id", "sampled", "keep", "held", "over", "late")
 
     def __init__(self, trace_id: str, sampled: bool) -> None:
         self.trace_id = trace_id
@@ -131,6 +139,9 @@ class Trace:
         #: None until decided; then whether its spans are sent.
         self.keep: Optional[bool] = None
         self.held: List[Dict[str, Any]] = []
+        #: Whether the root has ended, and the spans sent since.
+        self.over = False
+        self.late = 0
 
 
 class Tracer:
@@ -219,9 +230,12 @@ class Tracer:
         if record.get("status") == "error":
             out.extend(self._force_locked(trace))
         if trace.keep is True:
-            out.append(record)
+            if trace.over:
+                trace.late += 1
+            if trace.late <= HELD_MAX:
+                out.append(record)
         elif trace.keep is None:
-            if len(trace.held) < HELD_MAX:
+            if span.root or len(trace.held) < HELD_MAX:
                 trace.held.append(record)
             if span.root:
                 keep = trace.sampled or (span.kind == "server" and record.get("ms", 0) >= self._slow_ms)
@@ -229,6 +243,8 @@ class Tracer:
                 held, trace.held = trace.held, []
                 if keep:
                     out.extend(held)
+        if span.root:
+            trace.over = True
 
     def _defer(self, item: Tuple[Any, Any]) -> None:
         """A span end or a force that re-entered a decision in progress on this thread: applied when it ends."""
@@ -271,7 +287,7 @@ class Tracer:
 class Span:
     """A span that is open. `genclass.span(...)` hands one out; its attributes and status can be set until it ends."""
 
-    __slots__ = ("_tracer", "trace", "span_id", "parent_id", "name", "kind", "op", "start_ms", "_t0", "attrs", "status", "_ended", "root")
+    __slots__ = ("_tracer", "trace", "span_id", "parent_id", "name", "kind", "op", "start_ms", "_t0", "_t1", "attrs", "status", "_ended", "root")
 
     def __init__(self, tracer: Tracer, trace: Trace, span_id: str, parent_id: Optional[str], name: str, kind: str, op: Optional[str], root: bool) -> None:
         self._tracer = tracer
@@ -283,6 +299,7 @@ class Span:
         self.op = one_line(op, 24) if op else None
         self.start_ms = tracer.clock.time() * 1000.0
         self._t0 = tracer.clock.monotonic()
+        self._t1: Optional[float] = None
         self.attrs: Dict[str, Any] = {}
         self.status = "ok"
         self._ended = False
@@ -338,13 +355,19 @@ class Span:
         """This span as a `traceparent` value, for a request it makes."""
         return format_traceparent(self.trace.trace_id, self.span_id, self.trace.sampled)
 
+    def stop(self) -> None:
+        """What the span measures is over now, though it ends later. A second call does nothing."""
+        if self._t1 is None:
+            self._t1 = self._tracer.clock.monotonic()
+
     def end(self) -> None:
         """Ends the span now. A second call does nothing."""
         if self._ended:
             return
         self._ended = True
         try:
-            ms = max(0.0, (self._tracer.clock.monotonic() - self._t0) * 1000.0)
+            self.stop()
+            ms = max(0.0, ((self._t1 or 0.0) - self._t0) * 1000.0)
             record: Dict[str, Any] = {"traceId": self.trace.trace_id, "spanId": self.span_id}
             if self.parent_id:
                 record["parentId"] = self.parent_id

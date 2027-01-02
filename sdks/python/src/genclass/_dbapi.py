@@ -12,18 +12,26 @@
 # - A span is made only inside a trace (a span is open in the context).
 # - The span carries the statement without its literals (the collector does the same again), the system's name, the
 #   statement's first word and the rows the cursor reports. Never the parameters.
-# - Without an active client the connection is returned as it is.
+# - A statement is shaped once: the shapes of the last SHAPES_MAX statements of at most SHAPED_MAX characters are kept,
+#   in memory only.
+# - Without an active client the connection is returned as it is, and so is one whose methods are async.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from . import _state
-from ._scrub import scrub
+from ._scrub import scrub, scrub_name
 from ._trace import current_span
 from ._util import one_line, sql_op, sql_shape
 
 _TRACED = ("execute", "executemany", "executescript")
+SHAPES_MAX = 500
+SHAPED_MAX = 4000
+#: (a statement, whether double quotes hold text in it) -> (its shape, its first word).
+_shapes: Dict[Tuple[Any, bool], Tuple[str, str]] = {}
+#: Systems whose double quotes hold text, not a name.
+_MYSQL = ("mysql", "mariadb")
 
 
 def _statement(args: Any, kwargs: Any) -> Any:
@@ -34,6 +42,20 @@ def _statement(args: Any, kwargs: Any) -> Any:
         if name in kwargs:
             return kwargs[name]
     return None
+
+
+def _shape(statement: Any, mysql: bool) -> Tuple[str, str]:
+    """A statement's shape ("query" for what is not text) and its first word."""
+    key = (statement, mysql) if type(statement) in (str, bytes) and len(statement) <= SHAPED_MAX else None
+    found = _shapes.get(key) if key is not None else None
+    if found is None:
+        shaped = scrub(sql_shape(statement, mysql))
+        found = (shaped or "query", sql_op(shaped))
+        if key is not None:
+            if len(_shapes) >= SHAPES_MAX:
+                _shapes.clear()
+            _shapes[key] = found
+    return found
 
 
 def _rows(cursor: Any) -> Optional[int]:
@@ -50,12 +72,12 @@ def _traced(system: str, statement: Any, call: Callable[[], Any], rows_of: Calla
         client = _state.active()
         parent = current_span() if client is not None else None
         if parent is not None:
-            shaped = scrub(sql_shape(statement)) or "query"
-            attrs: Dict[str, Any] = {"db": system, "db.query": shaped}
-            op = sql_op(statement)
+            shaped, op = _shape(statement, system in _MYSQL)
+            span = client.tracer.start(shaped, "client", "db", parent=parent)
+            # already cut as set_attrs cuts them
+            span.attrs.update({"db": system, "db.query": shaped})
             if op:
-                attrs["db.op"] = op
-            span = client.tracer.start(shaped, "client", "db", attrs, parent=parent)
+                span.attrs["db.op"] = op
     except Exception:
         span = None
     try:
@@ -208,7 +230,10 @@ def instrument(connection: Any, system: Any) -> Any:
             return connection
         if type(connection) is TracedConnection:
             return connection
-        name = one_line(system, 40).lower() or "sql"
+        if hasattr(type(connection), "__aenter__"):
+            # an async driver's cursors are awaited; the wrappers are not made for that
+            return connection
+        name = scrub_name(one_line(system, 40).lower()) or "sql"
         return TracedConnection(connection, name)
     except Exception:
         return connection

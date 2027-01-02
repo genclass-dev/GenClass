@@ -113,7 +113,7 @@ Existing GenClass content (now under `research/`: jev_local/, extension/, docs/,
 
 ## 2. Public API (`@genclass/runtime`)
 
-```ts
+```ts reference
 export const GenClass: {
   init(options?: InitOptions): Runtime;      // idempotent: a second call returns the same runtime
   readonly runtime: Runtime | null;
@@ -204,7 +204,7 @@ Adapters (subpath exports): `@genclass/runtime/react` (`useGenClassState(name, i
 
 Typed questions use the Jev wire shape:
 
-```ts
+```ts reference
 type Question =
   | { type: "noul"; instructions: string; criteria?: { true?: string; false?: string } }
   | { type: "choice"; instructions: string; criteria: Record<string, string | null> }
@@ -221,7 +221,7 @@ and waits for it (its own `timeoutMs` still applies). If the model is off it rej
 
 ## 3. Clock, context, events, ops
 
-```ts
+```ts reference
 interface Clock {
   now(): number;                                   // ms, monotonic
   setTimeout(fn: () => void, ms: number): unknown;
@@ -400,7 +400,7 @@ The response cache keeps the last good response per GET identity (≤ 256 KB eac
 
 ## 8. Policy, decisions, safety
 
-```ts
+```ts reference
 interface PolicyOptions {
   thresholds?: { report?: number; guard?: number; heal?: number };  // defaults 0.6 / 0.9 / 0.8
   allow?: string[]; deny?: string[]; // action names
@@ -420,7 +420,7 @@ it is under the rate limit, and the decision arrived within the hold budget (els
 **The model's own gate.** A model may ship a gate with its weights (`meta.json` → `gate`; for Reflex in
 `src/reflex/weights.ts`). It replaces the defaults above; what the app sets in `policy.thresholds` wins over it.
 
-```ts
+```ts reference
 interface ModelGate {
   kind?: "mass" | "gain";      // "mass" (default): the summed probability above; "gain": tauGain · ln(p(action) / p(passive))
   tauGain?: number;            // the scale of the estimated gain, in cost units
@@ -493,7 +493,7 @@ identical reports are rate-limited (summarised as "×N in the last minute"). A c
 `explain(id)` returns `Explanation { decision, situationText, facts, timeline, answers, action?, changed? }`.
 
 `DecisionProvider` (the seam between runtime and model; the sim plugs in here):
-```ts
+```ts reference
 interface DecisionProvider {
   readonly status: ModelStatus;
   ready(): Promise<void>;
@@ -511,7 +511,7 @@ object whose `fetch`/`XMLHttpRequest`/`addEventListener` are instrumented (defau
 
 ## 9. Plugins
 
-```ts
+```ts reference
 interface Plugin {
   name: string;
   setup?(api: PluginApi): void | (() => void);   // api: emit, recordOp/endOp, user, reportError, on, clock, stores

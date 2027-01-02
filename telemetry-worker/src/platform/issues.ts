@@ -26,8 +26,14 @@
 //   a name with a number of at most three digits after it). In a bundler's output folder (assets, chunks, immutable,
 //   _nuxt, _astro, _next) only small letters read as a word. A frame that has neither a function nor a file left is
 //   passed over for the next one outward. Line and column never enter the key.
+// - In a built file (a .js, .mjs or .cjs file with a hash taken out of its path) the names are a minifier's: a bare one
+//   of up to 3 characters is left out, and so is one of up to 3 before a method's ("n.addItem" is addItem), because
+//   the next build has others. When no name is left, the place is the whole file, so the message is a third line of
+//   the key, evened out as below but with the property it names, which is code ("reading 'total'"), and without the
+//   variable, which is another one in each build (codeMessage). The culprit shown stays the place.
 // - With no usable frame the culprit is the message with quoted values, UUIDs, hex runs and digits evened out, cut to
-//   68 characters; "(unknown)" without a message.
+//   68 characters; "(unknown)" without a message. A log message sent with its template ("User %s not found") has the
+//   template there, its digits evened out, as the `errors` table has it.
 // - So an error with no fingerprint, a function name of 3 characters or more and no hash in its file has the key
 //   type + "\n" + place of the `errors` table, and backfillFromErrors carries those rows over. One difference stays:
 //   that table looked for the app's frame among the 30 innermost frames, this engine among the 50 model.ts keeps, so
@@ -51,10 +57,13 @@
 //   unhandled: the app did not catch it. new: first seen in the last 24 hours. regressed: open again after a
 //   resolve in the last 7 days.
 //
-// Bounds. An app has at most ISSUES_MAX issues; past that an event of a new kind adds to one counter per app
-// (issue_overflow) and is not stored. An issue keeps SAMPLES_KEPT samples of at most SAMPLE_MAX_BYTES each, 48 hourly
-// counts and 30 daily counts. Statements per call, whatever the input (at most 100 bound parameters each):
-//   recordErrors        one db.batch of at most 28 (it reads 20 errors of a batch: 1 + 20 upserts + 7)
+// Bounds. An app has at most ISSUES_MAX issues. At that number a new kind takes the place of a resolved issue, else of
+// an open one with no event for QUIET_MS (those with one event first), the one seen longest ago first; an ignored
+// issue and one that still happens never leave. With none to give its place, an event of a new kind adds to one
+// counter per app (issue_overflow) and is not stored. So many new kinds never push out an issue that still happens,
+// and the app's owner frees places by resolving. An issue keeps SAMPLES_KEPT samples of at most SAMPLE_MAX_BYTES each,
+// 48 hourly counts and 30 daily counts. Statements per call, whatever the input (at most 100 bound parameters each):
+//   recordErrors        one db.batch of at most 31 (it reads 20 errors of a batch: 1 + 3 + 20 upserts + 7)
 //   setIssueStatus      1
 //   listIssues          one db.batch of 2;  getIssue: one db.batch of 3;  countsFor: 1
 //   backfillFromErrors  one db.batch of 2 to read, then one db.batch of at most 29: 2, and 3 per part. A part holds
@@ -63,12 +72,12 @@
 //   sweepIssues         one db.batch of 8;  forgetIssues: one db.batch of 4
 
 import type { D1Like, D1Stmt } from "../dashboard.js";
-import { cut, ERROR_PLACE_MAX, ERROR_TYPE_MAX } from "../sentry.js";
-import { cleanName, FRAMES_MAX, LEVELS, LIMITS, MESSAGE_MAX, SOURCES, type Level, type PBatch, type PCrumb, type PError, type PFrame, type Source } from "./model.js";
+import { cut, ERROR_MESSAGE_MAX, ERROR_PLACE_MAX, ERROR_TYPE_MAX } from "../sentry.js";
+import { cleanName, cleanText, FRAMES_MAX, LEVELS, LIMITS, MESSAGE_MAX, SOURCES, type Level, type PBatch, type PCrumb, type PError, type PFrame, type Source } from "./model.js";
 
 // --------------------------------------------------------------------------------------------- limits
 
-/** Issues one app may have. An event of a new kind past that is counted in issue_overflow and not stored. */
+/** Issues one app may have. Past that a new kind needs the place of a resolved or quiet one, else it is only counted. */
 export const ISSUES_MAX = 400;
 /** Sample events kept per issue: the latest ones. */
 export const SAMPLES_KEPT = 5;
@@ -96,6 +105,8 @@ const BACKFILL_PART_ROWS = 50;
 const BACKFILL_PART_BYTES = 768 * 1024;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
+/** At ISSUES_MAX an open issue with no event for this long gives its place to a new kind. */
+const QUIET_MS = DAY_MS;
 
 // --------------------------------------------------------------------------------------------- types
 
@@ -292,34 +303,53 @@ function evenTokens(part: string): string {
 }
 
 /** A frame's file with the content hashes in its name taken out, so that a new build names the same file. */
-function stableFile(file: string): string {
+export function stableFile(file: string): string {
   const parts = file.split("/");
   const last = parts.length - 1;
   const bundled = parts.some((p, i) => i < last && BUNDLE_DIR.test(p));
   return parts.map((p, i) => evenTokens(i === last ? stemHash(p, bundled) : p)).join("/");
 }
 
-/** A frame as a place, "function (file)" as src/sentry.ts placeOf writes it; "" when nothing of it is left. */
-function framePlace(f: PFrame | null | undefined): string {
+/**
+ * A function's name in a built file, without what a minifier wrote: "n.addItem" is addItem. null when nothing else is
+ * there: "D0n", "new n", "Object.a". A method's own name is written by the app, so one of 3 characters is kept.
+ */
+function builtName(name: string): string | null {
+  const dot = name.lastIndexOf(".");
+  const own = name.slice(dot + 1);
+  if (own === "<anonymous>" || [...own.replace(/^new /, "")].length <= (dot < 0 ? 3 : 2)) return null;
+  return dot >= 0 && /^[\w$]{1,3}$/.test(name.slice(0, dot)) ? own : name;
+}
+
+/** Where a frame is, and whether that is a whole built file: no function's name is left to tell its bugs apart. */
+interface Place {
+  at: string;
+  whole: boolean;
+}
+
+/** A frame as a place, "function (file)" as src/sentry.ts placeOf writes it; null when nothing of it is left. */
+function framePlace(f: PFrame | null | undefined): Place | null {
   const name = text(f?.fn, 100);
-  // a name of 1 or 2 characters is a minifier's: it is another one in the next build
-  const fn = name && [...name].length > 2 ? name : null;
   const path = text(f?.file, 120);
   const file = path ? stableFile(path) : null;
-  return fn && file ? `${fn} (${file})` : (fn ?? (file ? `(${file})` : ""));
+  const built = file !== null && file !== path && /\.[mc]?js$/.test(file);
+  // a name of 1 or 2 characters is a minifier's: it is another one in the next build
+  const fn = !name ? null : built ? builtName(name) : [...name].length > 2 ? name : null;
+  if (!fn && !file) return null;
+  return { at: fn && file ? `${fn} (${file})` : (fn ?? `(${file})`), whole: built && !fn };
 }
 
 /** Where an error was raised: the app's own innermost frame that has a place, else the innermost frame that has one. */
-function culpritOf(frames: (PFrame | null | undefined)[]): string {
+function placeOf(frames: (PFrame | null | undefined)[]): Place | null {
   for (let i = frames.length - 1; i >= 0; i--) {
-    const place = frames[i]?.app === true ? framePlace(frames[i]) : "";
+    const place = frames[i]?.app === true ? framePlace(frames[i]) : null;
     if (place) return place;
   }
   for (let i = frames.length - 1; i >= 0; i--) {
     const place = framePlace(frames[i]);
     if (place) return place;
   }
-  return "";
+  return null;
 }
 
 /** A message with what differs from one event to the next evened out: quoted values, UUIDs, hex runs, digits. */
@@ -334,6 +364,21 @@ function evenOut(message: string): string {
     .replace(/\d{1,600}/g, "0");
 }
 
+/**
+ * The message of an error in a built file as one text for every build: evened out, but with the property it names
+ * (code, not a value) and without the minified variable, which browsers write first ("e.total is undefined"), after
+ * the property (Firefox) or after "evaluating" (Safari). Cut first as the `errors` table cuts it, so that its rows give the same text.
+ */
+function codeMessage(message: string): string {
+  return evenOut(
+    cut(message, ERROR_MESSAGE_MAX)
+      .replace(/^[\w$]{1,3}(?=\.[A-Za-z_$]| is (?:not|undefined|null)\b)/, "*")
+      .replace(/^can't access property "([\w$]{1,60})", [\w$]{1,3}(?=[ .])/, "can't access property $1, *")
+      .replace(/\(evaluating '[\w$]{1,3}((?:\.[\w$]{1,60}){1,6})'\)/, "(evaluating *$1)")
+      .replace(/(\((?:reading|setting)|\bproperty) '([\w$]{1,60})'/, "$1 $2"),
+  );
+}
+
 const isDefault = (p: string): boolean => /^\{\{\s{0,8}default\s{0,8}\}\}$/.test(p);
 
 /**
@@ -345,9 +390,14 @@ export function fingerprintOf(e: PError): { key: string; title: string; culprit:
   const title = cut(text(e?.type, 60) ?? "", 60) || "Error";
   const frames: (PFrame | null | undefined)[] = Array.isArray(e?.frames) ? e.frames.slice(-FRAMES_MAX) : [];
   const message = text(e?.message, MESSAGE_MAX);
-  const culprit = culpritOf(frames) || (message ? cut(evenOut(message), ERROR_PLACE_MAX) : "") || "(unknown)";
+  const template = text(e?.template, MESSAGE_MAX);
+  const place = placeOf(frames);
+  // a template is one text for every event of its kind: only its digits are evened out, as src/sentry.ts does
+  const said = template ? template.replace(/\d{1,600}/g, "0") : message ? evenOut(message) : "";
+  const culprit = place?.at || cut(said, ERROR_PLACE_MAX) || "(unknown)";
   // cut as the `errors` table cuts its type and place, so that its rows have the key a new event of theirs gets
-  const base = `${cut(title, ERROR_TYPE_MAX)}\n${cut(culprit, ERROR_PLACE_MAX)}`;
+  const which = place?.whole && message ? `\n${cut(codeMessage(message), ERROR_PLACE_MAX)}` : "";
+  const base = `${cut(title, ERROR_TYPE_MAX)}\n${cut(culprit, ERROR_PLACE_MAX)}${which}`;
   const parts: string[] = [];
   for (const p of Array.isArray(e?.fingerprint) ? e.fingerprint.slice(0, 4) : []) {
     const part = text(p, 80);
@@ -472,13 +522,27 @@ const UPSERT =
   "first_seen = MIN(issues.first_seen, excluded.first_seen), last_seen = MAX(issues.last_seen, excluded.last_seen), " +
   "events = issues.events + excluded.events, sessions = issues.sessions + excluded.sessions";
 
+// The issues that give their place to a batch's new kinds: as many as the app would be over ISSUES_MAX with them.
+// ?1 token ?2 the batch's ids as a JSON list ?3 the time before which an open issue is quiet ?4 ISSUES_MAX
+const LEAVING =
+  "SELECT id FROM issues WHERE token = ?1 AND (status = 'resolved' OR (status = 'open' AND last_seen < ?3)) AND id NOT IN (SELECT value FROM json_each(?2)) " +
+  "ORDER BY status = 'resolved' DESC, MIN(events, 2), last_seen, id LIMIT MAX(0, (SELECT COUNT(*) FROM issues WHERE token = ?1) - ?4 + " +
+  "(SELECT COUNT(*) FROM json_each(?2) WHERE value NOT IN (SELECT id FROM issues WHERE token = ?1)))";
+/** Deletes them, their samples and counts first: each statement reads the same list while the issues are there. */
+const LEAVE = [
+  `DELETE FROM issue_events WHERE token = ?1 AND issue_id IN (${LEAVING})`,
+  `DELETE FROM issue_counts WHERE token = ?1 AND id IN (${LEAVING})`,
+  `DELETE FROM issues WHERE token = ?1 AND id IN (${LEAVING})`,
+];
+
 /**
  * Store a batch's errors as issues, in one db.batch (one transaction). Each error adds to its issue's row (created
  * when the kind is new and the app has room), to the issue's counts of the hour and the day (events, and one session
  * per error with `first`), and the last SAMPLES_KEPT errors of a kind become its samples; older samples and counts
  * go in the same batch. A resolved issue is set open again by the rule in this file's header. Returns one change per
- * issue the batch touched, in the order they first appear; a kind that was not stored (the app is at ISSUES_MAX) is
- * left out and counted in issue_overflow. Reads at most LIMITS.errors errors of the batch.
+ * issue the batch touched, in the order they first appear; a kind that was not stored (the app is at ISSUES_MAX and
+ * none of its issues gives its place) is left out and counted in issue_overflow. Reads at most LIMITS.errors errors of
+ * the batch.
  */
 export async function recordErrors(db: D1Like, token: string, batch: PBatch, now: Date): Promise<IssueChange[]> {
   const errors = Array.isArray(batch?.errors) ? batch.errors.slice(0, LIMITS.errors).filter((e) => e !== null && typeof e === "object" && !Array.isArray(e)) : [];
@@ -512,6 +576,7 @@ export async function recordErrors(db: D1Like, token: string, batch: PBatch, now
   const environment = text(batch.environment, 40);
   const head = [sourceOf(batch.source), text(batch.platform, 24), text(batch.sdk, 48), text(batch.service, 60), release, environment];
   const stmts: D1Stmt[] = [db.prepare(`SELECT id, status FROM issues WHERE token = ?1 AND id IN (${marks(2, ids.length)})`).bind(token, ...ids)];
+  for (const sql of LEAVE) stmts.push(db.prepare(sql).bind(token, JSON.stringify(ids), iso(nowMs - QUIET_MS), ISSUES_MAX));
   for (const g of list) {
     const handled = g.handled === null ? null : g.handled ? 1 : 0;
     stmts.push(db.prepare(UPSERT).bind(token, g.id, g.title, g.culprit, text(g.latest.message, MESSAGE_MAX), levelOf(g.latest.level), handled, ...head, at, g.events, g.sessions, ISSUES_MAX, RELEASES_KEPT));
@@ -902,7 +967,9 @@ export async function backfillFromErrors(db: D1Like, token: string, now: Date): 
   const carried = new Map<string, Carried>();
   for (const row of rowsOf(read[0])) {
     const type = text(row.type, 60);
-    const place = text(row.place, 120);
+    // the text as a new event's is cleaned (model.ts): it can be the key, and it is kept
+    const place = cleanText(row.place, 120) ?? null;
+    row.message = cleanText(row.message, MESSAGE_MAX) ?? null;
     const first = text(row.first_seen, 30);
     const last = text(row.last_seen, 30);
     if (!type || !place || !first || !last) continue;
@@ -972,7 +1039,8 @@ export async function backfillFromErrors(db: D1Like, token: string, now: Date): 
   }
 
   // only a row this call wrote gets the count and the sample: an issue a request created meanwhile keeps its own
-  const mine = `JOIN issues i ON i.token = ?1 AND i.id = ${J("id")} WHERE i.events = 1 AND i.first_seen = ${J("first")} AND i.last_seen = ${J("last")}`;
+  // CROSS JOIN: the list first, then each issue by its key (SQLite may turn a plain JOIN round and walk every issue)
+  const mine = `CROSS JOIN issues i ON i.token = ?1 AND i.id = ${J("id")} WHERE i.events = 1 AND i.first_seen = ${J("first")} AND i.last_seen = ${J("last")}`;
   // the count of its last day, and of its last hour when that is still one of the hours kept (else the last 24
   // hours of an issue seen an hour ago would show no event)
   const hours = hourKey(nowMs - (COUNT_HOURS - 1) * HOUR_MS);

@@ -353,6 +353,26 @@ describe("sentry items: errors and messages", () => {
     expect(text(batch)).not.toContain("SECRET");
   });
 
+  it("a log message keeps the text before its values were filled in, to group it by; nothing else has one", () => {
+    const { batch } = map(
+      pyEnvelope({}, [
+        [{ type: "event" }, { logentry: { message: "User %s not found", params: ["bob"], formatted: "User bob not found" } }],
+        [{ type: "event" }, { message: { message: "Disk %s of ops@example.com full", formatted: "Disk 3 full" } }],
+        // the same text twice, a text alone, and an exception that was logged with a message
+        [{ type: "event" }, { logentry: { message: "queue is full", formatted: "queue is full" } }],
+        [{ type: "event" }, { message: "plain message" }],
+        [{ type: "event" }, { logentry: { message: "job %s", formatted: "job 3" }, exception: { values: [{ type: "ValueError", value: "bad row" }] } }],
+      ]),
+    );
+    expect(batch.errors.map((e) => [e.message, e.template])).toEqual([
+      ["User bob not found", "User %s not found"],
+      ["Disk 3 full", "Disk %s of <email> full"],
+      ["queue is full", undefined],
+      ["plain message", undefined],
+      ["bad row", undefined],
+    ]);
+  });
+
   it("an event that names no level is an error, a message as much as an exception (Relay's default)", () => {
     const { batch } = map(
       jsEnvelope({}, [
@@ -701,6 +721,11 @@ describe("sentry items: sessions, check-ins, logs and metrics", () => {
       { status: "ok", count: 5, ts: Date.UTC(2026, 11, 4, 23, 59) },
     ]);
     expect([batch.release, batch.environment]).toEqual(["api@1.4.2", "production"]);
+    expect(batch.dropped).toEqual({});
+    // past the hundred read, the rest are counted as dropped, not left out in silence
+    const many = map(pyEnvelope({}, [[{ type: "sessions" }, { aggregates: Array.from({ length: 150 }, () => ({ started: "2026-12-05T11:58:00Z", exited: 1 })) }]])).batch;
+    expect(many.sessions).toEqual([{ status: "ok", count: 100, ts: at }]);
+    expect(many.dropped).toEqual({ sessions: 50 });
   });
 
   it("check-ins: a start with its monitor's config, an end with its duration; a year's interval as 12 months; nothing of the owner", () => {

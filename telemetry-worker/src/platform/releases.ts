@@ -1,5 +1,5 @@
 // Release health: the releases an app's records name, when each was first and last seen and deployed, and how its
-// sessions ended (docs/platform/PROTOCOL.md 2.6; migrations/0055_monitors_releases.sql). From these come a release's
+// sessions ended (docs/platform/PROTOCOL.md 2.6; migrations/0056_monitors_releases.sql). From these come a release's
 // crash-free share, its errored share and its adoption (its share of the app's sessions in the last 24 hours).
 //
 // Invariants:
@@ -7,15 +7,21 @@
 //   scrubbed again. A deploy mark's name comes from outside a batch, so it goes through model.ts cleanName first.
 // - Sessions of a batch that names no release count under NONE ("(none)"), which is never a release of its own.
 // - Counters are added in SQL (INSERT ... ON CONFLICT DO UPDATE), never read and written back, so two requests at once
-//   add up.
-// - At most RELEASES_MAX (200) releases per app: a new one replaces the one seen longest ago, with its sessions, in
-//   the same transaction. last_seen moves at most once a minute (LAST_SEEN_STEP_MS), so a busy app does not write
-//   its release row on every request.
-// - Bounded work. recordRelease and markDeploy: 1 batch of 4 statements. recordSessions: with session ids, 1 read of
-//   their state first; then 1 batch of at most 12 (the release's 4, at most 3 for the days, 2 for the hours and 3 for
-//   the state of the 50 session records a request may carry).
-//   listReleases: 1 batch of 3 reads. releaseOrder: 1 read. sweepReleases: 1 batch of 5. forgetReleases: 1 batch of 3.
-//   Every statement binds at most 96 values.
+//   add up. What a session with an id adds is decided in the same batch from the state stored then, so two requests
+//   at once with the same session count it once.
+// - At most RELEASES_MAX (200) releases per app: a new one replaces the one seen longest ago (one with a deploy mark
+//   only when every release has one), with its sessions, in the same transaction. A project key is public, so an app
+//   gets at most NEW_RELEASES_DAY (30) new names a UTC day from its records, counted in platform_usage (usage.ts) and
+//   checked in the batch that adds the name; past it a new name is not kept and its sessions count under NONE. A
+//   deploy mark comes from the account and is not counted. last_seen moves at most once a minute (LAST_SEEN_STEP_MS),
+//   so a busy app does not write its release row on every request.
+// - Bounded work. recordRelease: 1 batch of 5 statements; markDeploy: 1 of 4. recordSessions: with session ids, 2
+//   reads at once first (their state, the ids kept today); then 1 batch of at most 12 (the release's 5, 1 for the
+//   days, 1 for the hours and 5 for the sessions with an id). A database without platform_usage (before migration
+//   0062) answers the batch with an error once, and it is sent again without the counters.
+//   listReleases: 1 batch of 3 reads. releaseOrder: 1 read. sweepReleases: 1 batch of 5. sweepSessionState: 1 batch of
+//   2, at most SESSION_SWEEP_MAX rows. forgetReleases: 1 batch of 3 and 1 statement. Every statement binds at most 96
+//   values (recordSessions passes its rows as one JSON value).
 // - No clock but the `now` passed in.
 //
 // Updates. A record with `update` (a Sentry SDK's session update: its first error, its crash) moves sessions that
@@ -25,11 +31,12 @@
 // at most the overlap too high. A window that holds the update but not the start counts that session's crash alone.
 //
 // Sessions with an id (a Sentry SDK's single sessions; model.ts PSession.sid). The first record of an id counts one
-// session at its outcome and keeps that outcome in session_state (migrations/0060) for SESSION_STATE_DAYS; a later
+// session at its outcome and keeps that outcome in session_state (migrations/0061) for SESSION_STATE_DAYS; a later
 // record moves it only to a worse outcome (ok, then errored, then crashed or abnormal), on the release and the day it
 // was counted on, so each session is counted once at its worst outcome, whatever its first record said. A record whose
-// id is no longer kept counts as a new session. Without the table (a database before migration 0060) these records
-// count as the Updates rule above says.
+// id is no longer kept counts as a new session. Without the table (a database before migration 0061) these records
+// count as the Updates rule above says, and so do sessions whose id is new once an app has SESSION_IDS_DAY (20,000)
+// new ids kept that UTC day: they are counted, only their ids are not kept.
 //
 // Shares. crashFree: the percent of sessions that did not end in a crash (an abnormal end, such as the app being
 // killed, is not a crash and is counted on its own). errored: the percent that ended with an error that did not crash
@@ -38,14 +45,23 @@
 // none. Percents have two decimals.
 
 import type { D1Like, D1Stmt } from "../dashboard.js";
-import { cleanName, LIMITS, type PBatch, SESSION_STATUSES } from "./model.js";
+import { cleanName, LIMITS, NOT_LIVE, type PBatch, type PSession, SESSION_STATUSES } from "./model.js";
+import { addUsage, usageDay, usedToday } from "./usage.js";
 
 // --------------------------------------------------------------------------------------------- limits and types
 
 /** Releases kept per app. */
 export const RELEASES_MAX = 200;
+/** New release names an app's records may add per UTC day; past it a new name's sessions count under NONE. */
+export const NEW_RELEASES_DAY = 30;
+/** Of those, the ones an environment nobody visits (model.ts NOT_LIVE) leaves to the release that goes live: a preview build per commit is many names a day. */
+const LIVE_RELEASES_DAY = 10;
 /** Days a session id's outcome is kept (session_state), for its later records. */
 export const SESSION_STATE_DAYS = 3;
+/** New session ids kept per app and UTC day; past it a session is counted and its id is not kept. */
+export const SESSION_IDS_DAY = 20_000;
+/** Rows one sweepSessionState call deletes, at most, by default. */
+export const SESSION_SWEEP_MAX = 50_000;
 /** Sessions under which a release's crash-free and errored shares are null. */
 export const MIN_SESSIONS = 20;
 /** What sessions of a batch that names no release count under. */
@@ -105,67 +121,143 @@ const environmentOf = (v: unknown): string | null => (typeof v === "string" && v
 
 // --------------------------------------------------------------------------------------------- writes
 
-/**
- * The release seen longest ago, when `?2` is new to the app and the app is at `?3` releases; else no row. The same
- * answer for each statement of one batch until the last of them deletes it.
- */
-const VICTIM =
-  "(SELECT release FROM releases WHERE token = ?1 AND NOT EXISTS (SELECT 1 FROM releases WHERE token = ?1 AND release = ?2) " +
-  "AND (SELECT COUNT(*) FROM releases WHERE token = ?1) >= ?3 ORDER BY last_seen, release LIMIT 1)";
+/** The app (?1) has the release ?2. */
+const HAS = "EXISTS (SELECT 1 FROM releases WHERE token = ?1 AND release = ?2)";
+/** The new names the app's records brought today are within NEW_RELEASES_DAY, the one of this batch counted already. */
+const roomSql = (day: string, max: string): string => `COALESCE((SELECT releases FROM platform_usage WHERE token = ?1 AND day = ${day}), 0) <= ${max}`;
 
-/** The 4 statements that note a release: make room when it is new and the app is full, then insert or move it. */
-function releaseStmts(db: D1Like, token: string, release: string, now: Date, environment: string | null, deployed: boolean): D1Stmt[] {
+/**
+ * The statements that note a release: make room when it is new and the app is full (the release seen longest ago goes,
+ * one without a deploy mark before one with), then insert or move it. The same answer for each statement of one batch
+ * until the last of them changes it. With `counted` (a name from an app's records, not a deploy mark) a new name is
+ * counted first, and one past NEW_RELEASES_DAY (LIVE_RELEASES_DAY fewer when nobody visits its environment) changes
+ * nothing; the counter stops one past the limit, so a flood of names does not write it for ever.
+ */
+function releaseStmts(db: D1Like, token: string, release: string, now: Date, environment: string | null, deployed: boolean, counted: boolean): D1Stmt[] {
   const nowIso = now.toISOString();
-  return [
-    db.prepare(`DELETE FROM release_sessions WHERE token = ?1 AND release = ${VICTIM}`).bind(token, release, RELEASES_MAX),
-    db.prepare(`DELETE FROM release_hours WHERE token = ?1 AND release = ${VICTIM}`).bind(token, release, RELEASES_MAX),
-    db.prepare(`DELETE FROM releases WHERE token = ?1 AND release = ${VICTIM}`).bind(token, release, RELEASES_MAX),
+  const limit = counted ? [usageDay(now), NEW_RELEASES_DAY - (environment && NOT_LIVE.test(environment) ? LIVE_RELEASES_DAY : 0)] : [];
+  const victim =
+    `(SELECT release FROM releases WHERE token = ?1 AND NOT ${HAS} ${counted ? `AND ${roomSql("?4", "?5")} ` : ""}` +
+    "AND (SELECT COUNT(*) FROM releases WHERE token = ?1) >= ?3 ORDER BY deployed_at IS NOT NULL, last_seen, release LIMIT 1)";
+  const stmts: D1Stmt[] = [];
+  if (counted) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO platform_usage (token, day, releases) SELECT ?1, ?3, 1 WHERE NOT ${HAS} ` +
+            "ON CONFLICT (token, day) DO UPDATE SET releases = platform_usage.releases + 1 WHERE platform_usage.releases <= ?4",
+        )
+        .bind(token, release, ...limit),
+    );
+  }
+  for (const table of ["release_sessions", "release_hours", "releases"]) stmts.push(db.prepare(`DELETE FROM ${table} WHERE token = ?1 AND release = ${victim}`).bind(token, release, RELEASES_MAX, ...limit));
+  stmts.push(
     db
       .prepare(
-        "INSERT INTO releases (token, release, first_seen, last_seen, deployed_at, environment) VALUES (?1, ?2, ?3, ?3, ?4, ?5) " +
+        `INSERT INTO releases (token, release, first_seen, last_seen, deployed_at, environment) SELECT ?1, ?2, ?3, ?3, ?4, ?5 WHERE ${counted ? `${HAS} OR ${roomSql("?7", "?8")}` : "TRUE"} ` +
           "ON CONFLICT (token, release) DO UPDATE SET last_seen = MAX(releases.last_seen, excluded.last_seen), " +
           "deployed_at = COALESCE(excluded.deployed_at, releases.deployed_at), environment = COALESCE(excluded.environment, releases.environment) " +
           // a row that was moved less than a minute ago is not written again, unless something else changed
           "WHERE excluded.deployed_at IS NOT NULL OR releases.last_seen <= ?6 OR (excluded.environment IS NOT NULL AND releases.environment IS NOT excluded.environment)",
       )
-      .bind(token, release, nowIso, deployed ? nowIso : null, environment, iso(now.getTime() - LAST_SEEN_STEP_MS)),
-  ];
+      .bind(token, release, nowIso, deployed ? nowIso : null, environment, iso(now.getTime() - LAST_SEEN_STEP_MS), ...limit),
+  );
+  return stmts;
+}
+
+/**
+ * Send a batch that counts in platform_usage. A database without that table (before migration 0062) refuses the whole
+ * batch, so nothing of it was stored: it is sent again without the counters, and no record is lost.
+ */
+async function sendCounted(db: D1Like, make: (counted: boolean) => D1Stmt[]): Promise<unknown[]> {
+  try {
+    return await db.batch(make(true));
+  } catch (e) {
+    if (!/no such table: platform_usage/i.test(String((e as { message?: unknown } | null)?.message ?? e))) throw e;
+    return db.batch(make(false));
+  }
 }
 
 /**
  * Note that a batch named a release: the first time sets first_seen, a later one moves last_seen (at most once a
  * minute) and keeps the environment it names. Called for every batch that names a release; a batch with sessions
  * needs only recordSessions, which does this too. A new release past RELEASES_MAX replaces the one seen longest ago,
- * with its sessions. false, and nothing written, when the name is not one a batch can carry. One batch of 4
- * statements. Throws when the storage fails.
+ * with its sessions; a new name past NEW_RELEASES_DAY that day is not kept. false, and nothing written, when the name
+ * is not one a batch can carry. One batch of 5 statements. Throws when the storage fails.
  */
 export async function recordRelease(db: D1Like, token: string, release: string, now: Date, opts: { environment?: string | null } = {}): Promise<boolean> {
   const name = releaseOf(release);
   if (!name) return false;
-  await db.batch(releaseStmts(db, token, name, now, environmentOf(opts?.environment), false));
+  await sendCounted(db, (counted) => releaseStmts(db, token, name, now, environmentOf(opts?.environment), false, counted));
   return true;
 }
 
 /**
  * Mark a release as deployed now (a deploy command, an API call): deployed_at is set to `now`, and the release is
- * noted as recordRelease does (created when it is new). The name comes from outside a batch, so it is cleaned with
- * model.ts cleanName (64 characters). Returns the name as it is kept; null, and nothing written, when nothing of it
- * is left or it is NONE. One batch of 4 statements. Throws when the storage fails.
+ * noted as recordRelease does (created when it is new, whatever its records added that day). The name comes from
+ * outside a batch, so it is cleaned with model.ts cleanName (64 characters). Returns the name as it is kept; null, and
+ * nothing written, when nothing of it is left or it is NONE. One batch of 4 statements. Throws when the storage fails.
  */
 export async function markDeploy(db: D1Like, token: string, release: unknown, now: Date, opts: { environment?: unknown } = {}): Promise<string | null> {
   const name = releaseOf(cleanName(release, 64));
   if (!name) return null;
   const environment = environmentOf(cleanName(opts?.environment, 40));
-  await db.batch(releaseStmts(db, token, name, now, environment, true));
+  await db.batch(releaseStmts(db, token, name, now, environment, true, false));
   return name;
+}
+
+/** Outcomes from best to worst: a session only moves to a worse one. Crashed and abnormal both end it. */
+const RANK: Record<SessionStatus, number> = { ok: 0, errored: 1, abnormal: 2, crashed: 2 };
+/** RANK of a status, in SQL. */
+const rankSql = (status: string): string => `CASE ${status} WHEN 'ok' THEN 0 WHEN 'errored' THEN 1 ELSE 2 END`;
+/** What sessions count under, in SQL: the release ?2 when the app (?1) has it once this batch noted it, else NONE. */
+const KEY = `CASE WHEN ${HAS} THEN ?2 ELSE '${NONE}' END`;
+/** The sessions with an id of one batch, from their JSON (?3): [id, outcome, day, hour or null]. */
+const IDS = "(SELECT value ->> 0 AS sid, value ->> 1 AS status, value ->> 2 AS day, value ->> 3 AS hour FROM json_each(?3)) j";
+/** The stored state of a session of IDS. */
+const STORED = "session_state s ON s.token = ?1 AND s.sid = j.sid";
+/** A session of IDS that moves: counted before under the same release, and its outcome is worse now. */
+const WORSE = `s.release = ${KEY} AND ${rankSql("j.status")} > ${rankSql("s.status")}`;
+
+/**
+ * The 4 statements for a batch's sessions with an id, each once with its worst outcome (`rows`, as IDS reads them).
+ * The first three read the state as it is stored before this batch, the last writes it: how many are new; per day and
+ * outcome, one more for a new session, and for one that moves one more at its new outcome and one less at its old one,
+ * on the day it was counted on; per hour, the new ones; and the state itself. The stored state is always looked up by
+ * its key (CROSS JOIN keeps SQLite from reading every id of the app instead).
+ */
+function idStmts(db: D1Like, token: string, key: string, rows: string, nowMs: number): D1Stmt[] {
+  return [
+    db.prepare(`SELECT COUNT(*) AS n, ?2 AS release FROM ${IDS} LEFT JOIN ${STORED} WHERE s.sid IS NULL`).bind(token, key, rows),
+    db
+      .prepare(
+        "INSERT INTO release_sessions (token, release, day, status, count) SELECT ?1, " +
+          `${KEY}, day, status, SUM(n) FROM (SELECT COALESCE(s.day, j.day) AS day, j.status AS status, 1 AS n FROM ${IDS} LEFT JOIN ${STORED} WHERE s.sid IS NULL OR (${WORSE}) ` +
+          `UNION ALL SELECT s.day, s.status, -1 FROM ${IDS} CROSS JOIN ${STORED} WHERE ${WORSE}) WHERE TRUE GROUP BY day, status HAVING SUM(n) <> 0 ` +
+          "ON CONFLICT (token, release, day, status) DO UPDATE SET count = release_sessions.count + excluded.count",
+      )
+      .bind(token, key, rows),
+    db
+      .prepare(
+        `INSERT INTO release_hours (token, release, hour, count) SELECT ?1, ${KEY}, j.hour, COUNT(*) FROM ${IDS} LEFT JOIN ${STORED} WHERE s.sid IS NULL AND j.hour IS NOT NULL GROUP BY j.hour ` +
+          "ON CONFLICT (token, release, hour) DO UPDATE SET count = release_hours.count + excluded.count",
+      )
+      .bind(token, key, rows),
+    db
+      .prepare(
+        `INSERT INTO session_state (token, sid, release, day, status, at) SELECT ?1, j.sid, ${KEY}, j.day, j.status, ?4 FROM ${IDS} LEFT JOIN ${STORED} WHERE s.sid IS NULL OR (${WORSE}) ` +
+          "ON CONFLICT (token, sid) DO UPDATE SET status = excluded.status",
+      )
+      .bind(token, key, rows, nowMs),
+  ];
 }
 
 /**
  * Add a batch's sessions: per release, UTC day and outcome, and per release and UTC hour for adoption (only the hours
- * adoption reads). Sessions of a batch that names no release count under NONE. A batch that names a release notes
- * it as recordRelease does, in the same transaction, so its sessions always belong to a kept release. Returns how
- * many sessions were added. One batch of at most 9 statements; none when the batch has no sessions. Throws when the
- * storage fails.
+ * adoption reads). Sessions of a batch that names no release, or a new one past NEW_RELEASES_DAY, count under NONE. A
+ * batch that names a release notes it as recordRelease does, in the same transaction, so its sessions always belong to
+ * a kept release. Returns how many sessions were added. One batch of at most 12 statements, after 2 reads when
+ * sessions have ids; none when the batch has no sessions. Throws when the storage fails.
  */
 export async function recordSessions(db: D1Like, token: string, batch: Pick<PBatch, "release" | "environment" | "sessions">, now: Date): Promise<number> {
   const list = (Array.isArray(batch.sessions) ? batch.sessions : []).slice(0, LIMITS.sessions);
@@ -173,127 +265,91 @@ export async function recordSessions(db: D1Like, token: string, batch: Pick<PBat
   const release = releaseOf(batch.release);
   const key = release ?? NONE;
   const firstHour = hourKey(now.getTime() - (ADOPTION_HOURS - 1) * HOUR_MS);
+  const hourOf = (ts: number): string | null => (hourKey(ts) >= firstHour ? hourKey(ts) : null);
   const days = new Map<string, number>();
   const hours = new Map<string, number>();
   let total = 0;
   let moved = 0;
+  const add = (map: Map<string, number>, k: string, n: number): void => void map.set(k, (map.get(k) ?? 0) + n);
   const valid = list.filter((s) => (SESSION_STATUSES as readonly string[]).includes(s.status) && Number.isInteger(s.count) && s.count >= 1 && Number.isFinite(s.ts));
-  // sessions with an id: how each was counted before (null when the table is missing: the Updates rule applies)
+
+  // sessions with an id: which are kept, and how many new ones today still leaves room for (none when the table is
+  // missing: the Updates rule applies)
   const sids = [...new Set(valid.flatMap((s) => (typeof s.sid === "string" ? [s.sid] : [])))];
-  const state = sids.length ? await readState(db, token, sids) : null;
-  const changed = new Map<string, StateRow>();
-  /** New sessions at their outcome, on their day and hour. */
-  const count = (ts: number, status: string, n: number): void => {
-    const d = `${dayKey(ts)}\t${status}`;
-    days.set(d, (days.get(d) ?? 0) + n);
-    const h = hourKey(ts);
-    if (h >= firstHour) hours.set(h, (hours.get(h) ?? 0) + n);
-    total += n;
-  };
+  const [state, used] = sids.length ? await Promise.all([readState(db, token, sids), usedToday(db, token, now, "session_ids")]) : [null, 0];
+  const fresh = state ? sids.filter((sid) => !state.has(sid)).slice(0, Math.max(0, SESSION_IDS_DAY - used)) : [];
+  const keeps = new Set([...(state?.keys() ?? []), ...fresh]);
+  /** Each of them once: its worst outcome in this batch, on the day and hour of its first record. */
+  const byId = new Map<string, { status: SessionStatus; day: string; hour: string | null }>();
   for (const s of valid) {
-    if (state && typeof s.sid === "string") {
-      const prev = state.get(s.sid);
-      if (!prev) {
-        // the first record of this id kept: one new session at this outcome
-        const row: StateRow = { release: key, day: dayKey(s.ts), status: s.status, at: now.getTime() };
-        state.set(s.sid, row);
-        changed.set(s.sid, row);
-        count(s.ts, s.status, 1);
-        continue;
-      } else if (prev.release === key && RANK[s.status] > RANK[prev.status as SessionStatus]) {
-        // a worse outcome: the session moves, on the day it was counted on
-        const from = `${prev.day}\t${prev.status}`;
-        days.set(from, (days.get(from) ?? 0) - 1);
-        const to = `${prev.day}\t${s.status}`;
-        days.set(to, (days.get(to) ?? 0) + 1);
-        moved++;
-        const row: StateRow = { ...prev, status: s.status };
-        state.set(s.sid, row);
-        changed.set(s.sid, row);
-        continue;
-      } else continue;
+    if (typeof s.sid === "string" && keeps.has(s.sid)) {
+      const seen = byId.get(s.sid);
+      if (!seen) byId.set(s.sid, { status: s.status, day: dayKey(s.ts), hour: hourOf(s.ts) });
+      else if (RANK[s.status] > RANK[seen.status]) seen.status = s.status;
+      continue;
     }
-    // no id kept (none sent, or no table): the Updates rule
+    // no id kept (none sent, no room left today, or no table): the Updates rule
     if (s.update === true) {
       // a healthy later record of a session counted at its start adds nothing
       if (s.status === "ok") continue;
       // sessions counted as ok when they started move to this outcome: no new session, no hour
-      const d = `${dayKey(s.ts)}\t${s.status}`;
-      days.set(d, (days.get(d) ?? 0) + s.count);
-      const ok = `${dayKey(s.ts)}\tok`;
-      days.set(ok, (days.get(ok) ?? 0) - s.count);
+      add(days, `${dayKey(s.ts)}\t${s.status}`, s.count);
+      add(days, `${dayKey(s.ts)}\tok`, -s.count);
       moved += s.count;
       continue;
     }
-    count(s.ts, s.status, s.count);
+    add(days, `${dayKey(s.ts)}\t${s.status}`, s.count);
+    const hour = hourOf(s.ts);
+    if (hour) add(hours, hour, s.count);
+    total += s.count;
   }
-  for (const [k, n] of days) if (n === 0) days.delete(k);
-  if (!total && !moved && !changed.size) return 0;
+  // an outcome only gets worse, so one that is no worse than the one read can change nothing
+  for (const [sid, s] of byId) if (state?.has(sid) && RANK[s.status] <= RANK[state.get(sid)!]) byId.delete(sid);
+  if (!total && !moved && !byId.size) return 0;
 
-  const stmts: D1Stmt[] = release ? releaseStmts(db, token, release, now, environmentOf(batch.environment), false) : [];
-  const dayRows = [...days].map(([k, n]): [string, string, number] => {
-    const [day, status] = k.split("\t") as [string, string];
-    return [day, status, n];
+  const dayRows = [...days].filter(([, n]) => n !== 0).map(([k, n]) => [...k.split("\t"), n]);
+  let newAt = -1;
+  const out = await sendCounted(db, (counted) => {
+    const stmts: D1Stmt[] = release ? releaseStmts(db, token, release, now, environmentOf(batch.environment), false, counted) : [];
+    if (dayRows.length) {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO release_sessions (token, release, day, status, count) SELECT ?1, ${KEY}, value ->> 0, value ->> 1, value ->> 2 FROM json_each(?3) WHERE TRUE ` +
+              "ON CONFLICT (token, release, day, status) DO UPDATE SET count = release_sessions.count + excluded.count",
+          )
+          .bind(token, key, JSON.stringify(dayRows)),
+      );
+    }
+    if (hours.size) {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO release_hours (token, release, hour, count) SELECT ?1, ${KEY}, value ->> 0, value ->> 1 FROM json_each(?3) WHERE TRUE ` +
+              "ON CONFLICT (token, release, hour) DO UPDATE SET count = release_hours.count + excluded.count",
+          )
+          .bind(token, key, JSON.stringify([...hours])),
+      );
+    }
+    if (byId.size) {
+      newAt = stmts.length;
+      stmts.push(...idStmts(db, token, key, JSON.stringify([...byId].map(([sid, s]) => [sid, s.status, s.day, s.hour])), now.getTime()));
+      if (counted && fresh.length) stmts.push(addUsage(db, token, now, { session_ids: fresh.length }));
+    }
+    return stmts;
   });
-  for (let i = 0; i < dayRows.length; i += 19) {
-    const chunk = dayRows.slice(i, i + 19);
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO release_sessions (token, release, day, status, count) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?)").join(", ")} ` +
-            "ON CONFLICT (token, release, day, status) DO UPDATE SET count = release_sessions.count + excluded.count",
-        )
-        .bind(...chunk.flatMap(([day, status, n]) => [token, key, day, status, n])),
-    );
-  }
-  const hourRows = [...hours];
-  for (let i = 0; i < hourRows.length; i += 24) {
-    const chunk = hourRows.slice(i, i + 24);
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO release_hours (token, release, hour, count) VALUES ${chunk.map(() => "(?, ?, ?, ?)").join(", ")} ` +
-            "ON CONFLICT (token, release, hour) DO UPDATE SET count = release_hours.count + excluded.count",
-        )
-        .bind(...chunk.flatMap(([hour, n]) => [token, key, hour, n])),
-    );
-  }
-  const stateRows = [...changed];
-  for (let i = 0; i < stateRows.length; i += 16) {
-    const chunk = stateRows.slice(i, i + 16);
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO session_state (token, sid, release, day, status, at) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")} ` +
-            "ON CONFLICT (token, sid) DO UPDATE SET status = excluded.status",
-        )
-        .bind(...chunk.flatMap(([sid, r]) => [token, sid, r.release, r.day, r.status, r.at])),
-    );
-  }
-  await db.batch(stmts);
-  return total;
+  return total + (newAt < 0 ? 0 : Number(rowsOf<{ n: number }>(out, newAt)[0]?.n) || 0);
 }
 
-/** How a session id was counted (session_state). */
-interface StateRow {
-  release: string;
-  day: string;
-  status: string;
-  at: number;
-}
-
-/** Outcomes from best to worst: a session only moves to a worse one. Crashed and abnormal both end it. */
-const RANK: Record<SessionStatus, number> = { ok: 0, errored: 1, abnormal: 2, crashed: 2 };
-
-/** The state of these session ids (at most LIMITS.sessions); null when it cannot be read (no table yet). */
-async function readState(db: D1Like, token: string, sids: string[]): Promise<Map<string, StateRow> | null> {
+/** The outcome each of these session ids (at most LIMITS.sessions) is counted at; null when it cannot be read (no table yet). */
+async function readState(db: D1Like, token: string, sids: string[]): Promise<Map<string, SessionStatus> | null> {
   try {
     const list = sids.slice(0, LIMITS.sessions);
     const r = await db
-      .prepare(`SELECT sid, release, day, status, at FROM session_state WHERE token = ? AND sid IN (${list.map(() => "?").join(", ")})`)
+      .prepare(`SELECT sid, status FROM session_state WHERE token = ? AND sid IN (${list.map(() => "?").join(", ")})`)
       .bind(token, ...list)
-      .all<StateRow & { sid: string }>();
-    return new Map((r.results ?? []).map((x) => [x.sid, { release: x.release, day: x.day, status: x.status, at: x.at }]));
+      .all<{ sid: string; status: PSession["status"] }>();
+    return new Map((r.results ?? []).map((x) => [x.sid, x.status]));
   } catch {
     return null;
   }
@@ -340,9 +396,10 @@ export async function listReleases(db: D1Like, token: string, opts: { days?: num
     // A session that errored and then crashed moved from ok twice (two updates), so ok can fall below zero by the
     // sessions counted both errored and crashed: those come off errored, which keeps the total and the crashes exact.
     if (c.ok < 0) {
-      c.errored = Math.max(0, c.errored + c.ok);
-      c.ok = 0;
+      c.errored += c.ok;
     }
+    // a count is never shown below zero (sessions whose start lies before the window, or went with a release)
+    for (const status of SESSION_STATUSES) c[status] = Math.max(0, c[status]);
   }
   const recent = new Map<string, number>();
   let recentTotal = 0;
@@ -384,7 +441,7 @@ export async function releaseOrder(db: D1Like, token: string): Promise<string[]>
 /**
  * The daily retention: session counts of days before the last `keepDays` UTC days (1 to 3650; 90 when not a number),
  * hourly counts older than HOURS_KEPT hours, and releases no record named for `keepDays`, with what is left of their
- * counts. One batch of 5 statements.
+ * counts. One batch of 5 statements. The session ids have a sweep of their own (sweepSessionState).
  */
 export async function sweepReleases(db: D1Like, now: Date, keepDays: number): Promise<void> {
   const nowMs = now.getTime();
@@ -398,12 +455,26 @@ export async function sweepReleases(db: D1Like, now: Date, keepDays: number): Pr
     db.prepare(`DELETE FROM release_hours WHERE (token, release) IN (${gone})`).bind(cut),
     db.prepare("DELETE FROM releases WHERE last_seen < ?1").bind(cut),
   ]);
-  // on its own: a database before migration 0060 has no session_state
-  await db
-    .prepare("DELETE FROM session_state WHERE at < ?1")
-    .bind(nowMs - SESSION_STATE_DAYS * DAY_MS)
-    .run()
-    .catch(() => undefined);
+}
+
+/**
+ * The retention of session ids: those first counted more than SESSION_STATE_DAYS days before `now` are deleted, at
+ * most `max` of them per call (SESSION_SWEEP_MAX by default), the oldest first; `more` says that old ones are left and
+ * the sweep should be called again. One batch of 2 statements. A database without the table (before migration 0061)
+ * has nothing to delete.
+ */
+export async function sweepSessionState(db: D1Like, now: Date, max: number = SESSION_SWEEP_MAX): Promise<{ more: boolean }> {
+  const cut = now.getTime() - SESSION_STATE_DAYS * DAY_MS;
+  const limit = Number.isInteger(max) && max >= 1 ? Math.min(max, 1_000_000) : SESSION_SWEEP_MAX;
+  try {
+    const out = await db.batch([
+      db.prepare("DELETE FROM session_state WHERE rowid IN (SELECT rowid FROM session_state WHERE at < ?1 ORDER BY at LIMIT ?2)").bind(cut, limit),
+      db.prepare("SELECT EXISTS (SELECT 1 FROM session_state WHERE at < ?1) AS more").bind(cut),
+    ]);
+    return { more: Number(rowsOf<{ more: number }>(out, 1)[0]?.more) === 1 };
+  } catch {
+    return { more: false };
+  }
 }
 
 /** Delete every release and session count of one app (the app was deleted). One batch of 3 statements, then the session ids. */

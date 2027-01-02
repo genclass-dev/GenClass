@@ -1214,6 +1214,15 @@ describe("accounts: GitHub sign-in (OAuth web flow)", () => {
 // ------------------------------------------------------------------------------------------------- Google first
 
 describe("accounts: GitHub and Google first, an email and a password always; creating an account never needs a passkey", () => {
+  it("a sign-up that came from the website box names the site typed there; anything that is not a public site is left out", async () => {
+    const { env } = setup();
+    const page = async (next: string) => (await call(env, "GET", `/signup?next=${encodeURIComponent(next)}`, {})).text();
+    const html = await page("/account/new?site=shop.example.org");
+    expect(html).toContain("<h1>Let's look at shop.example.org</h1>");
+    expect(html).toContain("Then GenClass checks shop.example.org for you.");
+    for (const next of ["/account/new?site=localhost", "/account/new?site=%3Cimg%20src%3Dx%3E", "/account/new?name=shop", "/account?site=shop.example.org"]) expect(await page(next), next).toContain("<h1>Welcome to GenClass</h1>");
+  });
+
   it("/signup and /login are one page (owner, 2026-11-05): Sign in or Create account at the top, GitHub, Google, a passkey, then the email and password form", async () => {
     for (const over of [{}, GOOGLE, GITHUB, { ...GOOGLE, ...GITHUB }]) {
       const { env } = setup(over);
@@ -1900,7 +1909,20 @@ describe("accounts: deleting an account", () => {
     ]);
   });
 
-  it("a database without the platform's settings table (migration 0058 not applied) still deletes the account", async () => {
+  it("an app that leaves through its private link loses its uptime checks, which nobody could remove any more; its jobs stay", async () => {
+    const { env, sql } = setup();
+    const { cookie } = await signedIn(env);
+    const anon = (await (await call(env, "POST", "/api/projects", { body: { name: "Old app" }, origin: null })).json()) as any;
+    expect((await call(env, "POST", "/api/account/projects/claim", { body: { dashboard_url: anon.dashboardUrl }, cookie })).status).toBe(200);
+    const at = T0.toISOString();
+    for (const [slug, kind] of [["home", "uptime"], ["nightly", "cron"]] as const) {
+      sql.db.prepare("INSERT INTO monitors (token, slug, kind, created, updated, state, was, since) VALUES (?1, ?2, ?3, ?4, ?4, 'ok', 'ok', ?4)").run(anon.token, slug, kind, at);
+    }
+    expect((await call(env, "DELETE", "/api/account", { body: { confirm: "delete" }, cookie })).status).toBe(204);
+    expect(sql.rows("SELECT slug FROM monitors WHERE token = ?", anon.token)).toEqual([{ slug: "nightly" }]);
+  });
+
+  it("a database without the platform's settings table (migration 0059 not applied) still deletes the account", async () => {
     const { env, sql } = setup();
     const { cookie, account } = await signedIn(env);
     const anon = (await (await call(env, "POST", "/api/projects", { body: { name: "Old app" }, origin: null })).json()) as any;

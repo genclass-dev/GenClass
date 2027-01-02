@@ -20,9 +20,10 @@
 // - uptime.down, uptime.up: an uptime check failed DOWN_AFTER (3) requests in a row, and one passed after that.
 // - perf.regression (the daily cron): a page-speed measurement or a request time whose p75 with the newest release is
 //   worse than with the release before by REGRESSION_PCT (20%) and REGRESSION_STEP_MS (100 ms; 0.05 for CLS), each
-//   release with at least REGRESSION_MIN_SAMPLES (50) samples in REGRESSION_DAYS (30) (perf.ts regressions).
+//   release with at least REGRESSION_MIN_SAMPLES (100) samples in REGRESSION_DAYS (30), and by more than 4 standard
+//   errors (perf.ts regressions).
 //
-// Quiet periods (platform_alerts, migration 0059), claimed in one statement per alert, so two requests at once send
+// Quiet periods (platform_alerts, migration 0060), claimed in one statement per alert, so two requests at once send
 // one alert: an issue rule at most once per (app, rule, issue) per QUIET_MS (an hour); a job's problem once per change
 // of the job's own state, as monitors.ts read it in the statement that changed it (MonitorChange.was; failed and
 // timed-out are both "failing", missed its own): monitors.ts reports those once per run, so a run in the state the
@@ -35,10 +36,18 @@
 //
 // Delivery.
 // - Forwarding: Slack and webhooks only (forward.ts ALERT_KINDS), for an app whose owner's plan has `forwarding`
-//   (paid.ts ownerOf, the check forwarding makes), one record of the app's HOURLY_CAP per alert (forward_log, shared
-//   with detections), the outcome on the destination's row (last_sent, last_error). A recovery goes only where the
-//   alert it closes went; when that alert's row is gone, where it went is not known, and the recovery goes to every
-//   destination, as a problem does.
+//   (paid.ts ownerOf, the check forwarding makes), the outcome on the destination's row (last_sent, last_error). A
+//   recovery goes only where the alert it closes went; when that alert's row is gone, where it went is not known, and
+//   the recovery goes to every destination, as a problem does.
+// - How many: an app's errors (with page speed), its jobs, the jobs it has not had for a day and its uptime checks each have
+//   ALERTS_HOURLY (20) messages an hour of their own (forward_log), apart from each other and from detections, because anyone with an app's public
+//   key can make errors and check-ins up. Past FOLD_AFTER (3) of one issue rule in a call the rest are one message. A
+//   job or a check sends at most SUBJECT_HOURLY (5) an hour; the fifth says that no more come. A share that is used up
+//   is said on the destinations, where a failed send is.
+// - Again: a job's or an uptime check's problem that arrived nowhere (no destination took it, no email went) is sent
+//   again by the minute cron while it lasts, RESEND_AFTER_MIN (1, 10 and 60 minutes) after it (resendAlerts), also when
+//   its alert never got as far as a row here. An issue's
+//   alert is not: the issue is on the dashboard, and its next hour tells it.
 // - E-mail (rule 13): only the rules that say something is broken (EMAIL_RULES: not a recovery, and not
 //   perf.regression, which an alert email's "[P0]" subject would overstate), only to the account's own address, only
 //   with alerts on and reports not 'off', only for an app its plan covers (not locked; the issue rules also need
@@ -50,8 +59,10 @@
 //   stack frame's ("function (file)", the file a path or a source file's name; anything else may be made from the
 //   message and is left out), the release and environment names and counts; a job's or an uptime check's name and
 //   monitors.ts's sentence (an uptime check's address without its query); a regression's measurement, route, the two
-//   releases, the two p75s and the samples. The link opens the app's dashboard at ALERT_VIEWS's view (the rail's
-//   #pf-issues, #monitors and #perf), at the issue or the monitor itself where the view has an address for one
+//   releases, the two p75s and the samples. A type, a place, a release and an environment come from whoever has the
+//   app's public key: each is said only as a name (wordOf, placeWords, nameOf), so that nobody can put a sentence, an
+//   address or hidden text in a message of ours, and an email's subject and headline name none (Item.bare). The link opens the app's dashboard at ALERT_VIEWS's view
+//   (#pf-issues, #monitors and #perf), at the issue or the monitor itself where the view has an address for one
 //   (src/platform/ui.ts: #pf-issues/<id>, #monitors/<slug>). Never a key, an e-mail address, a stack, an error's
 //   message or anything about a person using the app.
 //
@@ -72,7 +83,8 @@
 
 import type { Env } from "../collector.js";
 import type { D1Like, D1Stmt } from "../dashboard.js";
-import { claimAlertSend, deliverAlert, integrationRows, isAlertKind, type AlertKind, type AlertRecord } from "../forward.js";
+import { claimAlertSend, deliverAlert, integrationRows, isAlertKind, noteHeldBack, type AlertKind, type AlertRecord, type AlertShare } from "../forward.js";
+import { pageName, plainText, shortPage } from "../names.mjs";
 import { ownerOf, type Owner } from "../paid.js";
 import { entitled, hasDashboard, hasProblems, planGatesOpen, projectAccess, stripeMode } from "../plans.js";
 import { renderReport } from "../report-email.js";
@@ -123,11 +135,26 @@ export type AlertView = (typeof ALERT_VIEWS)[keyof typeof ALERT_VIEWS];
 /** The views that open one issue or monitor from an address under them (src/platform/ui.ts's router). */
 const VIEWS_WITH_ITEMS: ReadonlySet<AlertView> = new Set<AlertView>([ALERT_VIEWS.issue, ALERT_VIEWS.job, ALERT_VIEWS.uptime]);
 
+/** Alerts of one issue rule that one call forwards one by one; the rest of them are one message. */
+export const FOLD_AFTER = 3;
+/** Minutes after an alert that arrived nowhere at which it is sent again (resendAlerts). */
+export const RESEND_AFTER_MIN = [1, 10, 60] as const;
+/** Alerts one minute's run sends again: every app's oldest first. */
+const RESEND_MAX = 20;
+/** Of those, one app's. */
+const RESEND_PER_APP = 5;
+/** Problems without a row that one minute's run writes one for: more than one app can have (100 jobs, 10 uptime checks). */
+const RESEND_NOTED = 500;
+
 /** Issues one call reads hourly counts for (each a bound value). */
 const SPIKE_IDS_MAX = 90;
 const PARALLEL = 4;
+/** Requests to one app's destinations at a time (a Worker has six connections), and how long after its start a call begins new ones: with TIMEOUT_MS it ends within the 30 s after an answer. */
+const SENDING_MAX = 5;
+const SENDING_MS = 18_000;
 const TITLE_MAX = 160;
 const DETAIL_MAX = 400;
+const MIN_MS = 60_000;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
@@ -152,6 +179,8 @@ export interface Alert {
    * the run changed the job's state and the alert is told whatever platform_alerts holds.
    */
   was?: string;
+  /** Sent again (resendAlerts): the row's `sent` as it was read. */
+  again?: { sent: string };
 }
 
 /** What one call did: alerts claimed past their quiet periods, records a destination took, emails sent. */
@@ -165,8 +194,8 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 const hourKey = (ms: number): string => iso(ms).slice(0, 13);
 const marks = (from: number, n: number): string => Array.from({ length: n }, (_, i) => `?${from + i}`).join(", ");
 const fmt = (n: number): string => Math.round(n).toLocaleString("en-US");
-/** Text on one line, at most `max` characters. */
-const clip = (s: string, max: number): string => [...s.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s{2,}/g, " ").trim()].slice(0, max).join("");
+/** Text on one line without hidden characters, at most `max` characters. */
+const clip = (s: string, max: number): string => plainText(s, max);
 const rowsOf = (res: unknown): Record<string, unknown>[] => ((res as { results?: Record<string, unknown>[] } | undefined)?.results ?? []) as Record<string, unknown>[];
 
 /** issue.spike's rule: `recent` events in the current and previous UTC hour, `base` in the SPIKE_BASE_HOURS before. Pure. */
@@ -179,14 +208,61 @@ export function isSpike(recent: number, base: number): boolean {
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|py|rb|go|java|kt|kts|scala|swift|php|cs|rs|dart|exs?|erl|vue|svelte|astro|lua|pl|clj|cljs|groovy|m|mm|c|cc|cpp|h|hpp)$/i;
 
 /**
- * An issue's place when it is a stack frame's: "function (file)" or "(file)", the file a path (it has a slash) or a
- * source file's name; null otherwise. An issue with no usable frame is placed by its message with the values evened
- * out, and a message is never sent: what is not plainly a frame's place is left out. Pure.
+ * An issue's place when it is a stack frame's: "function (file)" or "(file)", the file one with a source file's ending;
+ * null otherwise. An issue with no usable frame is placed by its message with the values evened out, and a message is
+ * never sent: what is not plainly a frame's place is left out. Pure.
  */
 export function framePlaceOf(culprit: string): string | null {
   if (typeof culprit !== "string" || culprit.length > 300) return null;
-  const m = /^(?:[^\s()@]{3,100} )?\(([^()\s@]{1,160})\)$/.exec(culprit);
-  return m && (m[1]!.includes("/") || SOURCE_FILE.test(m[1]!)) ? culprit : null;
+  // a function can be Go's "main.(*Server).ServeHTTP" or V8's "async load", "new Cart" and "Object.next [as load]"; a
+  // path can hold "(shop)" or "@scope"
+  const m = /^(?:(?:async |new )?[^\s(][^\s]{2,99}(?: \[as [\w$]{1,60}\])? )?\(([^\s]{1,160})\)$/.exec(culprit);
+  return m && SOURCE_FILE.test(m[1]!) ? culprit : null;
+}
+
+/** Whether a name holds what reads as a telephone number, or an IP address with a path or a port, which programs make a link of. */
+const hasNumber = (s: string): boolean => /\d{3}[-._]\d{3}[-._]\d{4}|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}[/:]/.test(s);
+
+/** The one word a type's or a function's name ends in ("django.db.utils.OperationalError" is "OperationalError"); null for anything that is no name. Pure. */
+export function wordOf(v: string | null | undefined): string | null {
+  const last = typeof v === "string" ? v.slice(-200).split(/::|[.#\\]/).pop()! : "";
+  return /^[A-Za-z_$][\w$]{0,79}$/.test(last) && !/\s/.test(v!) && !hasNumber(last) ? last : null;
+}
+
+/** Whether a name has a part an e-mail or chat program would make a link of ("example.com"). */
+const LIKE_A_SITE = /[a-z0-9-]\.[a-z]{2,}(?![a-z0-9])/i;
+/** A version that ends in a word ("2.1.0.RELEASE"), alone or behind the app's name and an "@". */
+const VERSION_WORD = /^(?:[\w-]{1,40}@)?v?\d{1,9}(?:\.\d{1,9}){1,3}\.(?:release|final|snapshot|rc|beta|alpha|post)\d{0,4}$/i;
+/** A source file named after a site ("example.com.ts"). */
+const LIKE_A_SITE_FILE = /\.(?:com|net|org|io)\.[a-z]{1,6}$/i;
+/** More words than a name has. */
+const isSentence = (s: string): boolean => (s.match(/[a-z]{3,}/gi)?.length ?? 0) > 5;
+
+/** File endings that are also a country's domain: such a file is named only with its folder. */
+const ENDS_LIKE_A_SITE = /\.(?:rs|py|pl|cc|mm)$/i;
+
+/**
+ * An issue's place as a message says it: the function's own name and its file, each only when it is plainly one. Of a
+ * path only what follows the last folder that could be a site's name ("example.com/a.ts") is said, and a last part that
+ * is no source file's name and has a dot is none. null when nothing is left. Pure.
+ */
+export function placeWords(culprit: string): string | null {
+  const m = framePlaceOf(culprit) ? /^(?:(?:async |new )?(\S+)(?: \[as [\w$]+\])? )?\((\S+)\)$/.exec(culprit) : null;
+  if (!m) return null;
+  const fn = m[1] ? wordOf(m[1]) : null;
+  const parts = m[2]!.split("/");
+  const name = parts.pop()!;
+  const from = parts.findLastIndex((d) => LIKE_A_SITE.test(d)) + 1;
+  const path = [...parts.slice(from), name].join("/");
+  const plain = /^[\w$.@+~/()[\]-]+$/.test(path) && !hasNumber(path) && !LIKE_A_SITE_FILE.test(name) && (SOURCE_FILE.test(name) || !name.includes(".")) && (path.includes("/") || !ENDS_LIKE_A_SITE.test(path));
+  return plain ? `${fn ? `${fn} ` : ""}(${path})` : fn;
+}
+
+/** A release's, an environment's or a service's name as a message says it (of "com.example.app@2.0.1", "2.0.1"); null for anything that is no plain name. Pure. */
+export function nameOf(v: string | null | undefined): string | null {
+  if (typeof v !== "string") return null;
+  for (const n of [v, v.slice(v.lastIndexOf("@") + 1)]) if (/^\w[\w.@+:~/-]{0,63}$/.test(n) && !hasNumber(n) && !isSentence(n) && (VERSION_WORD.test(n) || !LIKE_A_SITE.test(n))) return n;
+  return null;
 }
 
 /** The alert of an issue rule for one IssueChange. `spike`: the counts issue.spike read. Pure. */
@@ -196,22 +272,25 @@ export function issueAlert(
   c: IssueChange,
   ctx: { release: string | null; environment: string | null; spike?: { recent: number; base: number; since: string } },
 ): Alert {
-  const place = framePlaceOf(c.culprit);
-  const what = clip(place ? `${c.title} in ${place}` : c.title, TITLE_MAX - 20);
-  const release = ctx.release ? ` in release ${clip(ctx.release, 64)}` : "";
-  const env = ctx.environment ? ` (${clip(ctx.environment, 40)})` : "";
+  const type = wordOf(c.title);
+  const place = placeWords(c.culprit);
+  const what = `${type ? `: ${type}` : ""}${place ? ` in ${place}` : ""}`;
+  const inRelease = nameOf(ctx.release);
+  const inEnv = nameOf(ctx.environment);
+  const release = inRelease ? ` in release ${inRelease}` : "";
+  const env = inEnv ? ` (${inEnv})` : "";
   const uncaught = c.handled === false ? " The app did not catch it." : "";
   let title: string;
   let detail: string;
   if (rule === "issue.new") {
-    title = `New error: ${what}`;
+    title = `New error${what}`;
     detail = `First seen${release}${env}.${uncaught}`;
   } else if (rule === "issue.regressed") {
-    title = `Error came back: ${what}`;
+    title = `Error came back${what}`;
     detail = `It was resolved and happened again${release}${env}.${uncaught}`;
   } else {
     const s = ctx.spike ?? { recent: c.events, base: 0, since: "" };
-    title = `Error jumped: ${what}`;
+    title = `Error jumped${what}`;
     detail = `${fmt(s.recent)} events since ${s.since} UTC against about ${fmt((2 * Math.max(0, s.base)) / SPIKE_BASE_HOURS)} in two hours usually.`;
   }
   return { rule, token, subject: c.id, title: clip(title, TITLE_MAX), detail: clip(detail, DETAIL_MAX), view: ALERT_VIEWS.issue };
@@ -253,12 +332,18 @@ function valueOf(r: PerfRegression, v: number): string {
 
 /** What a regression measured: "LCP on /checkout (mobile)", "GET /api/orders/:id on api", "GET /api/cart from the browser". */
 function measuredOf(r: PerfRegression): string {
-  if (r.scope === "vital") return `${r.name ?? "Page speed"} on ${r.route || "every page"}${r.device ? ` (${r.device})` : ""}`;
+  // "GET /orders/:id" or "/orders/:id": the method, and the path as a page's name is said
+  const serverRoute = (v: string): string => {
+    const m = /^(?:([A-Z]{3,7}) )?(\/.*)$/.exec(v);
+    return m ? `${m[1] ? `${m[1]} ` : ""}${shortPage(pageName(m[2]!))}` : (wordOf(v) ?? "A route");
+  };
+  if (r.scope === "vital") return `${r.name ?? "Page speed"} on ${r.route ? shortPage(pageName(r.route)) : "every page"}${r.device ? ` (${r.device})` : ""}`;
   if (r.scope === "server") {
     const [service, route] = r.key.includes("\t") ? r.key.split("\t") : ["", r.key];
-    return `${route || r.key}${service ? ` on ${service}` : ""}`;
+    const on = nameOf(service);
+    return `${serverRoute(route || r.key)}${on ? ` on ${on}` : ""}`;
   }
-  return `${r.key} from the browser`;
+  return `${serverRoute(r.key)} from the browser`;
 }
 
 /**
@@ -282,9 +367,9 @@ export function perfAlerts(token: string, regs: PerfRegression[]): Alert[] {
       rule: "perf.regression",
       token,
       subject: release,
-      title: clip(`Slower since release ${release}`, TITLE_MAX),
+      title: nameOf(release) ? `Slower since release ${nameOf(release)}` : "Slower since the newest release",
       detail: clip(
-        `Measured check: ${measuredOf(top)} went from ${valueOf(top, top.before)} to ${valueOf(top, top.after)} at the 75th percentile${change} against release ${top.previous}, over ${fmt(top.samples)} samples.${more}`,
+        `Measured check: ${measuredOf(top)} went from ${valueOf(top, top.before)} to ${valueOf(top, top.after)} at the 75th percentile${change} against ${nameOf(top.previous) ? `release ${nameOf(top.previous)}` : "the release before"}, over ${fmt(top.samples)} samples.${more}`,
         DETAIL_MAX,
       ),
       view: ALERT_VIEWS.perf,
@@ -308,6 +393,9 @@ async function spikeCounts(db: D1Like, token: string, ids: string[], now: Date):
       "SELECT c.id AS id, SUM(CASE WHEN c.bucket >= ?2 THEN c.events ELSE 0 END) AS recent, SUM(CASE WHEN c.bucket < ?2 THEN c.events ELSE 0 END) AS base " +
         "FROM issue_counts c JOIN issues i ON i.token = c.token AND i.id = c.id " +
         "WHERE c.token = ?1 AND i.status = 'open' AND i.first_seen < ?5 AND (i.regressed_at IS NULL OR i.regressed_at < ?5) " +
+        // an app whose old errors were carried over within the hours compared (upstream.ts carryBefore): how often they
+        // came before that is not known, so their usual rate is no spike
+        "AND NOT EXISTS (SELECT 1 FROM platform_settings s WHERE s.token = ?1 AND s.backfilled >= ?3 || ':00:00.000Z') " +
         `AND length(c.bucket) = 13 AND c.bucket >= ?3 AND c.bucket <= ?4 AND c.id IN (${marks(6, ids.length)}) GROUP BY c.id`,
     )
     .bind(token, recentFrom, hourKey(t - (SPIKE_BASE_HOURS + 1) * HOUR_MS), hourKey(t), `${recentFrom}:00:00.000Z`, ...ids)
@@ -392,6 +480,19 @@ function quietOf(a: Alert): { rule: string; how: "hour" | "state" | "set" | "clo
   }
 }
 
+/** Whose hourly share an alert's messages come out of (forward.ts AlertShare); `fresh`: the jobs the app has not had for a day. */
+const shareOf = (a: Alert, fresh: ReadonlySet<string>): AlertShare => (a.rule.startsWith("job.") ? (fresh.has(a.subject) ? "newjob" : "job") : a.rule.startsWith("uptime.") ? "uptime" : "error");
+
+/** What an email's subject and headline say of an alert: no name an app's public key can send. An uptime check's name is the owner's own. */
+const BARE: Partial<Record<AlertRule, string>> = {
+  "issue.new": "New error",
+  "issue.regressed": "An error came back",
+  "issue.spike": "An error jumped",
+  "job.failed": MONITOR_TITLE.failed,
+  "job.missed": MONITOR_TITLE.missed,
+  "job.timed-out": MONITOR_TITLE["timed-out"],
+};
+
 /** Where an alert went, as platform_alerts.via counts it. */
 const VIA_FORWARD = 1;
 const VIA_EMAIL = 2;
@@ -403,6 +504,12 @@ const VIA_EMAIL = 2;
  */
 function claimStmt(db: D1Like, a: Alert, at: string, nowMs: number): D1Stmt {
   const q = quietOf(a);
+  if (a.again) {
+    // this try was claimed by resendAlerts; what is left to know is that nobody was told since and that it is not over
+    return db
+      .prepare("SELECT via FROM platform_alerts a WHERE token = ?1 AND rule = ?2 AND subject = ?3 AND state = ?4 AND sent = ?5 AND via = 0 AND EXISTS (SELECT 1 FROM monitors m WHERE m.token = a.token AND m.slug = a.subject AND m.state = a.state)")
+      .bind(a.token, q.rule, a.subject, q.state, a.again.sent);
+  }
   switch (q.how) {
     case "hour":
       return db
@@ -414,17 +521,20 @@ function claimStmt(db: D1Like, a: Alert, at: string, nowMs: number): D1Stmt {
     case "state":
       return db
         .prepare(
-          "INSERT INTO platform_alerts (token, rule, subject, state, sent, via) VALUES (?1, ?2, ?3, ?4, ?5, 0) " +
-            "ON CONFLICT (token, rule, subject) DO UPDATE SET state = excluded.state, sent = excluded.sent, via = 0 WHERE platform_alerts.state <> excluded.state RETURNING via",
+          "INSERT INTO platform_alerts (token, rule, subject, state, sent, via, told) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6) " +
+            "ON CONFLICT (token, rule, subject) DO UPDATE SET state = excluded.state, sent = excluded.sent, via = 0, tries = 0, told = excluded.told WHERE platform_alerts.state <> excluded.state RETURNING via",
         )
-        .bind(a.token, q.rule, a.subject, q.state, at);
+        .bind(a.token, q.rule, a.subject, q.state, at, a.rule);
     case "set":
       return db
         .prepare(
-          "INSERT INTO platform_alerts (token, rule, subject, state, sent, via) VALUES (?1, ?2, ?3, ?4, ?5, 0) " +
-            "ON CONFLICT (token, rule, subject) DO UPDATE SET state = excluded.state, sent = excluded.sent, via = 0 RETURNING via",
+          "INSERT INTO platform_alerts (token, rule, subject, state, sent, via, told) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6) " +
+            "ON CONFLICT (token, rule, subject) DO UPDATE SET state = excluded.state, sent = excluded.sent, via = 0, tries = 0, told = excluded.told " +
+            // resendAlerts noted this same problem while its own alert was on the way here: that one tells it
+            "WHERE NOT (platform_alerts.state = excluded.state AND substr(COALESCE(platform_alerts.told, ''), 1, 5) = 'found' " +
+            "AND platform_alerts.sent = (SELECT since FROM monitors WHERE token = ?1 AND slug = ?3)) RETURNING via",
         )
-        .bind(a.token, q.rule, a.subject, q.state, at);
+        .bind(a.token, q.rule, a.subject, q.state, at, a.rule);
     case "close":
       // the open row closed (its `via` kept), or a closed row written where none is left; nothing when it is closed already
       return db
@@ -456,6 +566,8 @@ interface Claimed {
   /** Where the alert it closes went (a recovery), then where this one went. */
   via: number;
   recovery: boolean;
+  /** Whether a destination took it; known once the requests are answered. */
+  took: boolean;
 }
 
 /** An account's alert email being put together during one call; null when the account gets none. */
@@ -479,17 +591,25 @@ interface Run {
    * TIMEOUT_MS (8 s) to answer, and the emails and where the alerts went must not wait for it (on the collector the
    * work after an answer has 30 s).
    */
-  sending: Promise<void>[];
+  sending: Promise<unknown>[];
+  /** When the last request to a destination may start (SENDING_MS). */
+  until: number;
+  /** The shares found used up, by app: said on its destinations once their answers are written. */
+  heldBack: Map<string, { app: App; share: AlertShare }>;
 }
 
 /** The account's alert email for this call, when the account gets alert emails (rule 13): its address, alerts on, reports not off. */
 function mailboxOf(run: Run, accountId: string): Promise<MailBox | null> {
   let m = run.mail.get(accountId);
   if (!m) {
-    m = run.db
-      .prepare(`SELECT ${ACCOUNT_REPORT_COLUMNS} FROM accounts WHERE id = ? AND email IS NOT NULL AND report_alerts = 1 AND COALESCE(report_every, 'daily') <> 'off'`)
-      .bind(accountId)
-      .first<AccountRow>()
+    const read = async (): Promise<AccountRow | null> =>
+      run.db
+        .prepare(`SELECT ${ACCOUNT_REPORT_COLUMNS} FROM accounts WHERE id = ? AND email IS NOT NULL AND report_alerts = 1 AND COALESCE(report_every, 'daily') <> 'off'`)
+        .bind(accountId)
+        .first<AccountRow>();
+    // once more when the database refused it: without its settings nothing is mailed, and a problem is told once
+    m = read()
+      .catch(read)
       .then((a) => (a?.email ? { account: a, items: [] } : null))
       .catch(() => null);
     run.mail.set(accountId, m);
@@ -497,10 +617,16 @@ function mailboxOf(run: Run, accountId: string): Promise<MailBox | null> {
   return m;
 }
 
-/** Whether an app's e-mail alerts may list this rule: the app's plan covers it (not locked), and the issue rules need `problems`. */
+/**
+ * Whether an app's e-mail alerts may list this rule: the app is still the account's (the owner comes from a cache of a
+ * minute, paid.ts, and an app can move), its plan covers it (not locked), and the issue rules need `problems`.
+ */
 async function mailRules(run: Run, owner: Owner, app: App, box: MailBox): Promise<{ box: MailBox; issues: boolean } | null> {
-  const access = await projectAccess(run.db, { account_id: owner.accountId, token: app.token, id: app.id }, run.env, run.now);
-  if (!hasDashboard(access)) return null;
+  const [access, own] = await Promise.all([
+    projectAccess(run.db, { account_id: owner.accountId, token: app.token, id: app.id }, run.env, run.now),
+    run.db.prepare("SELECT 1 AS own FROM projects WHERE token = ?1 AND account_id = ?2").bind(app.token, app.accountId).first<{ own: number }>(),
+  ]);
+  if (!own || !hasDashboard(access)) return null;
   return { box, issues: hasProblems(access) };
 }
 
@@ -534,35 +660,74 @@ async function forApp(run: Run, token: string, changes: PlatformChange[] | null,
   const res = await db.batch(todo.map((a) => claimStmt(db, a, run.at, now.getTime())));
   // where this call's own alerts went, for a recovery in the same call (a job that failed and recovered in one request)
   const told = new Map<string, number>();
+  const each = new Map<AlertRule, number>();
+  const folded = new Map<AlertRule, { n: number; alert: Alert }>();
+  const jobs = rows.length ? [...new Set(todo.filter((a) => a.view === ALERT_VIEWS.job && a.rule.startsWith("job.")).map((a) => a.subject))] : [];
+  const fresh = new Set(
+    jobs.length
+      ? await db
+          .prepare("SELECT slug FROM monitors WHERE token = ?1 AND created > ?2 AND slug IN (SELECT value FROM json_each(?3))")
+          .bind(token, iso(now.getTime() - DAY_MS), JSON.stringify(jobs))
+          .all<{ slug: string }>()
+          .then((x) => (x.results ?? []).map((m) => m.slug))
+          .catch(() => [])
+      : [],
+  );
+  // two messages about one subject arrive in their order: the second waits for the first's answer, and a job's or a
+  // check's is not sent when no destination took that one (a recovery of what nobody was told of; resendAlerts tells
+  // what still lasts)
+  const before = new Map<string, Promise<boolean>>();
+  const send = inTurn(SENDING_MAX, run.until);
+  // a message to every destination; the requests start now and are awaited after the emails (Run.sending)
+  const forward = async (a: Alert, record: AlertRecord, unique: string, c?: Claimed): Promise<void> => {
+    const share = shareOf(a, fresh);
+    const got = await claimAlertSend(db, app.id, share, a.subject, unique, now).catch(() => "quiet" as const);
+    if (got === "full") run.heldBack.set(`${app.id}\t${share}`, { app, share });
+    if (got !== "ok" && got !== "last") return;
+    const until = iso(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS + HOUR_MS).slice(11, 16);
+    const r = got === "last" ? { ...record, detail: `${record.detail} It keeps going back and forth: no more messages about it until ${until} UTC. The dashboard shows how it is now.` } : record;
+    if (c && !c.recovery) c.via |= VIA_FORWARD;
+    const key = `${a.view}\t${a.subject}`;
+    const go = (): Promise<boolean> =>
+      Promise.allSettled(rows.map((x) => send(() => deliverAlert(env, db, app.id, { kind: x.kind as AlertKind, config: x.config }, r, now, run.f)))).then((sent) => {
+        const n = sent.filter((x) => x.status === "fulfilled" && x.value === null).length;
+        run.out.forwarded += n;
+        if (c && n) c.took = true;
+        return n > 0;
+      });
+    const sending = before.has(key) ? before.get(key)!.then((arrived) => (arrived || a.view === ALERT_VIEWS.issue) && go()) : go();
+    before.set(key, sending);
+    run.sending.push(sending);
+  };
   for (let i = 0; i < todo.length; i++) {
     const row = rowsOf(res[i])[0];
     if (!row) continue;
     const alert = todo[i]!;
     const recovery = RECOVERY_RULES.has(alert.rule);
     const key = `${quietOf(alert).rule}\t${alert.subject}`;
-    const c: Claimed = { alert, app, via: recovery ? (Number(row.via) || 0) | (told.get(key) ?? 0) : 0, recovery };
+    const c: Claimed = { alert, app, via: recovery ? (Number(row.via) || 0) | (told.get(key) ?? 0) : 0, recovery, took: false };
     run.out.alerts++;
     run.claimed.push(c);
     const record: AlertRecord = { rule: alert.rule, title: alert.title, detail: alert.detail, app: app.name, app_id: app.id, link: alertLink(run.origin, app.id, alert), time: run.at };
-    // forwarding: a problem to every Slack and webhook destination; a recovery only where its alert went. The record
-    // of the hourly cap is claimed here; the requests start now and are awaited after the emails (Run.sending)
+    // forwarding: a problem to every Slack and webhook destination; a recovery only where its alert went
     if (rows.length && (!recovery || c.via & VIA_FORWARD)) {
-      if (await claimAlertSend(db, app.id, `${alert.rule}\t${alert.subject}\t${run.at}\t${i}`, now).catch(() => false)) {
-        if (!recovery) c.via |= VIA_FORWARD;
-        run.sending.push(
-          Promise.allSettled(rows.map((r) => deliverAlert(env, db, app.id, { kind: r.kind as AlertKind, config: r.config }, record, now, run.f))).then((sent) => {
-            run.out.forwarded += sent.filter((s) => s.status === "fulfilled" && s.value === null).length;
-          }),
-        );
-      }
+      const n = (each.get(alert.rule) ?? 0) + 1;
+      each.set(alert.rule, n);
+      if (alert.view === ALERT_VIEWS.issue && n > FOLD_AFTER) folded.set(alert.rule, { n: n - FOLD_AFTER, alert });
+      else await forward(alert, record, `${alert.rule}\t${run.at}\t${i}`, c);
     }
     if (!recovery) told.set(key, c.via);
     if (!recovery && canMail(alert) && mailable) {
       mailable.box.items.push({
         c,
-        item: { p: 0, rule: `platform:${alert.rule}`, appId: app.id, app: app.name, title: alert.title, detail: alert.detail, pages: [], prompt: null, link: { label: "Open the dashboard", href: record.link }, section: "problems" },
+        item: { p: 0, rule: `platform:${alert.rule}`, appId: app.id, app: app.name, title: alert.title, detail: alert.detail, pages: [], prompt: null, link: { label: "Open the dashboard", href: record.link }, section: "problems", ...(BARE[alert.rule] ? { bare: BARE[alert.rule]! } : {}) },
       });
     }
+  }
+  for (const [rule, { n, alert }] of folded) {
+    const title = `${fmt(n)} more ${rule === "issue.new" ? `new ${n === 1 ? "error" : "errors"}` : rule === "issue.regressed" ? `${n === 1 ? "error" : "errors"} came back` : `${n === 1 ? "error" : "errors"} jumped`}`;
+    const all: Alert = { ...alert, subject: "", title, detail: "The dashboard lists them." };
+    await forward(all, { rule, title, detail: all.detail, app: app.name, app_id: app.id, link: alertLink(run.origin, app.id, all), time: run.at }, `${rule}\t${run.at}\tmore`);
   }
 }
 
@@ -625,13 +790,53 @@ async function sendMail(run: Run): Promise<void> {
   }
 }
 
-/** Where each open alert of a job or an uptime check went, so that its recovery goes there too. */
-async function saveVia(run: Run): Promise<void> {
-  const open = run.claimed.filter((c) => !c.recovery && c.via && (quietOf(c.alert).how === "state" || quietOf(c.alert).how === "set"));
+/**
+ * Where this call's alerts about a job or an uptime check in trouble went, so that a recovery goes there too and what
+ * reached nobody is sent again: one entry per row of platform_alerts, which several alerts of a call can share (a job
+ * that timed out and missed its run). What a recovery of the same call answered no longer counts. `took`: whether a
+ * destination has answered that it took one of them.
+ */
+function openRows(run: Run): { c: Claimed; via: number; took: boolean }[] {
+  const by = new Map<string, { c: Claimed; via: number; took: boolean }>();
+  for (const c of run.claimed) {
+    const q = quietOf(c.alert);
+    const key = `${c.app.token}\t${q.rule}\t${c.alert.subject}`;
+    if (c.recovery) by.delete(key);
+    if (c.recovery || (q.how !== "state" && q.how !== "set")) continue;
+    const had = by.get(key);
+    by.set(key, { c, via: (had?.via ?? 0) | c.via, took: !!had?.took || c.took });
+  }
+  return [...by.values()];
+}
+
+/** Writes it to their rows. */
+async function saveVia(run: Run, open: { c: Claimed; via: number }[]): Promise<void> {
   if (!open.length) return;
   await run.db.batch(
-    open.map((c) => run.db.prepare("UPDATE platform_alerts SET via = ?5 WHERE token = ?1 AND rule = ?2 AND subject = ?3 AND sent = ?4").bind(c.app.token, quietOf(c.alert).rule, c.alert.subject, run.at, c.via)),
+    open.map(({ c, via }) => run.db.prepare("UPDATE platform_alerts SET via = ?5 WHERE token = ?1 AND rule = ?2 AND subject = ?3 AND sent = ?4").bind(c.app.token, quietOf(c.alert).rule, c.alert.subject, c.alert.again?.sent ?? run.at, via)),
   );
+}
+
+/**
+ * Starts what it is given in order, at most `max` at a time, and nothing after `until` (a time of the real clock): what
+ * the collector would be stopped in the middle of counts as not sent, so that it is sent again.
+ */
+function inTurn(max: number, until: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  let busy = 0;
+  const waiting: (() => void)[] = [];
+  return async (fn) => {
+    if (busy >= max) await new Promise<void>((go) => waiting.push(go));
+    else busy++;
+    try {
+      if (Date.now() > until) throw new Error("too late to send");
+      return await fn();
+    } finally {
+      // the place goes to the next in line, or is free
+      const next = waiting.shift();
+      if (next) next();
+      else busy--;
+    }
+  };
 }
 
 /** Runs `fn` over `xs`, PARALLEL at a time; a failure loses that one item. */
@@ -647,15 +852,22 @@ async function deliverAll(env: Env, now: Date, f: Fetch, apps: { token: string; 
   const out: AlertOutcome = { alerts: 0, forwarded: 0, emailed: 0 };
   const db = env.DB;
   if (!db || !apps.length) return out;
-  const run: Run = { env, db, now, at: now.toISOString(), f, origin: originOf(env), out, mail: new Map(), claimed: [], sending: [] };
+  const run: Run = { env, db, now, at: now.toISOString(), f, origin: originOf(env), out, mail: new Map(), claimed: [], sending: [], heldBack: new Map(), until: Date.now() + SENDING_MS };
   try {
-    await inGroups(apps, (x) => forApp(run, x.token, x.changes, x.alerts));
+    // once more when the database refused a read: nothing is claimed before the last of them, and a change is told once
+    await inGroups(apps, (x) => forApp(run, x.token, x.changes, x.alerts).catch(() => forApp(run, x.token, x.changes, x.alerts)));
+    // before the emails, which can take their time: a row that says "nobody" is sent again by the next minute's run
+    await saveVia(run, openRows(run).filter((o) => o.via)).catch(() => undefined);
     await sendMail(run).catch(() => undefined);
-    await saveVia(run).catch(() => undefined);
+    await saveVia(run, openRows(run).filter((o) => o.via & VIA_EMAIL)).catch(() => undefined);
   } catch {
     /* nothing more this call */
   }
   await Promise.allSettled(run.sending);
+  // the destinations have answered: an alert none of them took did not go there, and resendAlerts sends it again
+  const lost = openRows(run).filter((o) => o.via & VIA_FORWARD && !o.took);
+  await saveVia(run, lost.map((o) => ({ ...o, via: o.via & ~VIA_FORWARD }))).catch(() => undefined);
+  for (const { app, share } of run.heldBack.values()) await noteHeldBack(db, app.id, share, now);
   return out;
 }
 
@@ -689,6 +901,68 @@ export async function platformAlerts(env: Env, changes: PlatformChange[], now: D
 /** The alerts of what the minute cron's sweep saw (src/index.ts, through lifecycle.ts platformMinute). Never throws. */
 export async function monitorAlerts(env: Env, changes: MonitorChange[], now: Date, f: Fetch = globalFetch): Promise<AlertOutcome> {
   return platformAlerts(env, (Array.isArray(changes) ? changes : []).map((change) => ({ kind: "monitor", change })), now, f);
+}
+
+/**
+ * The minute cron's second try, after the minute's own run (src/index.ts): the problems of jobs and uptime checks that
+ * nobody was told of, while they last, RESEND_AFTER_MIN after they began; at most RESEND_MAX, RESEND_PER_APP of one
+ * app. monitors.ts stores a state before its alert is sent and hands each change over once, so without this one failed
+ * request, or a database that refused a read, would leave an outage untold. A problem without a row in its state
+ * (its alert never got as far as claiming one) gets one first. Each try is claimed in the statement that finds it, so
+ * two runs cannot both send it, and an app with nowhere to send stops after its tries too. Never throws.
+ */
+export async function resendAlerts(env: Env, now: Date, f: Fetch = globalFetch): Promise<AlertOutcome> {
+  const none: AlertOutcome = { alerts: 0, forwarded: 0, emailed: 0 };
+  const db = env.DB;
+  if (!db) return none;
+  try {
+    const before = (min: number): string => iso(now.getTime() - min * MIN_MS);
+    const [first, second, last] = RESEND_AFTER_MIN;
+    const ruleOf = "CASE m.kind WHEN 'uptime' THEN 'uptime' ELSE 'job' END";
+    const res = await db.batch([
+      db
+        .prepare(
+          // `told` says that it was found here, and "job.timed-out" when the job's last word is that it began
+          `INSERT INTO platform_alerts (token, rule, subject, state, sent, via, told) SELECT m.token, ${ruleOf}, m.slug, m.state, m.since, 0, ` +
+            "CASE WHEN m.kind = 'cron' AND m.state = 'failing' AND m.last_status = 'in_progress' THEN 'found:job.timed-out' ELSE 'found' END " +
+            // an app no account has gets no alerts, and anyone can make one
+            "FROM monitors m JOIN projects p ON p.token = m.token AND p.account_id IS NOT NULL WHERE m.state IN ('failing', 'missed', 'down') AND m.since > ?1 AND m.since <= ?2 " +
+            `AND NOT EXISTS (SELECT 1 FROM platform_alerts a WHERE a.token = m.token AND a.rule = ${ruleOf} AND a.subject = m.slug AND a.state = m.state) LIMIT ?3 ` +
+            "ON CONFLICT (token, rule, subject) DO UPDATE SET state = excluded.state, sent = excluded.sent, via = 0, tries = 0, told = excluded.told",
+        )
+        .bind(before(2 * last), before(first), RESEND_NOTED),
+      db
+        .prepare(
+          "UPDATE platform_alerts SET tries = tries + 1 WHERE (token, rule, subject) IN (SELECT token, rule, subject FROM (" +
+            "SELECT a.token AS token, a.rule AS rule, a.subject AS subject, a.sent AS sent, a.tries AS tries, ROW_NUMBER() OVER (PARTITION BY a.token ORDER BY a.sent, a.subject) AS n " +
+            "FROM platform_alerts a CROSS JOIN monitors m ON m.token = a.token AND m.slug = a.subject AND m.state = a.state JOIN projects p ON p.token = a.token AND p.account_id IS NOT NULL " +
+            // the two terms of the index platform_alerts_unsent
+            "WHERE a.via = 0 AND a.state NOT IN ('sent', 'ok') AND a.sent > ?1 AND a.sent <= CASE a.tries WHEN 0 THEN ?2 WHEN 1 THEN ?3 WHEN 2 THEN ?4 ELSE '' END" +
+            ") WHERE n <= ?6 ORDER BY tries, n, sent LIMIT ?5) RETURNING token, rule, subject, state, sent, told",
+        )
+        .bind(before(2 * last), before(first), before(second), before(last), RESEND_MAX, RESEND_PER_APP),
+    ]);
+    const by = new Map<string, { token: string; changes: null; alerts: Alert[] }>();
+    for (const r of rowsOf(res[1]) as { token: string; rule: string; subject: string; state: string; sent: string; told: string | null }[]) {
+      const up = r.rule === "uptime";
+      const change = up ? "down" : r.state === "missed" ? "missed" : r.told?.endsWith("job.timed-out") ? "timed-out" : "failed";
+      const alert: Alert = {
+        rule: MONITOR_RULE[change],
+        token: r.token,
+        subject: r.subject,
+        title: clip(`${MONITOR_TITLE[change]}: ${r.subject}`, TITLE_MAX),
+        detail: `${up ? "Down" : change === "missed" ? "Without its check-in" : "Failing"} since ${r.sent.slice(0, 16).replace("T", " ")} UTC. No earlier message about it arrived.`,
+        view: up ? ALERT_VIEWS.uptime : ALERT_VIEWS.job,
+        again: { sent: r.sent },
+      };
+      const g = by.get(r.token);
+      if (g) g.alerts.push(alert);
+      else by.set(r.token, { token: r.token, changes: null, alerts: [alert] });
+    }
+    return await deliverAll(env, now, f, [...by.values()]);
+  } catch {
+    return none;
+  }
 }
 
 /**

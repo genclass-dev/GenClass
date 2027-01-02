@@ -6,7 +6,9 @@
 //   added, the console is not touched, and every call returns at once.
 // - Every hook and every public method runs in try/catch: the SDK never throws into the app. A function the app
 //   passes in (withSpan, withMonitor) is called once, and what it returns or throws reaches the app unchanged.
-// - Nothing of the app's is patched to follow requests: inbound and outbound HTTP come from diagnostics channels.
+// - No module or class of the app's or Node's is patched: inbound and outbound HTTP come from diagnostics channels. An
+//   inbound request's own response gets a `writeHead` that adds the header below (http.ts serverTimingOn), and on Node
+//   24 it and its request an `emit` that keeps the request's context (context.ts keepContext).
 //   The only changes to what the app sends are a `traceparent` request header for hosts `propagateTo` allows and a
 //   `Server-Timing` response header (option `serverTiming`), each added only while headers are not sent.
 // - Timers are unref'd, so the SDK never keeps a process alive; nothing blocks the event loop except the bounded wait
@@ -31,19 +33,19 @@ import { format } from "node:util";
 import { isMainThread, workerData } from "node:worker_threads";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Checks, type CheckReport } from "./checks.js";
-import { activeCtx, quiet, registry, type Ctx, type RequestState } from "./context.js";
+import { activeCtx, keepContext, quiet, registry, type Ctx, type RequestState } from "./context.js";
 import { sqlShape } from "./db.js";
 import { hostName } from "./hosts.js";
-import { appendServerTiming, errorCode, expressRoute, hasHeader, headerOf, originHost } from "./http.js";
+import { errorCode, expressRoute, hasHeader, headerOf, originHost, serverTimingOn } from "./http.js";
 import { resolveOptions, type Options, type Resolved } from "./options.js";
 import { Queue } from "./queue.js";
 import { INGEST_SCHEMA, LEVELS, type CheckInStatus, type ErrorRecord, type Level, type MetricType, type MonitorConfig } from "./records.js";
 import { Spool, spoolPrefix } from "./spool.js";
 import { describe } from "./stack.js";
 import { sendSync, WORKER_MARK } from "./sync.js";
-import { NO_SPAN, OpenSpan, Tracer, formatTraceparent, parseTraceparent, sampledFlag, type Span, type SpanAttrs, type SpanKind } from "./trace.js";
+import { DETACH_MS, NO_SPAN, OpenSpan, Tracer, formatTraceparent, parseTraceparent, sampledFlag, type Span, type SpanAttrs, type SpanKind } from "./trace.js";
 import { GZIP_FROM, Sender, Transport, bytesOf } from "./transport.js";
-import { awaitable, cut, isObject, normRoute, pathOf, prop, randomIds, str, typeName, wallClock, type Ids } from "./util.js";
+import { awaitable, cut, isObject, normRoute, pathOf, prop, randomIds, settled, str, typeName, wallClock, type Ids } from "./util.js";
 import { SDK } from "./version.js";
 
 /** Options of `captureException`. */
@@ -185,12 +187,14 @@ export class Client {
   private rejected: { reason: unknown; rec: ErrorRecord } | null = null;
   /** Until this time the SDK starts no request of its own (the process was about to end; see onBeforeExit). */
   private quietUntil = 0;
+  /** `beforeExit` was emitted and the event loop has not turned since: the process is ending by itself. */
+  private ending = false;
 
   constructor(options: Options = {}, internals: Internals = {}) {
     this.internals = internals;
     this.now = internals.now ?? wallClock;
     this.ids = internals.ids ?? randomIds;
-    this.cwd = internals.cwd ?? process.cwd();
+    this.cwd = internals.cwd ?? workingDir();
     let o: Resolved | null = null;
     let why: string | null = null;
     if (!isMainThread && (workerData as { mark?: unknown } | null)?.mark === WORKER_MARK) why = "running inside the SDK's own sender";
@@ -384,9 +388,13 @@ export class Client {
 
   private span(c: Ctx | undefined, name: string, kind: SpanKind, op: string | undefined): OpenSpan {
     const tracer = this.tracer!;
-    const trace = c?.trace ?? tracer.begin(null);
     const t = this.now();
-    return new OpenSpan(tracer, this.now, trace, this.ids.span(), c?.span?.spanId, name, kind, op, t, !c?.trace);
+    // A loop a request started (a poller, a cache refresher) keeps that request's context for the life of the process.
+    // Well after the trace ended, with no span of it open around this one, its work is not that request's any more.
+    const over = c?.trace?.ended !== undefined && t - c.trace.ended > DETACH_MS && (c.span?.ended ?? true);
+    const trace = (!over && c?.trace) || tracer.begin(null);
+    const root = trace !== c?.trace;
+    return new OpenSpan(tracer, this.now, trace, this.ids.span(), root ? undefined : c?.span?.spanId, name, kind, op, t, root);
   }
 
   private seen(st: RequestState | undefined): void {
@@ -432,11 +440,18 @@ export class Client {
     };
     this.responses.set(res, st);
     if (this.open.size < OPEN_MAX) this.open.add(st);
-    registry.als.enterWith({ trace, span, req: st });
+    const ctx: Ctx = { trace, span, req: st };
+    registry.als.enterWith(ctx);
+    try {
+      keepContext(req, ctx);
+      keepContext(res, ctx);
+    } catch {
+      /* an object that takes no change: its late events have no context on Node 24 */
+    }
     this.lastSeen = { st, route: null, at: t };
     if (this.o!.serverTiming && !res.headersSent) {
       try {
-        appendServerTiming(res, `traceparent;desc="${formatTraceparent(trace.traceId, span.spanId, true)}"`);
+        serverTimingOn(res, `traceparent;desc="${formatTraceparent(trace.traceId, span.spanId, true)}"`);
       } catch {
         /* a response that takes no header gets none */
       }
@@ -469,6 +484,13 @@ export class Client {
     st.span.end();
     this.queue.session(st.errored || (status !== undefined && status >= 500) ? "errored" : "ok");
     this.checks?.requestEnd(st);
+    // work the request started may keep its context for the life of the process: from here on that holds the route, not
+    // the request, its body and its response
+    st.template = route;
+    st.route = () => route;
+    st.headersSent = () => true;
+    st.req = null;
+    st.res = null;
   }
 
   // ------------------------------------------------------------------------------------------ outbound requests
@@ -817,33 +839,39 @@ export class Client {
   }
 
   /**
-   * The event loop is empty and the process is about to end by itself. What is held leaves the way a crash report
-   * does: a worker thread sends it while the main thread waits (at most crashFlushMs), else it goes to the spool.
-   * No request is started on the main thread here or in the next QUIET_MS (mayStart), so a collector that does not
-   * answer holds the process for crashFlushMs at most; an async request to an address that drops packets would hold
-   * it until the request's time limit (5 s). Starting the worker makes Node turn the loop once more, so the app's own
-   * `beforeExit` listeners run once more, as they would after any async work in a `beforeExit` listener.
+   * The event loop is empty and the process is about to end by itself. Nothing is sent here: anything started now (a
+   * worker too) turns the loop once more, Node then emits `beforeExit` again, and an app whose own listener logs a line
+   * would go round for ever. onExit, which comes next and only once, sends what is held. When the app's listener
+   * started work instead, the loop turns, `ending` is taken back, and a later `beforeExit` sets it again (the immediate
+   * is unref'd: alone it does not keep the process). No request is started on the main thread in the next QUIET_MS
+   * (mayStart): one to an address that drops packets would hold the process until the request's time limit (5 s).
    */
   private onBeforeExit(): void {
     try {
       if (!this.active || this.crashed) return;
       this.quietUntil = this.now() + QUIET_MS;
-      if (!this.sender?.pending()) return;
-      const retry = this.sender.takeRetry();
-      const json = this.sender.last(null, false);
-      if (json && retry) this.spool?.writeSync(retry);
-      const body = json ?? retry;
-      if (body) this.sendNow(body);
+      this.ending = true;
+      setImmediate(() => {
+        this.ending = false;
+      }).unref();
     } catch {
       /* exits as it would */
     }
   }
 
+  /**
+   * The process ends now. What is held leaves the way a crash report does: a worker thread sends it while the main
+   * thread waits (at most crashFlushMs), else it goes to the spool. All of it when the process ends by itself; on the
+   * app's own `process.exit()` only when errors, check-ins or crashed sessions are held, which are worth the wait.
+   */
   private onExit(): void {
     try {
-      if (!this.active || this.crashed || !this.queue.urgent()) return;
+      if (!this.active || this.crashed || !(this.ending || this.queue.urgent())) return;
+      const retry = this.ending ? this.sender!.takeRetry() : null;
       const json = this.sender!.last(null, false);
-      if (json) this.sendNow(json);
+      if (json && retry) this.spool?.writeSync(retry);
+      const body = json ?? retry;
+      if (body) this.sendNow(body);
     } catch {
       /* exits as it would */
     }
@@ -1009,18 +1037,8 @@ export class Client {
       fin("error");
       throw e;
     }
-    if (awaitable(r)) {
-      return Promise.resolve(r).then(
-        (v) => {
-          fin("ok");
-          return v;
-        },
-        (e: unknown) => {
-          fin("error");
-          throw e;
-        },
-      ) as T;
-    }
+    // `sure`: a check-in must never say "ok" for a job that failed, so a promise always gives its real outcome here
+    if (awaitable(r)) return settled(r, () => fin("ok"), () => fin("error"), true);
     fin("ok");
     return r;
   }
@@ -1038,7 +1056,7 @@ export class Client {
         if (!c?.quiet) {
           span = this.span(c, cut(str(name), 120) || "span", "internal", typeof opts?.op === "string" ? cut(opts.op, 24) : undefined);
           if (opts?.attrs) span.setAttrs(opts.attrs);
-          inner = { trace: span.trace, span, ...(c?.req ? { req: c.req } : {}) };
+          inner = { trace: span.trace, span, ...(c?.req && span.trace === c.trace ? { req: c.req } : {}) };
           this.seen(c?.req);
         }
       }
@@ -1056,17 +1074,14 @@ export class Client {
       throw e;
     }
     if (awaitable(r)) {
-      return Promise.resolve(r).then(
-        (v) => {
-          s.end();
-          return v;
-        },
-        (e: unknown) => {
+      return settled(
+        r,
+        () => s.end(),
+        () => {
           s.setStatus("error");
           s.end();
-          throw e;
         },
-      ) as T;
+      );
     }
     s.end();
     return r;
@@ -1102,7 +1117,7 @@ export class Client {
     if (!this.accepting()) return null;
     const c = activeCtx();
     if (c?.quiet) return null;
-    const shaped = sqlShape(statement);
+    const shaped = sqlShape(statement, system);
     const op = /^\s*([A-Za-z]{2,20})/.exec(shaped)?.[1]?.toUpperCase();
     const span = this.span(c, shaped || system, "client", "db");
     span.setAttrs({ db: system, ...(op ? { "db.op": op } : {}), ...(shaped ? { "db.query": shaped } : {}) });
@@ -1114,6 +1129,15 @@ export class Client {
   activeIds(): { traceId: string; spanId?: string } | undefined {
     const c = activeCtx();
     return c?.trace ? { traceId: c.trace.traceId, ...(c.span ? { spanId: c.span.spanId } : {}) } : undefined;
+  }
+}
+
+/** The working directory; "" when it was removed under the process (a deploy that deletes the old release). */
+function workingDir(): string {
+  try {
+    return process.cwd();
+  } catch {
+    return "";
   }
 }
 
