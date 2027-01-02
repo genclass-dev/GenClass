@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`genclass symbols`: crashes of an iPhone, iPad, Mac or Apple TV app show the function, file and line.** It reads
+  the newest Xcode archive, or the build you name, with Xcode's own tools and sends its line numbers, never your
+  source. In a release build it also finds why the app stopped ("Index out of range"), which is nowhere in the app
+  itself. From CI with `GENCLASS_SECRET_KEY`, as `sourcemaps upload`.
+- **`genclass symbols` for Android apps too.** It finds every release build Gradle left in the project and sends the
+  names R8 replaced, on any computer. A crash then shows `Clinic.saveCard`, `Clinic.kt` and the line instead of
+  `b9.run`, also where R8 wrote one function into another or took a class apart. A 21 MB `mapping.txt` becomes 0.9 MB.
+  In a very large app the functions of libraries are named without their lines, never with a wrong one.
 - **Errors, traces, logs and monitors in the terminal.** What an app reports with GenClass's own packages (the
   runtime with `monitor: true`, `@genclass/node`, the Python package), as the dashboard shows it:
   - `genclass issues` lists the errors grouped into issues, the most affected first (`--all`, `--resolved`,

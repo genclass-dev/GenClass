@@ -24,6 +24,7 @@ import { readCapped, tooManyValues } from "../http.js";
 import { inflate } from "../sentry.js";
 import { batchSize, LIMITS, readIngest, type PBatch } from "./model.js";
 import { NODES_MAX } from "./protobuf.js";
+import { resolveNative } from "./sourcemaps.js";
 import { decodeOtlp, otlpEncoding, otlpRejected, otlpResponse, otlpStatus, otlpToBatches } from "./otlp.js";
 import type { PlatformChange, StoreResult } from "./stores.js";
 import { takeRoom } from "./usage.js";
@@ -302,6 +303,25 @@ export async function otlpRoute(request: Request, url: URL, kind: "traces" | "lo
   }, true);
 }
 
+/** How old an app's last event may be before a new one moves it, so that a busy server does not write a row per request. */
+const HEARD_EVERY_MS = 60_000;
+
+/**
+ * The app has reported: its setup is done and its dashboard shows its own data, whether it is a page, a phone app or a
+ * server (dashboard.ts sets the same two for a page's events). Failing costs nothing but the time shown.
+ */
+async function heard(ctx: StoreContext): Promise<void> {
+  const at = ctx.now.toISOString();
+  try {
+    await ctx.db
+      .prepare("UPDATE projects SET last_event = ?1, first_event = COALESCE(first_event, ?1) WHERE token = ?2 AND (last_event IS NULL OR last_event < ?3)")
+      .bind(at, ctx.token, new Date(ctx.now.getTime() - HEARD_EVERY_MS).toISOString())
+      .run();
+  } catch {
+    // the next request moves it
+  }
+}
+
 /** Limit, store, answer: the part every ingest route shares. `asked`: the limiter was, for this app and address (admit). */
 export async function finish(
   request: Request,
@@ -316,7 +336,10 @@ export async function finish(
   if (!batches.some((b) => batchSize(b) > 0)) return respond(202, tally(batches), null);
   const ctx: StoreContext = { db: env.DB!, bucket: env.BUCKET, token, now: opts.now, env };
   const room = await takeRoom(ctx.db, token, batches, opts.now);
-  const r = room.batches.length ? await store(ctx, room.batches, opts.stores) : { ran: 0, failed: 0, dropped: {}, changes: [] };
+  // a program's stack gets its names and lines first: every store groups by them. Only what there is room for is read
+  const named = await Promise.all(room.batches.map((b) => resolveNative(ctx.db, ctx.bucket, ctx.token, b, ctx.now)));
+  const r = named.length ? await store(ctx, named, opts.stores) : { ran: 0, failed: 0, dropped: {}, changes: [] };
+  if (r.ran > r.failed) await heard(ctx);
   const back = room.giveBack(r.dropped);
   if (opts.waitUntil) opts.waitUntil(back);
   else await back;

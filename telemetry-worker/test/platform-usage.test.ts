@@ -77,8 +77,11 @@ describe("takeRoom: one app's budget of the day", () => {
       expect(r.batches[0]!.spans).toHaveLength(1);
     }
     expect(sql.rows("SELECT COUNT(*) AS n FROM platform_usage")).toEqual([{ n: 1 }]);
-    // errors 7, spans 3, logs 2, metrics 4, check-ins 4, sessions 3
-    expect(row(sql)!.writes).toBe(3 * 23);
+    // errors 7 and 14 in Problems, spans 3, logs 2, metrics 4, check-ins 4, sessions 3
+    expect(row(sql)!.writes).toBe(3 * 37);
+    // a page's error is not written to Problems from here
+    await takeRoom(sql.api, TOK, [{ ...all(), source: "browser" }], NOW);
+    expect(row(sql)!.writes).toBe(3 * 37 + 23);
   });
 
   it("past the budget keeps errors and check-ins, then check-ins alone, then nothing, and says what it left out", async () => {

@@ -67,6 +67,7 @@ export const COMMANDS = [
   ["releases", "sessions and crashes per release", false],
   ["sourcemaps", "source maps, for readable stacks", false],
   ["migrate", "keep Sentry, see its errors here too", false],
+  ["symbols", "readable crashes for a phone or Mac app", false],
 ];
 
 const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "issue", "resolve", "ignore", "reopen", "trace", "logout", "whoami", "version", "connect", "init", "audit"];

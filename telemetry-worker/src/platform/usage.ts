@@ -29,7 +29,7 @@
 import type { Env } from "../collector.js";
 import type { D1Like, D1Stmt } from "../dashboard.js";
 import { metricBucketOf, tagsText } from "./metrics.js";
-import type { PBatch, PMetric } from "./model.js";
+import { alsoProblems, type PBatch, type PMetric } from "./model.js";
 
 // --------------------------------------------------------------------------------------------- limits
 
@@ -56,6 +56,8 @@ export const USAGE_DAYS = 3;
 type Kind = "errors" | "spans" | "logs" | "metrics" | "checkins" | "sessions" | "vitals";
 /** Rows one record of a kind writes, index rows included (measured on D1's own rows_written, small batches). */
 const WRITES: Record<Exclude<Kind, "metrics">, number> = { errors: 7, spans: 3, logs: 2, checkins: 4, sessions: 3, vitals: 5 };
+/** Rows such an error writes besides, in the tables of the overview and Problems (five, with their indexes; model.ts alsoProblems). */
+const PROBLEM_WRITES = 14;
 /**
  * What a refused record still costs, in rows written: a span its part in the request timings (perf.ts), which count
  * every request; a metric point the look for its series (a flood of made-up series must reach the budget too).
@@ -190,7 +192,7 @@ function costs(batches: PBatch[]): Record<Kind, Cost> {
         c.bytes += m.bytes;
         continue;
       }
-      c.writes += n * WRITES[k];
+      c.writes += n * (WRITES[k] + (k === "errors" && alsoProblems(b) ? PROBLEM_WRITES : 0));
       c.bytes += utf8.encode(JSON.stringify(b[k])).length + n * (ROW_BYTES[k] ?? 0);
     }
     out[k] = c;

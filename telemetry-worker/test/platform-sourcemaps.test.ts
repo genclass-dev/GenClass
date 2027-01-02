@@ -5,7 +5,8 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Like } from "../src/dashboard.js";
-import { cleanFrames } from "../src/platform/model.js";
+import { fingerprintOf } from "../src/platform/issues.js";
+import { cleanFrames, type PBatch, readIngest } from "../src/platform/model.js";
 import {
   APP_BYTES_MAX,
   buildSourceMapIndex,
@@ -23,6 +24,7 @@ import {
   MAPS_PER_CALL,
   parseSourceMap,
   putSourceMap,
+  resolveNative,
   SEGMENTS_MAX,
   SOURCE_LINES_MAX,
   sourceMapKey,
@@ -1120,5 +1122,73 @@ describe("platform source maps: list, delete, sweep, forget", () => {
     expect(store.size).toBe(1);
     expect(sql.rows("SELECT token FROM sourcemaps")).toEqual([{ token: OTHER }]);
     expect(await forgetSourceMaps(sql.api, bucket, "")).toEqual({ deleted: 0 });
+  });
+});
+
+describe("platform source maps: a program's map (npx genclass symbols)", () => {
+  const native = (extra: Record<string, unknown> = {}) => ({
+    version: 3,
+    file: "Harbor",
+    debugId: DEBUG,
+    x_genclass: "native",
+    sources: ["Sources/Card.swift", "Pods/Pod/Pod.swift"],
+    names: ["addCard()", "savePhoto(_:)", "savePhoto(_:)\nIndex out of range", "Pod.load(_:)"],
+    ignoreList: [1],
+    mappings: encode([[[0, 0, 12, 0, 0], [16, 0, 9, 0, 1], [20, 0, 9, 0, 2], [21], [32, 1, 2, 0, 3]]]),
+    ...extra,
+  });
+  const frame = (col: number, fn = "0x40") => ({ fn, file: "Harbor", line: 1, col, app: true as const });
+  const batch = (over: Record<string, unknown> = {}, error: Record<string, unknown> = {}) =>
+    ({
+      source: "other", sdk: "genclass-apple/0.1.0", service: "Harbor", release: "Harbor@2.4.0+118", environment: "production", platform: "ios",
+      spans: [], logs: [], metrics: [], checkins: [], sessions: [], vitals: [],
+      errors: [{ type: "Fatal error", message: "A check in the app's own code failed", level: "fatal", handled: false, ts: T0.getTime(), frames: [{ fn: "start", file: "dyld" }, frame(33), frame(5), frame(25), frame(21)], debugIds: { Harbor: DEBUG }, ...error }],
+      ...over,
+    }) as unknown as PBatch;
+
+  it("names a frame by itself, not by its caller, and keeps the reason apart", async () => {
+    const { bucket } = fakeBucket();
+    await putSourceMap(sql.api, bucket, TOKEN, { map: bytes(native()) }, T0);
+    const r = await symbolicate(sql.api, bucket, TOKEN, [frame(5), frame(21)], { debugIds: { Harbor: DEBUG } }, T0);
+    expect(r.frames.map((f) => f.orig)).toMatchObject([{ fn: "addCard()", line: 13 }, { fn: "savePhoto(_:)", why: "Index out of range", line: 10 }]);
+  });
+  it("gives a crash its functions, lines and reason before it is grouped", async () => {
+    const { bucket } = fakeBucket();
+    await putSourceMap(sql.api, bucket, TOKEN, { map: bytes(native()) }, T0);
+    const b = await resolveNative(sql.api, bucket, TOKEN, batch(), T0);
+    expect(b.errors[0]!.message).toBe("Index out of range");
+    expect(b.errors[0]!.frames).toEqual([
+      { fn: "start", file: "dyld" },
+      { fn: "Pod.load(_:)", file: "Pods/Pod/Pod.swift", line: 3 },
+      { fn: "addCard()", file: "Sources/Card.swift", line: 13, app: true },
+      // the compiler's own code between the two is gone
+      { fn: "savePhoto(_:)", file: "Sources/Card.swift", line: 10, app: true },
+    ]);
+    // the same crash in the next build, at other places, is the same issue
+    const next = "85314830-023f-4cf1-a267-535f4e37bb18";
+    await putSourceMap(sql.api, bucket, TOKEN, { map: bytes(native({ debugId: next, mappings: encode([[[100, 0, 14, 0, 0], [116, 0, 11, 0, 1], [120, 0, 11, 0, 2]]]) })) }, T0);
+    const n = await resolveNative(sql.api, bucket, TOKEN, batch({ release: "Harbor@2.5.0+119" }, { debugIds: { Harbor: next }, frames: [frame(105), frame(121)] }), T0);
+    expect(fingerprintOf(n.errors[0]!).key).toBe(fingerprintOf(b.errors[0]!).key);
+  });
+  it("keeps the app's own message, and an error whose build was not sent as it came", async () => {
+    const { bucket } = fakeBucket();
+    const b = batch({}, { message: "no clinic" });
+    expect((await resolveNative(sql.api, bucket, TOKEN, b, T0)).errors[0]).toEqual(b.errors[0]);
+    await putSourceMap(sql.api, bucket, TOKEN, { map: bytes(native()) }, T0);
+    expect((await resolveNative(sql.api, bucket, TOKEN, b, T0)).errors[0]!.message).toBe("no clinic");
+  });
+  it("keeps a screen's name as it is, and a page's route as a path", () => {
+    const body = (sdk: string) => ({ schema: "genclass-ingest/1", source: "other", sdk, errors: [{ type: "E", route: "Insurance card", crumbs: [{ ago: 5, kind: "nav", label: "Bookings" }] }] });
+    const app = readIngest(body("genclass-apple/0.1.0"), T0.getTime())!.errors[0]!;
+    expect([app.route, app.crumbs![0]!.label]).toEqual(["Insurance card", "Bookings"]);
+    const page = readIngest(body("my-sdk/1.0.0"), T0.getTime())!.errors[0]!;
+    expect([page.route, page.crumbs![0]!.label]).toEqual(["/Insurance card", "/Bookings"]);
+  });
+  it("reads nothing for any other SDK", async () => {
+    const { bucket } = fakeBucket();
+    const { c, db } = counting(sql.api);
+    const b = batch({ sdk: "genclass-node/1.0.0" });
+    expect(await resolveNative(db, bucket, TOKEN, b, T0)).toBe(b);
+    expect(c.statements).toBe(0);
   });
 });

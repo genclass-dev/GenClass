@@ -27,7 +27,9 @@ through that app's own Sentry SDK.
 | web page | the runtime; `monitor: true` adds errors, page speed and traces | works in tests; a real browser run on 2026-12-06, not repeated since `main` was merged in |
 | Node.js server | `@genclass/node` | works in tests, and in a real run into the collector on one machine; not published |
 | Python server or script | the package in `sdks/python/` | works in tests, and in a real run into the collector on one machine; not published, needs a name |
-| React Native, iOS, Android | needs GenClass's own SDK | not built |
+| iPhone, iPad and Mac app | the kit in `sdks/apple/` | works in tests (a real program crashing on a Mac), and in an example app in the iPhone simulator, both into the collector on one machine; no physical device, no App Store build; not released |
+| Android app | the kit in `sdks/android/` | works in tests, and in an example app's release build in the Android 17 emulator, renamed by R8, failing in 18 ways into the collector on one machine; no physical phone, no older Android, no Play Store build; not released |
+| React Native, Flutter | needs GenClass's own SDK | not built |
 | phone or desktop app that is a web page in a shell (Electron, Tauri, Capacitor) | the runtime, as in any web page | its safety rules already account for these (`docs/runtime/THREAT-MODEL.md`), but no run of a real one is recorded: to be tried |
 | any other desktop app | needs GenClass's own SDK | not built |
 | server in Go, Java, .NET or another language | needs GenClass's own SDK | not built |
@@ -36,7 +38,7 @@ The dashboard, the `genclass` command and `@genclass/mcp` read what those send: 
 jobs, uptime checks, releases, page speed and source maps, with alerts by Slack, webhook and e-mail.
 
 **Not said in public yet:** that GenClass works on mobile, on desktop or with every server. Its live fixing works in web
-pages only; for a server this branch reports, it fixes nothing.
+pages only; for every other app this branch reports, it fixes nothing.
 
 **Our own SDKs need nobody else's code at run time** (checked 2026-12-29). `@genclass/node` has no `dependencies`, no peer or
 optional ones, and imports only Node's own modules (`node:http` and the like). The Python package has `dependencies = []`
@@ -238,14 +240,15 @@ rule 7 (no new runtime dependency; the SDKs have none), rule 9.
 
 ## Not built yet (comparisons leave these out rather than say "no")
 
-- SDKs of GenClass's own for React Native, iOS, Android, desktop apps, Go, Java and .NET. Each needs one before such an
+- SDKs of GenClass's own for React Native, Flutter, Windows and Linux desktop apps, Go, Java and .NET. Each needs one before such an
   app can join (the owner's rule of 2026-12-29: setup uses only GenClass's own code). The collector also reads what a
   Sentry SDK or an OpenTelemetry exporter sends; that is no way to join, and only the Sentry Node and browser SDKs and the
   OpenTelemetry Node SDK have been run end to end.
-- An app that sends only server data never leaves the "waiting for your first visit" state (checked 2026-12-29: after a
-  `@genclass/node` batch the issue is stored and `projects.last_event` is still empty). `POST /v1/ingest` does not mark the
-  app as heard from; the runtime's batches and Sentry errors do. So a Node.js or Python app's overview keeps showing the
-  web setup, and its data is only at the views' own addresses. For the design of one list of problems to settle.
+- For Apple apps: a run on a physical device, tvOS and visionOS builds, an App Store archive, the package's own
+  repository (Swift packages install from a repository's root), and `npx genclass` adding the kit by itself.
+- For Android apps: a run on a physical phone and on Android 6 to 16 (below 11 the system does not say how an app
+  ended, so freezes it closed and memory that ran out are a guess there), names for an app's own C and C++ code, the
+  package on Maven Central, and `npx genclass` adding the kit by itself.
 - Profiling (no profile is read: Sentry's profile items are counted as skipped).
 - Session Replay of Sentry's kind (GenClass has its own Live Watch and recordings, `docs/runtime/LIVE-WATCH.md`).
 - OTLP over gRPC (HTTP only, JSON and protobuf).

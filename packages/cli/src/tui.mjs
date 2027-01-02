@@ -61,7 +61,7 @@ const SUBCOMMANDS = new Set(
   [
     "setup wrapped status suggest dashboard problems analytics events recordings recording live heatmap health report export fix ask scan audit connections agent funnels apps plan upgrade profile team login logout whoami connect init remove help version new add invite link test on off pages sources devices clicks paths stale all install uninstall latest",
     // the platform's (platform.mjs, migrate.mjs)
-    "issues issue resolve ignore reopen traces trace speed logs monitors releases sourcemaps migrate sentry upload delete",
+    "issues issue resolve ignore reopen traces trace speed logs monitors releases sourcemaps symbols migrate sentry upload delete",
   ]
     .join(" ")
     .split(" "),

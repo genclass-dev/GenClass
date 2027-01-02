@@ -61,6 +61,10 @@
 // for showing the frame; nothing in this module stores them, and model.ts never keeps source lines an SDK sends.
 // Never throws: a missing, unreadable or broken map leaves its frames as they were. Reading up to MAPS_PER_CALL maps
 // of up to MAP_MAX_BYTES costs up to about a second of CPU, so it belongs on the path that shows an error, not ingest.
+// One exception (resolveNative): a crash of an Apple app is only addresses, and one of an Android app only the build's
+// own names, until its map is read, so its map is read before it is grouped. Crashes are rare next to script errors, and
+// the cache keeps the map for the next one. An Android app's map is names, not places in a file (r8.ts): its frames are
+// given back as the source has them, without `orig`, and one of them can become several, or none.
 //
 // R2's get, delete and list are optional in BucketLike: without get nothing is mapped; without delete the rows go and
 // the objects stay.
@@ -82,7 +86,8 @@ import type { D1Like } from "../dashboard.js";
 import { tooManyValues } from "../http.js";
 import { cut, filePath, inflate } from "../sentry.js";
 import { stableFile } from "./issues.js";
-import { cleanName, FRAMES_MAX, type PFrame } from "./model.js";
+import { cleanName, FRAMES_MAX, isAndroidSdk, isAppSdk, type PBatch, type PError, type PFrame } from "./model.js";
+import { R8Index, r8Of, retitle, shortJavaName } from "./r8.js";
 
 // --------------------------------------------------------------------------------------------- limits
 
@@ -101,6 +106,10 @@ export const CACHE_MAPS = 2;
 export const CACHE_RAW_MAX = 8 * 1024 * 1024;
 /** What the decoded maps in that memory weigh together at most: the segments and lines of each, and the bytes of its JSON. */
 export const CACHE_BYTES_MAX = 24 * 1024 * 1024;
+/** The largest map of an Android build's names (decoded bytes). It is kept, though larger than others are: it is two strings. */
+export const R8_MAX_BYTES = 16 * 1024 * 1024;
+/** Such maps over CACHE_RAW_MAX that are read for one report: a phone's has one build, and reading one takes much of the memory there is. */
+const LARGE_PER_CALL = 3;
 /** Lines of source shown before and after a mapped frame's line, and the characters kept of each. */
 export const CONTEXT_LINES = 5;
 export const CONTEXT_LINE_MAX = 200;
@@ -333,6 +342,13 @@ export class SourceMapIndex {
   readonly segments: number;
   /** Bytes the segments and the lines' starts take in memory. */
   readonly bytes: number;
+  /**
+   * The map is of a program, not of a script (`"x_genclass": "native"`, written by `npx genclass symbols`): a segment's
+   * name is the function the place is in, and its second line, when there is one, why the program stops there.
+   */
+  readonly native: boolean;
+  /** The map is of an Android app (`"x_genclass": "r8"`): the names of a build, and nothing else here holds anything. */
+  readonly r8?: R8Index;
   /** @internal */
   private readonly parts: Part[];
   /** Line starts of the sources' texts by "<section>:<source>", worked out when first needed; `indexed` counts them. */
@@ -340,8 +356,10 @@ export class SourceMapIndex {
   private indexed = 0;
 
   /** @internal Use buildSourceMapIndex. */
-  constructor(parts: Part[], file: string | undefined, debugId: string | undefined) {
+  constructor(parts: Part[], file: string | undefined, debugId: string | undefined, native = false, r8?: R8Index) {
     this.parts = parts;
+    this.native = native;
+    if (r8) this.r8 = r8;
     if (file) this.file = file;
     if (debugId) this.debugId = debugId;
     let n = 0;
@@ -662,7 +680,9 @@ export function buildSourceMapIndex(map: unknown): SourceMapResult {
     }
     const part = decodePart(map, 0, 0, room);
     if (typeof part === "string") return { ok: false, error: part };
-    return { ok: true, index: new SourceMapIndex([part], file, debugId) };
+    const r8 = map.x_genclass === "r8" ? r8Of(map.r8) : undefined;
+    if (typeof r8 === "string") return { ok: false, error: r8 };
+    return { ok: true, index: new SourceMapIndex([part], file, debugId, map.x_genclass === "native", r8) };
   } catch {
     return { ok: false, error: "the map could not be read" };
   }
@@ -695,7 +715,7 @@ function cached(key: string): SourceMapIndex | null | undefined {
 function remember(key: string, index: SourceMapIndex | null, rawBytes: number): void {
   // the JSON's bytes stand for the sources, names and texts the index keeps; the segments can be ten times the JSON
   const bytes = rawBytes + (index?.bytes ?? 0);
-  if (rawBytes > CACHE_RAW_MAX || bytes > CACHE_BYTES_MAX) return;
+  if (rawBytes > (index?.r8 ? R8_MAX_BYTES : CACHE_RAW_MAX) || bytes > CACHE_BYTES_MAX) return;
   cache.delete(key);
   cache.set(key, { index, bytes });
   let total = 0;
@@ -750,6 +770,7 @@ export async function putSourceMap(db: D1Like, bucket: BucketLike, token: string
     }
     const parsed = indexOf(raw);
     if (!parsed.ok) return fail(`not a source map: ${parsed.error}`);
+    if (parsed.index.r8 && raw.byteLength > R8_MAX_BYTES) return fail("the names of an Android build are over 16 MiB");
     let debugId: string | undefined;
     if (up.debugId !== undefined && up.debugId !== null && up.debugId !== "") {
       debugId = debugIdOf(up.debugId);
@@ -957,8 +978,10 @@ export type MappedFrame = PFrame & {
     /** 1-based. */
     line: number;
     col: number;
-    /** The function's original name, from the map at its caller's call site. */
+    /** The function's original name, from the map at its caller's call site; a program's map names it itself. */
     fn?: string;
+    /** Why a program stops at this place, when its map says so ("Index out of range"). */
+    why?: string;
     /** The source is a library's (the map's ignore list, or node_modules). */
     lib?: true;
     /** Up to CONTEXT_LINES lines either side, from the map's sourcesContent. */
@@ -1004,12 +1027,28 @@ function nearest(rows: MapRow[], file: string): MapRow | undefined {
 /** The file's own name holds a content hash: the same name is the same content, whatever the release is called. */
 const hashed = (file: string | null): boolean => file !== null && baseOf(stableFile(file)) !== baseOf(file);
 
+/** The last Android build's names one call read: the errors of a phone's report share a build, however large it is. */
+interface Held {
+  key?: string;
+  index?: SourceMapIndex;
+  large?: number;
+}
+
 /** The decoded map of a row: from this isolate's cache, else read from R2. null when it is missing or broken. */
-async function loadMap(bucket: BucketLike, token: string, row: MapRow): Promise<SourceMapIndex | null> {
+async function loadMap(bucket: BucketLike, token: string, row: MapRow, held: Held = {}): Promise<SourceMapIndex | null> {
   const key = `${token}/${row.id}`;
+  if (held.key === key) return held.index ?? null;
   const hit = cached(key);
   if (hit !== undefined) return hit;
   if (!bucket.get) return null;
+  if (row.raw > CACHE_RAW_MAX && DEX.test(row.base ?? "")) {
+    held.large = (held.large ?? 0) + 1;
+    if (held.large > LARGE_PER_CALL) return null;
+    // room for it: a large one and what is kept of others may be more than there is
+    cache.clear();
+    delete held.key;
+    delete held.index;
+  }
   const o = await bucket.get(sourceMapKey(token, row.id));
   if (!o) return null;
   const bytes = new Uint8Array(await o.arrayBuffer());
@@ -1021,6 +1060,7 @@ async function loadMap(bucket: BucketLike, token: string, row: MapRow): Promise<
   const parsed = indexOf(raw);
   const index = parsed.ok ? parsed.index : null;
   remember(key, index, raw.byteLength);
+  if (index?.r8) Object.assign(held, { key, index });
   return index;
 }
 
@@ -1034,9 +1074,10 @@ export async function symbolicate(
   bucket: BucketLike,
   token: string,
   frames: PFrame[],
-  hints: { debugIds?: Record<string, string>; release?: string | null },
+  hints: { debugIds?: Record<string, string>; release?: string | null; type?: string },
   now: Date,
-): Promise<{ frames: MappedFrame[]; mapped: number }> {
+  held?: Held,
+): Promise<{ frames: MappedFrame[]; mapped: number; names?: R8Index }> {
   const list: PFrame[] = Array.isArray(frames) ? frames : [];
   const out: MappedFrame[] = list.map((f) => ({ ...f }));
   try {
@@ -1048,8 +1089,9 @@ export async function symbolicate(
     const want: { j: number; base: string; debugId?: string }[] = [];
     for (let j = out.length - 1; j >= first; j--) {
       const f = out[j]!;
-      if (typeof f.file !== "string" || !f.file || f.file === "(page)" || !Number.isInteger(f.line) || !Number.isInteger(f.col) || f.line! < 1 || f.col! < 1) continue;
+      if (typeof f.file !== "string" || !f.file || f.file === "(page)") continue;
       const debugId = Object.prototype.hasOwnProperty.call(ids, f.file) ? debugIdOf(ids[f.file]) : undefined;
+      if (DEX.test(f.file) ? !debugId : !Number.isInteger(f.line) || !Number.isInteger(f.col) || f.line! < 1 || f.col! < 1) continue;
       want.push({ j, base: baseOf(f.file), ...(debugId ? { debugId } : {}) });
     }
     if (!want.length) return { frames: out, mapped: 0 };
@@ -1083,6 +1125,8 @@ export async function symbolicate(
     // a map per frame, the frames nearest the raise first; at most MAPS_PER_CALL maps. A frame whose debug id is known
     // is never given a map of another debug id: that map is another build's or another file's, whatever its name
     const chosen = new Map<string, { row: MapRow; frames: number[] }>();
+    // an Android error is of one build
+    let build: string | undefined;
     for (const w of want) {
       const own = w.debugId ? byDebug.get(w.debugId) : undefined;
       const fits = (r: MapRow | undefined): r is MapRow => !!r && (!w.debugId || !r.debug_id);
@@ -1090,6 +1134,7 @@ export async function symbolicate(
       const only = byBase.get(w.base);
       const row = own ?? (same.length ? nearest(same, out[w.j]!.file!) : fits(only) ? only : undefined);
       if (!row) continue;
+      if (DEX.test(w.base) && (build ??= row.id) !== row.id) continue;
       let c = chosen.get(row.id);
       if (!c) {
         if (chosen.size >= MAPS_PER_CALL) continue;
@@ -1099,35 +1144,50 @@ export async function symbolicate(
       c.frames.push(w.j);
     }
     // one map in memory at a time (and what the cache keeps): a frame's place and context are read while its map is
-    const pos = new Map<number, { p: OriginalPosition; context?: SourceContext }>();
+    const pos = new Map<number, { p: OriginalPosition; native: boolean; context?: SourceContext }>();
+    const own = new Map<number, PFrame[]>();
+    let names: R8Index | undefined;
     const used: string[] = [];
     const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
     for (const { row, frames: js } of chosen.values()) {
       let index: SourceMapIndex | null = null;
       try {
-        index = await loadMap(bucket, token, row);
+        index = await loadMap(bucket, token, row, held);
       } catch {
         index = null;
       }
       if (!index) continue;
       if (String(row.last_used) < dayAgo) used.push(row.id);
+      if (index.r8) {
+        names ??= index.r8;
+        const mine = new Set(js);
+        const real = index.r8.frames(out.map((f, j) => (mine.has(j) ? f : null)), hints.type);
+        for (const j of js) {
+          const f = out[j]!;
+          const fn = (s: string | undefined): PFrame => (s ? { fn: cut(shortJavaName(s), FN_MAX) } : {});
+          own.set(j, real[j]?.map((p) => ({ ...fn(`${p.cls}.${p.method}`), ...(p.file ? { file: sourcePath(p.file), ...(p.line ? { line: p.line } : {}) } : {}), ...(p.app ? { app: true as const } : {}) })) ?? [fn(f.fn)]);
+        }
+        continue;
+      }
       for (const j of js) {
         const f = out[j]!;
         const p = index.originalPositionFor(f.line!, f.col!);
         if (!p) continue;
         const context = index.contextFor(p, CONTEXT_LINES);
-        pos.set(j, { p, ...(context ? { context } : {}) });
+        pos.set(j, { p, native: index.native, ...(context ? { context } : {}) });
       }
       index = null;
     }
     let mapped = 0;
-    for (const [j, { p, context }] of pos) {
-      const callerName = pos.get(j - 1)?.p.name;
+    for (const [j, { p, native, context }] of pos) {
+      const [inside, why] = native ? (p.name ?? "").split("\n", 2) : [];
+      const callerName = native ? inside : pos.get(j - 1)?.p.name;
       out[j]!.orig = {
         file: sourcePath(p.source),
         line: p.line,
         col: p.col,
         ...(callerName ? { fn: cut(callerName, FN_MAX) } : {}),
+        ...(why ? { why: cut(why, FN_MAX) } : {}),
         ...(p.lib ? { lib: true as const } : {}),
         ...(context ? { context } : {}),
       };
@@ -1140,8 +1200,72 @@ export async function symbolicate(
         // the time a map was last used moves on the next lookup
       }
     }
-    return { frames: out, mapped };
+    if (!own.size) return { frames: out, mapped };
+    return { frames: out.flatMap((f, j): MappedFrame[] => own.get(j) ?? [f]).slice(-FRAMES_MAX), mapped: mapped + own.size, ...(names ? { names } : {}) };
   } catch {
     return { frames: list.map((f) => ({ ...f })), mapped: 0 };
   }
+}
+
+/** The file a frame of an Android release build names: sdks/android Frames.java. */
+const DEX = /^classes(?:-[0-9a-f]{8})?\.dex$/;
+
+/** A frame whose names the build kept, for people; none for the classes the compiler makes to hold a lambda. */
+const readable = (f: PFrame): PFrame[] => {
+  if (!f.fn || DEX.test(f.file ?? "") || !/^[\w$.<>-]+$/.test(f.fn)) return [f];
+  return f.fn.includes("$$ExternalSynthetic") ? [] : [{ ...f, fn: cut(shortJavaName(f.fn), FN_MAX) }];
+};
+
+/**
+ * The build an Android error was raised in, when the place it is grouped by has a name the build made up ("k2.x.a"):
+ * the next build gives that name to something else. A class that kept its name ("MainActivity") says the same in every
+ * build, and its errors stay one issue.
+ */
+function renamedIn(e: PError): string | undefined {
+  const f = e.frames.findLast((x) => x.app) ?? e.frames[e.frames.length - 1];
+  if (!f?.fn || !f.file || !DEX.test(f.file)) return undefined;
+  const cls = f.fn.slice(0, Math.max(0, f.fn.lastIndexOf(".")));
+  return cls.slice(cls.lastIndexOf(".") + 1).length <= 3 ? debugIdOf(e.debugIds?.[f.file])?.slice(0, 8) : undefined;
+}
+
+/** What an SDK sends as the message when the program holds no reason for the stop (sdks/apple CrashReport.swift). */
+export const NO_REASON = "A check in the app's own code failed";
+
+/**
+ * A program's errors with their functions, files and lines, before they are grouped and stored: a stack of bare
+ * addresses would make a new issue with every build. An error is left as it came when its build's map was not uploaded.
+ * Reads at most one statement per error, and nothing for a batch of any other SDK. Never throws.
+ */
+export async function resolveNative(db: D1Like, bucket: BucketLike, token: string, batch: PBatch, now: Date): Promise<PBatch> {
+  const android = isAndroidSdk(batch.sdk);
+  if (!android && (!isAppSdk(batch.sdk) || !batch.errors.some((e) => e.debugIds))) return batch;
+  const errors: PError[] = [];
+  const held: Held = {};
+  for (const sent of batch.errors) {
+    // the names a build did not change are whole, with the package in front: made readable here, once
+    let e = android ? { ...sent, frames: sent.frames.flatMap(readable) } : sent;
+    const { frames, mapped, names } = e.debugIds ? await symbolicate(db, bucket, token, e.frames, { debugIds: e.debugIds, release: batch.release, type: e.type }, now, held) : { frames: [], mapped: 0, names: undefined };
+    // a class the build renamed keeps its new name in full until the map is there: it cannot be looked up without
+    if (android && (names || !e.debugIds)) e = { ...e, ...retitle(e.type, e.message, names) };
+    if (android) e = { ...e, type: cut(e.type, 60) };
+    if (!mapped) {
+      const build = android && !names && !e.fingerprint ? renamedIn(e) : undefined;
+      errors.push(build ? { ...e, fingerprint: ["{{default}}", build] } : e);
+      continue;
+    }
+    const why = frames[frames.length - 1]?.orig?.why;
+    const known = new Set(frames.filter((f) => f.orig).map((f) => f.file));
+    errors.push({
+      ...e,
+      ...(why && e.message === NO_REASON ? { message: why } : {}),
+      frames: frames.flatMap(({ orig, ...f }): PFrame[] => {
+        // code the compiler added between two of the app's functions has no line and says nothing
+        if (!orig) return f.fn?.startsWith("0x") && f.file && known.has(f.file) ? [] : [f];
+        const fn = orig.fn ?? f.fn;
+        // its place in the program is of no more use, and no other map may be asked for it again
+        return [{ ...(fn ? { fn } : {}), file: orig.file, line: orig.line, ...(orig.lib ? {} : { app: true as const }) }];
+      }),
+    });
+  }
+  return { ...batch, errors };
 }

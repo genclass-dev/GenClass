@@ -211,10 +211,10 @@ describe("genclass: the home (src/home.mjs)", () => {
     expect(COMMANDS.slice(0, before.length).map(([n]) => n)).toEqual(before);
     before.forEach((name, i) => expect(read(String(i + 1)), `${i + 1}`).toEqual({ command: [name.split(" ")[0]] }));
     // the platform's come after them, each with a number of its own
-    const platform = ["issues", "traces", "speed", "logs", "monitors", "releases", "sourcemaps", "migrate"];
+    const platform = ["issues", "traces", "speed", "logs", "monitors", "releases", "sourcemaps", "migrate", "symbols"];
     expect(COMMANDS.slice(before.length).map(([n]) => n)).toEqual(platform);
     expect(read(String(before.length + 1))).toEqual({ command: ["issues"] });
-    expect(read(String(COMMANDS.length))).toEqual({ command: ["migrate"] });
+    expect(read(String(COMMANDS.length))).toEqual({ command: ["symbols"] });
     expect(read(String(COMMANDS.length + 1))).toEqual({ unknown: String(COMMANDS.length + 1), number: true });
   });
 

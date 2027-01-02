@@ -66,6 +66,25 @@ more than 7 days behind or 5 minutes ahead of the collector's clock is replaced 
 | `debugIds` | object | a frame's file to its source-map debug id |
 | `fingerprint` | list of strings | grouping set by the app, in place of the default |
 
+**Apple apps** (`sdk` starts with `genclass-apple/`). A release build knows no function names or lines, so a frame of
+the app's own code is sent as `file` = the binary's name, `line` = 1, `col` = the instruction's offset in it, divided by
+4, plus 1, and `debugIds` maps that name to the build's UUID. `genclass symbols` uploads a source map with the same
+UUID, made from the build's dSYM (`x_genclass: "native"`), and the collector fills in function, file, line and the
+reason the program stopped before it groups the error. A map uploaded after the error is used when the issue is
+opened, but does not change its name in the list.
+
+**Android apps** (`sdk` starts with `genclass-android/`). `fn` is the whole class name and the method
+(`dev.harbor.Clinic.saveCard`) and may have 240 characters: the collector shortens it to `Clinic.saveCard`, and puts
+Kotlin's names for code inside a function back to that function. In a build that R8 renamed, a frame has the build's
+names and line, `file` = `classes.dex`, and `debugIds` maps that to the first 32 digits of R8's `pg_map_id`, written as
+a UUID; `type` is then the exception's whole class name. `genclass symbols` uploads the names under the same id, made
+from the build's `mapping.txt` (`x_genclass: "r8"`, described in `packages/cli/src/symbols-android.mjs`), and the
+collector gives every frame, the exception and the names in its message back by R8's own rules
+(`telemetry-worker/src/platform/r8.ts`): one frame can become several, or none. An error that came before its map is
+readable when its issue is opened, but keeps the build's names in the list.
+
+For both, `route` and `nav` steps are screen names ("Insurance card"), not paths.
+
 ### 2.2 `spans`
 
 `traceId` (32 hex), `spanId` (16 hex), `parentId`, `name`, `kind` (`server` `client` `internal` `producer` `consumer`
@@ -135,6 +154,12 @@ CLS and INP spans arrive this way.
 
 An SDK never retries more than once, never blocks the app on a send, and drops records when the collector is not
 reachable. Sending must not be able to break the app.
+
+One exception: a kit for phone and desktop apps (`sdks/apple`, `sdks/android`). A phone is often offline, and a crash can only be sent
+by the next start, so it keeps what it could not send in files on the device: at most 40, for at most 7 days, the
+oldest deleted first and those that say how a run ended (a crash, a freeze) last of all. After a failed send it waits
+30 seconds, then twice as long each time, up to an hour, never less than `retry-after` (an hour of it at most), and only while the app is on
+screen.
 
 ## 4. What is kept
 

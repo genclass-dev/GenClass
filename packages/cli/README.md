@@ -289,6 +289,7 @@ npx genclass logs [words]      # log lines, newest first; words search them (--l
 npx genclass monitors          # scheduled jobs and uptime checks
 npx genclass releases          # each release's sessions and crash-free rate
 npx genclass sourcemaps        # uploaded source maps (upload <dir>, delete <id>)
+npx genclass symbols           # an Android or Apple app's build: crashes then show function, file and line
 ```
 
 - A number is a row of the list `issues` shows: after `issues --resolved`, `--ignored` or `--all`, give `issue`,
@@ -311,6 +312,11 @@ npx genclass sourcemaps        # uploaded source maps (upload <dir>, delete <id>
   your SDK sends its cron check-ins.
 - `sourcemaps upload dist --release <name>` sends every `.map` file under the folder (not CSS's), up to 32 MiB each.
   The screen names each file, its size and its debug id, never what it holds.
+- `symbols` finds the release build of the app in this folder, or takes the one you name, and sends function names,
+  file paths from the project on, and line numbers, never source text. Of an Android app it reads what Gradle left in
+  `build/outputs/mapping` (or `symbols path/to/mapping.txt`), on any computer. Of an Apple app it reads the newest
+  archive Xcode made (or `symbols path/to/App.xcarchive`, or a `.dSYM`), on a Mac. Run it for each release build
+  before people use it.
 - Changing an issue's status, adding or removing a monitor, and uploading or deleting a source map are the app
   owner's; on a team's app you can read. When genclass.dev refuses such a change (403, code `owner_only`), the
   command says "Only the app's owner can change this.", and `--json` gives `"code": "owner_only"`.
@@ -516,6 +522,7 @@ The first `npx genclass` or `npx genclass setup` on a terminal also installs it 
 | `npx genclass monitors` | scheduled jobs and uptime checks (`monitors add <address> --every 5`, `monitors remove <name>`) |
 | `npx genclass releases` | each release's sessions and crash-free rate (`--range`) |
 | `npx genclass sourcemaps` | uploaded source maps (`sourcemaps upload <dir> --release <name>`, `sourcemaps delete <id>`) |
+| `npx genclass symbols [build]` | send an Android or Apple build's names and line numbers, so that its crashes show function, file and line |
 | `npx genclass migrate sentry` | keep Sentry and see its errors here too (`--dry-run`) |
 | `npx genclass health` | how GenClass itself runs on your pages |
 | `npx genclass report` | the period as Markdown (`--out <file>`) |
