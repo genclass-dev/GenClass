@@ -35,32 +35,34 @@ export function d1(o: { before?: string; seed?: (db: Db) => void } = {}) {
   db.function("glob", { deterministic: true }, matcher("glob", (p) => new RegExp(`^${lit(p).replace(/\*/g, "[^]*").replace(/\?/g, "[^]")}$`)));
   db.function("like", { deterministic: true }, matcher("like", (p) => new RegExp(`^${lit(p).replace(/[[\]*?]/g, "\\$&").replace(/%/g, "[^]*").replace(/_/g, "[^]")}$`, "i")));
   let batches = 0;
-  let last: Promise<unknown> = Promise.resolve();
   const stmt = (sql: string, params: unknown[] = []): D1Stmt => ({
     bind: (...v: unknown[]) => stmt(sql, v),
     first: async <T>() => (db.prepare(sql).get(...(params as never[])) ?? null) as T | null,
     all: async <T>() => ({ results: db.prepare(sql).all(...(params as never[])) as T[] }),
     run: async () => db.prepare(sql).run(...(params as never[])),
   });
+  // D1 runs the batches of requests that arrive at once one after another, each in its own transaction; node:sqlite
+  // cannot hold two transactions open, so batches sent together (stores that run at once) wait for the one before
+  let last: Promise<unknown> = Promise.resolve();
+  const run = async (stmts: D1Stmt[]) => {
+    db.exec("BEGIN");
+    try {
+      const out = [];
+      for (const s of stmts) out.push(await s.all());
+      db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  };
   const api: D1Like = {
     prepare: (sql) => stmt(sql),
     batch(stmts) {
       batches++;
-      const run = async () => {
-        db.exec("BEGIN");
-        try {
-          const out = [];
-          for (const s of stmts) out.push(await s.all());
-          db.exec("COMMIT");
-          return out;
-        } catch (e) {
-          db.exec("ROLLBACK");
-          throw e;
-        }
-      };
-      const mine = last.then(run);
-      last = mine.catch(() => undefined);
-      return mine;
+      const out = last.then(() => run(stmts));
+      last = out.catch(() => undefined);
+      return out as ReturnType<D1Like["batch"]>;
     },
   };
   return { api, db, rows: (sql: string, ...p: unknown[]) => db.prepare(sql).all(...(p as never[])) as Record<string, unknown>[], batches: () => batches };

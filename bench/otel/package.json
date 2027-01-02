@@ -1,0 +1,12 @@
+{
+  "name": "genclass-bench-otel",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The OpenTelemetry Node SDK's OTLP exporters (JSON and protobuf) into GenClass's collector: what is kept. Not a workspace: its own lockfile, so the repository's lockfile never carries OpenTelemetry.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/sdk-node": "0.302.0"
+  }
+}

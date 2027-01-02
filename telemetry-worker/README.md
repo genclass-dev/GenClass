@@ -712,7 +712,8 @@ In this order:
 1. PRIVACY.md "Accounts on genclass.dev" says so; the site's `/privacy` should say the same before its links carry
    the two values.
 2. `npx --yes wrangler@4 d1 migrations apply genclass-dashboard --remote` (migration 0041; it only adds two nullable
-   columns). 0033 to 0040 are left for `feat/platform-parity` (#348), as 0023 is for `feat/partner-api`.
+   columns). 0035 to 0040 are unused (the platform's migrations are 0053 to 0062), and 0023 is left for
+   `feat/partner-api`.
 3. `npx --yes wrangler@4 deploy` (the collector), then the site.
 
 Without the migration nothing breaks: the write fails quietly, the account is made and no source is kept.
@@ -1415,7 +1416,8 @@ runtime and model versions, the time and a link to the app's dashboard. Never pa
 the envelope endpoint of the DSN, PostHog a `genclass detection` capture (no person profiles), Datadog a log through
 `http-intake.logs.<site>/api/v2/logs`, Slack and Discord one message, a webhook a JSON POST with
 `x-genclass-signature: t=<unix>,v1=<hex HMAC-SHA256 of "t.body">`. The same diagnosis on the same route is sent once
-per UTC hour, at most 60 records per app per hour (test records included) and 20 per batch. It all runs in
+per UTC hour, at most 60 records per app per hour (test records included; the platform's alerts have hourly shares of
+their own, `ALERTS_HOURLY`) and 20 per batch. It all runs in
 `waitUntil`; a failure is written to the destination's `last_error` and the collector still answers 202. Settings are
 encrypted with `INTEGRATIONS_KEY` (AES-GCM, the app id and kind as additional data); without that secret nothing can be
 saved or sent.
@@ -1906,9 +1908,10 @@ What happens to what the SDK sends (`src/sentry.ts`, `collector.ts` `sentryInges
 - **Read:** `event` items that carry an exception or a message: an error nothing caught (on the main thread or in
   another one), `capture_exception`, `capture_message`, and a logged error where the SDK sends it as an event
   (sentry-python 3 does that only with `LoggingIntegration(event_level=logging.ERROR)`; version 2 did by default).
-  Everything else in an envelope is skipped without being parsed: transactions and spans, sessions, replays,
-  profiles, attachments, logs (sentry-python 3's `log` items too), check-ins, client reports. The SDK still gets
-  its 200.
+  These go to the `errors` table described here (rule 14). The platform (rule 15, [Platform](#platform)) also reads
+  events, transactions and spans, sessions, logs, metrics and check-ins from the same envelope through
+  `src/platform/sentry-items.ts`, as `src/platform/model.ts` cuts them down; replays, profiles, attachments and
+  client reports are skipped. The SDK still gets its 200.
 - **Kept, per error:** the exception's type (the last of a chain of causes), its message (200 characters), the place
   (the app's own innermost frame, `function (file)`; for a message, its text before values were filled in), at most
   30 frames (function, file, line, whether the SDK marked it as the app's own), the level, whether it was caught, and
@@ -2013,6 +2016,66 @@ package installed (Brotli bodies were checked with Node's encoder), an SDK for a
 An independent review before the merge found the first version's patterns slow on long text and its scrubbing
 missing common forms (Windows paths as Python quotes them, home directories off the root, hosts without a scheme);
 `test/sentry.test.ts` now holds each of those cases, a time bound, and the check that scrubbing twice changes nothing.
+
+## The platform: errors, traces, logs and monitoring
+
+`src/platform/` (AGENTS.md rule 15; PRIVACY.md "Errors, traces, logs and monitoring"). `model.ts` is the one place
+that decides what is kept of a record; every way in goes through it before a store sees anything.
+
+**Ingest routes.** genclass.dev sends only `/api/*` (and the page paths in `wrangler.toml`) to this worker, so the
+addresses an app uses there are the ones under `/api/`.
+
+| route | what | code |
+|---|---|---|
+| `POST /api/v1/ingest` (also `/v1/ingest`) | `genclass-ingest/1`: the runtime's monitor chunk, `@genclass/node`, the Python package | `ingest.ts` `INGEST_PATH` |
+| `POST /api/v1/otlp/v1/traces`, `/logs`, `/metrics` (also at the root, under `/api/`, `/otlp/` and `/api/otlp/`) | OTLP over HTTP, protobuf or JSON; `OTEL_EXPORTER_OTLP_ENDPOINT=https://genclass.dev/api/v1/otlp` | `ingest.ts` `OTLP_PATH`, `otlp.ts` |
+| `POST /api/<number>/envelope/` and `/store/` | a Sentry SDK whose DSN names the app's project key; also passed on unchanged to the app's own Sentry when its owner saved a DSN | `collector.ts` `sentryIngest`, `sentry-items.ts`, `upstream.ts`, `sentry-tee.ts` |
+
+The formats and what is kept: `docs/platform/PROTOCOL.md`. The reads (the account, a private link, the `genclass`
+command from `CLI_PLATFORM_FROM`, CI with the app's secret key): `docs/platform/API.md` and `api.ts`. The
+dashboard's views of it all: `ui.ts`. Alerts: `alerts.ts`.
+
+**Migrations** (apply them in order with `wrangler d1 migrations apply`, as above):
+
+| migration | tables | written by |
+|---|---|---|
+| `0053_issues.sql` | `issues`, `issue_counts`, `issue_events`, `issue_overflow` | `issues.ts` |
+| `0054_traces.sql` | `traces`, `trace_parts`, `trace_links`, `trace_hours` | `traces.ts` |
+| `0055_logs_metrics.sql` | `logs`, `log_quota`, `metric_points`, `metric_buckets`, `metric_series`, `metric_usage` | `logs.ts`, `metrics.ts` |
+| `0056_monitors_releases.sql` | `monitors`, `monitor_runs`, `releases`, `release_sessions`, `release_hours` | `monitors.ts`, `releases.ts` |
+| `0057_sourcemaps.sql` | `sourcemaps` (the maps themselves are in R2 under `sourcemaps/<token>/`) | `sourcemaps.ts` |
+| `0058_perf.sql` | `perf_hist`, `perf_causes`, `perf_releases`, `perf_keys` | `perf.ts` |
+| `0059_platform_settings.sql` | `platform_settings`: the app's Sentry DSN, sealed with `INTEGRATIONS_KEY`, and the one-time copy of `errors` | `upstream.ts` |
+| `0060_platform_alerts.sql` | `platform_alerts`: each alert's quiet period | `alerts.ts` |
+| `0061_session_state.sql` | `session_state`: a Sentry session id's digest, 3 days | `releases.ts` |
+| `0062_platform_usage.sql` | `platform_usage`: what each app wrote today (a day and five numbers), 3 days | `usage.ts` |
+
+**Crons** (`wrangler.toml` `crons`, `src/index.ts`):
+
+- Every minute (`* * * * *`, `lifecycle.ts` `MONITOR_CRON`): `platformMinute` checks jobs whose check-in is late,
+  runs that never ended and uptime checks that are due (`monitors.ts` `sweepMonitors`), then `alerts.ts`
+  `monitorAlerts` sends what changed.
+- Every hour (`7 * * * *`, with `reportSweep`): `platformSweeps` deletes traces, log lines, metric points and unused
+  source maps past their retention. Each of these sweeps deletes at most a fixed number of rows per call across every
+  app (`SWEEP_ROUNDS` calls per run), so one daily run could fall behind what apps may write; 25 runs a day can delete
+  12.5 million log lines and 5 million traces and metric point rows. `wrangler.selfhost.toml` has this trigger too; a
+  collector whose `crons` list drops it runs them daily only, at most 500,000 log lines and 200,000 traces and metric
+  point rows a day.
+- Daily (`17 3 * * *`, with the rest of the daily work): `platformRetention` deletes each store's rows past their
+  retention (`lifecycle.ts` `KEEP_DAYS`), `platformSweeps` included, and `alerts.ts` `dailyAlerts` sends the
+  page-speed and request-time regressions, then deletes `platform_alerts` rows past their quiet periods (a job's or an
+  uptime check's 30 days after its last change; its recovery is still told once when it comes later). Every task of
+  the daily run goes to its end; the run fails afterwards when one of them failed.
+
+Deleting an app runs `lifecycle.ts` `forgetPlatform`: every store's rows, its source maps, its settings row and its
+alert rows.
+
+**On this machine.** `node telemetry-worker/scripts/local-collector.mjs [--port 8787] [--name "My app"]` serves the
+worker's own code (bundled with esbuild, as Wrangler bundles it) on 127.0.0.1, with `node:sqlite` in place of D1
+(every migration applied in order) and memory in place of R2. It creates one app and prints one JSON line with its
+port, origin, project key, secret, dashboard address and Sentry DSN; nothing leaves the machine and nothing is kept
+after it exits. The benches (`bench/sentry/`, `bench/otel/`) and the SDKs' end-to-end runs use it; as a module,
+`startLocalCollector()` also gives `sql()`, the R2 stand-in's objects and `tick(cron)` to run the scheduled handler.
 
 ## Reports by email
 
@@ -2321,6 +2384,11 @@ npx --yes wrangler@4 d1 execute genclass-dashboard --remote --command "
   DELETE FROM event_batches WHERE token = '$T';
   DELETE FROM projects WHERE token = '$T';"
 ```
+
+What the platform keeps for the app (migrations 0053 to 0062: issues, traces, logs, metrics, monitors, releases, page
+speed, settings) goes with the next daily run, which deletes it for every key that is no project's any more
+(`src/platform/lifecycle.ts` forgetOrphans); its uptime checks stop then too, so when they must stop at once, delete the
+app from its page instead, or run `DELETE FROM monitors WHERE token = '$T'` with the rest.
 
 The dashboard link then returns 404 and later batches with that token are stored in R2 only (the in-memory token cache
 may keep aggregating for up to 5 minutes). Raw R2 objects under `events/` expire after 90 days; an app whose plan

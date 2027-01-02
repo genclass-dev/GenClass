@@ -67,6 +67,10 @@ UNSUBSCRIBE_NOTIFY = "mehar@genclass.dev"
 # where mail to karan@ goes on to once its routing rule names this worker, and FOUNDER_ADDRESS, the company's postal
 # address, in the emails' last lines. Both have been set since 2026-12-26.
 FOUNDER_EMAILS_FROM = "2026-12-26T05:00:00Z"
+# `genclass issues`, `traces`, `logs` and the rest (src/cli.ts platformFrom): only for terminals approved from this time
+# on, when the approval page listed them. Set it after the deploy that puts that page live, to a UTC time
+# not before it (2027-01-05T14:00:00Z), and deploy again (docs/platform/ROLLOUT.md step 6). Empty: no terminal reads them.
+CLI_PLATFORM_FROM = ""
 # GenClass on GenClass (src/self.ts): the key of GenClass's own app, "GenClass" in the owner's account. With it set,
 # genclass.dev's dashboard and account pages load the runtime (heal mode, visual fixes, Live Watch) and report to that
 # app; the sign-in and billing pages and every private link stay as they are. Public, like every app key. Not in
@@ -163,6 +167,13 @@ name = "SESSION_LIMIT"
 namespace_id = "4803"
 simple = { limit = 30, period = 60 }
 
+# The platform's intake (src/platform/ingest.ts): requests that carry errors, 600 per 60 s per app and client IP (a hash
+# of both is the key; a server farm behind one address sends one every few seconds per process); past it a request's errors are dropped and counted as dropped, the rest of it is kept.
+[[ratelimits]]
+name = "ERROR_LIMIT"
+namespace_id = "4804"
+simple = { limit = 600, period = 60 }
+
 # Sign-up, sign-in (passwords too) and the CLI's device flow: 20 per 60 s per client IP and route (the key is a hash of
 # the route and the IP; the IP is never stored). Wrong passwords also slow down per account (src/password.ts). The public
 # Cyber Safe check (src/cyber.ts) has the same budget per client IP.
@@ -197,8 +208,10 @@ service = "genclass-site"
 # stories of new ones (src/watch-heat.ts). Without it an owed review waits for the daily run, which deletes at most
 # about 500 recordings.
 # "7 * * * *": GenClass reports by email that are due, and P0 alerts (src/report-sweep.ts REPORT_CRON).
+# "* * * * *": jobs whose check-in is late and uptime checks that are due, and their alerts (src/platform/lifecycle.ts
+# MONITOR_CRON): at most 20 uptime requests and 3 D1 round trips a run.
 [triggers]
-crons = ["17 3 * * *", "*/20 * * * *", "7 * * * *"]
+crons = ["17 3 * * *", "*/20 * * * *", "7 * * * *", "* * * * *"]
 
 # GenClass reports and alerts by email (src/report.ts), through Cloudflare Email Sending. genclass.dev is onboarded
 # for sending (wrangler email sending list); the binding may send only from the two addresses below. Without it (a

@@ -219,6 +219,8 @@ export interface WatchContext {
 export interface WatchController {
   /** The recording's id, or null before it started (or when it will not). */
   readonly id: string | null;
+  /** Milliseconds into the recording now (0 before it started): the monitor's errors say where they happened in it. */
+  at?(): number;
   /** Stop recording. `forget`: also remove the tab's recording entry (the visitor withdrew consent). */
   stop(forget: boolean): void;
 }
@@ -2380,6 +2382,7 @@ export function record(rt: RuntimeImpl, ctx: WatchContext): WatchController {
     get id() {
       return id;
     },
+    at,
     stop(forget: boolean) {
       forgot = forget;
       if (!stopped) {

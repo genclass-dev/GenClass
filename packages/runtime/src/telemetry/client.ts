@@ -161,6 +161,8 @@ export class TelemetryClient implements TelemetryStatus {
    * `interactions` event here, so it goes out in the same flush (src/analytics/index.ts).
    */
   pre?: (reason: string) => void;
+  /** Stops the monitor and drops what it holds (src/monitor/start.ts), for diagnostics turned off while the page runs. */
+  endMonitor?: (why: string) => void;
   private readonly c = {
     decisions: 0,
     acted: 0,

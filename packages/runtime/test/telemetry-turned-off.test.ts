@@ -9,6 +9,8 @@ import { GenClass } from "../src/index.js";
 import type { RuntimeImpl } from "../src/runtime.js";
 import type { TelemetryClient } from "../src/telemetry/client.js";
 import type { InitOptions } from "../src/types.js";
+import * as monitorChunk from "../src/monitor/index.js";
+import { monitorRegistry } from "../src/monitor/start.js";
 import { STORE_KEY } from "../src/watch/index.js";
 import { watchRegistry } from "../src/watch/start.js";
 import { FakeClock, ScriptedDecider } from "./helpers.js";
@@ -47,6 +49,7 @@ beforeEach(() => {
 afterEach(() => {
   GenClass.destroy();
   watchRegistry.senders = undefined;
+  monitorRegistry.loader = undefined;
   document.body.innerHTML = "";
   window.localStorage.clear();
   window.sessionStorage.clear();
@@ -109,6 +112,40 @@ describe("GenClass.init({ telemetry: false }) while GenClass runs (TELEMETRY.md,
     expect(rt.analytics?.start()).toBe(false);
     expect(rt.analytics?.reason).toBe("telemetry-off");
     expect(sent).toEqual([]);
+  });
+
+  it("the monitor stops with it: what it held is dropped, no error, page speed or session is sent after", async () => {
+    let load = () => {};
+    // turned off before its code has loaded, and after
+    for (const loaded of [false, true]) {
+      const ready = new Promise<monitorChunk.MonitorChunk>((r) => (load = () => r(monitorChunk as never)));
+      monitorRegistry.loader = () => ready;
+      const urls: string[] = [];
+      const { clock, rt } = start({ monitor: true, telemetry: { transport: { send: (url: string) => (urls.push(url), Promise.resolve()) } } });
+      if (loaded) load();
+      await settle();
+      expect(rt.monitor).toEqual({ enabled: true });
+      const own = rt.reportError;
+      rt.reportError(new Error("held"));
+      GenClass.init({ telemetry: false });
+      expect(rt.monitor).toEqual({ enabled: false, reason: "telemetry-off" });
+      expect(rt.reportError).not.toBe(own);
+      load();
+      await settle();
+      rt.reportError(new Error("later"));
+      window.dispatchEvent(new ErrorEvent("error", { error: new Error("thrown"), message: "thrown" }));
+      await clock.advance(120_000);
+      window.dispatchEvent(new Event("pagehide"));
+      GenClass.destroy();
+      await settle();
+      expect(urls).toEqual([]);
+    }
+  });
+
+  it("a monitor that is off for another reason keeps its reason", () => {
+    const { rt } = start();
+    GenClass.init({ telemetry: false });
+    expect(rt.monitor).toEqual({ enabled: false, reason: "option" });
   });
 
   describe("Live Watch", () => {

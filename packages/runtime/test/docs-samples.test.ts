@@ -64,7 +64,12 @@ declare function startSync(): void;
 declare function onlineUsers(): number;
 declare function showReloadBanner(): void;
 declare const express: { json(o?: { type?: string }): unknown };
-declare const app: { post(path: string, parse: unknown, answer: (req: any, res: any) => void): void };
+declare const app: { post(path: string, parse: unknown, answer: (req: any, res: any) => void): void; use(onError: (err: unknown, req: any, res: any, next: (err?: unknown) => void) => void): void };
+declare const order: Item, cart: Cart;
+declare function chargeCard(order: Item): Promise<void>;
+declare function priceCart(cart: Cart): Promise<number>;
+declare function exportAll(): Promise<void>;
+declare const Sentry: { init(o: { dsn: string }): void };
 declare const reducer: (s: { cart: Cart } | undefined, a: { type: string }) => { cart: Cart };
 
 interface ImportMeta { env: { DEV: boolean; PROD: boolean }; dev: boolean }
@@ -74,6 +79,7 @@ declare module "next" {
   interface NextConfig { env?: Record<string, string | undefined> }
   interface Metadata { title?: string; other?: Record<string, string> }
 }
+declare module "pg" { const pg: { Pool: new () => { query(sql: string): Promise<unknown> } }; export default pg }
 declare module "@angular/core" { function isDevMode(): boolean }
 declare module "@reduxjs/toolkit" {
   import type { Reducer, Store, StoreEnhancer } from "redux";
@@ -92,11 +98,13 @@ const fileOf = new Map<Block, string>();
 /** Where the source of each entry of our packages can be: "@genclass/runtime/react" is src/adapters/react.ts. */
 function sourcePaths(): Record<string, string[]> {
   const out: Record<string, string[]> = {};
-  for (const dir of ["runtime", "playwright", "nuxt", "astro"]) {
-    const pkg = JSON.parse(readFileSync(join(ROOT, "packages", dir, "package.json"), "utf8")) as { name: string; exports: Record<string, string | { types?: string }> };
+  // node first: where two packages export a type of the same name, the pages of docs/runtime mean the runtime's
+  for (const dir of ["node", "runtime", "playwright", "nuxt", "astro"]) {
+    const pkg = JSON.parse(readFileSync(join(ROOT, "packages", dir, "package.json"), "utf8")) as { name: string; exports: Record<string, string | { types?: string; import?: { types?: string } }> };
     for (const [entry, to] of Object.entries(pkg.exports)) {
-      if (typeof to === "string" || !to.types) continue;
-      const src = join(ROOT, "packages", dir, to.types.replace("./dist/", "src/").replace(/\.d\.m?ts$/, ""));
+      const types = typeof to === "string" ? undefined : (to.types ?? to.import?.types);
+      if (!types) continue;
+      const src = join(ROOT, "packages", dir, types.replace("./dist/", "src/").replace(/\.d\.m?ts$/, ""));
       out[pkg.name + entry.slice(1)] = [`${src}.ts`, `${src}.tsx`, `${src}/index.ts`];
     }
   }

@@ -40,6 +40,7 @@ import { unlinkProject } from "../github/store.js";
 import { overBudget } from "../billing.js";
 import { json, readCapped } from "../http.js";
 import { routeCyber } from "../cyber.js";
+import { forgetPlatform } from "../platform/lifecycle.js";
 import { forgetRecordings } from "../watch.js";
 import { forgetMilestones } from "../milestones.js";
 import { adminGql, setRuntimeConfig, shopInfo, type Gql } from "./admin.js";
@@ -618,6 +619,8 @@ async function redactShop(env: Env, db: D1Like, shop: string): Promise<void> {
       await unlinkProject(db, p.id).catch(() => undefined);
     }
     await forgetRecordings(db, env.BUCKET, [p.token]).catch(() => undefined);
+    // errors, traces, logs, metrics, page speed, releases, jobs and source maps (src/platform/lifecycle.ts)
+    await forgetPlatform(db, env.BUCKET, [p.token]);
     forgetToken(p.token);
     await forgetExports(db, env.BUCKET, [p.token]).catch(() => undefined);
   }
@@ -660,7 +663,8 @@ const FRAMED_JS =
 /**
  * A store owner sees a Shopify app, never the tools GenClass has for people who write code (the owner, 2026-12-30):
  * prompts for a coding agent (data-agent), MCP, Closed loop, API keys, install commands, and the tour, which walks
- * through them. The theme embed is the install and Cluks says every fix the way Shopify's admin does it.
+ * through them. The theme embed is the install and Cluks says every fix the way Shopify's admin does it. The
+ * platform's views (.pf-view, src/platform/ui.ts: traces, logs, source maps, Sentry) are for developers too.
  */
 export const CODE_ONLY: readonly string[] = [
   "[data-agent]",
@@ -671,6 +675,7 @@ export const CODE_ONLY: readonly string[] = [
   "#hconnect",
   "#m-connect",
   ".hm-fixbar",
+  ".pf-view",
 ];
 /**
  * What a store has no use for inside Shopify: CODE_ONLY, the lock on the private link (it would lock the store out of

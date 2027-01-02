@@ -68,8 +68,8 @@ Outside a browser (no `window`/`document`, e.g. SSR), `GenClass.init()` returns 
 no model. Use [`createRuntime`](#headless-use-tests-ssr-simulation) for headless work.
 
 A second `GenClass.init()` returns the runtime that is already running and ignores its options, with one exception from
-the release after `1.0.0`: `telemetry: false` turns the diagnostics off from then on, and with them interaction analytics
-and Live Watch. They stay off until the next page load, or a new `GenClass.init()` after `GenClass.destroy()`.
+the release after `1.0.0`: `telemetry: false` turns the diagnostics off from then on, and with them interaction
+analytics, Live Watch and the monitor. They stay off until the next page load, or a new `GenClass.init()` after `GenClass.destroy()`.
 
 **Telemetry (privacy-relevant).** In a browser on a public host, `GenClass.init()` sends anonymous diagnostics
 (decisions, action outcomes, detections, model status and counts; no page text unless
@@ -133,6 +133,24 @@ and 12); no option, no new API. A lazy chunk (`dist/watch/index.js`, 16.3 KB gzi
 is `{ enabled, reason?, recording, start(), stop() }` (consent: `start()` once the visitor agrees, `stop()` stops and
 forgets the tab's recording). Also `data-watch="on"`, `watch=on` in the meta tag, `window.GENCLASS_CONFIG.watch`.
 
+**Monitor** (unreleased; TELEMETRY.md "Monitor", [docs/platform/PROTOCOL.md](../platform/PROTOCOL.md)). Off unless
+set: `monitor: true` (or an object) turns it on while telemetry is on with the app's `token` (or a custom
+`telemetry.endpoint`); with a custom `telemetry.transport`, that transport carries it. It sends
+`genclass-ingest/1` batches to `/v1/ingest` next to the telemetry endpoint: uncaught errors and rejections, errors
+passed to `rt.reportError` (handled), failed requests (500 or more, or no answer) as `RequestFailed`, each with its
+frames, the last 30 steps (routes, clicks and changed fields as selectors, requests as method and route, never text), the page load's
+trace id and, while Live Watch records, the recording and the offset; LCP, CLS, FCP, TTFB once per page load and INP
+per view with their causes (element, parts, the longest scripts), freezes of 200 ms or more, the heap size, React
+commits per second; spans for the page load, each route change inside the app and each failed, slow (1 s), linked or
+sampled request (a server's `Server-Timing: traceparent` links it; an app-set `traceparent` or `sentry-trace` header
+joins that trace); one session per page load (ok, errored, crashed). `monitor` may be `{ errors, vitals, requests,
+sessions, traces, release }` (each part on unless `false`; `traces` the share of page loads whose requests all become
+spans, 0 to 1, default 0.1). `release` names the build (also `data-release`, `release=` in the meta tag,
+`<meta name="genclass-release">`, `window.GENCLASS_CONFIG.release`; `monitor.release` wins). A lazy chunk
+(`dist/monitor/index.js`); the first load only keeps the first 5 errors until it loads. It adds no header and holds,
+delays or changes nothing, and nothing it reads reaches the event log, a situation or the model. Also
+`data-monitor="off"`, `monitor=off` in the meta tag, `window.GENCLASS_CONFIG.monitor`.
+
 ## Options
 
 ```ts reference
@@ -189,6 +207,10 @@ interface InitOptions {
                                                         // scroll depth, clicks, rage and dead clicks per element key; visits, sources, devices
                                                         // (0.3.0-beta.2); navigation within a page load (how each view was reached, the previous route,
                                                         // the first interaction, the end and the path); needs telemetry and the token
+  monitor?: boolean | { errors?: boolean; vitals?: boolean; requests?: boolean; sessions?: boolean; traces?: number; release?: string };
+                                                        // (unreleased) [off] true or an object turns it on while telemetry is on with the token (or a custom endpoint); a custom telemetry.transport carries its batches
+                                                        // errors, page speed, traces and sessions for the app's dashboard (TELEMETRY.md "Monitor"); traces [0.1]
+  release?: string;                                     // (unreleased) the build's name for the monitor's batches, at most 64 characters
   watch?: boolean | { maskText?: boolean; sample?: number; automation?: boolean };
                                                         // (0.3.0-beta.8) [false] Live Watch and recordings for the app's dashboard; sends page text
                                                         // (see Live Watch and recordings); needs telemetry and the token
@@ -598,6 +620,7 @@ rt.checkNow(): Promise<CheckFinding[]> // run a measured visual check pass now (
 rt.setMode(mode); rt.pause(); rt.resume(); rt.destroy()
 rt.telemetry?: { enabled; reason?; endpoint?; sessionId?; flush(): Promise<void> } // reason when off: local, option, headless, url, localStorage, gpc, sampled-out, kill-switch, disabled, ...
 rt.analytics?: { enabled; reason?; start(): boolean; stop(): void } // interaction analytics (0.3.0-beta.1); reason when off: option, telemetry-off, no-token, stopped, error
+rt.monitor?: { enabled; reason? }  // the monitor (unreleased); reason when off: option, telemetry-off, no-token, unsupported, error, rejected
 rt.watch?: { enabled; reason?; recording; start(): boolean; stop(): void } // Live Watch and recordings (0.3.0-beta.8); see Init and modes
 ```
 

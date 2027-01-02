@@ -1,22 +1,27 @@
 // `genclass remove`: the runtime CLI's remove (the import, the config file, the package), then what this command's
 // other steps wrote in the project: GenClass's entry in the agent configuration, the skill, the pull-request
-// workflow, the genclass command in package.json.
+// workflow, the Sentry DSN lines `genclass migrate sentry` added to the .env files, the genclass command in package.json.
 //
 // Invariants:
 // - Only what GenClass wrote is taken out. The agent configuration keeps every other server and key, and the
 //   file is deleted only when GenClass's entry was all it held. The skill goes only while it carries the marker (a
 //   file the person made their own stays). The workflow goes only while its text is exactly what this command writes
-//   for this project (an edited one stays, and is named). The command goes with the project's own package manager, and
+//   for this project (an edited one stays, and is named). An .env file (the app's folder's, and the folder's the
+//   command was run in, where migrate wrote) loses only the block between migrate's start and end lines, and gets back
+//   the bytes it had before (migrate.mjs planSentryRemoval); an edited block stays, and is named.
+//   The command goes with the project's own package manager, and
 //   a "genclass" script or version the person wrote stays (repo.mjs planRemoval).
 // - Shown before it is done. --yes does it, a terminal is asked once, --dry-run writes nothing, and without a
-//   terminal and without --yes nothing is written.
+//   terminal and without --yes nothing is written. After the yes the files are read again: what someone changed while
+//   the question waited stays, and only what was shown is done.
 // - Nothing in the account is touched: the app and what it found stay there.
 
 import { readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { c, interactive, out } from "../../runtime/bin/lib/ui.mjs";
 import { SKILL_MARK, SKILL_PATH, workflowFor } from "./actions.mjs";
 import { gitInfo } from "./git.mjs";
+import { planSentryRemoval } from "./migrate.mjs";
 import { asTyped, changePackages, planRemoval } from "./repo.mjs";
 import { WORKFLOW_PATH } from "./state.mjs";
 import { agree, bad, clean, good, note, spinner } from "./tui.mjs";
@@ -29,13 +34,22 @@ const read = (file) => {
     return null;
   }
 };
+/** Whether `p` is a folder below `root` (not `root` itself). */
+const inside = (root, p) => {
+  const r = relative(root, p);
+  return !!r && r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r);
+};
 
 /**
  * What this command's steps left in the project, as changes to make and files to keep.
  * @param {string} cwd
- * @param {{ runGit?: (args: string[], cwd: string) => string | null, keepPackage?: boolean }} [deps] keepPackage: the
- *   command's package and script stay (remove --no-install, --keep-package)
- * @returns {{ changes: { file: string, path: string, kind: "delete" | "modify", after?: string, command?: [string, string[]], what: string }[], kept: { file: string, why: string }[] }}
+ * @param {{ runGit?: (args: string[], cwd: string) => string | null, here?: string, keepPackage?: boolean }} [deps] `here`: the folder the
+ *   command was run in, when it is inside `cwd` (the app's folder, found by walking up): `migrate sentry` wrote to the
+ *   .env files of the folder it was run in, which can be one without a package.json under the app's (a Python
+ *   service in a JavaScript monorepo), so that folder's are looked at too.
+ *   `keepPackage`: the command's package and script stay (remove --no-install, --keep-package)
+ * @returns {{ changes: { file: string, path: string, kind: "delete" | "modify", after?: string, encoding?: "latin1", command?: [string, string[]], what: string, sentry?: true }[], kept: { file: string, why: string }[] }}
+ *   `sentry`: an .env file's block from `genclass migrate sentry`.
  */
 export function planLeftovers(cwd, deps = {}) {
   const changes = [];
@@ -89,7 +103,18 @@ export function planLeftovers(cwd, deps = {}) {
       else if (/genclass-playwright-run|@genclass\/playwright/.test(text)) kept.push({ file, why: "it was edited since this command wrote it; delete it by hand if you no longer want it" });
     }
   }
-  // 5. the command itself: its script, then its dev dependency with the package manager. Last, because this may be the
+  // 5. the Sentry DSN lines `genclass migrate sentry` appended to the .env files, the rest of each file as it was: in
+  // the app's folder, and in the folder the command was run in when that is another one inside it
+  const dirs = [resolve(cwd)];
+  if (deps.here && inside(dirs[0], resolve(deps.here))) dirs.push(resolve(deps.here));
+  for (const dir of dirs) {
+    const label = (f) => relative(cwd, join(dir, f)).split(sep).join("/") || f;
+    const sentry = planSentryRemoval(dir);
+    changes.push(...sentry.changes.map((ch) => ({ ...ch, file: label(ch.file), sentry: true })));
+    kept.push(...sentry.kept.map((k) => ({ ...k, file: label(k.file) })));
+  }
+
+  // 6. the command itself: its script, then its dev dependency with the package manager. Last, because this may be the
   // copy that is running
   if (!deps.keepPackage) {
     const own = planRemoval(cwd);
@@ -141,7 +166,8 @@ export async function remove(args, deps = {}) {
   const o = flags(args);
   // from a folder inside the app, the app's own folder (the runtime's remove walks up the same way)
   const { projectDir } = await import("../../runtime/bin/lib/init.mjs");
-  const plan = planLeftovers(projectDir({ cwd: args.some((a) => a === "--cwd" || a.startsWith("--cwd=")) ? o.cwd : undefined }), { ...deps, keepPackage: o.keepPackage });
+  const planNow = () => planLeftovers(projectDir({ cwd: args.some((a) => a === "--cwd" || a.startsWith("--cwd=")) ? o.cwd : undefined }), { ...deps, here: o.cwd, keepPackage: o.keepPackage });
+  const plan = planNow();
   if (!plan.changes.length && !plan.kept.length) return 0;
   out(`  ${c.bold("Also set up by this command")}`);
   for (const ch of plan.changes) out(`    ${ch.kind === "delete" ? c.red("delete") : c.yellow("edit  ")}  ${c.bold(ch.file)}  ${c.gray(ch.what)}`);
@@ -153,6 +179,7 @@ export async function remove(args, deps = {}) {
     out();
     return 0;
   }
+  let now = plan;
   if (!o.yes) {
     if (!interactive()) {
       out(`  Not a terminal, so these were left. Re-run with ${c.bold("--yes")}.`);
@@ -164,16 +191,27 @@ export async function remove(args, deps = {}) {
       out();
       return 0;
     }
+    now = planNow();
   }
   let failed = false;
   const done = [];
-  for (const ch of plan.changes) {
+  let sentryDone = false;
+  for (const shown of plan.changes) {
+    const ch = now.changes.find((x) => x.path === shown.path && x.kind === shown.kind);
+    if (!ch) {
+      // gone by itself, or changed into something else than what was shown
+      if (now.changes.some((x) => x.path === shown.path) || now.kept.some((k) => k.file === shown.file)) {
+        failed = true;
+        bad(`${shown.file} changed while this waited, so it was left as it is. Run this again.`);
+      }
+      continue;
+    }
     try {
       if (ch.kind === "delete") {
         // one folder is removed whole: GenClass's own, by its exact name in the project's folder
         rmSync(ch.path, ch.file === ".genclass/" ? { recursive: true } : {});
         prune(dirname(ch.path), o.cwd);
-      } else if (ch.after !== undefined) writeFileSync(ch.path, ch.after);
+      } else if (ch.after !== undefined) writeFileSync(ch.path, ch.after, ch.encoding ?? "utf8");
       if (ch.command) {
         const sp = spinner("Taking the genclass command out of this project");
         const r = await changePackages(ch.command, dirname(ch.path), deps.install);
@@ -186,6 +224,7 @@ export async function remove(args, deps = {}) {
         }
       }
       done.push(ch.file);
+      if (ch.sentry) sentryDone = true;
     } catch (e) {
       failed = true;
       bad(`Could not ${ch.kind === "delete" ? "delete" : "edit"} ${ch.file}: ${e?.message ?? e}`);
@@ -193,6 +232,8 @@ export async function remove(args, deps = {}) {
   }
   if (done.length) good(`Removed. ${c.gray(`(${done.join(", ")})`)}`);
   if (done.some((f) => f.endsWith(WORKFLOW_PATH))) note("If the workflow file was committed, commit its removal too.");
+  // migrate sentry asked for the same values where the host or CI sets them: this command cannot change those
+  if (sentryDone) note("Your SDK reads Sentry's DSN from these files again. Where your host or CI sets it, set it back to Sentry's there too.");
   note("Your app stays in your account with what it found. Nothing there was changed.");
   out();
   return failed ? 1 : 0;

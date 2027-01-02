@@ -41,6 +41,8 @@
 //   60 hours apart, then none until an app sends data or another setup step is taken (setupOnly, setupReminderDue).
 //   The same email every day to someone who has not set up is what inboxes learn to file as spam, and that costs the
 //   accounts with real reports their inbox too (2026-12-11).
+// - The platform's alert engine (src/platform/alerts.ts) sends its alerts through the same path (alertReport,
+//   sendReport) under the same limits, with rule ids of its own ("platform:...").
 // - The sweep never throws into the cron: each account's report runs in its own try/catch. Without the EMAIL binding
 //   or the database nothing is sent (a self-hosted collector).
 
@@ -1167,6 +1169,35 @@ export async function buildReport(env: Env, a: AccountRow, o: BuildOptions): Pro
     }
   }
   return { report, stats: apps.map((x) => ({ app: x.app, stats: x.stats })) };
+}
+
+/**
+ * An alert email from items another part of the collector wrote (src/platform/alerts.ts): kind "alert", those P0
+ * items and the account's own links, nothing else read. The caller has checked rule 13: the items say only what the
+ * app's dashboard shows, the account wants alerts, and each (app, rule) is claimed for the day. Null without an email.
+ */
+export async function alertReport(env: Env, a: AccountRow, items: Item[], now: Date): Promise<Report | null> {
+  if (!a.email || !items.length) return null;
+  return {
+    kind: "alert",
+    every: everyOf(a.report_every),
+    generated: now.toISOString(),
+    account: { id: a.id, email: a.email, verified: !!a.email_verified },
+    apps: [],
+    items,
+    summary: null,
+    actionsHidden: 0,
+    problemsHidden: [],
+    promptsHidden: 0,
+    suggestions: [],
+    suggestionsHidden: 0,
+    designs: [],
+    designsHidden: 0,
+    showcase: [],
+    upgrade: null,
+    links: await emailLinks(env, a.id, originOf(env)),
+    promptLinks: {},
+  };
 }
 
 /**

@@ -26,6 +26,12 @@
 //   GET  /api/cli/watch/story?id=<app>&rec=<rec>     one visit as a story (`genclass recording <id>`)
 //   GET  /api/cli/watch/heat?id=<app>&days&route&dev the heatmap: clicks, paint timings, findings (`genclass heatmap`)
 //
+//   For a terminal approved from CLI_PLATFORM_FROM on (the approval page's line about errors, traces and monitors):
+//   GET|POST|DELETE /api/cli/platform/<resource>?app=<id>  the platform's resources (src/platform/api.ts): overview,
+//                                       issues, traces, page speed, logs, metrics, monitors, releases, source maps;
+//                                       an issue's status, uptime checks, removing a monitor, deploy marks and source
+//                                       maps for the app's owner; never the app's Sentry DSN (the browser's setting)
+//
 // Invariants:
 // - Since plans.json version 10 (2026-12-04) every plan has the command (entitlement `cli`), Free too. Before it, and
 //   for a plan file without the key: the genclass command is Pro's (the owner's call, 2026-11-13), its setup is not (2026-11-24: people set their app
@@ -54,6 +60,8 @@
 // - The recordings' routes have their own date (CLI_WATCH_FROM) and run the dashboard's own code (src/watch.ts
 //   watchApi, with the app's plan). A terminal reads a visit as a story (sentences and click positions) and the
 //   heatmap's numbers; it never gets a recording's chunks (the copy of the page), the live socket, or a delete.
+// - The platform's routes have their own date (CLI_PLATFORM_FROM) and run the browser route's own code
+//   (src/platform/api.ts cliPlatform: the same app check, plan rules and limits).
 // - What a terminal never does, whatever it was approved for: change how the account signs in, pay or change the
 //   plan, remove a member, turn a link's lock on or off, link a GitHub repository, or delete an app or the account.
 // - /api/cli/suggest stores nothing of what it is sent or answers (src/suggest.ts), and neither does /api/cli/ask
@@ -79,6 +87,7 @@ import { activeOwners, createInvite, isTeamError, membershipsOf, teamOf } from "
 import { ONBOARD_BODY_MAX, readReport, saveReport } from "./onboard.js";
 import { installsOfAccount } from "./installs.js";
 import { REC_RE, watchApi } from "./watch.js";
+import { cliPlatform } from "./platform/api.js";
 
 /** A repository's full name as GitHub writes one. */
 const FULL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
@@ -169,7 +178,7 @@ async function cliJson(c: C, a: Auth): Promise<{ paid: true; via: "plan" | "team
  * The routes that are Pro's for a CLI session: all but the overview, the account and the GitHub App's state, which
  * the setup's GitHub App step reads (the setup needs no Pro; the owner's call, 2026-11-24).
  */
-const PRO_ROUTE_RE = /^\/api\/cli\/(?:suggest|app|team\/invite|connections(?:\/[a-z]+(?:\/test)?)?|events|funnels|link|ask|watch(?:\/heat|\/story)?)$/;
+const PRO_ROUTE_RE = /^\/api\/cli\/(?:suggest|app|team\/invite|connections(?:\/[a-z]+(?:\/test)?)?|events|funnels|link|ask|watch(?:\/heat|\/story)?|platform\/.+)$/;
 
 async function overview(c: C): Promise<Response> {
   const a = await authenticate(c);
@@ -550,6 +559,34 @@ async function watch(c: C, sub: "" | "/heat" | "/story"): Promise<Response> {
 }
 
 /**
+ * CLI sessions created from this time on were approved on a page that lists the platform's reads and changes (the
+ * scope list's line about errors, traces and monitors in src/account-pages.ts). A setting (CLI_PLATFORM_FROM in
+ * wrangler.toml), because it can only be known once that page is live: deploy it first, then set a time that is not
+ * before that deploy (docs/platform/ROLLOUT.md). null while it is not set or is not a UTC time written in full: no terminal
+ * gets in (Date.parse alone reads "1" as 2001, and a time without its Z in the server's own zone).
+ */
+export function platformFrom(env: Pick<Env, "CLI_PLATFORM_FROM">): string | null {
+  const s = (env.CLI_PLATFORM_FROM ?? "").trim();
+  const t = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?Z$/.test(s) ? Date.parse(s) : NaN;
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+/**
+ * /api/cli/platform/<sub>?app=<id>: the platform's resources for a terminal (src/platform/api.ts cliPlatform runs the
+ * browser route's code with the app's plan). The command's own session only, approved from CLI_PLATFORM_FROM on.
+ */
+async function platform(c: C, sub: string): Promise<Response> {
+  const a = await authenticate(c);
+  if (!a) return fail(401, "not signed in");
+  if (a.via !== "bearer") return fail(403, "this is for the genclass command");
+  const from = platformFrom(c.env);
+  if (!from) return fail(403, "errors, traces and monitors are not open to the genclass command yet; the app's dashboard shows them");
+  const s = await c.db.prepare("SELECT created FROM auth_sessions WHERE id = ?").bind(a.sessionId).first<{ created: string }>();
+  if (!s || s.created < from) return json(403, { ok: false, error: "this sign-in was approved before the command could show errors, traces and monitors; sign in again: genclass login", reauth: true });
+  return cliPlatform(c, a, sub);
+}
+
+/**
  * POST /api/cli/onboard: where `npx genclass onboard` stands (src/onboard.ts), for Get started to show while it runs.
  * The command's own session only (a browser cannot write a run), and open without Pro: the setup is free.
  */
@@ -607,5 +644,6 @@ export async function routeCli(request: Request, url: URL, path: string, env: En
   if (path === "/api/cli/watch") return get ? watch(c, "") : method();
   if (path === "/api/cli/watch/heat") return get ? watch(c, "/heat") : method();
   if (path === "/api/cli/watch/story") return get ? watch(c, "/story") : method();
+  if (path.startsWith("/api/cli/platform/")) return platform(c, path.slice("/api/cli/platform/".length));
   return fail(404, "not found");
 }

@@ -132,6 +132,7 @@ const SINK_ENTRIES = {
 // The interaction analytics chunk (dist/analytics/index.js, docs/runtime/ANALYTICS.md) is kept out the same way. The
 // situation code (src/situation/index.ts) too, also for the tag's createRuntime(), which the ESM one has inside. And the
 // text model's code (dist/text-model.js) and the flow expectations (dist/learn/flows.js): few pages turn them on.
+// Live Watch's recorder and the monitor (dist/monitor/index.js, TELEMETRY.md "Monitor") are kept out too.
 const visualExternal = {
   name: "genclass-visual-external",
   setup(build: {
@@ -139,7 +140,7 @@ const visualExternal = {
     onLoad(o: { filter: RegExp; namespace: string }, cb: () => { contents: string }): void;
   }) {
     build.onResolve({ filter: /^\.\/index\.js$/ }, (args) => {
-      for (const dir of ["visual", "analytics", "watch", "reflex"]) if (args.importer.endsWith(`${sep}${dir}${sep}start.ts`)) return { path: `./${dir}/index.js`, external: true };
+      for (const dir of ["visual", "analytics", "watch", "monitor", "reflex"]) if (args.importer.endsWith(`${sep}${dir}${sep}start.ts`)) return { path: `./${dir}/index.js`, external: true };
       return undefined;
     });
     build.onResolve({ filter: /^\.\/situation\/index\.js$/ }, (args) => (args.kind === "dynamic-import" ? { path: args.path, external: true } : { path: args.path, namespace: "genclass-none" }));
@@ -189,6 +190,8 @@ export default defineConfig([
       "analytics/index": "src/analytics/index.ts",
       // Live Watch and recordings (docs/runtime/LIVE-WATCH.md): the lazy recorder, loaded only when an app turns it on
       "watch/index": "src/watch/index.ts",
+      // errors, page speed and traces (TELEMETRY.md "Monitor"): the lazy chunk, no static imports of runtime code
+      "monitor/index": "src/monitor/index.ts",
       // the coding-agent link (docs/runtime/AGENT.md): one file, no static imports of runtime code (only types), so it
       // shares no chunk with the first load; apps import it from a development-only branch. @genclass/playwright runs
       // it without a module loader: its shape is held by test/agent-file.test.ts

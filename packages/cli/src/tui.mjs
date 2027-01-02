@@ -23,6 +23,13 @@ const CSI = String.fromCharCode(155);
 const ANSI = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]|${ESC}[@-Z\\\\-_]|${CSI}[0-9;?]*[ -/]*[@-~]`, "g");
 /** C0 and C1 control characters, DEL and the two Unicode line separators. */
 const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+", "g");
+/**
+ * What nobody sees: bidi and zero-width marks, tag characters, fillers, private use, half a surrogate pair. The classes
+ * of the collector's plainText (telemetry-worker/src/names.mjs), which keeps the two joiners and the two variation
+ * selectors too: at most two in a row, for a longer run can spell text. test/actions.test.ts compares the two.
+ */
+const HIDDEN = /(?![\u200c\u200d\ufe0e\ufe0f])[\p{Default_Ignorable_Code_Point}\p{Co}\p{Cs}\ufff9-\ufffb]/gu;
+const JOINERS = /[\u200c\u200d\ufe0e\ufe0f]{3,}/g;
 /** Colour codes (SGR). */
 const COLOUR = new RegExp(`${ESC}\\[[0-9;]*m`, "g");
 
@@ -32,11 +39,15 @@ const COLOUR = new RegExp(`${ESC}\\[[0-9;]*m`, "g");
  */
 export const width = () => Math.max(60, Math.min(96, Number(process.stdout.columns) || Number(process.env.COLUMNS) || 80));
 
-/** `text` without control characters and terminal escape sequences, whitespace collapsed, at most `max` characters. */
+/** `text` without the characters nobody sees (HIDDEN): a line shown in another order than it is, words hidden in it. */
+export const seen = (text) => String(text).replace(HIDDEN, "").replace(JOINERS, "");
+
+/**
+ * `text` without control characters, terminal escape sequences and characters nobody sees, whitespace collapsed, at
+ * most `max` characters.
+ */
 export function clean(text, max = 400) {
-  const s = String(text ?? "")
-    .replace(ANSI, "")
-    .replace(CONTROL, " ")
+  const s = seen(String(text ?? "").replace(ANSI, "").replace(CONTROL, " "))
     .replace(/\s+/g, " ")
     .trim();
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
@@ -47,10 +58,16 @@ export const visible = (s) => String(s).replace(COLOUR, "").length;
 
 /** The words that follow `genclass` (or npm) in a command: its commands and their subcommands. */
 const SUBCOMMANDS = new Set(
-  "setup wrapped status suggest dashboard problems analytics events recordings recording live heatmap health report export fix ask scan audit connections agent funnels apps plan upgrade profile team login logout whoami connect init remove help version new add invite link test on off pages sources devices clicks paths stale all install uninstall latest".split(" "),
+  [
+    "setup wrapped status suggest dashboard problems analytics events recordings recording live heatmap health report export fix ask scan audit connections agent funnels apps plan upgrade profile team login logout whoami connect init remove help version new add invite link test on off pages sources devices clicks paths stale all install uninstall latest",
+    // the platform's (platform.mjs, migrate.mjs)
+    "issues issue resolve ignore reopen traces trace speed logs monitors releases sourcemaps migrate sentry upload delete",
+  ]
+    .join(" ")
+    .split(" "),
 );
 /** The options of a command that take the word after them. */
-const VALUED = /^--?(cwd|app|range|out|from|to|format|agent|name|mode|token|url|model-url|sink|variant|ort|device)$/;
+const VALUED = /^--?(cwd|app|range|out|from|to|format|agent|name|mode|token|url|model-url|sink|variant|ort|device|level|release|every)$/;
 const plainWord = (w) => w.replace(COLOUR, "");
 /** A word that ends a sentence or a clause (a URL's own last character does not). */
 const closes = (p) => /[.,;:!?)]$/.test(p) && !/^https?:\/\//.test(p);

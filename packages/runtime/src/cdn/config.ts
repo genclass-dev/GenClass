@@ -154,6 +154,13 @@ export function fromPairs(pairs: Record<string, string>): PageConfig {
         // Live Watch and recordings (docs/runtime/LIVE-WATCH.md): off by default; telemetry and the app's token
         c.watch = !isOff(lv);
         break;
+      case "monitor":
+        // errors, page speed and traces (TELEMETRY.md "Monitor"): off by default; telemetry and the app's token
+        c.monitor = !isOff(lv);
+        break;
+      case "release":
+        if (v) c.release = v.slice(0, 64);
+        break;
       case "visual":
         // measured visual checks (docs/runtime/VISUAL.md): "local" is the GenClass.init default
         c.visual = isOff(lv) ? false : lv === "local" ? "local" : lv === "fix" ? { on: true, fix: true } : true;

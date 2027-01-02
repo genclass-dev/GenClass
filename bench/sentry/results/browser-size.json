@@ -1,0 +1,38 @@
+{
+  "when": "2026-12-06T02:50:36.020Z",
+  "node": "v22.23.4",
+  "esbuild": "0.27.7",
+  "sentryBrowser": "11.23.0",
+  "sizes": {
+    "sentry-errors": {
+      "firstKB": 31.46875,
+      "monitorKB": 0,
+      "otherLaterKB": 0
+    },
+    "sentry-tracing": {
+      "firstKB": 55.833984375,
+      "monitorKB": 0,
+      "otherLaterKB": 0
+    },
+    "sentry-replay": {
+      "firstKB": 76.0048828125,
+      "monitorKB": 0,
+      "otherLaterKB": 0
+    },
+    "sentry-tracing-replay": {
+      "firstKB": 96.79296875,
+      "monitorKB": 0,
+      "otherLaterKB": 0
+    },
+    "genclass-auto": {
+      "firstKB": 109.63671875,
+      "monitorKB": 9.16015625,
+      "otherLaterKB": 168.0673828125
+    },
+    "genclass-init-monitor": {
+      "firstKB": 101.408203125,
+      "monitorKB": 9.16015625,
+      "otherLaterKB": 145.0576171875
+    }
+  }
+}

@@ -171,6 +171,9 @@ tr.rc-r:hover .rc-play-l{color:var(--ink)}
 .rc-idle[aria-pressed="true"] i::after{transform:translateX(12px)}
 .rc-skip{position:absolute;top:16px;left:50%;transform:translateX(-50%);padding:5px 10px;background:#14171D;border:1px solid #2C323D;font-size:12px;color:#AEB4C2;display:none}
 .rc-skip.on{display:block}
+.rc-miss{display:none;max-width:52ch;text-align:center;font-size:14px;color:#E9EBF1}
+.rc-player.miss .rc-miss{display:block}
+.rc-player.miss .rc-ctl{display:none}
 @media (max-width:640px){.rc-time{min-width:0}.rc-idle span{display:none}}
 `;
 
@@ -210,7 +213,7 @@ export function watchSections(): string {
 </section>
 <div class="rc-player" id="rc-player" role="dialog" aria-modal="true" aria-label="Recording">
   <div class="rc-top"><b id="rc-title">Recording</b><span id="rc-meta"></span><span class="sp"></span><button class="btn sm ghost hidden" type="button" id="rc-share">Share</button><button class="btn sm ghost hidden" type="button" id="rc-del">Delete</button><button class="rc-x" type="button" id="rc-close" aria-label="Close (Esc)">${icon("x", 14)}</button></div>
-  <div class="rc-stage" id="rc-stage"><div class="rc-skip" id="rc-skip">Skipping idle time</div></div>
+  <div class="rc-stage" id="rc-stage"><div class="rc-skip" id="rc-skip">Skipping idle time</div><p class="rc-miss" id="rc-miss" role="status"></p></div>
   <div class="rc-ctl">
     <button class="rc-pp" type="button" id="rc-play" aria-label="Pause">${play}</button>
     <span class="rc-time" id="rc-time">0:00 / 0:00</span>
@@ -2150,7 +2153,7 @@ function watchClient(): void {
   function closePlayer(): void {
     document.dispatchEvent(new (window as any).CustomEvent("gc:player-closed"));
     opened++;
-    player.classList.remove("on");
+    player.classList.remove("on", "miss");
     stage.querySelectorAll(".lw-tile").forEach((n: any) => n.remove());
     pl = null;
   }
@@ -2249,14 +2252,36 @@ function watchClient(): void {
   }, 1500);
   void list;
   // what the heatmap's client (src/heat-ui.ts, the next script) uses of this one: the same reads, the same script-free screen
-  // another view asks for one visit at a moment (ms from its start): a problem on Overview, Health or the Heatmap
-  async function playAt(rec: string, at: number, share = false): Promise<void> {
-    const j = list && !list.sample && list.recordings ? list : await getJSON(API);
-    const find = (a: any): any => a && !a.sample && (a.recordings || []).find((x: any) => x.rec === rec);
-    // older than the list goes: asked for by name
-    const r = find(j) || find(await getJSON(API + "?rec=" + encodeURIComponent(rec)));
-    if (r) await openPlayer(r, null, Number(at) || 0);
-    if (r && share) document.dispatchEvent(new (window as any).CustomEvent("gc:share", { detail: Number(at) || 0 }));
+  // another view asks for one visit at a moment (ms from its start): a problem on Overview, Health, the Heatmap or an
+  // issue (src/platform/ui.ts, which passes the list it has just read as `given`). The recording is looked up in that
+  // list and in the one this page has (the Recordings view's); one missing from both (made after they were read, or
+  // older than the list goes) is asked for by name. Still missing, the player says so instead of doing nothing.
+  // `share` opens the Share window at that moment. true when it plays.
+  async function playAt(rec: string, at: number, share = false, given?: any): Promise<boolean> {
+    const has = (j: any): any => (j && !j.sample && Array.isArray(j.recordings) ? j.recordings.find((x: any) => x && x.rec === rec) : null);
+    let r = has(given) || has(list);
+    if (!r) {
+      const fresh = await getJSON(API + "?rec=" + encodeURIComponent(rec));
+      r = has(fresh);
+      if (!r) {
+        // a sample's answer ({ sample: true }, the sample dashboard) was read too: it holds no such recording
+        missing(fresh && (fresh.sample || Array.isArray(fresh.recordings)) ? "This recording is not in Live Watch's list." : "Could not read Live Watch's list of recordings. Try again.");
+        return false;
+      }
+    }
+    await openPlayer(r, null, Number(at) || 0);
+    if (share) document.dispatchEvent(new (window as any).CustomEvent("gc:share", { detail: Number(at) || 0 }));
+    return true;
+  }
+  /** The player, open with a note in place of a recording (playAt found none to play). */
+  function missing(text: string): void {
+    closePlayer();
+    openRec = null;
+    $("rc-del").classList.add("hidden");
+    $("rc-title").textContent = "Recording";
+    $("rc-meta").textContent = "";
+    $("rc-miss").textContent = text;
+    player.classList.add("on", "miss");
   }
   /** The recording in the player and the moment to share: the nearest live fix or problem to where it stands, else there. */
   function current(): { rec: string; at: number } | null {

@@ -2175,3 +2175,48 @@ in WebKit 1 s, and one in the first second of a navigation after 10 s, if the pa
 
 **Not checked:** Safari itself and iPhones. Where WebKit says nothing before (an address that is typed, the way back), a next page
 that takes longer than 1 s can still give such a line.
+
+## 36. The browser monitor's cost (development Mac, Node 22, 2026-12-05, branch `feat/platform-parity`)
+
+Error monitoring, page speed and traces in the browser (`InitOptions.monitor`, opt-in; TELEMETRY.md "Monitor"). The
+first load keeps only the stub (`src/monitor/start.ts`: two listeners and the lazy import); the rest is a chunk loaded
+after `GenClass.init` when the app turned it on.
+
+| what | measured |
+|---|---|
+| first load, `/auto`, minified + gzip (`test/first-load-size.mjs` against main at `b09c45e2`, built the same way) | 109.640 KB, main 109.149 KB: +0.490 KB |
+| first load, main entry | 101.373 KB, main 100.906 KB: +0.467 KB |
+| the chunk as an app's bundler ships it (`bench/sentry/browser-size.mjs`: esbuild 0.27.7, minified, gzip -9) | 9.16 KB; the unminified `dist/monitor/index.js` is 12.09 KB gzip (38.3 KB raw) |
+
+Measured again over 1.0.0 on 2026-12-29 (branch `feat/platform-parity-refresh`, main at `303df8f3`, Node 22.23, the same
+Mac): `/auto` 109.659 KB, main 109.193 KB: +0.466 KB; the main entry 99.788 KB, main 99.336 KB: +0.452 KB.
+`test/bundle.test.ts` holds the first load under 109.71 KB (109.2 before the monitor) and 100.95 KB (unchanged). The
+comparison below is of 2026-12-05, before 1.0.0, and was not run again. Next to Sentry, measured the same way
+(`bench/sentry/browser-size.mjs`, `@sentry/browser` 11.23.0, the same esbuild settings): Sentry's first load is 31.47 KB
+for errors, 55.83 KB with tracing, 76.00 KB with Session Replay and 96.79 KB with both; GenClass's is 109.6 KB
+(`/auto`) and 101.4 KB (`GenClass.init({ token, monitor: true })`), with the monitor's 9.2 KB after the page starts.
+GenClass's first load is larger than any of Sentry's because it carries the whole runtime (observation, the situation
+engine, the policy gate), not only monitoring; Live Watch and the model load later, on their own conditions. Not measured yet:
+the chunk's CPU and memory on real pages, and the collector's cost per page load. This is not a detection feature:
+there is no recall or false-intervention rate to report.
+
+## 37. Server SDK overhead next to `@sentry/node` (development Mac, Node 22.23.4, 2026-12-06, branch `feat/platform-parity`)
+
+`bench/sentry/server-overhead.mjs`: the same `node:http` app with no SDK, `@sentry/node` 11.23.0 and `@genclass/node`
+0.1.0 (commit 08c7a77f), errors only and with every trace sampled, against a local sink; one request in 20 throws.
+Medians of 5 runs each; the ranges, the method and the delivered counts are in `bench/sentry/README.md` and
+`bench/sentry/results/server-overhead*.json`. The machine was not dedicated: the app with no SDK served 60,013 to
+85,909 requests a second across runs, so compare the rows of one column, not one column with another.
+
+| variant | throughput vs no SDK, unpaced, same error / distinct errors | CPU ms per 1,000 requests at 1,000 req/s, same / distinct | p99 ms at 1,000 req/s, same / distinct | RSS MB at 1,000 req/s |
+|---|---|---|---|---|
+| no SDK | 78,139 / 62,132 req/s | 110.6 / 120.9 | 0.51 / 0.51 | 71 |
+| `@sentry/node`, errors | -44.6% / -45.1% | 195.3 / 241.3 | 0.95 / 1.27 | 144 |
+| `@sentry/node`, tracing | -86.2% / -82.9% | 403.5 / 473.7 | 1.58 / 1.90 | 183 / 224 |
+| `@genclass/node`, errors | -29.6% / -18.3% | 140.4 / 140.0 | 0.66 / 0.61 | 112 |
+| `@genclass/node`, tracing | -29.5% / -23.2% | 125.0 / 183.4 | 0.84 / 0.70 | 112 |
+
+CPU per 1,000 requests at the paced rate moves a lot between runs of one variant (no SDK: 74.8 to 141.9), so of
+those gaps only the Sentry tracing rows' is a measured difference. Unpaced, `@sentry/node` with tracing delivered 86% of its spans and,
+with distinct errors, half of its errors; `@genclass/node` delivered all but what it still held when memory was read.
+This is not a detection feature: there is no recall or false-intervention rate to report.

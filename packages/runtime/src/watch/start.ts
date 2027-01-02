@@ -13,9 +13,10 @@ import { nativeSenders } from "../telemetry/transport.js";
 
 /**
  * Where the chunk comes from (the ESM build imports ./index.js; the script tag sets `loader` to fetch
- * dist/watch/index.js from its base URL, src/cdn/global.ts). `senders` replaces the page's fetch in tests.
+ * dist/watch/index.js from its base URL, src/cdn/global.ts). `senders` replaces the page's fetch in tests. `c` is the
+ * running recorder: the monitor chunk reads its id and offset there (src/monitor/index.ts), nothing else does.
  */
-export const watchRegistry: { loader?: () => Promise<WatchChunk>; senders?: ReturnType<typeof nativeSenders> } = {};
+export const watchRegistry: { loader?: () => Promise<WatchChunk>; senders?: ReturnType<typeof nativeSenders>; c?: WatchController | null } = {};
 
 /** Called by createRuntime (src/index.ts) after telemetry started. `on`: InitOptions.watch. */
 export function startWatch(rt: RuntimeImpl, on: unknown): WatchStatus {
@@ -37,7 +38,7 @@ export function startWatch(rt: RuntimeImpl, on: unknown): WatchStatus {
           (watchRegistry.loader ?? (() => import("./index.js") as Promise<WatchChunk>))().then(
             (m) =>
               void (n == gen &&
-                (c = m.startWatch(rt, t!, on, isSensitiveField, watchRegistry.senders ?? nativeSenders(), (why) => {
+                (c = watchRegistry.c = m.startWatch(rt, t!, on, isSensitiveField, watchRegistry.senders ?? nativeSenders(), (why) => {
                   if (n == gen && s.enabled) (s.enabled = false), (s.reason = why);
                 }))),
             () => ((s.enabled = false), (s.reason = "error")),
@@ -49,7 +50,7 @@ export function startWatch(rt: RuntimeImpl, on: unknown): WatchStatus {
     stop(): void {
       gen++;
       c?.stop(true);
-      c = null;
+      c = watchRegistry.c = null;
       if (s.enabled) (s.enabled = false), (s.reason = "stopped");
     },
   };

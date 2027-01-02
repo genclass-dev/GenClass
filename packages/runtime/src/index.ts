@@ -17,6 +17,8 @@ import { devHost } from "./devhost.js";
 import { startVisual } from "./visual/start.js";
 import { startAnalytics } from "./analytics/start.js";
 import { startWatch } from "./watch/start.js";
+import { startMonitor } from "./monitor/start.js";
+import type { MonitorStatus } from "./types.js";
 
 export * from "./types.js";
 export { browserClock } from "./clock.js";
@@ -142,6 +144,8 @@ function buildRuntime(options: CreateOptions, telemetryDefaultOn: boolean, code?
   rt.analytics = startAnalytics(rt, options.analytics);
   // Live Watch and recordings (docs/runtime/LIVE-WATCH.md, beta): off unless the app turns it on; telemetry and a token
   rt.watch = startWatch(rt, options.watch);
+  // errors, page speed and traces (TELEMETRY.md "Monitor"): only with monitor set, telemetry on and the app's token
+  (rt as { monitor?: MonitorStatus }).monitor = startMonitor(rt, options.monitor, options.release, options.telemetry);
   // a token with telemetry off: say so once in debug; on a local host always (a developer trying the dashboard from
   // localhost would otherwise wait for data that never comes)
   const local = rt.telemetry.reason === "local";
@@ -230,7 +234,7 @@ setProtectResolver(() => (current instanceof RuntimeImpl ? current : null));
 
 /**
  * GenClass.init({ telemetry: false }) on a running runtime (the zero-code entries start it before app code runs):
- * nothing more is sent, what was waiting is dropped, and what needs telemetry (analytics, Live Watch) stops with it.
+ * nothing more is sent, what was waiting is dropped, and what needs telemetry (analytics, Live Watch, the monitor) stops with it.
  */
 function endTelemetry(rt: RuntimeImpl): void {
   const t = rt.telemetry;
@@ -239,6 +243,7 @@ function endTelemetry(rt: RuntimeImpl): void {
   (t as TelemetryClient).stop(true);
   rt.watch?.stop();
   rt.analytics?.stop();
+  (t as TelemetryClient).endMonitor?.("telemetry-off");
   console.info("[GenClass] Diagnostics are off.");
 }
 

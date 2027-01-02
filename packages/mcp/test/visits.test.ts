@@ -259,7 +259,7 @@ describe("what a visitor's page held stays data (src/visits.ts; AGENT.md section
       expect(t.description).toContain("GENCLASS_DASHBOARD");
       expect(INSTRUCTIONS).toContain(name);
     }
-    expect(TOOLS).toHaveLength(11);
+    expect(TOOLS).toHaveLength(15);
     expect(INSTRUCTIONS.length).toBeLessThan(4096);
   });
 });

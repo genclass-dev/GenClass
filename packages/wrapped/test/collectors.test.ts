@@ -89,6 +89,8 @@ function sqlite(path: string, schema: string, rows: [string, unknown[]][]) {
 }
 
 const old = (path: string) => utimesSync(path, new Date("2025-06-01"), new Date("2025-06-01"));
+/** For a session with no date in it, which is dated by its file: these tests read 2026, whatever the year is now. */
+const in2026 = (path: string) => utimesSync(path, new Date("2026-06-01"), new Date("2026-06-01"));
 
 /** discover() + read() (every source twice) into a 2026 accumulator, with every call recorded. */
 async function run(c: any, { twice = true } = {}) {
@@ -472,7 +474,7 @@ describe("Continue", () => {
   });
 
   it("estimates replies from sessions when there is no usage log", async () => {
-    put(join(H, ".continue", "sessions", "cs2.json"), { sessionId: "cs2", history: [{ message: { role: "user", content: "hello there" } }, { message: { role: "assistant", content: "zzassistant hi" } }] });
+    in2026(put(join(H, ".continue", "sessions", "cs2.json"), { sessionId: "cs2", history: [{ message: { role: "user", content: "hello there" } }, { message: { role: "assistant", content: "zzassistant hi" } }] }));
     const { p } = await run(continueDev);
     expect(p.prompts).toBe(1);
     expect(p.replies).toBe(1);
@@ -917,7 +919,7 @@ describe("an empty machine", () => {
   });
 
   it("runs the whole scan over a home with several tools", async () => {
-    put(join(H, ".continue", "sessions", "cs2.json"), { sessionId: "cs2", history: [{ message: { role: "user", content: "hello there" } }, { message: { role: "assistant", content: "zzassistant hi" } }] });
+    in2026(put(join(H, ".continue", "sessions", "cs2.json"), { sessionId: "cs2", history: [{ message: { role: "user", content: "hello there" } }, { message: { role: "assistant", content: "zzassistant hi" } }] }));
     put(join(dataDirs()[0], "goose", "sessions", "g.jsonl"), jsonl([{ working_dir: "/x/y" }, { role: "user", created: S("2026-06-01T10:00:00Z"), content: [{ type: "text", text: "set up ci" }] }]));
     const { discover, collect } = await import("../src/collect/index.mjs");
     const sources = await discover();

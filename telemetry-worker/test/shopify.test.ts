@@ -257,6 +257,22 @@ describe("GenClass for Shopify (src/shopify): webhooks", () => {
     await open(w.env, sh);
     const token = String(w.sql.rows("SELECT token FROM shopify_shops")[0]!.token);
     await sendBatch(w.env, token, detection());
+    const batch = {
+      schema: "genclass-ingest/1",
+      source: "node",
+      errors: [{ type: "TypeError", message: "x", level: "error", ts: now().getTime() }],
+      logs: [{ ts: now().getTime(), level: "error", body: "order failed" }],
+      metrics: [{ name: "orders", type: "counter", value: 1, ts: now().getTime() }],
+      checkins: [{ slug: "nightly", status: "ok", ts: now().getTime() }],
+    };
+    expect((await handle(new Request("https://genclass.dev/v1/ingest", { method: "POST", body: JSON.stringify(batch), headers: { authorization: `Bearer ${token}` } }), w.env, { now })).status).toBe(202);
+    /** Every table that still holds a row under the store's project key, whichever migration made it. */
+    const holding = () =>
+      w.sql
+        .rows("SELECT m.name AS name FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name = 'token' WHERE m.type = 'table'")
+        .map((r) => String(r.name))
+        .filter((t) => w.sql.rows(`SELECT 1 AS x FROM "${t}" WHERE token = ? LIMIT 1`, token).length > 0);
+    expect(holding()).toEqual(expect.arrayContaining(["issues", "logs", "monitors", "projects"]));
     expect((await webhook(w.env, "app/uninstalled", { id: 1, myshopify_domain: SHOP })).status).toBe(200);
     let row = w.sql.rows("SELECT * FROM shopify_shops")[0]!;
     expect(row.access).toBeNull();
@@ -276,6 +292,7 @@ describe("GenClass for Shopify (src/shopify): webhooks", () => {
     expect(w.sql.rows("SELECT * FROM shopify_shops")).toHaveLength(0);
     expect(w.sql.rows("SELECT * FROM projects WHERE token = ?", token)).toHaveLength(0);
     expect(w.sql.rows("SELECT * FROM daily WHERE token = ?", token)).toHaveLength(0);
+    expect(holding()).toEqual([]);
   });
 
   it("takes the store's counts of Cluks along on shop/redact, whether or not its app stays", async () => {

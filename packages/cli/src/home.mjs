@@ -23,7 +23,10 @@ import { planName } from "./state.mjs";
 import { readNotes, saveNotes } from "./store.mjs";
 import { clean, header, inHome, masthead, note, PROMPT, rule, spinner, typed, warn } from "./tui.mjs";
 
-/** The commands of the home, in the order they are listed: [what is typed, what it is, shown in the short list]. */
+/**
+ * The commands of the home, in the order they are listed: [what is typed, what it is, shown in the short list]. A
+ * row's number is its place here and people type it, so a new command goes at the end.
+ */
 export const COMMANDS = [
   ["dashboard", "what GenClass found on your live site", true],
   ["problems", "every problem, by kind and page", true],
@@ -55,9 +58,18 @@ export const COMMANDS = [
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
   ["wrapped", "AI Wrapped: your year in AI", false],
+  // added after the rows above, never between them: people type these numbers, so a row keeps its number
+  ["issues", "the errors your app reported", false],
+  ["traces", "requests and jobs, step by step", false],
+  ["speed", "Web Vitals and the slowest routes", false],
+  ["logs", "log lines, newest first", false],
+  ["monitors", "scheduled jobs and uptime checks", false],
+  ["releases", "sessions and crashes per release", false],
+  ["sourcemaps", "source maps, for readable stacks", false],
+  ["migrate", "keep Sentry, see its errors here too", false],
 ];
 
-const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout", "whoami", "version", "connect", "init", "audit"];
+const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "issue", "resolve", "ignore", "reopen", "trace", "logout", "whoami", "version", "connect", "init", "audit"];
 
 /**
  * The short list signed out, or on a server that still sells the command (cli.paid false): the commands that work
@@ -75,6 +87,9 @@ export const FREE_MENU = [
 
 /** Words in front of a command that change nothing ("show problems", "open dashboard"). */
 const VERBS = new Set(["show", "open", "see", "run", "view", "go", "list"]);
+
+/** Commands that take one word at most and are common first words of a sentence: "speed of my site" is a question. */
+const ONE_WORD = new Set(["issues", "issue", "traces", "trace", "speed", "releases", "resolve", "ignore", "reopen"]);
 
 /** A typed line as arguments: spaces separate, single or double quotes keep words together. */
 export function words(line) {
@@ -105,6 +120,7 @@ export function read(line, known = NAMES, numbered = COMMANDS) {
     return cmd ? { command: [cmd[0].split(" ")[0]] } : { unknown: head, number: true };
   }
   if (head === "help" || head === "?" || head === "commands") return { help: true, all: true };
+  if (ONE_WORD.has(head) && argv.length >= 3 && argv.length === words(text).length && !argv.some((a) => a.startsWith("-"))) return { question: text };
   if (known.includes(head)) return { command: [head, ...argv.slice(1)] };
   // "show problems": a verb in front of a command is that command
   if (VERBS.has(head) && argv[1] && known.includes(argv[1].toLowerCase())) return { command: [argv[1].toLowerCase(), ...argv.slice(2)] };

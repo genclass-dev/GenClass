@@ -16,6 +16,9 @@
 // - Settings are stored only as AES-GCM ciphertext under the Worker secret INTEGRATIONS_KEY (32 bytes, base64), with
 //   the app id and kind as additional data so a row cannot be moved to another app. Without the key nothing can be
 //   saved or sent. The pages and the API show masked settings only.
+// - Alerts (src/platform/alerts.ts) use the same destinations, entitlement, hourly cap and outcome columns, through
+//   their own record (AlertRecord: the rule, a title, one or two plain sentences, the app and a link to the dashboard
+//   view) and only to Slack and webhooks (ALERT_KINDS). A detection record is built and sent exactly as before.
 
 import type { Env } from "./collector.js";
 import type { D1Like } from "./dashboard.js";
@@ -27,8 +30,20 @@ export type Kind = (typeof KINDS)[number];
 export const KIND_NAMES: Record<Kind, string> = { sentry: "Sentry", posthog: "PostHog", datadog: "Datadog", slack: "Slack", discord: "Discord", webhook: "Webhook" };
 export const isKind = (v: unknown): v is Kind => typeof v === "string" && (KINDS as readonly string[]).includes(v);
 
-/** Records forwarded per app per UTC hour, at most. */
+/** Detections forwarded per app per UTC hour, at most. */
 export const HOURLY_CAP = 60;
+/** The platform's alerts forwarded per app, share and UTC hour, at most: besides HOURLY_CAP, never out of it. */
+export const ALERTS_HOURLY = 20;
+/** Jobs an app can have (platform/monitors.ts MONITORS_MAX; a test keeps them the same). */
+export const JOBS_MAX = 100;
+/** The alerts one job or uptime check may forward in a UTC hour; the last of them says that it is the last. */
+export const SUBJECT_HOURLY = 5;
+/**
+ * The shares: errors (and page speed), jobs the app has had for a day, jobs it has not, uptime checks. An app's key is
+ * public, so anyone can make errors and check-ins up, names of jobs too; what is counted apart cannot use up what an
+ * outage or a job that has run for weeks needs.
+ */
+export type AlertShare = "error" | "job" | "newjob" | "uptime";
 /** Distinct records one batch may forward (bounds outgoing requests per batch). */
 const PER_BATCH = 20;
 const TIMEOUT_MS = 8000;
@@ -419,6 +434,7 @@ export async function sendLink(env: Env, projectId: string, row: Pick<Integratio
   }
 }
 
+/** One request to a destination. Resolves on a 2xx answer; otherwise throws an Error whose message is safe to show the owner. */
 async function post(kind: Kind, { url, init }: { url: string; init: RequestInit }, f: Fetch): Promise<void> {
   let res: Response;
   try {
@@ -452,12 +468,17 @@ export async function integrationRows(db: D1Like, projectId: string): Promise<In
 
 /** Send to one stored destination and record the outcome on its row. Returns the error text, or null on success. */
 export async function deliver(env: Env, db: D1Like, projectId: string, row: Pick<IntegrationRow, "kind" | "config">, r: DetectionRecord, now: Date, f: Fetch): Promise<string | null> {
+  return deliverWith(env, db, projectId, row, now, (c) => send(row.kind, c, r, now, f));
+}
+
+/** Open a destination's settings, run `go` with them, and record the outcome on its row (last_sent or last_error). */
+async function deliverWith(env: Env, db: D1Like, projectId: string, row: Pick<IntegrationRow, "kind" | "config">, now: Date, go: (c: Record<string, unknown>) => Promise<void>): Promise<string | null> {
   let error: string | null = null;
   const c = await openConfig(env, projectId, row.kind, row.config);
   if (!c) error = "the saved settings cannot be read on this server; save them again";
   else {
     try {
-      await send(row.kind, c, r, now, f);
+      await go(c);
     } catch (e) {
       error = e instanceof Error ? e.message : "sending failed";
     }
@@ -471,6 +492,15 @@ export async function deliver(env: Env, db: D1Like, projectId: string, row: Pick
   }
   return error;
 }
+
+/** One record of an app's hourly cap: a row of forward_log for (app, signature, hour) while the hour has fewer than the cap. An alert's rows have a cap of their own (CLAIM_ALERT). */
+const CLAIM =
+  "INSERT INTO forward_log (project_id, signature, hour) SELECT ?1, ?2, ?3 " +
+  "WHERE (SELECT COUNT(*) FROM forward_log WHERE project_id = ?1 AND hour = ?3 AND substr(signature, 1, 6) <> 'alert:') < ?4 ON CONFLICT DO NOTHING RETURNING signature";
+/** The same for an alert: ?5 is how its share's signatures begin. */
+const CLAIM_ALERT =
+  "INSERT INTO forward_log (project_id, signature, hour) SELECT ?1, ?2, ?3 " +
+  "WHERE (SELECT COUNT(*) FROM forward_log WHERE project_id = ?1 AND hour = ?3 AND substr(signature, 1, length(?5)) = ?5) < ?4 ON CONFLICT DO NOTHING RETURNING signature";
 
 /**
  * Forward a batch's new detections for one app (already known to be on a plan with forwarding). Dedupe and the hourly
@@ -491,13 +521,10 @@ export async function forwardBatch(
   const unique = new Map<string, DetectionRecord>();
   for (const r of records) if (!unique.has(signature(r))) unique.set(signature(r), r);
   const hour = now.toISOString().slice(0, 13);
-  const claim =
-    "INSERT INTO forward_log (project_id, signature, hour) SELECT ?1, ?2, ?3 " +
-    "WHERE (SELECT COUNT(*) FROM forward_log WHERE project_id = ?1 AND hour = ?3) < ?4 ON CONFLICT DO NOTHING RETURNING signature";
   const picked: DetectionRecord[] = [];
   for (const [sig, r] of unique) {
     if (picked.length >= PER_BATCH) break;
-    const got = await db.prepare(claim).bind(app.id, sig, hour, HOURLY_CAP).first();
+    const got = await db.prepare(CLAIM).bind(app.id, sig, hour, HOURLY_CAP).first();
     if (got) picked.push(r);
   }
   for (const r of picked) await Promise.allSettled(rows.map((row) => deliver(env, db, app.id, row, r, now, f)));
@@ -509,14 +536,88 @@ export async function forwardBatch(
  * sends cannot be used to post to an address faster than forwarding itself would.
  */
 export async function claimTestSend(db: D1Like, projectId: string, now: Date): Promise<boolean> {
-  const got = await db
-    .prepare(
-      "INSERT INTO forward_log (project_id, signature, hour) SELECT ?1, ?2, ?3 " +
-        "WHERE (SELECT COUNT(*) FROM forward_log WHERE project_id = ?1 AND hour = ?3) < ?4 ON CONFLICT DO NOTHING RETURNING signature",
-    )
-    .bind(projectId, `test\t${b64url(crypto.getRandomValues(new Uint8Array(9)))}`, now.toISOString().slice(0, 13), HOURLY_CAP)
-    .first();
+  const got = await db.prepare(CLAIM).bind(projectId, `test\t${b64url(crypto.getRandomValues(new Uint8Array(9)))}`, now.toISOString().slice(0, 13), HOURLY_CAP).first();
   return !!got;
+}
+
+// --------------------------------------------------------------------------------------------- alerts
+
+/** The destinations an alert goes to (src/platform/alerts.ts): a chat message and a signed webhook. */
+export const ALERT_KINDS = ["slack", "webhook"] as const satisfies readonly Kind[];
+export type AlertKind = (typeof ALERT_KINDS)[number];
+export const isAlertKind = (v: unknown): v is AlertKind => typeof v === "string" && (ALERT_KINDS as readonly string[]).includes(v);
+
+/**
+ * One alert of the platform's alert engine as a destination receives it. Never a key, an e-mail address, a stack, an
+ * error's message or anything about a person using the app: the engine writes `title` and `detail` from what the
+ * app's dashboard shows (an error's type and place, a job's or check's name, counts, release names).
+ */
+export interface AlertRecord {
+  /** The rule's id: issue.new, issue.regressed, issue.spike, job.failed, job.missed, job.timed-out, job.recovered, uptime.down, uptime.up, perf.regression. */
+  rule: string;
+  title: string;
+  /** One or two plain sentences. */
+  detail: string;
+  app: string;
+  app_id: string;
+  /** The dashboard view it is about (https). */
+  link: string;
+  /** ISO time the collector saw it. */
+  time: string;
+}
+
+/**
+ * The request for one alert to one destination (exported for tests). Slack: one line of text with the link. Webhook:
+ * JSON `{ type: "genclass.alert", ...record }`, header `x-genclass-event: alert`, signed as detections are.
+ */
+export async function alertRequest(kind: AlertKind, c: Record<string, unknown>, r: AlertRecord, now: Date): Promise<{ url: string; init: RequestInit }> {
+  const json = { "content-type": "application/json", "user-agent": "genclass-forwarder/1 (+https://genclass.dev)" };
+  if (kind === "slack") {
+    return {
+      url: String(c.url),
+      init: { method: "POST", headers: json, body: JSON.stringify({ text: `*${slackEscape(r.title)}* in ${slackEscape(r.app)}. ${slackEscape(r.detail)} <${slackEscape(r.link)}|Open the dashboard>` }) },
+    };
+  }
+  const body = JSON.stringify({ type: "genclass.alert", ...r });
+  return {
+    url: String(c.url),
+    init: { method: "POST", headers: { ...json, "x-genclass-event": "alert", "x-genclass-signature": await webhookSignature(String(c.secret), body, Math.floor(now.getTime() / 1000)) }, body },
+  };
+}
+
+/**
+ * Claim one record of a share's hour (ALERTS_HOURLY) for an alert. A job's first two messages of the hour may go past it,
+ * as far as an app can have jobs: that it failed and that it recovered, however many others did. "ok"; "last" when it is the SUBJECT_HOURLY-th
+ * about this job or uptime check in the hour; "quiet" when those are used up; "full" when the share is. `unique` tells
+ * two alerts of one subject apart: dedupe is the alert engine's own (platform_alerts).
+ */
+export async function claimAlertSend(db: D1Like, projectId: string, share: AlertShare, subject: string, unique: string, now: Date): Promise<"ok" | "last" | "quiet" | "full"> {
+  const hour = now.toISOString().slice(0, 13);
+  const of = `alert:${share}\t`;
+  const about = `${of}${subject}`.slice(0, 200) + "\t";
+  let n = 0;
+  if (share !== "error") {
+    n = Number((await db.prepare("SELECT COUNT(*) AS n FROM forward_log WHERE project_id = ?1 AND hour = ?2 AND substr(signature, 1, length(?3)) = ?3").bind(projectId, hour, about).first<{ n: number }>())?.n) || 0;
+    if (n >= SUBJECT_HOURLY) return "quiet";
+  }
+  const most = share === "job" && n < 2 ? ALERTS_HOURLY + 2 * JOBS_MAX : ALERTS_HOURLY;
+  const got = await db.prepare(CLAIM_ALERT).bind(projectId, `${about}${unique}`.slice(0, 300), hour, most, of).first();
+  return !got ? "full" : n === SUBJECT_HOURLY - 1 ? "last" : "ok";
+}
+
+/** Says on the app's Slack and webhook destinations that a share's hour is used up, where a failed send is said. Never throws. */
+export async function noteHeldBack(db: D1Like, projectId: string, share: AlertShare, now: Date): Promise<void> {
+  const what = { error: "error", job: "job", newjob: "new job", uptime: "uptime" }[share];
+  await db
+    .prepare("UPDATE integrations SET last_error = ?1 WHERE project_id = ?2 AND enabled = 1 AND kind IN ('slack', 'webhook')")
+    .bind(`held back: an app's ${what} alerts are ${ALERTS_HOURLY} an hour at most (${now.toISOString().slice(0, 16).replace("T", " ")} UTC)`, projectId)
+    .run()
+    .catch(() => undefined);
+}
+
+/** Send one alert to one stored destination and record the outcome on its row. Returns the error text, or null on success. */
+export async function deliverAlert(env: Env, db: D1Like, projectId: string, row: { kind: AlertKind; config: string }, r: AlertRecord, now: Date, f: Fetch): Promise<string | null> {
+  return deliverWith(env, db, projectId, row, now, async (c) => post(row.kind, await alertRequest(row.kind, c, r, now), f));
 }
 
 /** The record "Send test" sends. */
