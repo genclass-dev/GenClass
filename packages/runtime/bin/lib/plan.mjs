@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { firstFile, htmlFiles, htmlModuleEntry, isDir, isFile, readText, walkSources, withExts } from "./detect.mjs";
+import { firstFile, htmlFiles, htmlModuleEntry, isDir, isFile, readText, viteRoot, walkSources, withExts } from "./detect.mjs";
 import { keepChange, keepNote } from "./side-effects.mjs";
 import { HOST_CLI } from "./version.mjs";
 import {
@@ -88,17 +88,22 @@ const DQ = { q: '"', semi: ";" };
 function planVite(p, o) {
   const notes = [];
   let entry = null;
-  const html = firstFile(p.dir, ["index.html"]);
+  // index.html is in the folder Vite serves, and "/src/main.tsx" counts from there
+  const root = viteRoot(p.dir);
+  const html = firstFile(root, ["index.html"]);
   if (html) {
     const src = htmlModuleEntry(readText(html) ?? "");
     if (src) {
       const clean = src.split(/[?#]/)[0];
-      const candidate = clean.startsWith("/") ? join(p.dir, clean) : join(dirname(html), clean);
+      const candidate = clean.startsWith("/") ? join(root, clean) : join(dirname(html), clean);
       if (isFile(candidate)) entry = candidate;
     }
   }
-  entry ??= firstFile(p.dir, [...withExts("src/main"), ...withExts("src/index")]);
+  entry ??= firstFile(root, [...withExts("src/main"), ...withExts("src/index")]);
   if (!entry) return { changes: [], manual: "no entry file found (looked at index.html's module script, src/main.*, src/index.*)" };
+  // a page and its server in one project: src/index.ts can be the server's, where the import does nothing at all
+  const nodeOnly = nodeOnlyImport(readText(entry));
+  if (nodeOnly) return { changes: [], manual: `${posix(relative(p.dir, entry))} imports "${nodeOnly}", so it is Node code (a server?), not the browser entry` };
   return { entry, changes: [editEntry(entry, { ...o, devCond: DEV.vite })], notes };
 }
 
