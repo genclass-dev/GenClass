@@ -23,6 +23,12 @@
 //   HEAT_CHUNKS chunks and says how many visits are still `pending` (not in the numbers yet) or `behind` (in them
 //   from a story older than the visit); a story is kept in watch_stories until its recording changes. A storage error
 //   ends the building, never the answer.
+// - The same for what the chunks hold: anyone with an app's public key can send a recording that is small on the way
+//   and large or slow to read. A story stops past STORY_BYTES unpacked or MAX_WORK steps (watch-story.ts), and an
+//   answer and a sweep make no more stories past READ_SPEND and SWEEP_SPEND of both together. They count instead of
+//   timing: a Worker's clock stands still while it computes, and it is stopped after 30 s of computing by default.
+// - One recording never holds up the others' stories: storySweep counts a try before it starts one (claimRun), so a
+//   recording that got a run stopped comes after all the others next time, and STORY_TRIES times a day at most.
 // - A visit that is still going on keeps the story it has until it goes quiet (ACTIVE_MS): its recording changes with
 //   every chunk, and making its story again each time would spend every answer's reading on that one visit and never
 //   reach the others.
@@ -35,8 +41,9 @@ import type { BucketLike } from "./collector.js";
 import type { D1Like } from "./dashboard.js";
 import { hasPrompts, problemsLock, type Plan } from "./plans.js";
 import { ROWS_METRIC, rowsToday, wellFormed } from "./rows.js";
-import { ACTIVE_MS, cleanRoute, gunzip, MAX_JSON, parseEvents, RECORDING_DAYS, REC_RE, recPrefix, type RecordingRow } from "./watch.js";
+import { ACTIVE_MS, cleanRoute, gunzip, listsIn, MAX_JSON, parseEvents, RECORDING_DAYS, REC_RE, recPrefix, type RecordingRow } from "./watch.js";
 import { NAMES_ARE_DATA, pageName, quotedText, shortPage, wordsText } from "./names.mjs";
+import { claimRun } from "./suggest.js";
 import { foundLine, problemTitle, StoryBuilder, STORY_VERSION, storyText, tidyProblems, tidyStory, type Story, type StoryPage, type StoryProblem } from "./watch-story.js";
 
 export const HEAT_SCHEMA = "genclass-heat/1";
@@ -46,6 +53,17 @@ export const HEAT_RUNTIME = "0.3.0-beta.11";
 /** Chunks one story reads (a longer recording's story says `cut`), and their plain size. */
 export const STORY_CHUNKS = 400;
 export const STORY_BYTES = 24 * 1024 * 1024;
+/**
+ * What the stories one answer makes may take together, and the ones of a run of storySweep, in steps of about 10 ns on
+ * a laptop (StoryBuilder.work's; READ_STEPS for reading the chunks). The last story may go over it by what one story
+ * can take. 500 chunks of 1.5 MB, each with a page of 5,000 elements, take about 170 million.
+ */
+export const READ_SPEND = 125_000_000;
+export const SWEEP_SPEND = 250_000_000;
+/** Unpacking and parsing a chunk: long texts are cheap, lists and objects are not. */
+const READ_STEPS = (text: string): number => text.length / 8 + 16 * listsIn(text);
+/** An app whose stories took this much of a run waits until the other apps had their turn. */
+const APP_SHARE = SWEEP_SPEND / 4;
 /** A Worker keeps six storage connections open at once. */
 export const STORY_PARALLEL = 6;
 /** Visits one heatmap adds up (the newest), and the chunks it reads for stories not made yet. */
@@ -54,6 +72,9 @@ export const HEAT_CHUNKS = 240;
 /** Chunks one run of storySweep reads, and the recordings it looks at. */
 export const SWEEP_CHUNKS = 500;
 export const SWEEP_RECORDINGS = 60;
+/** How often a UTC day the sweep starts the same recording's story (opening the recording makes it whenever it is asked). */
+export const STORY_TRIES = 6;
+const TRIES_KEY = "story-tries";
 export const HEAT_VITALS = 5000;
 export const HEAT_POINTS = 5000;
 export const HEAT_ELEMENTS = 40;
@@ -186,9 +207,12 @@ export async function saveVitals(db: D1Like, token: string, rec: string, at: str
 
 const seqOf = (key: string): number => Number(key.slice(key.lastIndexOf("/") + 1, key.indexOf(".json.gz")));
 
-/** A recording's story from its chunks in the bucket: at most `most` chunks (more: `cut`). Throws on a storage error. */
-export async function buildStory(bucket: BucketLike, token: string, rec: string, most = STORY_CHUNKS): Promise<{ story: Story; read: number }> {
-  if (!bucket.list || !bucket.get) return { story: new StoryBuilder().done(0), read: 0 };
+/**
+ * A recording's story from its chunks in the bucket: at most `most` chunks and STORY_BYTES (more: `cut`). `spent`: what
+ * it took (READ_SPEND). Throws on a storage error.
+ */
+export async function buildStory(bucket: BucketLike, token: string, rec: string, most = STORY_CHUNKS): Promise<{ story: Story; read: number; spent: number }> {
+  if (!bucket.list || !bucket.get) return { story: new StoryBuilder().done(0), read: 0, spent: 0 };
   const keys: string[] = [];
   let after: string | undefined;
   for (let i = 0; i < 6 && keys.length <= most; i++) {
@@ -203,28 +227,30 @@ export async function buildStory(bucket: BucketLike, token: string, rec: string,
   const b = new StoryBuilder();
   let bytes = 0;
   let read = 0;
-  for (let i = 0; i < use.length && bytes <= STORY_BYTES; i += STORY_PARALLEL) {
+  let steps = 0;
+  const more = (): boolean => bytes <= STORY_BYTES && !b.full;
+  for (let i = 0; i < use.length && more(); i += STORY_PARALLEL) {
     const batch = use.slice(i, i + STORY_PARALLEL);
     const got = await Promise.all(
       batch.map(async (key) => {
         const obj = await get(key);
-        if (!obj) return null;
-        const text = await gunzip(new Uint8Array(await obj.arrayBuffer()), MAX_JSON);
-        const ev = text === null ? null : parseEvents(text);
-        return ev ? { ev, n: text!.length } : null;
+        return obj ? new Uint8Array(await obj.arrayBuffer()) : null;
       }),
     );
-    for (let j = 0; j < batch.length; j++) {
+    // unpacked one at a time: a few KB can unpack to 8 MB, and the Worker has 128 MB for everything it does
+    for (let j = 0; j < batch.length && more(); j++) {
       read++;
-      const c = got[j];
-      if (!c) continue;
-      bytes += c.n;
-      b.chunk(seqOf(batch[j]!), c.ev);
+      const text = got[j] ? await gunzip(got[j]!, MAX_JSON) : null;
+      if (text === null) continue;
+      bytes += text.length;
+      steps += READ_STEPS(text);
+      const ev = parseEvents(text);
+      if (ev) b.chunk(seqOf(batch[j]!), ev);
     }
   }
   const story = b.done(read);
   if (keys.length > most || read < use.length) story.cut = 1;
-  return { story, read };
+  return { story, read, spent: steps + b.work };
 }
 
 const parseStory = (text: string | null | undefined): Story | null => {
@@ -258,8 +284,8 @@ interface Kept {
 }
 
 /**
- * Makes the stories `rows` (newest first) lack, while `most` chunks last (0: none). A visit with a story that still
- * goes on is left as it is until it goes quiet. `pending`: visits with no story after this; `behind`: visits whose
+ * Makes the stories `rows` (newest first) lack, while `most` chunks (0: none) and READ_SPEND last. A visit with a story
+ * that still goes on is left as it is until it goes quiet. `pending`: visits with no story after this; `behind`: visits whose
  * story is older than the visit and was not made again here.
  */
 async function readVisits(
@@ -273,6 +299,7 @@ async function readVisits(
 ): Promise<{ made: Map<string, Story>; pending: number; behind: number }> {
   const made = new Map<string, Story>();
   let left = most;
+  let spend = READ_SPEND;
   let pending = 0;
   let behind = 0;
   let broken = false;
@@ -282,10 +309,11 @@ async function readVisits(
     if (has && k.last_at === row.last_at) continue;
     if (has && goesOn(row, now)) continue;
     // the first one is always read, however long: a recording longer than the budget would never be read otherwise
-    if (most > 0 && !broken && (left >= Math.min(row.chunks, STORY_CHUNKS) || left === most)) {
+    if (most > 0 && !broken && spend > 0 && (left >= Math.min(row.chunks, STORY_CHUNKS) || left === most)) {
       try {
         const built = await buildStory(bucket, token, row.rec);
         left -= built.read;
+        spend -= built.spent;
         await keepStory(db, token, row.rec, row.last_at, now, built.story).catch(() => undefined);
         made.set(row.rec, tidyStory(built.story));
         continue;
@@ -920,29 +948,48 @@ export async function readAnswer(db: D1Like, bucket: BucketLike, token: string, 
 
 /**
  * Makes stories ahead of the dashboard (the worker's cron): of every app's recordings that ended or went quiet and
- * have no story of their last chunk, the newest first, while `most` chunks last. Returns how many it made. A storage
- * error ends the run; the next run goes on.
+ * have no story of their last chunk, the newest first, while `most` chunks and SWEEP_SPEND last. Returns how many it
+ * made. A storage error ends the run; the next run goes on.
+ *
+ * Each try is counted before it starts, and the count goes once the story is kept: a run that Cloudflare stops (too much
+ * computing or memory) cannot say so, and the next one would start with the same recording again. The ones tried today
+ * come after all the others.
  */
 export async function storySweep(db: D1Like, bucket: BucketLike, now: Date, most = SWEEP_CHUNKS): Promise<number> {
   const since = new Date(now.getTime() - RECORDING_DAYS * 86_400_000).toISOString();
   const quiet = new Date(now.getTime() - ACTIVE_MS).toISOString();
   const rows = await db
     .prepare(
-      `SELECT r.token AS token, r.rec AS rec, r.last_at AS last_at, r.chunks AS chunks FROM watch_recordings r LEFT JOIN watch_stories s ON s.token = r.token AND s.rec = r.rec WHERE r.last_at >= ? AND (r.ended = 1 OR r.last_at < ?) AND (s.rec IS NULL OR s.last_at <> r.last_at OR COALESCE(json_extract(s.story, '$.v'), 0) <> ?) ORDER BY r.last_at DESC LIMIT ${SWEEP_RECORDINGS}`,
+      `SELECT r.token AS token, r.rec AS rec, r.last_at AS last_at, r.chunks AS chunks, COALESCE((SELECT t.runs FROM suggest_usage t WHERE t.account_id = '${TRIES_KEY}:' || r.token || ':' || r.rec AND t.day = ?), 0) AS tries ` +
+        `FROM watch_recordings r LEFT JOIN watch_stories s ON s.token = r.token AND s.rec = r.rec WHERE r.last_at >= ? AND (r.ended = 1 OR r.last_at < ?) AND (s.rec IS NULL OR s.last_at <> r.last_at OR COALESCE(json_extract(s.story, '$.v'), 0) <> ?) AND tries < ? ORDER BY tries, r.last_at DESC LIMIT ${SWEEP_RECORDINGS}`,
     )
-    .bind(since, quiet, STORY_VERSION)
+    .bind(now.toISOString().slice(0, 10), since, quiet, STORY_VERSION, STORY_TRIES)
     .all<{ token: string; rec: string; last_at: string; chunks: number }>();
   let left = most;
+  let spend = SWEEP_SPEND;
   let made = 0;
-  for (const row of rows.results ?? []) {
-    if (left <= 0) break;
+  const queue = [...(rows.results ?? [])];
+  const turns = queue.length;
+  const took = new Map<string, number>();
+  for (let i = 0; i < queue.length; i++) {
+    const row = queue[i]!;
+    if (left <= 0 || spend <= 0) break;
+    if (i < turns && (took.get(row.token) ?? 0) > APP_SHARE) {
+      queue.push(row);
+      continue;
+    }
     // the first one is always read, however long; after it, only what the chunks left allow
     if (left < Math.min(row.chunks, STORY_CHUNKS) && left !== most) continue;
+    const tries = `${TRIES_KEY}:${row.token}:${row.rec}`;
+    if ((await claimRun(db, tries, now, STORY_TRIES)) === null) continue;
     try {
       const built = await buildStory(bucket, row.token, row.rec);
       left -= built.read;
+      spend -= built.spent;
+      took.set(row.token, (took.get(row.token) ?? 0) + built.spent);
       await keepStory(db, row.token, row.rec, row.last_at, now, built.story);
       made++;
+      await db.prepare("DELETE FROM suggest_usage WHERE account_id = ?").bind(tries).run().catch(() => undefined);
     } catch {
       break;
     }
@@ -968,8 +1015,8 @@ const parseProblems = (text: string | null | undefined): StoryProblem[] | null =
 /**
  * The problems of the recordings that flagged any (`rows`, newest first, all since `since`): from each one's kept
  * story, read without the rest of it; a story that is missing or older than the recording is made now, while
- * PROBLEM_CHUNKS chunks last (`pending`: recordings left for the next read, with an older story's problems when there
- * is one). A recording with no flag is never read.
+ * PROBLEM_CHUNKS chunks and READ_SPEND last (`pending`: recordings left for the next read, with an older story's
+ * problems when there is one). A recording with no flag is never read.
  */
 export async function problemsOf(db: D1Like, bucket: BucketLike, token: string, rows: Row[], since: string, now: Date): Promise<{ by: Map<string, StoryProblem[]>; pending: number }> {
   const by = new Map<string, StoryProblem[]>();
@@ -988,6 +1035,7 @@ export async function problemsOf(db: D1Like, bucket: BucketLike, token: string, 
     if (list) have.set(k.rec, { last_at: k.last_at, list });
   }
   let left = PROBLEM_CHUNKS;
+  let spend = READ_SPEND;
   let pending = 0;
   let broken = false;
   for (const row of flagged) {
@@ -997,10 +1045,11 @@ export async function problemsOf(db: D1Like, bucket: BucketLike, token: string, 
       by.set(row.rec, k.list);
       continue;
     }
-    if (!broken && (left >= Math.min(row.chunks, STORY_CHUNKS) || left === PROBLEM_CHUNKS)) {
+    if (!broken && spend > 0 && (left >= Math.min(row.chunks, STORY_CHUNKS) || left === PROBLEM_CHUNKS)) {
       try {
         const built = await buildStory(bucket, token, row.rec);
         left -= built.read;
+        spend -= built.spent;
         await keepStory(db, token, row.rec, row.last_at, now, built.story).catch(() => undefined);
         by.set(row.rec, tidyProblems(built.story.problems));
         continue;

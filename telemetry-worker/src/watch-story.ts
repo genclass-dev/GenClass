@@ -10,6 +10,11 @@
 //   title, alt, placeholder or words, cut to LABEL characters. A typed value is never in a story, not even as dots.
 // - Bounded: at most MAX_NODES nodes of a page are kept, MAX_STEPS sentences, MAX_CLICKS clicks, MAX_PAGES pages
 //   (`cut: 1` says something was left out).
+// - Bounded work, whatever was sent (an app's key is public, so anyone can send a recording): reading an event takes
+//   time in its own size only. Adding or removing an element never walks its siblings, a click's place among them is
+//   counted once per change of the list, and what naming clicks costs is counted (`work`): past MAX_WORK the story
+//   ends there, with `cut`. A count and not a clock, so the same chunks still give the same story, and because a
+//   Worker's clock stands still while it computes.
 // - Page addresses, element tags and words, error messages and findings are what a visitor's browser sent, and anyone
 //   can send one: a story is read through tidyStory, and stepText puts an error's and a finding's words in quotes.
 // - "No response" is a measurement, not a verdict: a click after which nothing the recorder sees changed for DEAD_MS
@@ -28,6 +33,18 @@ export const MAX_NODES = 60_000;
 export const DEAD_MS = 1000;
 export const LABEL = 60;
 export const MAX_PROBLEMS = 80;
+/**
+ * Steps one story may take to name what was clicked: siblings counted, ancestors and texts read. Real visits stay
+ * below (800 clicks in a list of 5,000 rows that changes at every click take about 22 million).
+ */
+export const MAX_WORK = 50_000_000;
+/** What naming one element costs, in steps of about 10 ns on a laptop: its label, and each sibling, ancestor and text. */
+const LABEL_WORK = 400;
+const SIBLING_WORK = 5;
+const ANCESTOR_WORK = 20;
+const TEXT_WORK = 10;
+/** Clicks that can wait for a change at once: more within DEAD_MS are no person's, and are not judged. */
+const MAX_WAITING = 1000;
 export const WHAT = 160;
 
 export interface StoryClick {
@@ -142,6 +159,7 @@ interface Said {
 }
 
 interface Nd {
+  id: number;
   /** parent id */
   p: number;
   /** tag ("" for text) */
@@ -149,7 +167,15 @@ interface Nd {
   /** a text node's text */
   x: string | null;
   a: Record<string, string> | null;
-  k: number[] | null;
+  /** its place in the page: the parent it stands in (null: in none), its neighbours there, and its own children */
+  up: Nd | null;
+  prev: Nd | null;
+  next: Nd | null;
+  first: Nd | null;
+  end: Nd | null;
+  /** how many of its children there are of each tag, while that is known; and which of its tag this one is */
+  tags: Map<string, number> | null;
+  nth: number;
 }
 
 const KEEP = new Set(["id", "class", "data-genclass-name", "data-testid", "data-test-id", "aria-label", "title", "alt", "role", "type", "name", "placeholder", "href", "value", "for", "contenteditable"]);
@@ -160,6 +186,8 @@ const GENERATED = /\d{4}|[0-9a-f]{8}|^:|^(css|sc|jsx|svelte|astro)-|__/i;
 
 const cap = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+/** A name, a value or a text the recorder sent. Lists are none: String() of 3,000 in each other copies what is inside 3,000 times. */
+const word = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "");
 /** A string the recorder sent, as one line of at most `n` characters ("" for anything else). */
 const sent = (v: unknown, n: number): string => (typeof v === "string" ? plainText(v.replace(/\s+/g, " "), n) : "");
 
@@ -306,6 +334,13 @@ export function anchorOf(tag: string, a: Record<string, string> | null): string 
   return null;
 }
 
+/** The node that comes after `n` in the page's order, inside `top`; `into`: its own children count. */
+function after(n: Nd, top: Nd, into: boolean): Nd | null {
+  if (into && n.first) return n.first;
+  for (let x: Nd | null = n; x && x !== top; x = x.up) if (x.next) return x.next;
+  return null;
+}
+
 /** Reads a recording's chunks in order and keeps the story so far. */
 export class StoryBuilder {
   private readonly nodes = new Map<number, Nd>();
@@ -327,16 +362,27 @@ export class StoryBuilder {
   private cut = false;
   /** the scroll position the story last said */
   private saidY = 0;
-  /** clicks waiting to see whether anything changes */
+  /** clicks waiting to see whether anything changes, the oldest first */
   private waiting: { c: StoryClick; said: Said | null }[] = [];
+  /** steps taken so far (MAX_WORK) */
+  work = 0;
   /** the last click's sentence, for "3 times", and the last typed field */
   private lastClick: Said | null = null;
   private typing = 0;
+
+  /** The story took all the work one may: it ends here, and the chunks left need not be read. */
+  get full(): boolean {
+    return this.work > MAX_WORK;
+  }
 
   /** One chunk's events (`seq`: its number). */
   chunk(seq: number, events: unknown[][]): void {
     this.seq = seq;
     for (const e of events) {
+      if (this.full) {
+        this.cut = true;
+        return;
+      }
       try {
         this.event(e);
       } catch {
@@ -374,31 +420,50 @@ export class StoryBuilder {
         if (typeof v === "string") (a ??= {})[k] = cap(v, 200);
       }
     }
-    this.nodes.set(id, r[2] === 3 ? { p: pid, g: "", x: cap(String(r[3] ?? ""), 200), a: null, k: null } : { p: pid, g: tagName(String(r[3] ?? "").toLowerCase(), 40), x: null, a, k: null });
+    const text = r[2] === 3;
+    const n: Nd = { id, p: pid, g: text ? "" : tagName(word(r[3]).toLowerCase(), 40), x: text ? cap(word(r[3]), 200) : null, a, up: null, prev: null, next: null, first: null, end: null, tags: null, nth: 0 };
+    // both looked up before the node is in the page: it is never its own parent or neighbour
     const parent = this.nodes.get(pid);
+    const next = root && before ? this.nodes.get(before) : undefined;
+    this.nodes.set(id, n);
     if (!parent || parent.x !== null) return;
-    const kids = (parent.k ??= []);
-    const at = root && before ? kids.indexOf(before) : -1;
-    if (at >= 0) kids.splice(at, 0, id);
-    else kids.push(id);
+    n.up = parent;
+    n.next = next && next.up === parent ? next : null;
+    n.prev = n.next ? n.next.prev : parent.end;
+    if (n.prev) n.prev.next = n;
+    else parent.first = n;
+    if (n.next) n.next.prev = n;
+    else parent.end = n;
+    if (!text) parent.tags = null;
   }
 
   private remove(id: number): void {
-    const n = this.nodes.get(id);
-    if (!n) return;
-    const kids = this.nodes.get(n.p)?.k;
-    if (kids) {
-      const i = kids.indexOf(id);
-      if (i >= 0) kids.splice(i, 1);
+    const top = this.nodes.get(id);
+    if (!top) return;
+    const up = top.up;
+    if (up) {
+      if (top.prev) top.prev.next = top.next;
+      else up.first = top.next;
+      if (top.next) top.next.prev = top.prev;
+      else up.end = top.prev;
+      if (top.x === null) up.tags = null;
+      top.up = top.prev = top.next = null;
     }
-    const stack = [id];
-    while (stack.length) {
-      const cur = stack.pop()!;
-      const c = this.nodes.get(cur);
-      if (!c) continue;
-      this.nodes.delete(cur);
-      if (c.k) for (const kid of c.k) stack.push(kid);
+    for (let n: Nd | null = top; n; n = after(n, top, true)) this.nodes.delete(n.id);
+  }
+
+  /** Which of its parent's children with its tag `n` is, and how many there are; counted once per change of the list. */
+  private place(n: Nd): { nth: number; same: number } {
+    const parent = this.nodes.get(n.p);
+    if (!parent) return { nth: 0, same: 0 };
+    if (!parent.tags) {
+      const tags = (parent.tags = new Map<string, number>());
+      for (let kid = parent.first; kid; kid = kid.next) {
+        this.work += SIBLING_WORK;
+        if (kid.x === null) tags.set(kid.g, (kid.nth = (tags.get(kid.g) ?? 0) + 1));
+      }
     }
+    return { nth: n.up === parent ? n.nth : 0, same: parent.tags.get(n.g) ?? 0 };
   }
 
   /** The element a click on node `id` is about: the nearest control around it (a button's icon is the button). */
@@ -432,15 +497,8 @@ export class StoryBuilder {
         parts.push(n.g);
         break;
       }
-      let nth = 0;
-      let same = 0;
-      for (const kid of this.nodes.get(n.p)?.k ?? []) {
-        const s = this.nodes.get(kid);
-        if (s && s.x === null && s.g === n.g) {
-          same++;
-          if (kid === cur) nth = same;
-        }
-      }
+      this.work += ANCESTOR_WORK;
+      const { nth, same } = this.place(n);
       parts.push(same > 1 ? `${n.g}:nth(${nth})` : n.g);
       cur = n.p;
     }
@@ -448,26 +506,25 @@ export class StoryBuilder {
   }
 
   private text(id: number): string {
+    const top = this.nodes.get(id);
     let out = "";
     let seen = 0;
-    const stack = [id];
-    while (stack.length && seen < 200 && out.length < 400) {
-      const n = this.nodes.get(stack.pop()!);
-      if (!n) continue;
+    for (let n = top; n && seen < 200 && out.length < 400; n = after(n, top!, n.g !== "style" && !editor(n)) ?? undefined) {
       seen++;
+      this.work += TEXT_WORK;
       if (n.x !== null) out += n.x + " ";
-      else if (n.g !== "style" && n.k && !editor(n)) for (let i = n.k.length - 1; i >= 0; i--) stack.push(n.k[i]!);
     }
     return out;
   }
 
   private label(id: number): string {
     const n = this.nodes.get(id);
+    this.work += LABEL_WORK;
     // the page itself has no name: a click on it is a click on nothing
     if (!n || n.g === "html" || n.g === "body") return "";
     // what is written in an editor was typed there and names nothing, on a click and in the text around it: the
     // editor's own label does (a recorder up to 0.3.2 sent that text readable)
-    for (let x: Nd | undefined = n, i = 0; x && i < 100; x = this.nodes.get(x.p), i++) if (editor(x)) return name(x.a?.["aria-label"] || x.a?.title || x.a?.placeholder || "");
+    for (let x: Nd | undefined = n, i = 0; x && i < 100; x = this.nodes.get(x.p), i++, this.work++) if (editor(x)) return name(x.a?.["aria-label"] || x.a?.title || x.a?.placeholder || "");
     const a = n.a ?? {};
     const own = a["aria-label"] || a.title || a.alt || (n.g === "input" || n.g === "textarea" || n.g === "select" ? a.placeholder || (/^(submit|button|reset)$/i.test(a.type ?? "") ? a.value : "") || a.name : "");
     return name(own || this.text(id));
@@ -530,21 +587,20 @@ export class StoryBuilder {
 
   /** The waiting clicks at `t`: past their wait with nothing changed (no response), or answered by a change in time. */
   private settle(t: number, answered = false): void {
-    if (!this.waiting.length) return;
-    const keep: { c: StoryClick; said: Said | null }[] = [];
-    for (const w of this.waiting) {
-      if (t - w.c.t > DEAD_MS) {
-        w.c.d = 1;
-        const p = this.pages[w.c.p];
-        if (p) p.dead++;
-        if (w.said && !w.said.dead) {
-          w.said.dead = true;
-          w.said.base += SAID_DEAD;
-          w.said.step.s = w.said.base + (w.said.n > 1 ? `, ${w.said.n} times` : "");
-        }
-      } else if (!answered) keep.push(w);
+    // the oldest first: once one is inside its wait, so are the ones after it
+    let i = 0;
+    for (let w = this.waiting[0]; w && t - w.c.t > DEAD_MS; w = this.waiting[++i]) {
+      w.c.d = 1;
+      const p = this.pages[w.c.p];
+      if (p) p.dead++;
+      if (w.said && !w.said.dead) {
+        w.said.dead = true;
+        w.said.base += SAID_DEAD;
+        w.said.step.s = w.said.base + (w.said.n > 1 ? `, ${w.said.n} times` : "");
+      }
     }
-    this.waiting = keep;
+    if (answered) this.waiting.length = 0;
+    else if (i) this.waiting.splice(0, i);
   }
 
   private event(e: unknown[]): void {
@@ -589,15 +645,15 @@ export class StoryBuilder {
           else if (op[0] === "+" && Array.isArray(op[3])) (op[3] as unknown[]).forEach((r, i) => this.put(r, num(op[2]), i === 0));
           else if (op[0] === "a") {
             const n = this.nodes.get(num(op[1]));
-            const k = String(op[2]);
+            const k = word(op[2]);
             if (n && n.x === null && KEEP.has(k)) {
               if (op[3] === null) {
                 if (n.a) delete n.a[k];
-              } else (n.a ??= {})[k] = cap(String(op[3]), 200);
+              } else (n.a ??= {})[k] = cap(word(op[3]), 200);
             }
           } else if (op[0] === "t") {
             const n = this.nodes.get(num(op[1]));
-            if (n && n.x !== null) n.x = cap(String(op[2] ?? ""), 200);
+            if (n && n.x !== null) n.x = cap(word(op[2]), 200);
           }
         }
         return;
@@ -627,7 +683,7 @@ export class StoryBuilder {
           const step = this.say(t, "click", base);
           said = this.lastClick = step ? { step, key: c.k, n: 1, base } : null;
         }
-        if (waits) this.waiting.push({ c, said });
+        if (waits && this.waiting.length < MAX_WAITING) this.waiting.push({ c, said });
         return;
       }
       case "W": {

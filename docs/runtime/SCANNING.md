@@ -38,7 +38,9 @@ then block the local scan too; on your own site, `--plain-ua` leaves the token o
 
 Across users, Cyber Safe reads one site at most 10 times a minute (the `CYBER_LIMIT` rate-limit binding, keyed by a
 hash of the host without a leading `www.`, so `www.shop.example` and `shop.example` count as one site); the next
-check of it is answered "This site was checked many times in the last minute". A project's check that was cut short
+check of it is answered "This site was checked many times in the last minute". The public check also answers at most 20
+requests a minute from one network (`AUTH_LIMIT`, keyed by a hash of the IP address, which is not stored) and reads a
+body of at most 1 MB. A project's check that was cut short
 (that limit, the site's strain, or the request budget) is shown with its note but never saved over the project's last
 full report: the saved report and its time stay, and the next check tries again.
 
