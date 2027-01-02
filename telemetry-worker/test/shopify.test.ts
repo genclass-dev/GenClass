@@ -208,14 +208,14 @@ describe("GenClass for Shopify (src/shopify): the API", () => {
   });
 
   // Written out on purpose, not read from the pin: moving stores to another runtime has to change this test too.
-  it("keeps every store on 0.3.5: a new one, one that opens the app and one that saves its settings", async () => {
-    const at = "/@genclass/runtime@0.3.5/dist/genclass.global.min.js";
+  it("keeps every store on 1.0.0: a new one, one that opens the app and one that saves its settings", async () => {
+    const at = "/@genclass/runtime@1.0.0/dist/genclass.global.min.js";
     const w = setup(APP);
     const sh = fakeShopify();
     // a new store
     await open(w.env, sh);
     expect(sh.metafields).toHaveLength(1);
-    expect(sh.metafields[0]).toMatchObject({ runtime: "0.3.5", mode: "heal" });
+    expect(sh.metafields[0]).toMatchObject({ runtime: "1.0.0", mode: "heal" });
     expect(String(sh.metafields[0]!.src)).toContain(at);
     expect(w.sql.rows("SELECT pushed FROM shopify_shops")[0]!.pushed).toBe(CONFIG_PIN);
     // it opens the app again: nothing is written
@@ -225,10 +225,10 @@ describe("GenClass for Shopify (src/shopify): the API", () => {
     // it saves its settings: the same runtime, with the hash of the same file
     expect((await api(w.env, sh, "PUT", "/shopify/api/settings", { mode: "guard" })).status).toBe(200);
     expect(sh.metafields).toHaveLength(2);
-    expect(sh.metafields[1]).toMatchObject({ runtime: "0.3.5", mode: "guard", sri: SHOPIFY_RUNTIME_SRI });
+    expect(sh.metafields[1]).toMatchObject({ runtime: "1.0.0", mode: "guard", sri: SHOPIFY_RUNTIME_SRI });
     expect(String(sh.metafields[1]!.src)).toContain(at);
     // the lines a store pastes by hand
-    expect(shopifyLines("gc_x")).toContain('src="https://cdn.jsdelivr.net/npm/@genclass/runtime@0.3.5"');
+    expect(shopifyLines("gc_x")).toContain('src="https://cdn.jsdelivr.net/npm/@genclass/runtime@1.0.0"');
   });
 
   it("reads settings defensively and writes the runtime's attributes", () => {
@@ -520,8 +520,8 @@ describe("GenClass for Shopify (src/shopify): the framed dashboard and the runti
   it("goes on serving the runtime a store's theme still asks for after the pin moves on", async () => {
     const w = setup(APP);
     const sh = fakeShopify();
-    // 0.3.0 is what every store's metafield named until 2026-12-23; only opening the app there rewrites it
-    for (const v of new Set(["0.3.0", ...EARLIER_RUNTIMES])) {
+    // 0.3.0 is what every store's metafield named until 2026-12-23, 0.3.5 until GenClass 1; only opening the app there rewrites it
+    for (const v of new Set(["0.3.0", "0.3.5", ...EARLIER_RUNTIMES])) {
       const old = await call(w.env, "GET", `/shopify/cdn/npm/@genclass/runtime@${v}/dist/genclass.global.min.js`, { fetch: sh.fetch, origin: null });
       expect([v, old.status]).toEqual([v, 200]);
       expect(await old.text()).toBe("console.log('genclass')");
