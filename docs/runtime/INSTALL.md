@@ -1,4 +1,4 @@
-# Installing GenClass Runtime
+# Installing GenClass
 
 How to add `@genclass/runtime` to a web app and take it out again: the `init` and `remove` commands with every
 flag, the app token and dashboard that `init` creates, the zero-code options, the import, the script tag and its

@@ -1,6 +1,6 @@
-# GenClass Runtime: architecture
+# GenClass: architecture
 
-GenClass Runtime (`@genclass/runtime`) is a browser library. It watches what a web app does (requests, pushed
+GenClass (`@genclass/runtime`) is a browser library. It watches what a web app does (requests, pushed
 messages, user actions, timers, state writes, errors) and, for the few situations that look risky, asks a small
 on-device model whether something is going wrong and what to do. This page explains how the parts fit together and
 why they are built this way, for `@genclass/runtime` 0.4 with its

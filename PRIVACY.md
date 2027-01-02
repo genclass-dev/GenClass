@@ -1,4 +1,4 @@
-# GenClass Runtime: privacy policy
+# GenClass: privacy policy
 
 _Last updated: 2026-12-29._
 

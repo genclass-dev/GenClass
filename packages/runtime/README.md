@@ -7,7 +7,7 @@
 
 ### Finds bugs in your web app as they happen, and fixes what it is sure of live once you turn fixing on.
 
-GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
+GenClass (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in
 web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
 inconsistent state and failure storms. A small model runs on the user's device, in plain JavaScript, and answers at
 once, and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a

@@ -1,9 +1,9 @@
 cff-version: 1.2.0
-message: "If you use GenClass Runtime in your work, please cite it with these metadata and name the version of @genclass/runtime you used."
+message: "If you use GenClass in your work, please cite it with these metadata and name the version of @genclass/runtime you used."
 type: software
-title: "GenClass Runtime"
+title: "GenClass"
 abstract: >-
-  GenClass Runtime (@genclass/runtime) is an open-source (Apache-2.0) browser library that reports race
+  GenClass (@genclass/runtime) is an open-source (Apache-2.0) browser library that reports race
   conditions in web apps while they happen: stale responses that land over newer data, duplicate requests such as
   double submits, inconsistent state and failure storms. A small model runs on the user's device, in a Web Worker on
   WebGPU or WASM, and each report comes with its evidence. By default it only reports (observe): it never holds,
