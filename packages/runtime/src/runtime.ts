@@ -320,6 +320,9 @@ export const situationRegistry: { loader?: () => Promise<SituationChunk> } = {};
 export const flowsRegistry: { loader?: () => Promise<typeof import("./learn/flows.js")> } = {};
 
 
+/** What index.ts hands over: the app's options, and the model it made of them. */
+type RuntimeOptions = CreateOptions & { decider?: DecisionProvider | null; ownsDecider?: boolean };
+
 export class RuntimeImpl implements Runtime {
   readonly clock: Clock;
   readonly global: Record<string, unknown>;
@@ -338,14 +341,14 @@ export class RuntimeImpl implements Runtime {
    */
   flows: FlowProfiles | null = null;
   /** Settles once the flow expectations are loaded (or failed to load, or are off): tests, devtools. */
-  readonly flowsReady: Promise<void>;
+  flowsReady!: Promise<void>;
   private flowsReadyResolve: () => void = () => undefined;
   /** learn.expectations: true. */
-  private readonly flowsWanted: boolean;
+  private flowsWanted!: boolean;
   private flowsLoading = false;
   private flowsTimer: unknown = null;
   /** The learn options the flow layer is configured from when it loads. */
-  private readonly learnOpts: LearnOptions | undefined;
+  private learnOpts: LearnOptions | undefined;
   /** This page load's session ordinal on the origin (the flow layer gets it when it loads). */
   private flowSession = 1;
   /** Flows read from storage before the flow layer loaded (it takes them then; a save before that keeps them). */
@@ -354,38 +357,38 @@ export class RuntimeImpl implements Runtime {
   readonly cache: ResponseCache;
 
   private readonly queue: DeciderQueue;
-  private readonly reporter: Reporter;
-  private readonly policy: PolicyConfig;
+  private reporter!: Reporter;
+  private policy!: PolicyConfig;
   private readonly rate: RateLimiter;
-  private readonly redactFn: Redactor;
-  private readonly triage: "salient" | "always";
-  private readonly vocab: Vocabulary | undefined;
-  private readonly hooks: RuntimeHooks;
-  private readonly settleMs: number;
-  private readonly budgetOpt: number | "auto";
+  private redactFn!: Redactor;
+  private triage!: "salient" | "always";
+  private vocab: Vocabulary | undefined;
+  private hooks!: RuntimeHooks;
+  private settleMs!: number;
+  private budgetOpt!: number | "auto";
   private budgetScale = 1;
   private memoryFloor: number | undefined;
   private uniq = 0;
   private rateWarnedAt = -Infinity;
-  private readonly appFn: (() => { title?: string; route?: string }) | undefined;
-  private readonly debug: boolean;
+  private appFn: (() => { title?: string; route?: string }) | undefined;
+  private debug!: boolean;
   /** InitOptions.scope: "functions" raises decisions only for activity inside protect()ed functions. */
-  readonly scope: "app" | "functions";
+  scope!: "app" | "functions";
   /** Transition profiles are stored too (an explicit learn.persist; they feed the model, CONTRACT §4). */
-  private readonly persistProfiles: boolean;
+  private persistProfiles!: boolean;
   /** Sessions the stored learned state counted when it was loaded. */
   private storedSessions = 0;
   /** Signatures with a `response` expectation reported and no answer since (one line per run of hangs). */
   private readonly respMissed = new Set<string>();
-  private _mode: Mode;
+  private _mode!: Mode;
   private paused = false;
   private destroyed = false;
   /** Automatic state discovery (InitOptions.autoState; src/discover). */
   private discovered: { react: ReactDiscovery | null; redux: ReduxDiscovery | null } | null = null;
   private captureSeq = 0;
-  private decider: DecisionProvider | null;
+  private decider!: DecisionProvider | null;
   private _ready: Promise<void> | null = null;
-  private readonly ownsDecider: boolean;
+  private ownsDecider!: boolean;
   /** What writes a situation down (src/situation/index.ts). Until it is here every subject goes its way undecided. */
   private sit: SituationCode | null;
   private sitWait: Promise<void> | null = null;
@@ -485,7 +488,7 @@ export class RuntimeImpl implements Runtime {
   private nextAction = 0;
   private lastTyping: { e: RtEvent; target: string; t: number } | null = null;
   private persistTimer: unknown = null;
-  private readonly env: SitEnv;
+  private env!: SitEnv;
   /** Learned schedules / debounces of request signatures (F6). */
   private readonly cadence = new Cadence();
   /** Create responses of the last 10 s (read-your-writes). */
@@ -499,7 +502,7 @@ export class RuntimeImpl implements Runtime {
   /** Deliveries released without a hold whose content analysis waits for the body: cut short at their chain's first write. */
   private deliveryAnalysis = new Map<OpRec, () => void>();
   /** InitOptions.detect (undefined: "possible" in observe without policy.thresholds.report, else "likely"). */
-  private readonly detectOpt: "likely" | "possible" | undefined;
+  private detectOpt: "likely" | "possible" | undefined;
   /** Situations waiting for the model (loading, reloading) or, in observe, a visible tab, oldest first (DEFERRED_MAX). */
   private deferred: Deferred[] = [];
   /** Reports about delivered responses that wait for what the page does with them (observe), oldest first. */
@@ -520,81 +523,21 @@ export class RuntimeImpl implements Runtime {
   /** Decisions about what happened while the model loaded, and what telemetry hears of them (told). */
   private early = new WeakMap<Decision, number>();
 
-  constructor(o: CreateOptions & { decider?: DecisionProvider | null; ownsDecider?: boolean; situationCode?: SituationCode } = {}) {
+  constructor(o: RuntimeOptions & { situationCode?: SituationCode } = {}) {
     this.sit = o.situationCode ?? null;
     this.clock = o.clock ?? browserClock;
     this.global = (o.global ?? globalThis) as Record<string, unknown>;
     this.events = new EventLog(o.historySize ?? 500);
     this.ctx = new Context(this.clock);
     this.acts = new Acts(this.clock, this.ops);
-    // built-in secret-name redaction always runs first; a custom function can only redact further (OPTIONS-SPEC §4.10)
-    const custom = o.redact;
-    this.redactFn = custom
-      ? (path: string, value: unknown, kind?: "state" | "url" | "header" | "input") => {
-          const b = defaultRedact(path, value);
-          try {
-            return custom(path, b, kind);
-          } catch {
-            return "[redacted]";
-          }
-        }
-      : defaultRedact;
     this.hub = new StoreHub(this.clock, this.ctx, this.events, () => this.redactFn);
     this.miner = new InvariantMiner(
       () => this.redactFn,
       (p) => this.hub.busy(p),
     );
     this.cache = new ResponseCache(this.clock, this.ops, (op) => this.acts.when(op), () => !!this.second);
-    this.policy = policyConfig(o.policy);
-    this.hub.holdUserWrites = this.policy.holdUserWrites;
-    this.hub.holdWrites = this.policy.holdWrites;
     this.rate = new RateLimiter(() => this.policy.actionLimits);
-    this.debug = !!o.debug;
-    this.scope = o.scope === "functions" ? "functions" : "app";
-    // URL overrides only lower, on every host (OPTIONS-SPEC §3); `debug` is console logging only and never raises them
-    const url = this.urlParams();
-    // the mode option itself is validated: anything but the three modes runs as observe (an unknown value used to fall
-    // through minMode and modeAllows as heal)
-    const om = o.mode as unknown;
-    this._mode = om === "observe" || om === "guard" || om === "heal" ? om : "observe";
-    if (om !== undefined && om !== this._mode) this.warn(`mode must be "observe", "guard" or "heal" (got ${typeof om === "string" ? JSON.stringify(om) : typeof om}); running in observe.`);
-    const um = url.get("genclass-mode");
-    if (um === "observe" || um === "guard" || um === "heal") if (MODE_RANK[um] <= MODE_RANK[this._mode]) this._mode = um;
-    if (o.policy?.maxActionsPerMinute !== undefined && o.policy?.actionLimits?.perMinute !== undefined) this.warn("policy.maxActionsPerMinute is deprecated and ignored when actionLimits.perMinute is set.");
-    this.triage = o.triage ?? "salient";
-    // anything but "likely" / "possible" means the default
-    this.detectOpt = o.detect === "likely" || o.detect === "possible" ? o.detect : undefined;
-    this.vocab = o.vocabulary;
-    this.hooks = o.hooks ?? {};
-    this.settleMs = o.settleMs ?? 60;
-    // aggressiveness: the URL override (?genclass-aggr=…) may only lower it, on every host
-    this._aggr = aggressivenessLevel(o.aggressiveness);
-    const ua = url.get("genclass-aggr");
-    if (ua) {
-      const v = aggressivenessLevel(ua);
-      if (v <= this._aggr) this._aggr = v;
-    }
-    this.budgetOpt = o.situation?.budget ?? "auto";
-    this.appFn = o.app;
-    // learned state (EXPECTATIONS.md §4): by default nothing is stored. With learn.expectations on (opt-in), the flows
-    // (reporting only) are stored in localStorage; transition profiles, which feed the model, only with an explicit
-    // learn.persist (CONTRACT §4); false stores nothing. A DOM test environment (by default) or storage that does not
-    // work keeps everything in memory.
-    const lp = o.learn?.persist;
-    if (o.learn?.key) this.learnKey = o.learn.key;
-    this.learnOpts = o.learn;
-    this.flowsWanted = o.learn?.expectations === true && o.enabled !== false;
-    this.flowsReady = new Promise<void>((r) => (this.flowsReadyResolve = r));
-    if (!this.flowsWanted) this.flowsReadyResolve();
-    const want = lp === false || o.enabled === false || (lp === undefined && (!this.flowsWanted || testDom(this.global))) ? null : lp === "session" ? "session" : "local";
-    this.learnStore = want && this.storageWorks(want) ? want : null;
-    if (want && !this.learnStore) this.log("learned state is kept in memory: storage is unavailable");
-    this.persistProfiles = this.learnStore !== null && lp !== undefined;
-    if (typeof o.learn?.maxBytes === "number" && o.learn.maxBytes > 0) this.learnMaxBytes = Math.floor(o.learn.maxBytes);
-    const rel = o.session?.tags?.release;
-    this.learnVersion = o.learn?.version ?? (rel !== undefined ? String(rel) : undefined);
-    this.decider = o.decider ?? null;
-    this.ownsDecider = !!o.ownsDecider;
+    this.sum = new SummaryTracker(this.clock);
     this.queue = new DeciderQueue(this.clock, () => this.decider, (e) => {
       // the model could not fit the situation: use smaller automatic budgets from now on
       if ((e as { code?: string })?.code === "max_tokens_exceeded") this.budgetScale = Math.max(0.5, this.budgetScale * 0.8);
@@ -605,10 +548,6 @@ export class RuntimeImpl implements Runtime {
         /* telemetry never breaks the runtime */
       }
     });
-    // model.maxDecisionsPerMinute: default 30 for the built-in model; custom providers only when set
-    const mo = o.model && typeof o.model === "object" ? o.model : undefined;
-    const mdpm = mo?.maxDecisionsPerMinute ?? (mo && o.ownsDecider ? 30 : undefined);
-    if (typeof mdpm === "number" && mdpm > 0) this.queue.perMinute = mdpm;
     // items may be held only in guard and heal: in observe the queue computes superseded items and ages priorities
     this.queue.holds = () => {
       const m = this.sessionMode();
@@ -618,44 +557,6 @@ export class RuntimeImpl implements Runtime {
       this.sum.s.model.dropped = b.dropped;
       this.fire("modelBudget", b);
     };
-    this.reportMode = typeof o.report === "function" ? "fn" : (o.report ?? "console");
-    this.reporter = new Reporter(o.report === "interventions" ? "console" : o.report ?? "console", this.clock, (id) => this.explain(id), (r) => this.fire("report", r));
-    // session, sinks, summary
-    this.sum = new SummaryTracker(this.clock);
-    this.sessionId = typeof o.session?.id === "string" && o.session.id ? o.session.id.slice(0, 128) : this.newSessionId();
-    this.sessionTags = this.cleanTags(o.session?.tags ?? {});
-    this.sinks = new SinkDispatcher(o.sinks, this.clock, this.global, (m) => this.warn(m));
-    this.auditLog = new AuditLog(o.audit, this.clock, (m) => this.warn(m));
-    // sample: the session's bucket is decided once and frozen (sessionStorage)
-    this.sampled = this.sampleBucket(o.sample, url.get("genclass-sample"));
-    // routes, requests
-    this.routes = Array.isArray(o.routes) ? o.routes : [];
-    this.requestsOpt = o.requests ?? {};
-    // ignore and protect also match the path a server routes on (util/match.ts normalizeRequestUrl): both only take
-    // interventions away, and "/api/check%6Fut" or "/api/checkout;jsessionid=1" reach the same handler as "/api/checkout"
-    this.mIgnore = compileMatchers(this.requestsOpt.ignore as never, "nomatch", true);
-    // "preset:payments" / "preset:auth" strings stand for those presets' matchers (src/presets.ts)
-    this.mProtect = compileMatchers(expandPresets(this.requestsOpt.protect, (m) => this.warn(m)) as never, "match", true);
-    const labels: { match: never; value: string }[] = [];
-    let labelWarned = false;
-    for (const l of this.requestsOpt.labels ?? []) {
-      const { label, changed } = sanitizeLabel(l?.label ?? "");
-      if (changed && !labelWarned) {
-        labelWarned = true;
-        this.warn("requests.labels: labels are names only ([A-Za-z0-9 _-], ≤ 5 words, ≤ 40 chars); other characters were stripped.");
-      }
-      if (label) labels.push({ match: l.match as never, value: label });
-    }
-    this.mLabels = compileValued(labels, "nomatch");
-    // breaker, shadow, veto
-    const bc = breakerConfig(o.breaker);
-    if (bc)
-      this.breakerImpl = new Breaker(bc, this.clock, () => this.storage("session"), (t, counts) => this.onBreakerTrip(t.reason, t.decisionIds, counts));
-    this.shadowMode = o.shadow === "guard" || o.shadow === "heal" ? o.shadow : false;
-    this.onBeforeAction = typeof o.onBeforeAction === "function" ? o.onBeforeAction : undefined;
-    this.vetoMode = o.vetoMode === "report" ? "report" : "enforce";
-    this.computeScope();
-    this.env = this.makeEnv();
     this.hub.hooks = {
       gate: (m) => this.gateMutation(m),
       mayHold: () => this.hub.holdWrites && this._mode !== "observe" && this.consultable() && this.decider!.status.state !== "loading",
@@ -687,54 +588,8 @@ export class RuntimeImpl implements Runtime {
       },
     };
     this.events.onEvent((e) => this.fire("event", e));
-    if (this.decider?.onStatus) {
-      // the model host also notifies while it stays ready (latency stats after the first decision, then every 5 s):
-      // the "Model ready" line is printed when the model becomes ready, not on each of those updates
-      let wasReady = false;
-      const off = this.decider.onStatus((s) => {
-        if (s.state === "loading" || s.state === "ready") this.wantSit();
-        this.fire("status", s);
-        const becameReady = s.state === "ready" && !wasReady;
-        wasReady = s.state === "ready";
-        if (becameReady)
-          this.emitReport({
-            kind: "status",
-            message: `[GenClass] Model ready (${[s.model, s.device, s.variant].filter(Boolean).join(", ")}${s.loadMs !== undefined ? `, ${secs(s.loadMs)}` : ""}${s.worker === false && s.device ? "; inline on the main thread" : ""}). Mode: ${this._mode}.`,
-          });
-        // deferred observe situations: decided once ready; dropped (counted) when the model will not come
-        // (after the notification: the host may still be finishing its own update)
-        if (becameReady) void Promise.resolve().then(() => this.drainDeferred());
-        else if (s.state === "error" || s.state === "skipped" || s.state === "disabled") this.dropDeferred();
-        // a blocked download (CSP, most often): one warning naming the origin and the fix, instead of the bare error
-        if (s.state === "error" && s.blocked) this.sayWhy(s);
-        else if (s.state === "error") this.emitReport({ kind: "status", message: `[GenClass] Model unavailable (${s.error ?? "error"}); observing only.` });
-        else if (s.state === "skipped" && s.reason === "worker-unavailable") this.sayWhy(s);
-      });
-      this.uninstall.push(off);
-    }
-    // not loaded before the runtime could subscribe: the device floor (model.loadIf, src/model/device.ts) or, with
-    // preload "eager", a worker that could not be created under inlineFallback: false. Say so once.
-    this.memoryFloor = memoryFloor(mo);
-    const st0 = this.decider?.status;
-    if (this.ownsDecider && st0?.state === "skipped") this.sayWhy(st0);
-    if ((o.enabled ?? true) === true && (st0?.state === "ready" || st0?.state === "loading")) this.wantSit();
-    if (this.learnStore) this.loadLearn();
-    // enabled (OPTIONS-SPEC §4.1): false installs nothing; a predicate, Promise or flag runs pass-through until true
-    const en = o.enabled;
-    if (en === false) {
-      this.enabledState = "disabled";
-      return;
-    }
-    // flow expectations (opt-in): imported on the next task after init (a 0 ms timer), never on the first load
-    if (this.flowsWanted)
-      this.flowsTimer = this.clock.setTimeout(() => {
-        this.flowsTimer = null;
-        this.loadFlows();
-      }, FLOWS_LOAD_MS);
-    this.installObservers(o.observe ?? {});
-    if (o.autoState) this.installDiscovery(o.autoState);
-    for (const p of o.plugins ?? []) this.use(p);
-    if (en !== undefined && en !== true) this.followEnabled(en);
+    this.configure(o);
+    if (this.enabledState === "disabled") return;
     let sent = false;
     const end = (e?: Event) => {
       // before the counts go out
@@ -783,6 +638,166 @@ export class RuntimeImpl implements Runtime {
     }
   }
 
+  /**
+   * Takes the app's options. Once more (`again`) when the page's settings came right after the zero-code entry
+   * (index.ts `late`): the watchers, the stores and what was seen so far stay, since packages may hold on to them.
+   */
+  configure(o: RuntimeOptions, again?: boolean): void {
+    // built-in secret-name redaction always runs first; a custom function can only redact further (OPTIONS-SPEC §4.10)
+    const custom = o.redact;
+    this.redactFn = custom
+      ? (path: string, value: unknown, kind?: "state" | "url" | "header" | "input") => {
+          const b = defaultRedact(path, value);
+          try {
+            return custom(path, b, kind);
+          } catch {
+            return "[redacted]";
+          }
+        }
+      : defaultRedact;
+    this.policy = policyConfig(o.policy);
+    this.hub.holdUserWrites = this.policy.holdUserWrites;
+    this.hub.holdWrites = this.policy.holdWrites;
+    this.debug = !!o.debug;
+    this.scope = o.scope === "functions" ? "functions" : "app";
+    // URL overrides only lower, on every host (OPTIONS-SPEC §3); `debug` is console logging only and never raises them
+    const url = this.urlParams();
+    // the mode option itself is validated: anything but the three modes runs as observe (an unknown value used to fall
+    // through minMode and modeAllows as heal)
+    const om = o.mode as unknown;
+    this._mode = om === "observe" || om === "guard" || om === "heal" ? om : "observe";
+    if (om !== undefined && om !== this._mode) this.warn(`mode must be "observe", "guard" or "heal" (got ${typeof om === "string" ? JSON.stringify(om) : typeof om}); running in observe.`);
+    const um = url.get("genclass-mode");
+    if (um === "observe" || um === "guard" || um === "heal") if (MODE_RANK[um] <= MODE_RANK[this._mode]) this._mode = um;
+    if (o.policy?.maxActionsPerMinute !== undefined && o.policy?.actionLimits?.perMinute !== undefined) this.tell("LIMITS");
+    this.triage = o.triage ?? "salient";
+    // anything but "likely" / "possible" means the default
+    this.detectOpt = o.detect === "likely" || o.detect === "possible" ? o.detect : undefined;
+    this.vocab = o.vocabulary;
+    this.hooks = o.hooks ?? {};
+    this.settleMs = o.settleMs ?? 60;
+    // aggressiveness: the URL override (?genclass-aggr=…) may only lower it, on every host
+    this._aggr = aggressivenessLevel(o.aggressiveness);
+    const ua = url.get("genclass-aggr");
+    if (ua) {
+      const v = aggressivenessLevel(ua);
+      if (v <= this._aggr) this._aggr = v;
+    }
+    this.budgetOpt = o.situation?.budget ?? "auto";
+    this.appFn = o.app;
+    // learned state (EXPECTATIONS.md §4): by default nothing is stored. With learn.expectations on (opt-in), the flows
+    // (reporting only) are stored in localStorage; transition profiles, which feed the model, only with an explicit
+    // learn.persist (CONTRACT §4); false stores nothing. A DOM test environment (by default) or storage that does not
+    // work keeps everything in memory.
+    const lp = o.learn?.persist;
+    if (o.learn?.key) this.learnKey = o.learn.key;
+    this.learnOpts = o.learn;
+    this.flowsWanted = o.learn?.expectations === true && o.enabled !== false;
+    this.flowsReady = new Promise<void>((r) => (this.flowsReadyResolve = r));
+    if (!this.flowsWanted) this.flowsReadyResolve();
+    const want = lp === false || o.enabled === false || (lp === undefined && (!this.flowsWanted || testDom(this.global))) ? null : lp === "session" ? "session" : "local";
+    this.learnStore = want && this.storageWorks(want) ? want : null;
+    if (want && !this.learnStore) this.log("learned state is kept in memory: storage is unavailable");
+    this.persistProfiles = this.learnStore !== null && lp !== undefined;
+    if (typeof o.learn?.maxBytes === "number" && o.learn.maxBytes > 0) this.learnMaxBytes = Math.floor(o.learn.maxBytes);
+    const rel = o.session?.tags?.release;
+    this.learnVersion = o.learn?.version ?? (rel !== undefined ? String(rel) : undefined);
+    const fresh = !again || o.decider !== undefined;
+    if (fresh) {
+      if (again && this.ownsDecider) this.decider?.dispose?.();
+      this.decider = o.decider ?? null;
+      this.ownsDecider = !!o.ownsDecider;
+    }
+    // model.maxDecisionsPerMinute: default 30 for the built-in model; custom providers only when set
+    const mo = o.model && typeof o.model === "object" ? o.model : undefined;
+    const mdpm = mo?.maxDecisionsPerMinute ?? (mo && this.ownsDecider ? 30 : undefined);
+    this.queue.perMinute = typeof mdpm === "number" && mdpm > 0 ? mdpm : Infinity;
+    this.reportMode = typeof o.report === "function" ? "fn" : (o.report ?? "console");
+    this.reporter = new Reporter(o.report === "interventions" ? "console" : o.report ?? "console", this.clock, (id) => this.explain(id), (r) => this.fire("report", r));
+    this.sessionId = typeof o.session?.id === "string" && o.session.id ? o.session.id.slice(0, 128) : this.newSessionId();
+    this.sessionTags = this.cleanTags(o.session?.tags ?? {});
+    this.sinks = new SinkDispatcher(o.sinks, this.clock, this.global, (m) => this.warn(m));
+    this.auditLog = new AuditLog(o.audit, this.clock, (m) => this.warn(m));
+    // sample: the session's bucket is decided once and frozen (sessionStorage)
+    this.sampled = this.sampleBucket(o.sample, url.get("genclass-sample"));
+    // routes, requests
+    this.routes = Array.isArray(o.routes) ? o.routes : [];
+    this.requestsOpt = o.requests ?? {};
+    // ignore and protect also match the path a server routes on (util/match.ts normalizeRequestUrl): both only take
+    // interventions away, and "/api/check%6Fut" or "/api/checkout;jsessionid=1" reach the same handler as "/api/checkout"
+    this.mIgnore = compileMatchers(this.requestsOpt.ignore as never, "nomatch", true);
+    // "preset:payments" / "preset:auth" strings stand for those presets' matchers (src/presets.ts)
+    this.mProtect = compileMatchers(expandPresets(this.requestsOpt.protect, (m) => this.warn(m)) as never, "match", true);
+    const labels: { match: never; value: string }[] = [];
+    let labelWarned = false;
+    for (const l of this.requestsOpt.labels ?? []) {
+      const { label, changed } = sanitizeLabel(l?.label ?? "");
+      if (changed && !labelWarned) {
+        labelWarned = true;
+        this.tell("LABELS");
+      }
+      if (label) labels.push({ match: l.match as never, value: label });
+    }
+    this.mLabels = compileValued(labels, "nomatch");
+    // breaker, shadow, veto
+    const bc = breakerConfig(o.breaker);
+    this.breakerImpl = bc ? new Breaker(bc, this.clock, () => this.storage("session"), (t, counts) => this.onBreakerTrip(t.reason, t.decisionIds, counts)) : null;
+    this.shadowMode = o.shadow === "guard" || o.shadow === "heal" ? o.shadow : false;
+    this.onBeforeAction = typeof o.onBeforeAction === "function" ? o.onBeforeAction : undefined;
+    this.vetoMode = o.vetoMode === "report" ? "report" : "enforce";
+    this.computeScope();
+    this.env = this.makeEnv();
+    if (fresh && this.decider?.onStatus) {
+      // the model host also notifies while it stays ready (latency stats after the first decision, then every 5 s):
+      // the "Model ready" line is printed when the model becomes ready, not on each of those updates
+      let wasReady = false;
+      const off = this.decider.onStatus((s) => {
+        if (s.state === "loading" || s.state === "ready") this.wantSit();
+        this.fire("status", s);
+        const becameReady = s.state === "ready" && !wasReady;
+        wasReady = s.state === "ready";
+        if (becameReady)
+          this.emitReport({
+            kind: "status",
+            message: `[GenClass] Model ready (${[s.model, s.device, s.variant].filter(Boolean).join(", ")}${s.loadMs !== undefined ? `, ${secs(s.loadMs)}` : ""}${s.worker === false && s.device ? "; inline on the main thread" : ""}). Mode: ${this._mode}.`,
+          });
+        // deferred observe situations: decided once ready; dropped (counted) when the model will not come
+        // (after the notification: the host may still be finishing its own update)
+        if (becameReady) void Promise.resolve().then(() => this.drainDeferred());
+        else if (s.state === "error" || s.state === "skipped" || s.state === "disabled") this.dropDeferred();
+        // a blocked download (CSP, most often): one warning naming the origin and the fix, instead of the bare error
+        if (s.state === "error" && s.blocked) this.sayWhy(s);
+        else if (s.state === "error") this.emitReport({ kind: "status", message: `[GenClass] Model unavailable (${s.error ?? "error"}); observing only.` });
+        else if (s.state === "skipped" && s.reason === "worker-unavailable") this.sayWhy(s);
+      });
+      this.uninstall.push(off);
+    }
+    // not loaded before the runtime could subscribe: the device floor (model.loadIf, src/model/device.ts) or, with
+    // preload "eager", a worker that could not be created under inlineFallback: false. Say so once.
+    this.memoryFloor = memoryFloor(mo);
+    const st0 = this.decider?.status;
+    if (fresh && this.ownsDecider && st0?.state === "skipped") this.sayWhy(st0);
+    if ((o.enabled ?? true) === true && (st0?.state === "ready" || st0?.state === "loading")) this.wantSit();
+    if (this.learnStore) this.loadLearn();
+    // enabled (OPTIONS-SPEC §4.1): false installs nothing; a predicate, Promise or flag runs pass-through until true
+    const en = o.enabled;
+    if (en === false) {
+      if (again) this.destroy();
+      this.enabledState = "disabled";
+      return;
+    }
+    // flow expectations (opt-in): imported on the next task after init (a 0 ms timer), never on the first load
+    if (this.flowsWanted)
+      this.flowsTimer = this.clock.setTimeout(() => {
+        this.flowsTimer = null;
+        this.loadFlows();
+      }, FLOWS_LOAD_MS);
+    this.installObservers(o.observe ?? {});
+    this.installDiscovery(o.autoState);
+    for (const p of o.plugins ?? []) this.use(p);
+    if (en !== undefined && en !== true) this.followEnabled(en);
+  }
+
   // ------------------------------------------------------------------- configuration extensions (OPTIONS-SPEC)
 
   private urlParams(): URLSearchParams {
@@ -798,6 +813,11 @@ export class RuntimeImpl implements Runtime {
   private warn(msg: string): void {
     const con = (this.global.console as Console | undefined) ?? (globalThis as { console?: Console }).console;
     con?.warn?.(`[GenClass] ${msg}`);
+  }
+
+  /** A sentence of the lazy chunk (sentences.ts). */
+  private tell(k: "LABELS" | "LIMITS" | "DISCOVERY"): void {
+    import("./sentences.js").then((m) => this.warn(m[k])).catch(() => undefined);
   }
 
   private storage(kind: "local" | "session"): Storage | undefined {
@@ -1306,31 +1326,38 @@ export class RuntimeImpl implements Runtime {
 
   // ------------------------------------------------------------------------------------------ observers
 
+  /** What each observer left to take it out again. */
+  private watching: Record<string, (() => void) | undefined> = {};
+  private untrusted = false;
+
   private installObservers(obs: Partial<Record<string, boolean>>): void {
     const g = this.global;
     const on = (k: string, def = true) => (obs[k] === undefined ? def : !!obs[k]);
     const host = this.netHost();
     // init must never throw: a failing installer (read-only global, exotic environment) is skipped
-    const add = (f: (() => void) | null) => {
-      if (f) this.uninstall.push(f);
-    };
     const tryAdd = (name: string, install: () => (() => void) | null) => {
+      const off = this.watching[name];
+      if (!on(name, name !== "timers" || browserLike)) return off?.();
       try {
-        add(install());
+        const f = off ? null : install();
+        if (f) this.uninstall.push((this.watching[name] = f));
       } catch (e) {
         this.log(`the ${name} observer could not be installed; skipped`, e);
       }
     };
     const browserLike = typeof g.document === "object" && g.document !== null;
-    if (on("timers", browserLike)) tryAdd("timers", () => installTimers(this.timerHost()));
-    if (on("fetch")) tryAdd("fetch", () => installFetch(host));
-    if (on("xhr")) tryAdd("xhr", () => installXHR(host));
-    if (on("websocket")) tryAdd("websocket", () => installWebSocket(this.wsHost()));
-    if (on("eventsource")) tryAdd("eventsource", () => installEventSource(this.wsHost()));
-    if (on("user"))
-      tryAdd("user", () =>
+    tryAdd("timers", () => installTimers(this.timerHost()));
+    tryAdd("fetch", () => installFetch(host));
+    tryAdd("xhr", () => installXHR(host));
+    tryAdd("websocket", () => installWebSocket(this.wsHost()));
+    tryAdd("eventsource", () => installEventSource(this.wsHost()));
+    this.untrusted = on("untrustedEvents", false);
+    const rt = this;
+    tryAdd("user", () =>
         installDomUser(g, {
-          untrusted: on("untrustedEvents", false),
+          get untrusted() {
+            return rt.untrusted;
+          },
           acts: (e) => this.acts.add(e),
           user: (a, e, el) => void this.user(a, undefined, e, el),
           ambientKind: () => {
@@ -1345,9 +1372,8 @@ export class RuntimeImpl implements Runtime {
           },
         }),
       );
-    if (on("errors")) tryAdd("errors", () => installErrors(g, this));
-    if (on("nav"))
-      tryAdd("nav", () =>
+    tryAdd("errors", () => installErrors(g, this));
+    tryAdd("nav", () =>
         installNav(g, this, (route) => {
           this.events.push(this.clock.now(), "nav", route, { data: { route } });
           this.computeScope();
@@ -1357,8 +1383,8 @@ export class RuntimeImpl implements Runtime {
           this.flow((f) => f.onNav(route, near ? near.root ?? near.id : undefined));
         }),
       );
-    if (on("storage")) tryAdd("storage", () => installStorage(g, (area, op, key) => this.onStorage(area, op, key)));
-    if (on("perf")) tryAdd("perf", () => installPerf(g, (name, duration) => this.events.push(this.clock.now(), "perf", name, { data: { duration } })));
+    tryAdd("storage", () => installStorage(g, (area, op, key) => this.onStorage(area, op, key)));
+    tryAdd("perf", () => installPerf(g, (name, duration) => this.events.push(this.clock.now(), "perf", name, { data: { duration } })));
   }
 
   // ------------------------------------------------------------------------------- automatic state discovery
@@ -1367,15 +1393,26 @@ export class RuntimeImpl implements Runtime {
    * InitOptions.autoState: React (DevTools hook), Redux / RTK (Redux DevTools compose/enhancer: full adapters),
    * Zustand and other Redux DevTools `connect` clients (observed only). Installed synchronously, in a browser only.
    */
-  private installDiscovery(opt: NonNullable<CreateOptions["autoState"]>): void {
+  private installDiscovery(opt: CreateOptions["autoState"]): void {
+    const on = (k: "react" | "redux" | "zustand") => (typeof opt === "object" ? opt[k] !== false : !!opt);
+    const have = this.discovered;
+    if (have) {
+      if (!on("react")) have.react?.uninstall();
+      have.redux?.configure({ redux: on("redux"), connect: on("zustand") });
+      if (!opt) {
+        have.redux?.uninstall();
+        this.discovered = null;
+      }
+      return;
+    }
+    if (!opt) return;
     const g = this.global;
     if (typeof g.document !== "object" || g.document === null || typeof g.window !== "object") return;
     const inst = discoveryRegistry.installers;
     if (!inst) {
-      this.warn('autoState needs the discovery code: use @genclass/runtime/auto or the script tag, or import "@genclass/runtime/discover" before GenClass.init().');
+      this.tell("DISCOVERY");
       return;
     }
-    const on = (k: "react" | "redux" | "zustand") => (typeof opt === "object" ? opt[k] !== false : true);
     const hub = this.hub;
     const host: DiscoveryHost & { runtime: Runtime } = {
       global: g,
@@ -4700,6 +4737,11 @@ export class RuntimeImpl implements Runtime {
     if (!this.discovered) return false;
     for (const s of this.hub.stores.values()) if (s.source && s.version > 0) return true;
     return false;
+  }
+
+  /** Whose model decides: the built-in one, the app's own provider, or none. Telemetry's session event. */
+  get modelKind(): "local" | "custom" | "off" {
+    return this.ownsDecider ? "local" : this.decider ? "custom" : "off";
   }
 
   /** Run fn first when the runtime is destroyed (telemetry's final flush). Internal. */

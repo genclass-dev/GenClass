@@ -363,7 +363,10 @@ listeners it adds to `window` and `document` (all removed by `destroy()`). `site
 in `src/` (`addEventListener(` and `addEventListener?.(` calls, `Object.defineProperty(`, `Reflect.set`/`defineProperty`, assignments to
 global, prototype and hook objects): a change in a count fails the test until the rows above and this block are
 updated. `src/protect.ts` counts two `Object.defineProperty(` calls that are not interceptions: `protect()` sets
-`name` and `length` on the wrapper function it returns (its own object, never a page global; nothing to restore).
+`name` and `length` on the wrapper function it returns (its own object, never a page global; nothing to restore). The one in
+`src/cdn/auto-start.ts` is not one either: while the page's modules start, `window.GENCLASS_CONFIG` is an accessor of
+GenClass's own if the page has not set it yet, so settings that a build runs later still arrive; the first value makes it a
+plain property again, and without one it is gone at the page's next task.
 
 <!-- inventory:start -->
 ```text
@@ -409,6 +412,7 @@ listen document input
 sites src/adapters/zustand.ts 1
 sites src/agent/index.ts 7
 sites src/analytics/index.ts 2
+sites src/cdn/auto-start.ts 1
 sites src/cdn/config.ts 1
 sites src/cdn/global.ts 3
 sites src/cdn/worker.ts 1

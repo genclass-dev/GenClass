@@ -565,7 +565,7 @@ describe("modes: observe is the default; --mode guard / heal install those modes
     expect(readFileSync(join(site, "index.html"), "utf8")).toBe(PAGE);
   });
 
-  it("a later GenClass.init({ mode }) that cannot apply says so once (it used to be ignored silently)", () => {
+  it("a later GenClass.init({ mode }) that cannot apply says so once (it used to be ignored silently)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       const rt = GenClass.init({ model: false, report: "silent" });
@@ -574,6 +574,7 @@ describe("modes: observe is the default; --mode guard / heal install those modes
       expect(GenClass.init({ mode: "guard" })).toBe(rt);
       expect(GenClass.init({ mode: "observe" })).toBe(rt);
       expect(GenClass.init()).toBe(rt);
+      await vi.waitFor(() => expect(warn).toHaveBeenCalled()); // (its sentences are a lazy chunk)
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0][0])).toMatch(/Already running in observe mode.*setMode\("guard"\).*init --mode guard/);
     } finally {

@@ -735,15 +735,17 @@ Any one of these turns telemetry off for the page:
 
 | how | who |
 |---|---|
-| With `/auto`: `<meta name="genclass" content="telemetry=off">`, or `window.GENCLASS_CONFIG = { telemetry: false }` in an inline script in `<head>` or in a file of its own imported right before `/auto` (above the import in the same file it comes too late; so does the file when your build puts `node_modules` in a chunk of its own, see below). Script tag: `data-telemetry="off"`. Your own start: `GenClass.init({ telemetry: false })`, which in `1.0.0` and earlier does nothing once `/auto` or the script tag has started GenClass (see below) | the app developer |
+| With `/auto`: `<meta name="genclass" content="telemetry=off">`, or `window.GENCLASS_CONFIG = { telemetry: false }` in an inline script in `<head>` or in a file of its own imported right before `/auto` (in `1.0.0` and earlier it comes too late above the import in the same file, and in its own file when your build puts `node_modules` in a chunk of its own, see below). Script tag: `data-telemetry="off"`. Your own start: `GenClass.init({ telemetry: false })`, which in `1.0.0` and earlier does nothing once `/auto` or the script tag has started GenClass (see below) | the app developer |
 | `npx @genclass/runtime init --no-telemetry`. It writes the opt-out into what `init` adds: `telemetry: false` in its option file, `telemetry=off` in its `<meta name="genclass">` line (Astro), or `data-telemetry="off"` on a plain HTML script tag; from 0.3.0 it implies `--no-token`. One exception: in an Astro layout whose `</head>` shares its line with other markup, `init` puts GenClass inline in `<head>`, cannot write the meta line there and prints a note instead; add `<meta name="genclass" content="telemetry=off">` yourself | the app developer |
 | `?genclass=no-telemetry` in the page URL (`?genclass=off` turns GenClass off entirely) | anyone, for one page load |
 | `localStorage.setItem("genclass.telemetry", "off")` (`localStorage.setItem("genclass", "off")` turns GenClass off entirely, unless the URL has its own `?genclass=` value, which takes precedence) | a user or tester, persistent per origin |
 | **Global Privacy Control**: `navigator.globalPrivacyControl === true` | the user's browser setting |
 
 **When your build puts `node_modules` in a chunk of its own** (Vite's `manualChunks`, a "vendor" chunk), that chunk runs
-before your own files, so `/auto` starts before it can read `genclass.config` and the opt-out in that file is lost. Use
-the `<meta>` tag, or an inline script in `<head>`: both are read in every build.
+before your own files, so `/auto` starts before `genclass.config` has run. From the release after `1.0.0`, GenClass takes
+the settings the moment that file sets them, in the same run of the page's scripts: with `telemetry: false` nothing is
+sent, and the console notice does not appear. In `1.0.0` and earlier the opt-out in that file is lost in such a build;
+there, use the `<meta>` tag or an inline script in `<head>`, which are read in every build.
 
 **After GenClass has started** (from the release after `1.0.0`): `GenClass.init({ telemetry: false })` also works later,
 for example in an app that starts GenClass with the one line (`/auto`) or the script tag. From then on nothing more is

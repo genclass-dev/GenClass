@@ -7,6 +7,7 @@
 //   <meta name="genclass" content="mode=observe, devtools=local">
 //   <script src=".../genclass.global.min.js" data-mode="observe" data-devtools></script>   (script tag only)
 //   window.GENCLASS_CONFIG = { mode: "observe", devtools: true, policy: { deny: ["delay"] } }  (any InitOptions)
+// GENCLASS_CONFIG may also come right after the module entry ran, in the same run of the page's modules (auto-start.ts).
 //
 // Keys of the meta tag and data attributes: mode, model (a model directory URL, or "off"), device, preload, ort
 // (onnxruntime-web wasm directory), worker, report, debug, triage, detect (likely: no possible detections and no

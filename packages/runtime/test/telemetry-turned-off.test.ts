@@ -212,6 +212,7 @@ describe("GenClass.init({ telemetry: false }) while GenClass runs (TELEMETRY.md,
     GenClass.init({ telemetry: false });
     expect(info().filter((l) => l === off)).toHaveLength(1);
     expect(rt.mode).toBe("observe");
+    await vi.waitFor(() => expect(console.warn).toHaveBeenCalled()); // (its sentences are a lazy chunk)
     expect(vi.mocked(console.warn).mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/Already running in observe mode.*so this call's other options are ignored\. To change the mode/)]);
     // it does not come back on
     GenClass.init({ telemetry: true });

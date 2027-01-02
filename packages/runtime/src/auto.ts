@@ -5,9 +5,11 @@
 //   import "@genclass/runtime/auto/observe";         // ... in observe mode (also /auto/guard, /auto/heal)
 //
 // It initialises while your entry's imports are still being evaluated (put it first), so stores created at import
-// time already see GenClass.runtime. Optional configuration, read once:
+// time already see GenClass.runtime. Optional configuration, read once, at that moment or (GENCLASS_CONFIG) as soon as it
+// is set while the page's modules still start: a build with a chunk of its own for node_modules runs this module first
+// (cdn/auto-start.ts):
 //   <meta name="genclass" content="mode=observe, devtools=local">
-//   window.GENCLASS_CONFIG = { mode: "observe", devtools: true };   // set before this module runs; any InitOptions
+//   window.GENCLASS_CONFIG = { mode: "observe", devtools: true };   // any InitOptions
 //   window.GENCLASS_CONFIG = { sinks: ["webhook:/genclass"] };      // findings to your own endpoint, by name (cdn/sinks.ts)
 //
 // The URL kill switch (`?genclass=off|observe|guard|heal`, `localStorage.genclass`) works as with GenClass.init(): it

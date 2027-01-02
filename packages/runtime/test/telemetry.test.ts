@@ -108,10 +108,9 @@ describe("telemetry: defaults and opt-outs (TELEMETRY.md)", () => {
     vi.resetModules();
     const fake = vi.fn(() => Promise.resolve(new Response(null, { status: 202 })));
     vi.stubGlobal("fetch", fake);
-    vi.stubGlobal("window", {});
+    vi.stubGlobal("window", { GENCLASS_CONFIG: { model: false, report: "silent" } });
     vi.stubGlobal("document", {});
     vi.stubGlobal("location", { hostname: "shop.example.com", protocol: "https:", search: "" });
-    vi.stubGlobal("GENCLASS_CONFIG", { model: false, report: "silent" });
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const { default: started } = await import("../src/auto.js");
     const m = await import("../src/index.js");

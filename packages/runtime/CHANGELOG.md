@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The app's key, mode and opt-out arrive in every build.** When a build puts `node_modules` in a chunk of its own (Vite's
+  `manualChunks`, a "vendor" chunk), that chunk runs before the app's files, so `/auto` started before `genclass.config`
+  had set anything: the key was lost and the dashboard kept waiting, `guard` ran as `observe`, and `telemetry: false` was
+  ignored. Now the running runtime takes the settings the moment that file sets them, before the app's own code runs.
+  With `telemetry: false` nothing is sent and the console notice does not appear. Checked with Vite 7 and Vite 8
+  builds in Chromium. Tests: `config-after-start.test.ts`.
+- Five rare console sentences about set-up come a moment later, because they are loaded only when there is one to say:
+  options of a second `GenClass.init()`, a key with diagnostics off, invalid request labels, `autoState` without the
+  discovery code, the deprecated `policy.maxActionsPerMinute`. `/auto`'s first load is 0.02 KB smaller with all of this.
 - **`GenClass.init({ telemetry: false })` turns the diagnostics off while GenClass runs.** The console notice names it,
   but after the one-line import (`/auto`), the script tag or an earlier `init()` it was ignored, like every option of a
   second call. Now nothing more is sent, what was waiting is dropped, interaction analytics and Live Watch stop with it, and
