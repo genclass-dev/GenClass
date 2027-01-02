@@ -1,0 +1,5 @@
+# xcodebuild's output when run with -derivedDataPath build (README.md)
+build/
+# Xcode's per-user state
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/

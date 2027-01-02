@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Colours the system draws before Compose does (the icon, the opening screen, the bars). The app's own colours are in
+     ui/Theme.kt. Light here, dark in values-night. -->
+<resources>
+    <color name="ic_launcher_background">#FF0C0E12</color>
+    <color name="paper">#FFFAF8F4</color>
+    <color name="ink">#FF15171F</color>
+</resources>

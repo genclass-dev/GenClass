@@ -1,0 +1,247 @@
+{
+ "types": {
+  "duplicate": {
+   "name": "Double submits",
+   "what": "The same request was sent again with no new intent behind it. Usually a second click on a button that stays enabled while the first request is still running.",
+   "fix": "Disable the control while the request is in flight, or send an idempotency key so the server ignores the repeat. In guard mode GenClass can ignore the second press.",
+   "impact": "breaks"
+  },
+  "stale": {
+   "name": "Stale responses",
+   "what": "An older response arrived after newer data and was about to replace it, like results for “pa” under a search box that says “paris”.",
+   "fix": "Ignore responses that are no longer the latest, with an AbortController or a request counter. In guard mode GenClass can drop the stale write.",
+   "impact": "breaks"
+  },
+  "failing": {
+   "name": "Failing endpoints",
+   "what": "An endpoint kept failing while the app kept calling it.",
+   "fix": "Back off after repeated failures and tell the user something is wrong instead of retrying in silence.",
+   "impact": "breaks"
+  },
+  "slow": {
+   "name": "Slow operations",
+   "what": "An operation took far longer than it usually does on this app.",
+   "fix": "Check that endpoint's latency around these times, and show progress while users wait.",
+   "impact": "slows"
+  },
+  "conflict": {
+   "name": "Write races",
+   "what": "Two operations wrote the same state at about the same time, and whichever landed last won.",
+   "fix": "Send writes to the same field one at a time, or merge a server echo with what the user changed since.",
+   "impact": "breaks"
+  },
+  "transient": {
+   "name": "One-off failures",
+   "what": "A request failed once in a way that usually succeeds on a second try.",
+   "fix": "Retry idempotent requests once after a short delay. In heal mode GenClass can retry them for you.",
+   "impact": "slows"
+  },
+  "inconsistent": {
+   "name": "Broken state",
+   "what": "Your state broke a rule it normally keeps, such as a cart total that no longer matches its lines.",
+   "fix": "Find the write that updated one of the fields without the other.",
+   "impact": "breaks"
+  },
+  "overload": {
+   "name": "Request storms",
+   "what": "Work was triggered far more often than usual, often by a polling or re-render loop.",
+   "fix": "Debounce or deduplicate whatever triggers the requests.",
+   "impact": "slows"
+  },
+  "unusual": {
+   "name": "Unusual behaviour",
+   "what": "An operation did something different from what it normally does, such as writing fewer fields than usual.",
+   "fix": "Compare the operation's result with what it usually returns.",
+   "impact": "slows"
+  }
+ },
+ "checks": {
+  "image-broken": {
+   "name": "Broken images",
+   "what": "An image failed to load or decode, so visitors saw an empty box or the browser's broken-image icon.",
+   "fix": "Fix the image's URL or the file it points to, and give images that matter a fallback.",
+   "impact": "slows"
+  },
+  "image-css-broken": {
+   "name": "Broken background images",
+   "what": "A background image set in CSS answered with an error, so its element showed without it (Chromium reports these).",
+   "fix": "Fix the url() in the stylesheet or the file it points to.",
+   "impact": "cosmetic"
+  },
+  "media-failed": {
+   "name": "Video or audio that failed",
+   "what": "A video or audio element failed with a network or decoding error, or the browser could not play its format.",
+   "fix": "Check the media URL and offer a format every browser plays.",
+   "impact": "slows"
+  },
+  "stylesheet-failed": {
+   "name": "Stylesheets that failed",
+   "what": "A stylesheet did not load (an error, or a page served instead of CSS), so part of the page was unstyled.",
+   "fix": "Fix the stylesheet's URL or what the server answers for it (status and content type).",
+   "impact": "breaks"
+  },
+  "font-failed": {
+   "name": "Fonts that failed",
+   "what": "A web font failed to load, so its text fell back to another font.",
+   "fix": "Fix the font file's URL, format or CORS headers, and keep a close fallback in font-family.",
+   "impact": "cosmetic"
+  },
+  "icon-font-failed": {
+   "name": "Missing icons",
+   "what": "An icon font failed to load, so icons showed as empty boxes or as their names.",
+   "fix": "Fix the icon font's URL or CORS headers, or draw the icons as inline SVG.",
+   "impact": "slows"
+  },
+  "csp-blocked": {
+   "name": "Blocked by the CSP",
+   "what": "The page's Content-Security-Policy blocked a stylesheet, a font or an image the page uses.",
+   "fix": "Allow that source in the policy (style-src, font-src, img-src), or serve the file from an allowed origin.",
+   "impact": "slows"
+  },
+  "text-invisible": {
+   "name": "Invisible text",
+   "what": "Text drawn in almost its background's colour (contrast under 1.5:1) in the visitor's own colour scheme, so nobody could read it.",
+   "fix": "Set the text colour and the background together on the same selector, the dark-mode variant included. In guard mode with visual fixes on, GenClass applies a readable colour on the visitor's screen.",
+   "impact": "slows"
+  },
+  "text-template-leak": {
+   "name": "Template text on the page",
+   "what": "Unrendered template or code text reached the page, such as {{ name }}, [object Object], undefined or NaN.",
+   "fix": "Find the value that was missing or unformatted when it was rendered, and render a fallback instead.",
+   "impact": "slows"
+  },
+  "text-placeholder": {
+   "name": "Placeholder content",
+   "what": "Lorem ipsum, or an image from a placeholder service, was still on the page.",
+   "fix": "Replace the placeholder text or image with the real content.",
+   "impact": "cosmetic"
+  },
+  "text-encoding": {
+   "name": "Garbled characters",
+   "what": "Text with mojibake (UTF-8 read as another encoding), replacement characters, or HTML entities shown as text.",
+   "fix": "Serve and read the text as UTF-8 end to end, and escape it once, not twice.",
+   "impact": "cosmetic"
+  },
+  "css-var-undefined": {
+   "name": "Undefined CSS variables",
+   "what": "A rule uses a custom property (var(--name)) that nothing defines, with no fallback, so the declaration does nothing.",
+   "fix": "Define the variable, fix its name, or give var() a fallback.",
+   "impact": "cosmetic"
+  },
+  "image-distorted": {
+   "name": "Stretched images",
+   "what": "An image was shown at an aspect ratio far from its own, so it looked stretched or squashed.",
+   "fix": "Set object-fit: cover (or contain) on it, or size it to its own aspect ratio.",
+   "impact": "cosmetic"
+  },
+  "page-overflow-x": {
+   "name": "Page scrolls sideways",
+   "what": "The page was wider than the screen, so it scrolled sideways, usually on phones.",
+   "fix": "Give the element that sticks out max-width: 100%, or let it wrap; avoid fixed widths wider than the screen.",
+   "impact": "cosmetic"
+  },
+  "viewport-meta-missing": {
+   "name": "No viewport tag",
+   "what": "On a phone the page rendered at desktop width because it has no viewport meta tag, so everything was tiny.",
+   "fix": "Add a viewport meta tag with width=device-width, initial-scale=1 to the page's head.",
+   "impact": "cosmetic"
+  },
+  "layout-shift": {
+   "name": "Layout shifts",
+   "what": "Content jumped while visitors were reading it, often an image without a size or a late banner.",
+   "fix": "Reserve space for images, ads and embeds (width and height, or aspect-ratio), and insert late content below what the visitor is looking at.",
+   "impact": "cosmetic"
+  },
+  "page-blank": {
+   "name": "Blank page",
+   "what": "The page's main area showed no text and no media for seconds after it loaded.",
+   "fix": "Find why the content did not render (a failed request, an error while rendering) and show an error state instead of nothing.",
+   "impact": "breaks"
+  },
+  "click-blocked": {
+   "name": "Clicks on an invisible layer",
+   "what": "Clicks landed on an invisible or transparent layer over the content, so the controls under it never got them.",
+   "fix": "Remove the leftover overlay, or give it pointer-events: none while it is not shown.",
+   "impact": "breaks"
+  },
+  "pointer-events-leak": {
+   "name": "Page stopped taking clicks",
+   "what": "pointer-events: none was left on the page's html or body with nothing open, so nothing on the page responded to clicks.",
+   "fix": "Clear the click block in the same code path that sets it, failure and cancel paths included (a finally block). In guard mode with visual fixes on, GenClass removes the leaked declaration on the visitor's screen.",
+   "impact": "breaks"
+  },
+  "scroll-lock-stuck": {
+   "name": "Scroll locked",
+   "what": "overflow: hidden (or a fixed body) was left on the page with no dialog or menu open, so the page stopped scrolling.",
+   "fix": "Remove the lock in the same code path that closes the dialog, menu or notice, error and cancel paths included. In guard mode with visual fixes on, GenClass removes the leaked lock on the visitor's screen.",
+   "impact": "breaks"
+  },
+  "control-unreachable": {
+   "name": "Controls out of reach",
+   "what": "A button or link stayed under another element (a sticky footer, a cookie bar) even at the end of the page, so it could not be clicked.",
+   "fix": "Leave room for the fixed element (padding at the bottom of the page) or move the control out from under it.",
+   "impact": "breaks"
+  },
+  "focus-obscured": {
+   "name": "Focused element hidden",
+   "what": "An element reached with the keyboard, or a link's target, ended up hidden behind a sticky header or another layer.",
+   "fix": "Add scroll-padding-top (or scroll-margin) for the sticky header, or keep the layer out of the way.",
+   "impact": "slows"
+  },
+  "dialog-covered": {
+   "name": "Dialogs under other layers",
+   "what": "A dialog opened behind another element, so parts of it, or its buttons, could not be seen or clicked.",
+   "fix": "Put the dialog above everything else: the top layer (a dialog element opened with showModal()), or a z-index above the other layer's stacking context.",
+   "impact": "breaks"
+  },
+  "request-stalled": {
+   "name": "Requests that never finished",
+   "what": "A request stayed pending while a control waited on it, so visitors were stuck with a spinner or a disabled button.",
+   "fix": "Give the request a timeout (AbortSignal.timeout) and show an error with a retry when it runs out.",
+   "impact": "breaks"
+  },
+  "ad-heavy": {
+   "name": "Ads covering content",
+   "what": "Ads took more of the screen than the Coalition for Better Ads standards allow, or one covered the content as an overlay.",
+   "fix": "Reserve each ad's space in the layout and keep in-content ads out of fixed overlays. GenClass reports these and leaves the ads alone.",
+   "impact": "cosmetic"
+  },
+  "text-warped": {
+   "name": "Warped text",
+   "what": "Text on screen that could not be read as text: squeezed or stretched, overlapping other text, or its letters spread apart.",
+   "fix": "Remove the transform, letter-spacing or fixed height that distorts it, and let the text wrap.",
+   "impact": "cosmetic"
+  }
+ },
+ "actions": {
+  "coalesce": "Merged a repeated request",
+  "discard": "Dropped a stale write",
+  "defer": "Waited for related requests",
+  "delay": "Delayed a request",
+  "retry": "Retried a failed request",
+  "serve_cached": "Answered from cache",
+  "block": "Blocked a request",
+  "hedge": "Sent a backup request",
+  "rollback": "Rolled back a write",
+  "resync": "Re-synced state",
+  "again": "Showed the newest data again",
+  "skip": "Ignored a second press",
+  "check_fix": "Fixed a measured check"
+ },
+ "urgent": {
+  "page": "(checkout|payment|pay\\b|\\/pay|billing|cart|order|subscribe|subscription|purchase|invoice|donat)",
+  "kinds": [
+   "duplicate",
+   "conflict",
+   "failing"
+  ],
+  "checks": [
+   "page-blank",
+   "pointer-events-leak",
+   "scroll-lock-stuck",
+   "click-blocked"
+  ],
+  "few": 3
+ },
+ "rage_few": 5
+}

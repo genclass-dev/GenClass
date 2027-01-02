@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The opening screen (the mark on the paper colour, then Compose draws the app) and the window under Compose.
+     Edge to edge: Compose draws behind the system bars and pads for them. -->
+<resources>
+    <style name="Theme.GenClass" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+    </style>
+
+    <style name="Theme.GenClass.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/paper</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_mark</item>
+        <item name="postSplashScreenTheme">@style/Theme.GenClass</item>
+    </style>
+</resources>
