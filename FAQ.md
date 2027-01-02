@@ -104,7 +104,7 @@ real apps, with false detections held to at most 2% per clean decision. Its guar
 where acting would help, with 0.00% false interventions there. On the same moments as GenClass 1 it named 45% rightly,
 with 3.8 false names in 100 visits.
 
-Details: [Measured results](https://github.com/genclass-dev/GenClass#measured-results),
+Details: [Measured results](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/OVERVIEW.md#measured-results),
 RESULTS.md [§31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) and, for the text model,
 [current numbers in one place](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md#current-numbers-in-one-place) (§1, §11).
 
@@ -183,8 +183,8 @@ to your own dashboard. The setup turns it on for a new app; `--no-watch` leaves 
 
 To opt out of the diagnostics for everybody: with the one line (`/auto`),
 `<meta name="genclass" content="telemetry=off">` in `<head>`; with the script tag, `data-telemetry="off"`; with your
-own start, `GenClass.init({ telemetry: false })`, which does nothing once `/auto` or the script tag has started
-GenClass. For one browser: `localStorage.setItem("genclass.telemetry", "off")`, or `?genclass=no-telemetry` for one
+own start, `GenClass.init({ telemetry: false })` (up to 1.0.0 it does nothing once `/auto` or the script tag has
+started GenClass). For one browser: `localStorage.setItem("genclass.telemetry", "off")`, or `?genclass=no-telemetry` for one
 page load. Global Privacy Control is honoured.
 
 Details: [TELEMETRY.md](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/TELEMETRY.md),
@@ -213,7 +213,7 @@ nothing they could collect. Tests usually run on fast, ordered networks, where t
 GenClass looks for them inside the page while people use it, and its reports can go to your own logging.
 Use it next to both.
 
-Details: [How GenClass compares](https://github.com/genclass-dev/GenClass#how-genclass-compares).
+Details: [How GenClass compares](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/OVERVIEW.md#how-genclass-compares).
 
 ## Can it explain flaky Playwright tests?
 
@@ -237,7 +237,8 @@ To keep it out for some users, pass a function: `enabled: () => !user.optedOut`.
 
 To remove it: `npx genclass remove` if you set it up with `npx genclass`; it also takes out the coding agent's link and
 the `genclass` command. `npx @genclass/runtime remove` takes out only the lines `init` added to your code and the
-package, when nothing else imports it (if you edited a marked line, it changes nothing and lists where). It keeps
+package, when nothing else imports or needs it (`@genclass/playwright` keeps it installed; if you edited a marked line,
+it changes nothing and lists where). It keeps
 `.genclass.local` and its `.gitignore` line. The dashboard stays on genclass.dev either way.
 
 Details: [INTERCEPTION.md, turning it off](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/INTERCEPTION.md#turning-it-off-and-restoring-the-page).

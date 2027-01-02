@@ -227,7 +227,7 @@ three failures in a row, an hour or 8 MB end the recording.
 preflight), also under `/api/v1/watch`. The query carries the visit's running summary: duration, page loads, clicks,
 flags, device class, window size, the route it started on, `e=1` on the last chunk.
 
-- The chunk is checked (at most 1 MB compressed, 8 MB plain, 5,000 events, a JSON array of arrays) and stored as it
+- The chunk is checked (at most 1 MB compressed, 8 MB plain, 5,000 events, 500,000 lists and objects, a JSON array of arrays) and stored as it
   came in R2 at `watch/<token>/<recording>/<chunk, 6 digits>.json.gz`.
 - D1 (`watch_recordings`, migration 0028) gets one row per recording, written with chunk 0 in the same statement that
   checks the plan's monthly count, and updated every 6th chunk and on the last from the summary (values set, never
@@ -341,11 +341,11 @@ characters of its message (as the runtime's event log already holds them) and it
 flag carries its diagnosis (`stale`, `duplicate`, ...), its subject as the runtime words it (`GET /api/search was
 answered.`) and whether it was a possible one. **An error's message is text the app wrote, and can hold what the app
 put in it.** It goes through the recorder's own masking (e-mail addresses, runs of 9 or more digits and, after 0.3.2, what was typed
-on this page become dots, query values become `…`), and with `watch: { maskText: true }` an error is its name only and a finding its diagnosis
-only. Only an app with `watch` on sends it, with the same opt-outs; it is kept and deleted with the recording, never
-fed to a decision or the model.
+on this page become dots, query values become `…`), and with `watch: { maskText: true }` an error is its name and its
+place and a finding its diagnosis and whether it was a possible one. Only an app with `watch` on sends it, with the
+same opt-outs; it is kept and deleted with the recording, never fed to a decision or the model.
 
-Added 2026-12-25, **not released, waiting for the owner's OK**: a live fix that ran is one event, `G`, with two words
+Added 2026-12-25, released in 0.3.5: a live fix that ran is one event, `G`, with two words
 from the runtime's own lists (the action and the diagnosis). No page text, nothing about the visitor. Only an app with
 `watch` on, in `guard` or `heal`, sends it, with the same opt-outs. And a recording can now leave the account: its
 owner can make a public link to a few seconds of one (section 15). Nothing is shared unless they press the button.
@@ -365,11 +365,10 @@ Not yet:
 - Fonts on hosts that send no CORS header (a font from another origin needs one; a proxy through the collector would
   fix it), and another site's stylesheets the page cannot read and that are behind a login.
 - The R2 lifecycle rule, migration 0028 on production D1, the Durable Object migration (applied by `wrangler deploy`),
-  a runtime release, the site's pricing page (it reads `plans.json` on its next `lib/` bump), the `genclass` CLI's
+  the site's pricing page (it reads `plans.json` on its next `lib/` bump), the `genclass` CLI's
   setup step.
-- For the heatmap: migration 0029 on production D1, the collector deploy, runtime 0.3.0-beta.11 (`HEAT_RUNTIME` in
-  `src/watch-heat.ts` must name the release that carries the recorder's paint timings), `CLI_WATCH_FROM` in
-  `src/cli.ts` moved to the deploy's time or later, and releases of `genclass` and `@genclass/mcp`.
+- For the heatmap: migration 0029 on production D1, the collector deploy, and `CLI_WATCH_FROM` in
+  `src/cli.ts` moved to the deploy's time or later. (Released: runtime 0.3.0-beta.11, `genclass`, `@genclass/mcp`.)
 - The heatmap's limits: a page that scrolls inside an element (not the window) shows its first screen only; page
   changes inside a single-page app are measured only where the browser reports soft navigations (recent Chrome and
   Edge), elsewhere such a view has clicks and no timings; a browser that reports no largest contentful paint gives
@@ -410,8 +409,8 @@ front; clicks on fields and links are never counted, and a click on the page its
 never dead). A label is the element's own `aria-label`, `title`, `alt`, `placeholder` or words, as the recorder
 masked them, cut to 60 characters. Each click keeps its element's key (a short selector from the markup), tag, label,
 position and whether it was dead or part of a rage click. Pure: the same chunks give the same story. Bounded: 400
-steps, 800 clicks, 80 pages, 60,000 nodes a page, 400 chunks or 24 MB a recording (`cut: 1` says something was left
-out).
+steps, 800 clicks, 80 pages, 60,000 nodes a page, 400 chunks or 24 MB a recording, and 50 million steps of work
+(`MAX_WORK`: a made-up page can make each click cost thousands). `cut: 1` says something was left out.
 
 A story is made the first time something asks for it and kept in `watch_stories` until its recording changes;
 `GET .../watch/<recording>?story=1` answers `{ schema: "genclass-story/1", recording, story, text }`, where `text` is
@@ -460,6 +459,9 @@ visit costs storage reads. Three rules keep that away from the person looking at
 
 - Stories are made ahead: `storySweep` runs on the worker's 20-minute cron and makes the story of every recording
   that ended or went quiet (no chunk for 90 seconds) and has none of its last chunk, 500 chunks a run, newest first.
+  Anyone with an app's public key can send a recording that is slow to read, so a run also counts its work
+  (`SWEEP_SPEND`), lets the other apps go first once one app took a quarter of it, and counts each try before it
+  starts: a recording that got a run stopped comes last the next time, at most 6 tries a day (`STORY_TRIES`).
 - A visit that still goes on keeps the story it has until it goes quiet. Its recording changes with its chunks; making
   its story again each time spent a whole answer's reading on that one visit, and the visits after it were never
   reached.

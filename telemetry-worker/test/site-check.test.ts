@@ -35,9 +35,11 @@ describe("Get Started with a website: /account/new?site= and the app's site chec
     const mk = async (name: string) => ((await (await call(env, "POST", "/api/account/projects", { body: { name }, cookie })).json()) as any).project;
     const site = await mk("acme-shop.com");
     const html = await (await call(env, "GET", `/account/apps/${site.id}`, { cookie })).text();
-    expect(html).toContain('<section class="sck" id="sitecheck" data-site="acme-shop.com"');
+    expect(html).toContain('<section class="sck gl" id="sitecheck" data-site="acme-shop.com"');
     expect(html).toContain('href="/scan?url=acme-shop.com"');
-    expect(html.indexOf('id="sitecheck"')).toBeLessThan(html.indexOf('<section class="wz"'));
+    // under the setup: over it, it pushed the prompt's Copy button off the first screen
+    expect(html.indexOf('id="wz-wait"')).toBeGreaterThan(0);
+    expect(html.indexOf('id="sitecheck"')).toBeGreaterThan(html.indexOf('id="wz-wait"'));
     const named = await mk("Acme Gear");
     const none = await (await call(env, "GET", `/account/apps/${named.id}`, { cookie })).text();
     expect(none).not.toContain('id="sitecheck"');

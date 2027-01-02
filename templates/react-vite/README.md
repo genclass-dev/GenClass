@@ -10,8 +10,10 @@ npm run build && npm run preview   # production build
 ```
 
 Type a city quickly in the search box. The mock API (`mock-api.ts`, served by Vite) answers in a random 50-900 ms, so
-an older answer can overwrite a newer one: the classic stale typeahead. Open the browser console to see what GenClass
-noticed: one plain-English `[GenClass]` line per finding.
+an older answer can overwrite a newer one: the classic stale typeahead. Open the browser console:
+`[GenClass] Model ready` says that it is running, and every finding is one plain-English `[GenClass]` line. One that
+GenClass is less sure of ends in `(possible)` and shows only at the console's Verbose level; a stale answer here is
+often one of those.
 
 ## The one line
 
@@ -51,7 +53,7 @@ if (import.meta.env.DEV) import("@genclass/runtime/devtools").then((d) => d.moun
 
 - For one page load: add `?genclass=off` to the URL (nothing is installed).
 - For a browser: `localStorage.genclass = "off"`.
-- For good: remove the import (or run `npx @genclass/runtime remove`).
+- For good: remove the import and run `npm uninstall @genclass/runtime`.
 
 ## Privacy
 

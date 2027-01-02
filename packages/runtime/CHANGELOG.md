@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- **`GenClass.init({ telemetry: false })` turns the diagnostics off while GenClass runs.** The console notice names it,
+  but after the one-line import (`/auto`), the script tag or an earlier `init()` it was ignored, like every option of a
+  second call. Now nothing more is sent, what was waiting is dropped, interaction analytics and Live Watch stop with it, and
+  the console says `Diagnostics are off.` Other options of a second call are still ignored.
+- **`runtime.watch.stop()` drops the part of a recording that is being packed.** It was still sent.
+- Analytics: `rt.analytics.stop()` also drops the interaction counts that wait for the next batch.
+- Coding-agent link: with many responses at once, the gap between releases (`gapMs`) no longer holds one past
+  `maxHoldMs`. It goes at the limit and the run is marked forced.
+- **Less work at a click.** The check for an Undo that is ignored read every text a click had changed. In a CPU profile taken
+  before this change, on a page that draws a list of 60 rows anew at each click, that was the largest single item of the runtime
+  (3.7 ms for ten clicks, of 26 ms of JavaScript in all). Where the pressed button stays, it now reads them only while it
+  remembers a row that an earlier click took out. What it finds is the same.
+- **What a password, card or one-time-code field holds, or held, is redacted in the short summary of a small JSON request
+  body too**, under any key. Until now the summary (at most 60 characters) was redacted by key name only. It works where
+  GenClass finds React state by itself (`autoState`: `/auto`, the script tag); elsewhere, and in form-encoded bodies, texts
+  directly inside a list, query strings and WebSocket messages, redaction still goes by name. It compares values, so it is a
+  best effort, and an unrelated value that equals a secret one, or its first three characters or more, is hidden too. The summary is in `rt.history()`, in the text
+  model's questions and, for apps that opted into situation text, in telemetry. Its wording and format are unchanged
+  (`situation-v2.3`), and a request without such a value is summarised as before. GenClass 1 reads no text. It takes one
+  thing from the summary: whether the request asked for the value that a late answer writes. A redacted value does not count.
+  Tests: `request-body-redaction.test.ts`.
+- **The visual checks' colour fix covers the whole page.** With `visual: { on: true, fix: true }` in `guard` or `heal`,
+  unreadable text was repaired on one element per finding. Now every element of the finding gets a readable colour,
+  also further down the page once it is scrolled into view and measured there. Text that reads fine is not touched, nor
+  is text in an editor or a code block. When the background changes (a theme switch, a hovered row), the colour comes
+  off, also where the text is out of view or under a dialog. It is still one finding and one fix, and `fix.undo()`
+  takes it off every element.
+- **The colour fix holds on text with a `transition` on its colour**, and is applied once more when the app draws the
+  text again.
+- **Text under a dialog is checked once the dialog is gone**, removed or closed, about a second later. It used to wait
+  for the next full pass, or was never checked. A repair also stays in place while a dialog or a sticky header is on
+  top of it.
+The command line:
+
+- `init` puts the script tag after a `<head>` tag that is wrapped over several lines, not above the doctype.
+- `init` does not edit an entry file outside the project, or behind a link that leads out of it. It asks you to add the line.
+- `remove` keeps the package while another GenClass package, such as `@genclass/playwright`, needs it.
 - **`init` no longer asks for policy changes GenClass does not need.** In an app with a Content-Security-Policy it still
   described the text model as the default and asked for `'wasm-unsafe-eval'` and a worker. It now says first that the
   default engine needs no change, and gives those steps for the text model only.

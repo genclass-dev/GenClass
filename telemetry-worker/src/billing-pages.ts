@@ -17,18 +17,21 @@ import { helpLine } from "./help.js";
 import { DASH_CSS, embed, esc, orgName } from "./pages.js";
 import { studioPage } from "./studio.js";
 import { suggestionLimits } from "./suggest.js";
+import { dayText } from "./trial-email.js";
 import {
   accountPlan,
+  billedText,
   billingLive,
   byAgreement,
   entitled,
+  givenPlan,
   GRACE_DAYS,
   hasCli,
   keepDays,
-  hasYearly,
   LIVE_STATUSES,
   MAX_SEATS,
   minSeats,
+  offerText,
   PAID_PLANS,
   PAST_DUE_GRACE_DAYS,
   RETIRED_PLAN_IDS,
@@ -39,7 +42,10 @@ import {
   dollars,
   priceFor,
   priceText,
+  shownInterval,
   viewRanges,
+  yearlyCents,
+  yearlyText,
   type Access,
   type Billing,
   type Interval,
@@ -81,13 +87,13 @@ export interface BillingView {
   done: boolean;
   /** The plan chosen on the pricing page (?plan=<id>). */
   picked: string | null;
-  /** With a picked plan: open its checkout at once (?start=1, from the genclass command's plan step). */
+  /** With a picked plan: open its checkout at once (?start=1 with an &interval=). */
   go?: boolean;
   /** An offer link's code for the picked plan (?offer=, src/plans.ts offerFor): sent with its checkout, kept in the address. */
   offer?: string | null;
   /** The seats asked for on the pricing page (?seats=), for a per_seat plan's picker; left out: its minimum or the team's size. */
   seats?: number | null;
-  /** The billing asked for on the pricing page (?interval=yearly), for a plan with a yearly price; left out: monthly. */
+  /** The billing asked for in the address (?interval=), for a plan with a yearly price; left out: yearly (shownInterval). */
   interval?: Interval;
   /** Back from a switch's Checkout (?to=<plan>): the plan it bought. */
   switchTo?: string | null;
@@ -95,6 +101,8 @@ export interface BillingView {
   next?: string | null;
   /** The names of the plans sold through Stripe Managed Payments (src/stripe.ts managedPayments). */
   managedPlans?: string[];
+  /** Ids of the plans whose checkout is on genclass.dev (/account/billing/start); any other opens Stripe's own page. */
+  embedded?: string[];
   /** The account's team as its owner sees it (src/team.ts teamOf); left out, the page has no Team section. */
   team?: Team;
   /** The teams this account is a member of (src/team.ts membershipsOf). */
@@ -194,8 +202,9 @@ table.cmp .cur{background:var(--accent-t)}
 table.cmp thead th.cur{box-shadow:inset 0 2px 0 var(--accent)}
 .cmp-n{display:flex;align-items:center;gap:8px;font:500 16px/1.2 var(--sans);color:var(--ink)}
 .cmp .tag{border-radius:0;height:18px;padding:0 6px;font-size:10px}
-.cmp-pr{margin-top:10px;font:400 26px/1 var(--mono);color:var(--ink);white-space:nowrap}
-.cmp-pr small{font:13px var(--sans);color:var(--ink3);margin-left:6px}
+/* the words sit under the number, on one line or two (billed yearly), and the row keeps its height when the switch turns */
+.cmp-pr{margin-top:10px;min-height:66px;font:400 26px/1 var(--mono);color:var(--ink);white-space:nowrap}
+.cmp-pr small{display:block;margin-top:6px;font:13px/17px var(--sans);color:var(--ink3)}
 .cmp-pr.words{font-size:17px;line-height:26px}
 .cmp-sum{margin-top:10px;color:var(--ink2);font-size:13px;line-height:1.45;min-height:3.9em}
 .cmp-act{margin-top:14px;min-height:34px;display:flex;align-items:center}
@@ -208,7 +217,12 @@ table.cmp tr.cmp-g th{padding:16px 18px 8px;font:500 11px/1 var(--mono);text-tra
 .nope{display:inline-block;width:10px;height:1px;background:var(--ink3);opacity:.5;vertical-align:middle}
 .soon{color:var(--ink3);font-size:12.5px}
 #plans .seats{margin:0 0 8px}
-/* a plan sold per seat (Startup): Monthly or Yearly, the seats, the total, then the button, one under the other */
+/* the Monthly / Yearly switch over the plans: both prices are in the page, and data-bill on the box around them picks one */
+[data-bill="monthly"] .py,[data-bill="yearly"] .pm{display:none}
+.billrow{display:flex;justify-content:flex-end;padding:0 0 12px}
+.billrow .seg{width:min(100%,264px)}
+.planpage .billrow{justify-content:center;width:100%}
+/* a plan sold per seat (Startup): the seats, the total, then the button, one under the other */
 .seatbuy{display:flex;flex-direction:column;gap:10px;width:100%}
 .seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line)}
 .seg button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:36px;padding:4px 6px;white-space:nowrap;font:500 12.5px/1.1 var(--sans);color:var(--ink2);text-align:center}
@@ -253,7 +267,8 @@ const WARN_ICON =
 /**
  * The popups a cancellation goes through (the owner, 2026-11-18): a warning that the subscription will end, one offer
  * to stay for less (only when /api/billing/cancel says this subscription can have it), then a last confirmation. The
- * plan ends the day it is cancelled, trial or paid, and the popups say so before the last button.
+ * plan ends the day it is cancelled, trial or paid, or a paid yearly one with its year, and the popups say which before
+ * the last button.
  * Their words are filled in by gcCancel from what the server says about the plan; nothing changes before the last
  * button, or the offer's.
  */
@@ -262,7 +277,7 @@ function cancelDialogs(): string {
   ${WARN_ICON}
   <h2 id="cx1h">If you continue, your subscription will end today</h2>
   <p id="cx1p"></p>
-  <p>Your account goes back to ${esc(PLANS[0]?.name ?? "Free")}: ${esc((PLANS[0]?.summary ?? "").replace(/\.$/, "").replace(/^./, (ch) => ch.toLowerCase()))}.</p>
+  <p>Then your account goes back to ${esc(PLANS[0]?.name ?? "Free")}: ${esc((PLANS[0]?.summary ?? "").replace(/\.$/, "").replace(/^./, (ch) => ch.toLowerCase()))}.</p>
   <div class="cx-act"><button class="btn" type="button" data-cx-keep><span>Keep my plan</span></button><button class="btn ghost" type="button" id="cx1go"><span>Continue</span></button></div>
 </dialog>
 <dialog id="cx2" class="cx" aria-labelledby="cx2h">
@@ -303,14 +318,17 @@ function gcCancel(project){
       var plan = j.plan || "paid";
       var lost = j.discount ? " Your discount or free months end too and do not come back." : "";
       var back = j.refund ? " Your last payment (" + j.refund + ") is refunded." : "";
-      text("cx1p", (j.trial ? "Your " + plan + " trial ends as soon as you cancel. Nothing is charged." : plan + " ends as soon as you cancel.") + back + lost);
+      // a yearly plan already paid for: it goes on to the end of its year
+      var till = j.until ? new Date(j.until).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
+      if (till) text("cx1h", "If you continue, your plan will not renew");
+      text("cx1p", till ? "You keep " + plan + " until " + till + "." : (j.trial ? "Your " + plan + " trial ends as soon as you cancel. Nothing is charged." : plan + " ends as soon as you cancel.") + back + lost);
       if (j.offer) {
         text("cx2h", "Stay and pay " + j.offer.percent_off + "% less");
         text("cx2p", "Keep " + plan + " and get " + j.offer.percent_off + "% off your next " + j.offer.months + " months. Nothing else changes.");
         document.getElementById("cx2take").lastChild.textContent = "Take " + j.offer.percent_off + "% off";
       }
-      text("cx3h", "Cancel " + plan + " today?");
-      text("cx3p", j.trial ? "This is the last step. Your trial ends now." : "This is the last step. " + plan + " ends now.");
+      text("cx3h", "Cancel " + plan + (till ? "?" : " today?"));
+      text("cx3p", till ? "This is the last step. You keep " + plan + " until " + till + "." : j.trial ? "This is the last step. Your trial ends now." : "This is the last step. " + plan + " ends now.");
       show(d1);
     }, function(x){ err.textContent = gcWhy(x); gcBusy(open, false); });
   });
@@ -399,18 +417,53 @@ function statusLine(v: BillingView, plan: Plan): string {
     return `You are on the ${name} plan until ${day(b.current_period_end)}. It is cancelled and will not renew; you can resume it below before then.`;
   }
   if (b.subscription_status === "trialing") {
-    return `You are on the ${name} plan, in a trial until ${day(b.current_period_end)}. When it ends your card is charged for the first month (${esc(priceText(plan, v.country ?? null))}). Cancel before then and nothing is charged; ${esc(plan.name)} then ends at once.`;
+    return `You are on the ${name} plan, in a trial until ${day(b.current_period_end)}. When it ends your card is charged for the first ${b.billing_interval === "yearly" ? "year" : "month"} (${esc(billedText(plan, b.billing_interval, v.country ?? null))}). Cancel before then and nothing is charged; ${esc(plan.name)} then ends at once.`;
   }
   if (plan.per_seat === true && v.access.seats !== null) {
-    // no total: the account row does not say whether the subscription is monthly or yearly (Business, version 8)
     const n = v.access.seats;
-    return `You are on the ${name} plan with <b>${n} seat${n === 1 ? "" : "s"}</b>. It renews on ${day(b.current_period_end)}. Add or remove seats in Manage billing.`;
+    return `You are on the ${name} plan with <b>${n} seat${n === 1 ? "" : "s"}</b>${b.billing_interval ? `, billed ${b.billing_interval === "yearly" ? "yearly" : "monthly"}` : ""}. It renews on ${day(b.current_period_end)}. Add or remove seats in Manage billing.`;
   }
-  return `You are on the ${name} plan, ${esc(priceText(plan, v.country ?? null))}. It renews on ${day(b.current_period_end)}. If you cancel, it ends that day.`;
+  return `You are on the ${name} plan, ${esc(billedText(plan, b.billing_interval, v.country ?? null))}. It renews on ${day(b.current_period_end)}. ${b.billing_interval === "yearly" ? "If you cancel, you keep it until then." : "If you cancel, it ends that day."}`;
 }
 
 /** A seat total in US cents as the page's script writes it: "$395", "$10,270", "$1,027.50". */
 const total = (c: number): string => `$${(c / 100).toLocaleString("en-US", { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+
+/** The same words for each way a plan is billed; the page shows the one its switch is on (.pm, .py; BILLING_CSS). */
+const both = (monthly: string, yearly: string | null): string => (yearly === null || yearly === monthly ? monthly : `<span class="pm">${monthly}</span><span class="py">${yearly}</span>`);
+
+/** "$25 a month", "$79 a seat a month": a price as a sentence says it. */
+const spoken = (text: string): string => text.replace(/ \/ (seat|project|month|year)/g, " a $1");
+
+/** A plan's price as a sentence says it, for each way it is billed here: "$25 a month" and "$250 a year". */
+const spokenBoth = (p: Plan, country: string | null): string => both(esc(spoken(priceText(p, country))), yearlyCents(p, country) === null ? null : esc(spoken(yearlyText(p)!)));
+
+/**
+ * The Monthly / Yearly switch, when a plan on the page is sold for a year here ("" otherwise). It sets data-bill on the
+ * nearest box that has it (BILL_JS); the plans' buttons then buy what that box shows.
+ */
+function billSwitch(plans: readonly Plan[], country: string | null, on: Interval): string {
+  if (!plans.some((p) => yearlyCents(p, country) !== null)) return "";
+  const save = (PLANS_FILE as { yearly_saving_percent?: number }).yearly_saving_percent;
+  return `<div class="billrow"><div class="seg" role="group" aria-label="Billed"><button type="button" data-bill-set="monthly" aria-pressed="${on === "monthly"}">Monthly</button><button type="button" data-bill-set="yearly" aria-pressed="${on === "yearly"}">Yearly${save ? ` <em>Save ${save}%</em>` : ""}</button></div></div>`;
+}
+
+/**
+ * gcBill: wires the switch. gcInterval(button): how a plan's button is billed, as the page shows it now, always named in
+ * the Checkout request (a request that names none is monthly, src/plans.ts intervalOf).
+ */
+const BILL_JS = `
+function gcInterval(b){ var x = b.closest("[data-bill]"); return x && b.hasAttribute("data-yearly") && x.getAttribute("data-bill") === "yearly" ? "yearly" : "monthly"; }
+document.querySelectorAll("[data-bill-set]").forEach(function(b){
+  b.addEventListener("click", function(){
+    var x = b.closest("[data-bill]"), to = b.getAttribute("data-bill-set");
+    x.setAttribute("data-bill", to);
+    x.querySelectorAll("[data-bill-set]").forEach(function(o){ o.setAttribute("aria-pressed", String(o.getAttribute("data-bill-set") === to)); });
+  });
+});`;
+
+/** What the billing page's switch opens on: what the address asked for, else yearly wherever a plan has it. */
+const billOn = (v: BillingView): Interval => (PAID_PLANS.some((p) => shownInterval(p, v.interval, v.country ?? null) === "yearly") ? "yearly" : "monthly");
 
 /** The button (or tag) under a plan's name, and the line under it: what this account can do with that plan now. */
 function planAction(v: BillingView, p: Plan, current: Plan): { cur: boolean; pick: boolean; act: string; note: string } {
@@ -420,27 +473,23 @@ function planAction(v: BillingView, p: Plan, current: Plan): { cur: boolean; pic
   // back from Checkout (a purchase or a switch) and still waiting for Stripe's word: no buttons, so a second purchase
   // or switch cannot start
   const waiting = !!awaited(v, current);
-  const pick = !cur && v.picked === p.id && v.live && !waiting;
+  // GenClass gave the account a plan that includes this one: no button, and nothing opens its checkout
+  const given = !cur && givenPlan(v.access, p);
+  const pick = !cur && !given && v.picked === p.id && v.live && !waiting;
   // the days free this plan starts with for this account: said on the button while the account has them (never on a switch)
   const days = !subscribed ? (v.trialDays?.[p.id] ?? 0) : 0;
-  const price = priceText(p, v.country ?? null).replace(" / month", " a month").replace(/ \/ (seat|project)/, " a $1");
-  // a plan sold per seat asks how many people first (the owner is one; at least the plan's minimum), and monthly or
-  // yearly when it has a yearly price; Stripe's page shows the seats and lets them change it
+  // a plan sold per seat asks how many people first (the owner is one; at least the plan's minimum); Stripe's page shows
+  // the seats and lets them change it
   const min = minSeats(p);
   const asked = v.picked === p.id && typeof v.seats === "number" ? v.seats : null;
   const start = Math.min(MAX_SEATS, Math.max(min, asked ?? v.team?.used ?? min));
-  const yearly = hasYearly(p) && v.picked === p.id && v.interval === "yearly";
   const id = esc(p.id);
   // the total for the seats shown, a month (the visitor's country's price) or a year; the page's script keeps it in step
   const m = priceFor(p, v.country ?? null).price_usd_cents.monthly ?? 0;
-  const y = hasYearly(p) ? p.price_usd_cents.yearly! : 0;
-  const save = (PLANS_FILE as { yearly_saving_percent?: number }).yearly_saving_percent;
-  const billed = hasYearly(p)
-    ? `<div class="seg" role="group" aria-label="Billed" data-interval="${id}" data-value="${yearly ? "yearly" : "monthly"}"><button type="button" data-set="monthly" aria-pressed="${!yearly}">Monthly</button><button type="button" data-set="yearly" aria-pressed="${yearly}">Yearly${save ? ` <em>&minus;${save}%</em>` : ""}</button></div>`
-    : "";
+  const y = yearlyCents(p, v.country ?? null);
   const seats =
     p.per_seat === true
-      ? `<div class="seatbox" data-seatbox="${id}" data-m="${m}" data-y="${y}">${billed}<div class="seatrow"><label for="seats-${id}">Seats</label><span class="stepper"><button type="button" data-step="-1" aria-label="One seat fewer">-</button><input id="seats-${id}" type="number" inputmode="numeric" min="${min}" max="${MAX_SEATS}" step="1" value="${start}" data-seats="${id}" data-min="${min}"><button type="button" data-step="1" aria-label="One seat more">+</button></span></div><p class="seattotal" aria-live="polite">${yearly ? `${total(y * start)} a year` : `${total(m * start)} a month`}</p></div>`
+      ? `<div class="seatbox" data-seatbox="${id}" data-m="${m}" data-y="${y ?? 0}"><div class="seatrow"><label for="seats-${id}">Seats</label><span class="stepper"><button type="button" data-step="-1" aria-label="One seat fewer">-</button><input id="seats-${id}" type="number" inputmode="numeric" min="${min}" max="${MAX_SEATS}" step="1" value="${start}" data-seats="${id}" data-min="${min}"><button type="button" data-step="1" aria-label="One seat more">+</button></span></div><p class="seattotal" aria-live="polite">${both(`${total(m * start)} a month`, y === null ? null : `${total(y * start)} a year`)}</p></div>`
       : "";
   // the first paid plan's button is the strong one, unless another was picked on the pricing page
   const label = subscribed ? `Switch to ${esc(p.name)}` : days ? `Start ${days} days free` : `Upgrade to ${esc(p.name)}`;
@@ -449,19 +498,20 @@ function planAction(v: BillingView, p: Plan, current: Plan): { cur: boolean; pic
     ? v.projects?.length
       ? `<a class="btn" href="#projects"><span>Choose a project</span></a>`
       : '<span class="muted">Add a project first: run npx genclass in your app.</span>'
-    : `${seats ? '<div class="seatbuy">' + seats : ""}<button class="btn${p !== PAID_PLANS[0] && !pick ? " ghost" : ""}" type="button" data-plan="${esc(p.id)}"${pick ? " data-pick" : ""}${days ? ` aria-label="Start ${esc(p.name)} with ${days} days free"` : ""}><span>${label}</span></button>${seats ? "</div>" : ""}`;
+    : `${seats ? '<div class="seatbuy">' + seats : ""}<button class="btn${p !== PAID_PLANS[0] && !pick ? " ghost" : ""}" type="button"${y === null ? "" : " data-yearly"} data-plan="${esc(p.id)}"${pick ? " data-pick" : ""}${days ? ` aria-label="Start ${esc(p.name)} with ${days} days free"` : ""}><span>${label}</span></button>${seats ? "</div>" : ""}`;
   // genclass.dev's Contact sales form (the site's /enterprise#contact, posting to /api/sales here)
   const talk = `<a class="btn ghost" href="https://genclass.dev/enterprise#contact"><span>Contact sales</span></a>`;
   let act = "";
   let note = "";
   if (cur) act = `<span class="muted">${v.access.source === "comp" ? "Set up by GenClass" : v.access.source === "open" ? "On this server" : "Your current plan"}</span>`;
   else if (p.id === "free") act = subscribed && v.live ? '<span class="muted">To go back to Free, <a href="#manage">cancel your plan</a>.</span>' : "";
+  else if (given) act = `<span class="muted">Included in ${esc(v.access.plan.name)}</span>`;
   else if (byAgreement(p)) {
     act = talk;
     note = "Terms, invoices and a contract to fit.";
   } else if (v.live && !waiting) {
     act = buy;
-    note = days ? `Then ${esc(price)}. Cancel any time before and you pay nothing.` : subscribed && v.billing.subscription_status === "active" ? "Unused days of your plan are refunded." : "";
+    note = days ? `Then ${spokenBoth(p, v.country ?? null)}. Cancel any time before and you pay nothing.` : subscribed && v.billing.subscription_status === "active" ? "Unused days of your plan are refunded." : "";
   }
   return { cur, pick, act, note };
 }
@@ -479,7 +529,7 @@ const utcDay = (iso: string): string => {
 /** The limit rows of the plans table, from each plan's limits (billing/plans.json): [what, the plan's value]. */
 const LIMIT_ROWS: readonly (readonly [string, (p: Plan) => string])[] = [
   ["Apps", (p) => (p.limits.apps === null ? "Any number" : count(p.limits.apps))],
-  ["History kept", (p) => historyWords(p.limits.history_days)],
+  ["History", (p) => historyWords(p.limits.history_days)],
   ["People", (p) => (p.per_seat === true ? `${count(minSeats(p))} to ${count(MAX_SEATS)} seats` : p.limits.seats === 1 ? "Just you" : p.limits.seats === null || p.limits.seats === undefined ? "Your whole team" : `Up to ${count(p.limits.seats)}`)],
   ["Problems listed a month", (p) => (p.limits.problems_per_month === null || p.limits.problems_per_month === undefined ? "Unlimited" : `${count(p.limits.problems_per_month)} per app`)],
   ["Live fixes a month", (p) => (p.limits.live_fixes_per_month === null || p.limits.live_fixes_per_month === undefined ? "Unlimited" : `${count(p.limits.live_fixes_per_month)} per app`)],
@@ -521,7 +571,12 @@ function plansTable(v: BillingView, current: Plan): string {
     .map(({ p, cur, pick, act, note }) => {
       const c = priceFor(p, v.country ?? null).price_usd_cents.monthly;
       const per = p.per_project === true ? " a project" : p.per_seat === true ? " a seat" : "";
-      const price = c === null ? '<div class="cmp-pr words">By agreement</div>' : `<div class="cmp-pr">${esc(dollars(c ?? 0))}<small>${c ? `${per} a month` : "forever"}</small></div>`;
+      // a year's price as a month of it, so the two compare; the year's own amount is next to the button
+      const y = yearlyCents(p, v.country ?? null);
+      const price =
+        c === null
+          ? '<div class="cmp-pr words">By agreement</div>'
+          : `<div class="cmp-pr">${both(`${esc(dollars(c))}<small>${c ? `${per} a month` : "forever"}</small>`, y === null ? null : `${esc(dollars(Math.round(y / 12)))}<small>${per} a month<br>billed yearly</small>`)}</div>`;
       const tag = cur ? ` <span class="tag">${v.access.source === "comp" ? "Set up by GenClass" : v.access.source === "open" ? "This server" : "Your plan"}</span>` : "";
       return `<th scope="col" class="${[cur ? "cur" : "", pick ? "pick" : ""].filter(Boolean).join(" ")}" data-col="${esc(p.id)}"><div class="cmp-n">${esc(p.name)}${tag}</div>${price}<div class="cmp-sum">${esc(p.summary)}</div><div class="cmp-act">${act}</div>${note ? `<div class="cmp-note">${note}</div>` : ""}</th>`;
     })
@@ -624,7 +679,7 @@ function projectsSection(v: BillingView): string {
         : a.plan.id === "free"
           ? "Free"
           : `<b>${esc(a.plan.name)}</b>${a.source === "comp" ? (life ? " (for life, from AppSumo)" : " (set up by GenClass)") : ""}`;
-      const act = a.source === "paid" || life ? `<a href="/account/billing?project=${encodeURIComponent(p.id)}">See plan</a>` : `<a class="btn${a.locked ? "" : " ghost"}" href="/account/billing?project=${encodeURIComponent(p.id)}"><span>${a.locked ? "Choose a plan" : trial ? `Start ${trial} days free` : "Upgrade"}</span></a>`;
+      const act = a.source !== null || life ? `<a href="/account/billing?project=${encodeURIComponent(p.id)}">See plan</a>` : `<a class="btn${a.locked ? "" : " ghost"}" href="/account/billing?project=${encodeURIComponent(p.id)}"><span>${a.locked ? "Choose a plan" : trial ? `Start ${trial} days free` : "Upgrade"}</span></a>`;
       return `<tr><td>${esc(p.name)}</td><td>${what}</td><td class="act">${act}</td></tr>`;
     })
     .join("");
@@ -633,7 +688,7 @@ function projectsSection(v: BillingView): string {
   <p class="intro">${
     lifetime(v.access)
       ? `Your ${esc(v.access.plan.name)} for life covers ${lifetimeLimits(v.access.plan)}, your oldest apps first. For more, write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.`
-      : `Free covers ${FREE_APPS === 1 ? "one app" : `${FREE_APPS} apps`}${PAID_PLANS.map((p) => `; ${esc(p.name)} ${p.limits.apps ? `up to ${p.limits.apps} apps` : "every app"}, ${esc(priceText(p, v.country ?? null))}`).join("")}.${PAID_PLANS.every((p) => p.limits.apps !== null) ? " More apps come with Enterprise." : ""}`
+      : `Free covers ${FREE_APPS === 1 ? "one app" : `${FREE_APPS} apps`}${PAID_PLANS.map((p) => `; ${esc(p.name)} ${p.limits.apps ? `up to ${p.limits.apps} apps` : "every app"}, ${esc(offerText(p, v.country ?? null))}`).join("")}.${PAID_PLANS.every((p) => p.limits.apps !== null) ? " More apps come with Enterprise." : ""}`
   }</p>
   <div class="tablewrap"><table><thead><tr><th>Project</th><th>Plan</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
 </section>`;
@@ -668,8 +723,14 @@ export interface ProjectPlanView {
   country?: string | null;
   /** Back from Stripe Checkout (?done=1). */
   done: boolean;
-  /** Open the checkout at once (?start=1, from the genclass command). */
+  /** Ids of the plans whose checkout is on genclass.dev, as BillingView's. */
+  embedded?: string[];
+  /** Open the checkout at once (?start=1 with an &interval=). */
   go: boolean;
+  /** What the page's Monthly / Yearly switch opens on (src/plans.ts shownInterval); left out: monthly. */
+  interval?: Interval;
+  /** How the account's own subscription is billed (accounts.billing_interval), for the price of a plan it already has. */
+  billed?: string | null;
   /** The project was just added from the genclass command (?from=cli). */
   fromCli: boolean;
   /** Just added on the website (?new=1): after the choice, the app's setup. */
@@ -736,22 +797,28 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
   // the card is the app's own plan when it covers the app (Free since version 10), else the plan on offer
   const shown = freeCovers ? a.plan : offer;
   const features = shown ? pitchList(pitchLines(shown)) : "";
+  // the plan's price both ways it is sold here, the switch that picks one, and the mark on a button that can buy a year
+  const country = v.country ?? null;
+  const bill: Interval = v.interval ?? "monthly";
+  const priceOf = (p: Plan): string => both(esc(priceText(p, country)), yearlyCents(p, country) === null ? null : esc(yearlyText(p)!));
+  const flip = (plans: readonly Plan[]): string => billSwitch(plans, country, bill);
+  const sells = (p: Plan): string => (yearlyCents(p, country) === null ? "" : " data-yearly");
   const action = covered
     ? `<button class="btn" type="button" data-continue><span>Continue with ${esc(a.plan.name)}</span></button><p class="trialnote">Your current plan.${paid ? ` <a href="#" id="portal">Manage billing</a>` : ""}${ownSub ? (v.sub.cancels ? ` <a href="#" id="resumeplan">Resume plan</a>` : ` <a href="#" id="cancelplan">Cancel plan</a>`) : paid ? ` <a href="/account/billing#manage">Cancel plan</a>` : ""}</p>`
     : proFull
         ? bigger && v.live
-          ? `<button class="btn" type="button" data-plan="${esc(bigger.id)}" data-pick><span>Switch to ${esc(bigger.name)}</span></button><p class="trialnote">${esc(priceText(bigger, v.country ?? null))}. Or remove an app you no longer use, and this one takes its place.</p>`
+          ? `<button class="btn" type="button"${sells(bigger)} data-plan="${esc(bigger.id)}" data-pick><span>Switch to ${esc(bigger.name)}</span></button><p class="trialnote">${priceOf(bigger)}. Or remove an app you no longer use, and this one takes its place.</p>`
           : `<a class="btn" href="mailto:${esc(CONTACT)}?subject=${encodeURIComponent(`GenClass Enterprise: more than ${a.apps ?? 3} apps`)}"><span>Email us about Enterprise</span></a><p class="trialnote">Or remove an app you no longer use, and this one takes its place.</p>`
       : v.live
-        ? `<button class="btn" type="button" data-plan="${esc(offer!.id)}" data-pick><span>${v.trialDays ? `Start your ${v.trialDays}-day free trial` : `Start ${esc(offer!.name)}`}</span></button>${v.trialDays ? `<p class="trialnote">${v.trialDays} days free, then ${esc(priceText(offer!, v.country ?? null))}. Cancel before the trial ends and you pay nothing.</p>` : ""}`
+        ? `<button class="btn" type="button"${sells(offer!)} data-plan="${esc(offer!.id)}" data-pick><span>${v.trialDays ? `Start your ${v.trialDays}-day free trial` : `Start ${esc(offer!.name)}`}</span></button>${v.trialDays ? `<p class="trialnote">${v.trialDays} days free, then ${priceOf(offer!)}. Cancel before the trial ends and you pay nothing.</p>` : ""}`
         : '<span class="muted">Paid plans are not on sale yet.</span>';
   // on Free (covered), the plan with more apps and history under it, with its trial: upgrading stays one click
   const more = freeCovers && v.live && offer
-    ? `<div class="plan pick"><h3>${esc(offer.name)}</h3><p class="price">${esc(priceText(offer, v.country ?? null))}</p>${pitchList(pitchLines(offer))}
-  <div class="act"><button class="btn ghost" type="button" data-plan="${esc(offer.id)}" data-pick><span>${v.trialDays ? `Start your ${v.trialDays}-day free trial` : `Start ${esc(offer.name)}`}</span></button>${v.trialDays ? `<p class="trialnote">${v.trialDays} days free, then ${esc(priceText(offer, v.country ?? null))}. Cancel before the trial ends and you pay nothing.</p>` : ""}</div></div>`
+    ? `<div class="plan pick"><h3>${esc(offer.name)}</h3>${flip([offer])}<p class="price">${priceOf(offer)}</p>${pitchList(pitchLines(offer))}
+  <div class="act"><button class="btn ghost" type="button"${sells(offer)} data-plan="${esc(offer.id)}" data-pick><span>${v.trialDays ? `Start your ${v.trialDays}-day free trial` : `Start ${esc(offer.name)}`}</span></button>${v.trialDays ? `<p class="trialnote">${v.trialDays} days free, then ${priceOf(offer)}. Cancel before the trial ends and you pay nothing.</p>` : ""}</div></div>`
     : "";
   const card = shown && a.source !== "open"
-    ? `<div class="plan pick big"><h3>${esc(shown.name)}${covered ? ' <span class="tag">Your plan</span>' : ""}</h3><p class="price">${life ? "Lifetime, from AppSumo" : freeCovers ? "US$0, no card" : esc(priceText(shown, v.country ?? null))}</p>${features}
+    ? `${!covered && v.live ? flip(proFull ? (bigger ? [bigger] : []) : [shown]) : ""}<div class="plan pick big"><h3>${esc(shown.name)}${covered ? ' <span class="tag">Your plan</span>' : ""}</h3><p class="price">${life ? "Lifetime, from AppSumo" : freeCovers ? "US$0, no card" : covered ? esc(billedText(shown, v.billed, v.country ?? null)) : priceOf(shown)}</p>${features}
   <div class="act">${action}</div></div>${more}
   ${a.locked || covered ? "" : `<p class="free"><a href="#why" class="linkish" id="free">Skip</a></p>
   <dialog id="why" class="why" aria-labelledby="whyh">
@@ -789,7 +856,7 @@ export function projectPlanPage(nonce: string, v: ProjectPlanView): string {
   ${usage}
 </div></header>
 ${notice}${test}
-<section class="blk" id="plan">
+<section class="blk" id="plan" data-bill="${bill}">
   ${card}
   <p class="err" id="planerr" role="alert"></p><p class="err" id="portalerr" role="alert"></p><p class="err" id="cancelerr" role="alert"></p>
   <p class="intro"><a href="/account/billing#projects">All your projects and their plans</a></p>
@@ -797,7 +864,7 @@ ${notice}${test}
 </section>
 ${elsewhere}
 </div>
-<script type="application/json" id="cfg">${embed({ project: v.project.id, go: v.go && !covered && !proFull && v.live, wait: v.done && !paid, cli: v.fromCli, isNew: !!v.isNew })}</script>`;
+<script type="application/json" id="cfg">${embed({ project: v.project.id, go: v.go && !covered && !proFull && v.live, wait: v.done && !paid, cli: v.fromCli, isNew: !!v.isNew, ...(v.embedded?.length ? { embedded: v.embedded } : {}) })}</script>`;
   const script = `
 (function(){
   gcDropQuery(["project"]);
@@ -844,10 +911,18 @@ ${elsewhere}
   var b = document.querySelector("[data-plan]");
   if (b) b.addEventListener("click", function(){
     var err = document.getElementById("planerr"); err.textContent = "";
+    // the checkout on genclass.dev, back to this app's page when done; Stripe's own page when it is not embedded
+    var every = gcInterval(b), q = new URLSearchParams({ plan: b.getAttribute("data-plan"), project: cfg.project });
+    if (every === "yearly") q.set("interval", "yearly");
+    var start = "/account/billing/start?" + q.toString();
+    if ((cfg.embedded || []).indexOf(b.getAttribute("data-plan")) >= 0) { gcBusy(b, true, "One moment..."); location.href = start; return; }
     gcBusy(b, true, "Opening Stripe...");
-    gcPost("/api/billing/checkout", { plan: b.getAttribute("data-plan"), project_id: cfg.project }).then(function(j){ location.href = j.url; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+    // (no url: Checkout became embedded after this page was drawn)
+    gcPost("/api/billing/checkout", { plan: b.getAttribute("data-plan"), project_id: cfg.project, interval: every }).then(function(j){ location.href = j.url || start; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
   });
   if (b) b.focus();
+  // back from the checkout page (the browser's Back keeps this page as it was): the button works again
+  window.addEventListener("pageshow", function(e){ if (e.persisted && b) gcBusy(b, false); });
   // sent here by the genclass command to start the plan: the same click a person would make
   if (b && cfg.go) b.click();
   // the small way on: Free for this app, for now, once the person has said what stops them from paying (the
@@ -911,7 +986,7 @@ ${elsewhere}
     railLabel: "Organization",
     css: DASH_CSS + ORG_CSS + BILLING_CSS + ".planpage .sb-ph{text-align:center}.planpage .sb-ph>div{margin:0 auto}.planpage #plan{background:none;border:0;box-shadow:none;padding:0;display:flex;flex-direction:column;align-items:center;gap:0}.planpage #plan .intro{margin:20px auto 0;text-align:center}.planpage #plan .err:empty{display:none}.planpage .notice{max-width:440px;margin-left:auto;margin-right:auto}.planpage .acct-form{justify-content:center}.plan.big{width:100%;max-width:440px;padding:24px 24px 22px;gap:8px}.plan.big h3{font-size:24px;letter-spacing:-.01em}.plan.big .price{font-size:15px;font-weight:600;margin-top:2px}.plan.big ul{margin-top:6px;gap:6px}.plan.big li{font-size:13.5px}.plan.big .pmore{font-size:12.5px}.plan.big .pmore ul{margin-top:6px}.plan.big .act{padding-top:12px}.plan.big .act .btn{width:100%;justify-content:center;padding:11px 16px;font-size:14.5px}.free{margin-top:12px;font-size:11px;width:100%;max-width:440px;text-align:center}.linkish{background:none;border:0;padding:0;font:inherit;font-size:11px;color:var(--ink3);text-decoration:underline;cursor:pointer}.linkish:disabled{opacity:.6;cursor:default}.planpage .linkish{display:inline-block;padding:6px 12px;margin:-6px -12px}.trialnote{margin:10px 0 0;font-size:13px;color:var(--ink3);text-align:center;width:100%}dialog.why{margin:auto;max-height:calc(100vh - 32px);overflow:auto;max-width:460px;width:calc(100% - 32px);border:1px solid var(--rule);border-radius:14px;background:var(--paper);color:var(--ink);padding:24px 24px 20px}dialog.why::backdrop{background:rgba(0,0,0,.62)}dialog.why h2{font-size:21px;margin:0 0 4px}dialog.why fieldset{border:0;padding:0;margin:14px 0 6px}dialog.why label{display:flex;gap:10px;align-items:center;padding:7px 0;font-size:15px;cursor:pointer}dialog.why textarea{margin-top:6px}.why-act{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.planpage #plan .cx .err:empty{display:none}.planpage .lk-else{max-width:520px;margin:32px auto 0}.planpage .lk-else .acct-form{justify-content:flex-start}.planpage .lk-else .mv-form input{flex:1 1 200px;max-width:300px;font-family:var(--mono)}.planpage .lk-else .err:empty{display:none}" + CANCEL_CSS,
     body,
-    script: CLIENT_JS + CANCEL_JS + script,
+    script: CLIENT_JS + CANCEL_JS + BILL_JS + script,
   });
 }
 
@@ -1033,8 +1108,9 @@ export function billingPage(nonce: string, v: BillingView): string {
   <p class="intro">Need more apps or a team? Write to <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>.</p>
   ${manage ? "" : help}
 </section>`
-    : `<section class="blk" id="plans">
-  <div class="blk-h"><h2>Plans</h2>${PAID_PLANS.length ? `<span class="aside">${trialAside(v)}US dollars, billed monthly${PAID_PLANS.some(hasYearly) ? ` (${PAID_PLANS.filter(hasYearly).map((p) => esc(p.name)).join(" and ")} also yearly)` : ""}</span>` : ""}</div>
+    : `<section class="blk" id="plans" data-bill="${billOn(v)}">
+  <div class="blk-h"><h2>Plans</h2>${PAID_PLANS.length ? `<span class="aside">${trialAside(v)}US dollars${PAID_PLANS.some((p) => yearlyCents(p, v.country ?? null) !== null) ? "" : ", billed monthly"}</span>` : ""}</div>
+  ${billSwitch(PAID_PLANS, v.country ?? null, billOn(v))}
   ${plansTable(v, plan)}
   <p class="vb-foot vb-cmp" data-vibe><button type="button" data-mode-set="dev">Compare every feature</button></p>
   <p class="err" id="planerr" role="alert"></p>
@@ -1067,7 +1143,7 @@ ${
 ${projectsSection(v)}
 ${teamSection(v)}
 </div>
-<script type="application/json" id="cfg">${embed({ want, ...(v.go === true ? { go: true } : {}), ...(v.next ? { next: v.next, done: v.done } : {}), ...(v.offer && v.picked ? { offer: v.offer, offerPlan: v.picked } : {}) })}</script>`;
+<script type="application/json" id="cfg">${embed({ want, ...(v.go === true ? { go: true } : {}), ...(v.next ? { next: v.next, done: v.done } : {}), ...(v.offer && v.picked ? { offer: v.offer, offerPlan: v.picked } : {}), ...(v.embedded?.length ? { embedded: v.embedded } : {}) })}</script>`;
 
   const script = `
 (function(){
@@ -1085,32 +1161,33 @@ ${teamSection(v)}
         if (!(n >= min && n <= ${MAX_SEATS} && Math.floor(n) === n)) { err.textContent = "Seats is a whole number from " + min + " to ${MAX_SEATS}. For a larger team, email ${esc(CONTACT)}."; return; }
         body.seats = n;
       }
-      var interval = document.querySelector('[data-interval="' + body.plan + '"]');
-      if (interval && interval.getAttribute("data-value") === "yearly") body.interval = "yearly";
+      body.interval = gcInterval(b);
+      // the checkout on genclass.dev, which asks for the session itself; Stripe's own page when it is not embedded
+      var q = new URLSearchParams({ plan: body.plan });
+      if (body.seats) q.set("seats", String(body.seats));
+      if (body.interval === "yearly") q.set("interval", "yearly");
+      if (body.offer) q.set("offer", body.offer);
+      if (body.next) q.set("next", body.next);
+      var start = "/account/billing/start?" + q.toString();
+      if ((cfg.embedded || []).indexOf(body.plan) >= 0) { gcBusy(b, true, "One moment..."); location.href = start; return; }
       gcBusy(b, true, "Opening Stripe...");
-      gcPost("/api/billing/checkout", body).then(function(j){ location.href = j.url; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
+      // (no url: Checkout became embedded after this page was drawn)
+      gcPost("/api/billing/checkout", body).then(function(j){ location.href = j.url || start; }, function(e){ err.textContent = gcWhy(e); gcBusy(b, false); });
     });
   });
-  // a plan sold per seat: Monthly or Yearly, the - and + buttons, and the total for the seats, kept in step
+  // a plan sold per seat: the - and + buttons, and the total for the seats, a month and a year, kept in step
   document.querySelectorAll("[data-seatbox]").forEach(function(box){
-    var input = box.querySelector("input"), out = box.querySelector(".seattotal"), seg = box.querySelector(".seg");
+    var input = box.querySelector("input"), out = box.querySelector(".seattotal"), pm = out.querySelector(".pm"), py = out.querySelector(".py");
     var min = Number(input.getAttribute("data-min")) || 1, max = Number(input.getAttribute("max")) || ${MAX_SEATS};
     var m = Number(box.getAttribute("data-m")), y = Number(box.getAttribute("data-y"));
     function money(c){ return "$" + (c / 100).toLocaleString("en-US", { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 }); }
     function seatsNow(){ return Math.min(max, Math.max(min, Math.round(Number(input.value)) || min)); }
-    function show(){ var n = seatsNow(), yr = seg && seg.getAttribute("data-value") === "yearly"; out.textContent = yr ? money(y * n) + " a year" : money(m * n) + " a month"; }
+    function show(){ var n = seatsNow(); (pm || out).textContent = money(m * n) + " a month"; if (py) py.textContent = money(y * n) + " a year"; }
     box.querySelectorAll("[data-step]").forEach(function(b){
       b.addEventListener("click", function(){ input.value = String(Math.min(max, Math.max(min, seatsNow() + Number(b.getAttribute("data-step"))))); show(); });
     });
     input.addEventListener("input", show);
     input.addEventListener("change", function(){ input.value = String(seatsNow()); show(); });
-    if (seg) seg.querySelectorAll("[data-set]").forEach(function(b){
-      b.addEventListener("click", function(){
-        seg.setAttribute("data-value", b.getAttribute("data-set"));
-        seg.querySelectorAll("[data-set]").forEach(function(x){ x.setAttribute("aria-pressed", String(x === b)); });
-        show();
-      });
-    });
   });
   // the team: an invite link is shown once; removing, revoking and leaving take two clicks (gcArm)
   var teamerr = document.getElementById("teamerr"), teamok = document.getElementById("teamok"), invite = document.getElementById("invite");
@@ -1136,6 +1213,8 @@ ${teamSection(v)}
   gone("[data-leave]", "data-leave", "/api/team/memberships/", "Confirm leave", "leaveerr");
   var pick = document.querySelector("[data-pick]");
   if (pick) pick.focus();
+  // back from the checkout page (the browser's Back keeps this page as it was): the buttons work again
+  window.addEventListener("pageshow", function(e){ if (e.persisted) document.querySelectorAll("[data-plan]").forEach(function(x){ if (x.disabled) gcBusy(x, false); }); });
   // sent here to start that plan (the address said so, and it is gone from the address bar by now, so a reload
   // does not start it again): the same click a person would make, with the seats the page shows
   if (pick && cfg.go) pick.click();
@@ -1173,8 +1252,217 @@ ${teamSection(v)}
     railLabel: "Organization",
     css: DASH_CSS + ORG_CSS + BILLING_CSS + CANCEL_CSS,
     body,
-    script: CLIENT_JS + CANCEL_JS + script,
+    script: CLIENT_JS + CANCEL_JS + BILL_JS + script,
   });
+}
+
+// --------------------------------------------------------------------------------------------- the checkout on genclass.dev
+
+/**
+ * What a checkout charges, as the checkout pages say it: "$25 a month", "$790 a year for 5 seats". The buyer's
+ * country's price for monthly billing (src/plans.ts priceFor), the plan's own for yearly.
+ */
+export function chargeText(plan: Plan, o: { seats: number; yearly: boolean; country: string | null }): string {
+  const cents = o.yearly ? plan.price_usd_cents.yearly : priceFor(plan, o.country).price_usd_cents.monthly;
+  if (!cents) return priceText(plan, o.country);
+  const per = plan.per_seat === true;
+  return `${dollars(cents * (per ? o.seats : 1))} a ${o.yearly ? "year" : "month"}${per ? ` for ${o.seats} seat${o.seats === 1 ? "" : "s"}` : ""}`;
+}
+
+/** Stripe.js, versioned on the release of the API version the worker pins (src/stripe.ts STRIPE_VERSION, basil). */
+export const STRIPE_JS = "https://js.stripe.com/basil/stripe.js";
+
+/**
+ * The checkout page's Content-Security-Policy: the account pages' own (src/pages.ts securityHeaders) plus what Stripe's
+ * security guide lists for Stripe.js, Checkout and Link ("Content Security Policy"), and nothing else. Only this page
+ * has it.
+ */
+export function checkoutCsp(nonce: string): string {
+  return (
+    `default-src 'none'; script-src 'nonce-${nonce}' https://js.stripe.com https://*.js.stripe.com https://checkout.stripe.com; ` +
+    `style-src 'nonce-${nonce}' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; ` +
+    `connect-src 'self' https://api.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; ` +
+    `img-src 'self' data: https://genclass.dev https://*.stripe.com https://*.link.com; ` +
+    `frame-src 'self' https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com https://link.com https://*.link.com; ` +
+    `base-uri 'none'; form-action 'self'; frame-ancestors 'none'`
+  );
+}
+
+export interface CheckoutView {
+  account: { id: string; email: string | null; githubLogin: string | null };
+  apps: { id: string; name: string }[];
+  access: Access;
+  plan: Plan;
+  /** Days free the checkout should start with (billing.ts trialFor); the form's answer has the last word. */
+  trialDays: number;
+  /** The account pays for another plan now: this checkout replaces it. */
+  switching: boolean;
+  /** That plan is paid, so its unused days go back to the buyer (a trial has none). */
+  refund: boolean;
+  /** chargeText: "$25 a month". */
+  charge: string;
+  /** The same checkout billed the other way (a plan with a yearly price): "Or $25 a month", and this page with it. */
+  other?: { charge: string; href: string } | null;
+  /** When the trial ends and the first charge is made (now plus trialDays), or null with no trial. */
+  chargeOn: Date | null;
+  /** The publishable key the form mounts with, or null: the page opens Stripe's own page instead. */
+  key: string | null;
+  /** What the page sends POST /api/billing/checkout. */
+  body: Record<string, unknown>;
+  /** Where "Back" goes: the plan page, the app's plan page, or the page check's report. */
+  back: string;
+  testMode: boolean;
+}
+
+const CHECKOUT_CSS =
+  ".co{box-sizing:border-box;max-width:592px;margin:0 auto;padding:12px 16px 48px}.co h1{font-size:28px;line-height:1.2;margin:0 0 8px;letter-spacing:-.01em}.co .lead{margin:0;color:var(--ink2);font-size:15px}" +
+  ".co .lead.other{margin-top:6px;font-size:13px}.co .lead.other a{color:var(--ink2)}.co .lead.test{margin-top:6px;font-size:13px;color:var(--ink3)}#checkout{margin-top:24px}#cowait{margin-top:24px;color:var(--ink3);font-size:14px}.co .err{margin-top:20px}.co .err:empty{display:none}" +
+  ".co .back{margin-top:20px;font-size:13px}.co .back a{color:var(--ink3)}.co .back a+a{margin-left:16px}.co .acts{margin-top:24px}.co .acts[hidden]{display:none}";
+
+/** The organization frame the checkout pages share with the plan page. */
+function checkoutFrame(nonce: string, o: { title: string; account: CheckoutView["account"]; apps: CheckoutView["apps"]; planName: string; body: string; script: string }): string {
+  const label = o.account.email ?? (o.account.githubLogin ? `@${o.account.githubLogin}` : "Your account");
+  return studioPage(nonce, {
+    title: o.title,
+    account: true,
+    org: { name: orgName(label), plan: o.planName, href: "/account" },
+    projects: o.apps,
+    project: null,
+    user: { label, sub: orgName(label) },
+    ...orgRail("billing"),
+    railLabel: "Organization",
+    css: DASH_CSS + ORG_CSS + CHECKOUT_CSS,
+    body: o.body,
+    script: CLIENT_JS + o.script,
+  });
+}
+
+/**
+ * GET /account/billing/start: a heading ("Start your 7-day free trial"), the price after it in one line, and Stripe's
+ * Embedded Checkout under it. The script asks POST /api/billing/checkout for the session (its errors show here, with
+ * the way back); an answer with Stripe's own page (no publishable key) goes there. A browser that cannot show the form
+ * (Stripe.js blocked or not here after 10 s, a key Stripe refuses) asks for the same checkout on Stripe's own page and
+ * goes there; the route closes the embedded one first, so one checkout is open at a time. A link under the form does the
+ * same by hand: what fails inside Stripe's own frame, or never answers, is not told to this page. When the answer has no
+ * days free after all (the Stripe customer had a subscription before), the heading says so.
+ */
+export function checkoutPage(nonce: string, v: CheckoutView): string {
+  const charge = `${v.charge[0]!.toUpperCase()}${v.charge.slice(1)}`;
+  const plain = { h: `Start ${v.plan.name}`, p: `${charge}. Cancel anytime in your dashboard.` };
+  const trial = v.trialDays > 0 && !v.switching;
+  // the trial's terms next to the form: how long, the price after it, the day of the first charge (in the visitor's own
+  // time zone once the script runs; UTC before) and where to cancel
+  const until = v.chargeOn ? `<time datetime="${v.chargeOn.toISOString()}" data-day>${esc(dayText(v.chargeOn))}</time>` : "";
+  const shown = v.switching
+    ? { h: `Switch to ${v.plan.name}`, p: `${charge}. ${v.refund ? "The unused days of your current plan are refunded." : "It replaces your current plan."}` }
+    : trial
+      ? { h: `Start your ${v.trialDays}-day free trial`, p: `${v.plan.name} is free until ${v.chargeOn ? dayText(v.chargeOn) : "the trial ends"}. Then ${v.charge}, first charged that day. Cancel anytime in your dashboard.` }
+      : plain;
+  const lead = trial && v.chargeOn
+    ? `${esc(v.plan.name)} is free until ${until}. Then ${esc(v.charge)}, first charged that day. Cancel anytime in your dashboard.`
+    : esc(shown.p);
+  const body = `
+<div class="sb-page co" id="mc" tabindex="-1">
+  <h1 id="coh">${esc(shown.h)}</h1>
+  <p class="lead" id="cop">${lead}</p>
+  ${v.other ? `<p class="lead other"><a href="${esc(v.other.href)}">Or ${esc(v.other.charge)}</a></p>` : ""}
+  ${v.testMode ? '<p class="lead test">Stripe test mode: card 4242 4242 4242 4242, any future date, any CVC.</p>' : ""}
+  <p id="cowait" role="status">${v.key ? "Loading the secure form..." : "Opening Stripe..."}</p>
+  <div id="checkout"></div>
+  <p class="err" id="coerr" role="alert"></p>
+  <p class="back"><a href="${esc(v.back)}">Back</a>${v.key ? '<a href="#" id="cohost" hidden>Form not loading? Continue on Stripe\'s page</a>' : ""}</p>
+</div>
+<script type="application/json" id="cfg">${embed({ key: v.key, body: v.body, ...(shown !== plain && !v.switching ? { alt: plain } : {}) })}</script>`;
+  const script = `
+(function(){
+  var cfg = JSON.parse(document.getElementById("cfg").textContent);
+  var wait = document.getElementById("cowait"), err = document.getElementById("coerr"), alt = document.getElementById("cohost"), going = null;
+  try { document.querySelectorAll("time[data-day]").forEach(function(t){ t.textContent = new Date(t.dateTime).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }); }); } catch (e) {}
+  function fail(e){ wait.hidden = true; err.textContent = gcWhy(e); }
+  // Stripe.js, asked for while the checkout is made: here, or not (blocked, or no answer in 10 s)
+  var stripe = new Promise(function(done){
+    if (!cfg.key) { done(null); return; }
+    var s = document.createElement("script");
+    s.onload = s.onerror = function(){ done(window.Stripe || null); };
+    s.src = ${embed(STRIPE_JS)};
+    document.head.appendChild(s);
+    setTimeout(function(){ done(window.Stripe || null); }, 10000);
+  });
+  function show(secret){
+    if (alt) alt.hidden = false;
+    return stripe.then(function(S){
+      if (!S) throw new Error("no Stripe.js");
+      return S(cfg.key).initEmbeddedCheckout({ fetchClientSecret: function(){ return Promise.resolve(secret); } });
+    }).then(function(ck){ if (going) return; ck.mount("#checkout"); wait.hidden = true; });
+  }
+  // asked for once at a time, by the page or by the link; after a failure the link asks again
+  function hosted(){
+    if (going) return going;
+    wait.hidden = false; wait.textContent = "Opening Stripe..."; err.textContent = "";
+    var body = { hosted: true };
+    for (var k in cfg.body) body[k] = cfg.body[k];
+    going = gcPost("/api/billing/checkout", body).then(function(j){
+      if (!j.url) throw new Error("the payment form did not load. Check your connection, or allow js.stripe.com, then reload this page");
+      location.replace(j.url);
+    });
+    going.catch(function(){ going = null; });
+    return going;
+  }
+  if (alt) alt.addEventListener("click", function(e){ e.preventDefault(); hosted().catch(fail); });
+  gcPost("/api/billing/checkout", cfg.body).then(function(j){
+    // Stripe's own page (no publishable key here, or a plan sold there): go there, in this page's place, so Back from
+    // Stripe does not come here and get sent to Stripe again
+    if (j.url) { location.replace(j.url); return; }
+    if (!j.trial_days && cfg.alt) { document.getElementById("coh").textContent = cfg.alt.h; document.getElementById("cop").textContent = cfg.alt.p; }
+    return show(j.client_secret).catch(hosted);
+  }).catch(fail);
+})();`;
+  return checkoutFrame(nonce, { title: `${shown.h} | GenClass`, account: v.account, apps: v.apps, planName: v.access.plan.name, body, script });
+}
+
+export interface CheckoutDoneView {
+  account: CheckoutView["account"];
+  apps: CheckoutView["apps"];
+  plan: Plan;
+  trialDays: number;
+  /** chargeText: "$25 a month". */
+  charge: string;
+  /** The way on: the app's dashboard, the dashboard, or Get started. */
+  go: { href: string; label: string };
+  /**
+   * The plan is not written yet: the /api/billing address that says when it is, and the button waits for it. An app past
+   * the ones the plan covers (`pro_apps`) has nothing more to wait for: the plan is there.
+   */
+  wait?: string;
+}
+
+/**
+ * GET /account/billing/return after a trial started: it says so, and the one button on. While the webhook is on its way
+ * (`wait`) a line stands in the button's place, for 2 minutes at most.
+ */
+export function checkoutDonePage(nonce: string, v: CheckoutDoneView): string {
+  const body = `
+<div class="sb-page co" id="mc" tabindex="-1">
+  <h1>Your ${v.trialDays}-day free trial has started</h1>
+  <p class="lead">${esc(v.plan.name)}, then ${esc(v.charge)}. Cancel anytime in <a href="/account/billing">Plans and billing</a>.</p>
+  ${v.wait ? '<p id="cowait" role="status">Adding it to your account...</p>\n  ' : ""}<div class="acts"${v.wait ? " hidden" : ""} id="coacts"><a class="btn" href="${esc(v.go.href)}" id="cogo"><span>${esc(v.go.label)}</span></a></div>
+</div>`;
+  const script = v.wait
+    ? `
+(function(){
+  var tries = 0, timer = setInterval(look, 3000);
+  function show(){ clearInterval(timer); document.getElementById("cowait").hidden = true; document.getElementById("coacts").hidden = false; document.getElementById("cogo").focus(); }
+  function look(){
+    if (++tries > 40) { show(); return; }
+    fetch(${embed(v.wait)}, { headers: { accept: "application/json" }, cache: "no-store", credentials: "same-origin" })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){ if (j && (j.project ? j.project.source === "paid" || j.project.locked === "pro_apps" : j.access === "paid")) show(); })
+      .catch(function(){});
+  }
+  look();
+})();`
+    : 'document.getElementById("cogo").focus();';
+  return checkoutFrame(nonce, { title: `Trial started | GenClass`, account: v.account, apps: v.apps, planName: v.plan.name, body, script });
 }
 
 // --------------------------------------------------------------------------------------------- app page sections

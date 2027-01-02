@@ -2,7 +2,7 @@
 // text-edit helpers and the page-config parser. The real-framework builds are in test/install/frameworks.sh (VM).
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -233,6 +233,21 @@ describe("init / remove on fixture projects", () => {
     expect(after["about.html"]).toContain(`<head><script src="https://example.test/genclass.global.min.js" defer data-mode="observe" data-devtools="local"></script><!-- genclass:inline --><title>`);
   });
 
+  it("plain HTML: a <head> tag wrapped over several lines (Prettier) gets the tag after it, never above the doctype (quirks mode)", () => {
+    const tag = `<script src="https://example.test/g.js" defer></script>`;
+    // the closing > on the attribute's line, on a line of its own, and a wrapped head that shares its line with </head>
+    const pages = {
+      "a.html": `<!DOCTYPE html>\n<html lang="en">\n<head\n  prefix="og: https://ogp.me/ns#">\n  <meta charset="utf-8">\n</head>\n<body></body>\n</html>\n`,
+      "b.html": `<!DOCTYPE html>\n<html lang="en">\n  <head\n    prefix="og: https://ogp.me/ns#"\n  >\n    <meta charset="utf-8" />\n  </head>\n  <body></body>\n</html>\n`,
+      "c.html": `<!DOCTYPE html>\n<html><head\n  prefix="og: https://ogp.me/ns#"><title>C</title></head><body></body></html>\n`,
+    };
+    const after = roundTrip(project(pages), "--no-sri", "--cdn", "https://example.test/g.js");
+    for (const f of Object.keys(pages)) expect(after[f].startsWith("<!DOCTYPE html>\n"), f).toBe(true);
+    expect(after["a.html"]).toContain(`<head\n  prefix="og: https://ogp.me/ns#">\n  ${tag} <!-- genclass:init -->\n  <meta charset="utf-8">`);
+    expect(after["b.html"]).toContain(`  >\n    ${tag} <!-- genclass:init -->\n    <meta charset="utf-8" />`);
+    expect(after["c.html"]).toContain(`<head\n  prefix="og: https://ogp.me/ns#">${tag}<!-- genclass:inline --><title>C</title>`);
+  });
+
   it("plain HTML: --sync writes the blocking tag of earlier versions; the tag with SRI keeps defer after crossorigin (issue 94)", () => {
     const sync = roundTrip(project({ "index.html": PAGE }), "--sync", "--no-sri", "--cdn", "https://example.test/g.js");
     expect(sync["index.html"]).toContain(`  <script src="https://example.test/g.js"></script> <!-- genclass:init -->`);
@@ -289,6 +304,84 @@ describe("init / remove on fixture projects", () => {
     writeFileSync(f, readFileSync(f, "utf8") + `export const handleError = () => {};\n`);
     expect(cli(dir, "remove", "--yes").code).toBe(0);
     expect(readFileSync(f, "utf8")).toBe(`export const handleError = () => {};\n`);
+  });
+
+  it("never edits a file outside the project, or behind a link that leads out of it (remove could not find it there)", () => {
+    const viteApp = (html: string) => ({ "package.json": pkg({ vue: "^3", vite: "^7" }), "index.html": VITE_HTML.replace(`/src/main.tsx`, html) });
+    // src is a symlink to a folder next to the project
+    const parent = mkdtempSync(join(tmpdir(), "gc-link-"));
+    roots.push(parent);
+    mkdirSync(join(parent, "realsrc"));
+    writeFileSync(join(parent, "realsrc", "main.js"), VITE_MAIN);
+    const linked = join(parent, "app");
+    mkdirSync(linked);
+    for (const [f, t] of Object.entries(viteApp("/src/main.js"))) writeFileSync(join(linked, f), t);
+    symlinkSync(join("..", "realsrc"), join(linked, "src"));
+    // index.html's module script points out of the project
+    mkdirSync(join(parent, "shared"));
+    writeFileSync(join(parent, "shared", "main.js"), VITE_MAIN);
+    const outside = join(parent, "out-app");
+    mkdirSync(outside);
+    for (const [f, t] of Object.entries(viteApp("../shared/main.js"))) writeFileSync(join(outside, f), t);
+    for (const [dir, file] of [[linked, "realsrc/main.js"], [outside, "shared/main.js"]]) {
+      const r = cli(dir, "init", "--yes", "--no-install", "--no-token");
+      expect(r.code, r.out).toBe(1);
+      expect(r.out).toContain("outside this folder, or a link that leads out of it");
+      expect(readFileSync(join(parent, file), "utf8")).toBe(VITE_MAIN);
+    }
+    // a project folder that is itself reached through a symlink is fine
+    const real = project({ ...viteApp("/src/main.js"), "src/main.js": VITE_MAIN });
+    const alias = join(parent, "alias");
+    symlinkSync(real, alias);
+    const after = roundTrip(alias, "--no-token");
+    expect(after[join("src", "main.js")].split("\n")[0]).toBe(`import "@genclass/runtime/auto"; // genclass:init`);
+  });
+
+  it("a link that stays inside the project is fine: init edits the file it leads to, and remove takes that out and the package too", () => {
+    // 404.html is a link to index.html (a static host's fallback page)
+    const html = `<!doctype html>\n<html>\n<head>\n  <title>A</title>\n</head>\n<body></body>\n</html>\n`;
+    const site = project({ "index.html": html });
+    symlinkSync("index.html", join(site, "404.html"));
+    const first = cli(site, "init", "--yes", "--no-sri", "--no-token", "--cdn", "https://example.test/g.js");
+    expect(first.code, first.out).toBe(0);
+    expect(readFileSync(join(site, "index.html"), "utf8").match(/example\.test\/g\.js/g)).toHaveLength(1);
+    expect(cli(site, "remove", "--yes").code).toBe(0);
+    expect(readFileSync(join(site, "index.html"), "utf8")).toBe(html);
+    // src is a link to web/src
+    const app = project({ "package.json": pkg({ vue: "^3", vite: "^7", "@genclass/runtime": "^1.0.0" }), "index.html": VITE_HTML.replace("/src/main.tsx", "/src/main.js"), "web/src/main.js": VITE_MAIN });
+    symlinkSync(join("web", "src"), join(app, "src"));
+    const r = cli(app, "init", "--yes", "--no-install", "--no-token");
+    expect(r.code, r.out).toBe(0);
+    expect(readFileSync(join(app, "web/src/main.js"), "utf8")).toContain("genclass:init");
+    const gone = cli(app, "remove", "--dry-run");
+    expect(gone.out).not.toContain("stays installed");
+    expect(cli(app, "remove", "--yes", "--no-install").code).toBe(0);
+    expect(readFileSync(join(app, "web/src/main.js"), "utf8")).toBe(VITE_MAIN);
+  });
+
+  it("remove keeps the runtime while the entry an earlier init edited outside the project, or through a symlink, still imports it", () => {
+    const parent = mkdtempSync(join(tmpdir(), "gc-link-"));
+    roots.push(parent);
+    const viteApp = (html: string) => ({ "package.json": pkg({ vue: "^3", vite: "^7", "@genclass/runtime": "^0.3.0" }), "index.html": VITE_HTML.replace(`/src/main.tsx`, html) });
+    // what init of 0.3.0 wrote there, before it refused such entries
+    const edited = `import "@genclass/runtime/auto"; // genclass:init\n` + VITE_MAIN;
+    mkdirSync(join(parent, "realsrc"));
+    writeFileSync(join(parent, "realsrc", "main.js"), edited);
+    const linked = join(parent, "app");
+    mkdirSync(linked);
+    for (const [f, t] of Object.entries(viteApp("/src/main.js"))) writeFileSync(join(linked, f), t);
+    symlinkSync(join("..", "realsrc"), join(linked, "src"));
+    mkdirSync(join(parent, "shared"));
+    writeFileSync(join(parent, "shared", "main.js"), edited);
+    const outside = join(parent, "out-app");
+    mkdirSync(outside);
+    for (const [f, t] of Object.entries(viteApp("../shared/main.js"))) writeFileSync(join(outside, f), t);
+    for (const [dir, file] of [[linked, "src/main.js"], [outside, "../shared/main.js"]]) {
+      const r = cli(dir, "remove", "--dry-run");
+      expect(r.code, r.out).toBe(0);
+      expect(r.out, dir).not.toContain("npm uninstall");
+      expect(r.out).toContain(`@genclass/runtime stays installed: still imported in ${file}`);
+    }
   });
 
   it("explains what to do when it cannot recognise the project", () => {
@@ -707,6 +800,36 @@ describe("remove keeps the package while anything still imports it", () => {
     }
   });
 
+  it("keeps it while another GenClass package needs it beside it (@genclass/playwright's fixture, a peer dependency)", () => {
+    const files = {
+      "package.json": pkg({ vue: "^3", vite: "^7", "@genclass/runtime": "^0.3.0" }, { devDependencies: { "@genclass/playwright": "^0.1.0", "@playwright/test": "^1.50.0" } }),
+      "index.html": VITE_HTML.replace("main.tsx", "main.js"),
+      "src/main.js": VITE_MAIN,
+      "tests/home.spec.ts": `import { test, expect } from "@genclass/playwright/fixture";\ntest("home", async ({ page }) => { await page.goto("/"); });\n`,
+      "playwright.config.ts": `import { defineConfig } from "@playwright/test";\nexport default defineConfig({ reporter: [["list"], ["@genclass/playwright/reporter"]] });\n`,
+    };
+    const dir = project(files);
+    expect(cli(dir, "init", "--yes", "--no-install", "--no-token").code).toBe(0);
+    const r = cli(dir, "remove", "--dry-run");
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toContain("Uninstall");
+    expect(r.out).not.toContain("npm uninstall");
+    expect(r.out).toContain("@genclass/runtime stays installed: @genclass/playwright needs it");
+    // remove still takes init's lines out
+    expect(cli(dir, "remove", "--yes", "--no-install").code).toBe(0);
+    expect(readFileSync(join(dir, "src/main.js"), "utf8")).toBe(VITE_MAIN);
+    // any other @genclass package whose installed package.json names the runtime as a peer counts the same way
+    const other = project({
+      ...files,
+      "package.json": pkg({ vue: "^3", vite: "^7", "@genclass/runtime": "^0.3.0", "@genclass/widget": "^1.0.0" }),
+      "node_modules/@genclass/widget/package.json": JSON.stringify({ name: "@genclass/widget", peerDependencies: { "@genclass/runtime": ">=0.3.0" } }),
+      "tests/home.spec.ts": "",
+      "playwright.config.ts": "",
+    });
+    expect(cli(other, "init", "--yes", "--no-install", "--no-token").code).toBe(0);
+    expect(cli(other, "remove", "--dry-run").out).toContain("@genclass/runtime stays installed: @genclass/widget needs it");
+  });
+
   it("does not count the app's own build output (a content-hashed or minified bundle) as an import", () => {
     const bundle = `var e="@genclass/runtime";${"x".repeat(6000)}\n`;
     for (const out of ["dist/assets/index-BxK3a9Qz.js", "build/static/js/main.4f9a1c2e.js", "dist/app.js"]) {
@@ -968,7 +1091,7 @@ describe("init options: --no-telemetry / --telemetry / --model-url (Troy trial, 
     const usage = cli(project({}), "init", "--help").out.replace(/\s+/g, " ");
     expect(usage).toMatch(/--telemetry undo --no-telemetry/);
     const repo = resolve(HERE, "..", "..", "..", "..");
-    const docs = ["packages/runtime/README.md", "README.md", "packages/runtime/TELEMETRY.md", "docs/runtime/API.md", "docs/runtime/OPTIONS-SPEC.md", "templates/nextjs/README.md"];
+    const docs = ["packages/runtime/README.md", "README.md", "docs/runtime/OVERVIEW.md", "packages/runtime/TELEMETRY.md", "docs/runtime/API.md", "docs/runtime/OPTIONS-SPEC.md", "templates/nextjs/README.md"];
     const mentions: { doc: string; text: string }[] = [];
     for (const doc of docs) {
       const path = join(repo, doc);

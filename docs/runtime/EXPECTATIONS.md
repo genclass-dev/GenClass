@@ -11,7 +11,7 @@ Status: in `@genclass/runtime` since 0.3.0-beta.0 as a deterministic, reporting-
 measured (the acceptance gate in [RESULTS.md section 5](RESULTS.md#5-demos), "Flow expectations"). Off, nothing is
 learned, stored or reported and `src/learn/flows.ts` is never loaded; on, the runtime imports it with a dynamic import
 on the next task after init (a 0 ms timer on the injected clock, not an idle callback; a lazy chunk: no first-load
-bytes; inlined in the script-tag file), and activity before it arrives is not learned.
+bytes; the script tag loads it from `dist/learn/flows.js`), and activity before it arrives is not learned.
 Code: `packages/runtime/src/learn/flows.ts`, wired in `src/runtime.ts`; tests in `test/expectations.test.ts`.
 Nothing here is model-visible (CONTRACT §0 rule 1 and AGENTS.md rule 3 are untouched: no new fact, trigger,
 question or situation text), and nothing here acts in any mode. The one learned state the model does read, the
@@ -75,11 +75,11 @@ only on the branch it was learned on (§3).
 
 | kind | condition | when it is checked | message (one console line; `Report.expectation` carries the numbers) |
 |---|---|---|---|
-| `request` | an expected child signature that changes data (method other than GET, HEAD, OPTIONS) did not start, and no request with that signature started from anywhere since the action | a clock timer at `max(1 s, 2 × p95 of its learned delay)` after the action (≤ 10 s) | `Expected a request on /cart: clicking button "Add to cart" usually sends POST /api/cart (41 of 41 times across 6 sessions, within 0.4 s); this time nothing was sent in 2.0 s.` |
-| `follow-up` | A answered ok (status below 400), and B, which follows A in `≥ minShare` of A's ok answers (`≥ minSupport` of them), did not start; A or B changes data | `max(1 s, 2 × p95 of the learned A→B delay)` after A's end | `Expected a follow-up on /checkout: after POST /api/orders completes, clicking button "Place order" usually sends GET /api/orders (40 of 41 times, within 0.1 s); this time nothing followed in 1.0 s.` |
+| `request` | an expected child signature that changes data (method other than GET, HEAD, OPTIONS) did not start, and no request with that signature started from anywhere since the action | a clock timer at `max(1 s, 2 × p95 of its learned delay)` after the action (≤ 10 s) | `Expected a request on /cart: clicking button "Add to cart" usually sends POST /api/cart (41 of 41 times across 6 sessions, within 0.40 s); this time nothing was sent in 2.0 s.` |
+| `follow-up` | A answered ok (status below 400), and B, which follows A in `≥ minShare` of A's ok answers (`≥ minSupport` of them), did not start; A or B changes data | `max(1 s, 2 × p95 of the learned A→B delay)` after A's end | `Expected a follow-up on /checkout: after POST /api/orders completes, clicking button "Place order" usually sends GET /api/orders (40 of 41 times, within 0.10 s); this time nothing followed in 1.0 s.` |
 | `write` | a request of the flow that changes data answered ok and its handler wrote nothing (not even the value the store already had), while in `≥ minShare` of `≥ minSupport` ok answers it wrote a field; not for a repeated instance | when the instance closes | `Expected a state change on /cart: the response to POST /api/cart after clicking button "Add to cart" usually writes cart.items (41 of 41 times); this time it wrote nothing.` |
 | `navigation` | the action usually leads to a route (`≥ minShare` of `n`), no navigation happened during the flow, and no request of the flow is still in flight | when the instance closes | `Expected a navigation on /checkout: clicking button "Place order" usually leads to /confirmation (41 of 41 times, within 1.2 s); this time the page stayed on /checkout for 3.0 s.` |
-| `response` | a request whose signature has `≥ minSupport` (8) timed completions in this page load and answered in `≥ minShare` of its recent outcomes is still in flight past `max(2 × p99 latency, 1 s)`, this origin has been seen in `≥ minSessions` sessions (this one included), and no line was printed for the signature since one of its requests last answered | on the stall timer (`watchStall`, extended) | `Expected a response: GET /api/items usually answers within 0.4 s (p99 of the last 64; 20 of 20 recent requests answered); this one has been waiting 2.1 s (bound 1.0 s).` |
+| `response` | a request whose signature has `≥ minSupport` (8) timed completions in this page load and answered in `≥ minShare` of its recent outcomes is still in flight past `max(2 × p99 latency, 1 s)`, this origin has been seen in `≥ minSessions` sessions (this one included), and no line was printed for the signature since one of its requests last answered | on the stall timer (`watchStall`, extended) | `Expected a response: GET /api/items usually answers within 0.40 s (p99 of the last 64; 20 of 20 recent requests answered); this one has been waiting 2.1 s (bound 1.0 s).` |
 
 A signature that is a learned follow-up of another request is reported only through the follow-up check (so a
 failed POST never produces a "missing GET" line, and a missing GET after a good POST is one line, not two). One
@@ -231,14 +231,14 @@ added.
 
 ## 5. Developer-facing output
 
-- `rt.learned()`: `{ route, session, flows, deviations, relations }`, the flows of the current route first (then the
-  others, most observed first), each with its children, writes, follow-ups and navigations, their counts, shares,
-  delay quantiles and whether they are expected now (`expected` for the first time in a page load,
+- `rt.learned()`: `{ route, expectations, session, flows, deviations, relations }`, the flows of the current route
+  first (then the others, most observed first), each with its children, writes, follow-ups and navigations, their
+  counts, shares, delay quantiles and whether they are expected now (`expected` for the first time in a page load,
   `expectedOnRepeat` for a repeat); `deviations` is the last 50 expectation reports; `relations` the learned
   invariants.
 - Devtools: an **Expectations** tab (`@genclass/runtime/devtools`) listing recent deviations, the learned flows as
-  `click button "Place order" on /checkout: 41 observations (12 repeated in a visit), 6 sessions, settles in 0.8 s`
-  followed by its steps (`→ POST /api/orders (41/41, within 0.4 s) · expected`, `✎ POST /api/orders writes
+  `click button "Place order" on /checkout: 41 observations (12 repeated in a visit), 6 sessions, settles in 800 ms`
+  followed by its steps (`→ POST /api/orders (41/41, within 400 ms) · expected`, `✎ POST /api/orders writes
   orders.items (41/41)`, `↳ GET /api/orders after POST /api/orders (40/41)`, `⇒ /confirmation (41/41)`; a step
   reported missing shows `· missed: not expected until seen again`), and the learned relations
   (`test/devtools.test.ts` checks the tab on a real runtime).

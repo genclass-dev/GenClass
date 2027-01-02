@@ -4,7 +4,7 @@
 `nuxt.config`, and GenClass watches your app in the browser for race conditions, stale responses, duplicate submits
 and inconsistent state, and reports them while they happen.
 
-GenClass is a browser library with a small model that runs in the page, in plain JavaScript. It observes what your app does at
+GenClass is a browser library with a small model inside the package (GenClass 1). It observes what your app does at
 the network boundary (fetch, XHR, WebSocket, EventSource), user actions, timers and errors, and asks the model about
 the situations that matter: a response that arrives after newer data, two identical requests in flight, a request
 storm. In the default `observe` mode it reports (one console line per finding; nothing is drawn on the page) and changes
@@ -15,6 +15,26 @@ the false-intervention rate next to every recall number, is in the runtime's
 [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md).
 
 ## Install
+
+<!-- @genclass/nuxt on npm: delete from here to "end of the note" -->
+**`@genclass/nuxt` is not on npm yet**, so `npm install @genclass/nuxt` fails today. Until it is, add the file the module
+would generate. It starts GenClass the same way, in the browser only:
+
+```bash
+npm install @genclass/runtime
+```
+
+```ts
+// app/plugins/genclass.client.ts (plugins/genclass.client.ts when your app has no app/ folder)
+import "@genclass/runtime/auto";
+
+export default defineNuxtPlugin(() => {});
+```
+
+`npx @genclass/runtime init --no-token` does both for you and shows the change first. Instead of the module's options:
+import `@genclass/runtime/auto/guard` for guard mode, and run `init` with `--no-telemetry` to send no diagnostics. Once
+the module is released, delete the file (`npx @genclass/runtime remove` if `init` made it) and use these steps:
+<!-- end of the note -->
 
 ```bash
 npm install @genclass/nuxt @genclass/runtime
@@ -30,9 +50,8 @@ export default defineNuxtConfig({
 That is all the setup. The module adds one client-only plugin, placed before your own plugins, whose first line is the
 runtime's `import "@genclass/runtime/auto"`: GenClass is installed when the entry chunk runs, before Nuxt creates the
 app and before any component's first request. On the server (SSR, Nitro routes, prerendering) nothing is imported and
-nothing runs. The peer range asks for `@genclass/runtime`
-0.3.0-beta.1 or later (the `token` option, the dashboard and interaction analytics need it): npm's `latest` satisfies it,
-the older `0.2.x` does not.
+nothing runs. The peer range asks for `@genclass/runtime` 1.x, which is what `npm install @genclass/runtime` gets; a
+project on 0.x updates the runtime first.
 
 With options:
 
@@ -59,17 +78,21 @@ export default defineNuxtConfig({
 
 `token` and `telemetry` are passed to the runtime as `window.GENCLASS_CONFIG`, the page configuration it documents, by
 a small module the plugin imports before the runtime. Everything else GenClass offers (`policy`, `sinks`, `routes`,
-`aggressiveness`, ...) still works the way it does without the module: a `<meta name="genclass" content="...">` tag in
-the head, or `window.GENCLASS_CONFIG` set from a head script, is read as usual; keys set there win over the module's.
+`aggressiveness`, ...) still works the way it does without the module: set it in `window.GENCLASS_CONFIG` from a head
+script; keys set there win over the module's. A `<meta name="genclass" content="...">` tag in the head is read too, but
+only for the short options (`mode`, `sinks`, `visual`, ...; not `policy`, `routes` or `aggressiveness`), and the module's
+`token` and `telemetry` win over it.
 
 ## What it sees in a Nuxt app
 
 Automatic state discovery covers React, Redux and Zustand, not Vue refs or Pinia yet, so in a Nuxt app GenClass works
-from the network and user input: stale typeahead responses, duplicate submits, failure storms, retries and stalls.
+from the network, user input and what the page shows: stale typeahead responses, duplicate submits, failure storms,
+retries and stalls.
 Decisions that compare a late response with newer data already in your state need that state registered
 (`genclass.atom(...)` / `genclass.guard(...)`, see
 [State it can protect](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#state-it-can-protect)).
-The runtime the plugin started is `GenClass.runtime` from `@genclass/runtime`.
+The runtime the plugin started is `GenClass.runtime` from `@genclass/runtime` (`null` during server rendering, where
+GenClass does not run).
 
 ## Turning it off
 
@@ -100,6 +123,9 @@ npm test             # the generated code, and one production build of test/fixt
 ```
 
 Built with `@nuxt/kit` 4 and tested with Nuxt 4.6. The module declares `nuxt: ">=3.17.0"`; Nuxt 3 is not tested.
+Nuxt versions that build with Vite 7 or earlier (Nuxt 3, and 4 before 4.5) also need
+`vite: { worker: { format: "es" } }` in `nuxt.config.ts`; without it the build stops with
+`Invalid value "iife" for option "worker.format"`.
 A starter app with the module installed is in
 [templates/nuxt](https://github.com/genclass-dev/GenClass/tree/main/templates/nuxt).
 

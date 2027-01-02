@@ -1,6 +1,6 @@
 # GenClass Runtime: privacy policy
 
-_Last updated: 2026-12-23._
+_Last updated: 2026-12-29._
 
 This policy covers the diagnostics that `@genclass/runtime` (from `0.1.0-beta.3`) sends to its maintainers. It does not
 cover the website or app that uses GenClass; that site has its own privacy policy. It also covers the
@@ -243,6 +243,11 @@ visitor sends: the diagnostics, and a Live Watch recording of the page (its layo
 scrolling). The text is what your dashboard shows you: your apps' names, their page paths, counts and lists of
 problems.
 
+Interaction analytics are on there too, for GenClass's own app: what [What we collect](#what-we-collect) says they count
+and keep in the browser, with a clicked element named from the page's code (a link by its path, another site's by its
+address only), never by its text, and no account's id. Visits from the EU, the EEA, the UK, Switzerland and Quebec, or
+from a place Cloudflare cannot tell, are not counted, and nothing is stored in those browsers for it.
+
 On the pages you use signed in, the page also tells us which recording is yours: the recording's id, sent to
 genclass.dev with your sign-in and kept with your account's id. People at GenClass use it to see how much each
 account uses the dashboard and to open that account's recordings. It is deleted with the recording, and when you
@@ -281,20 +286,24 @@ and when either account or the project is deleted.
 ## Paid plans, payments and Stripe
 
 Free costs nothing. Solo Dev (named Team until 12 November 2026, then Pro until 29 November 2026) and Startup (named
-Business until 29 November 2026) are sold on genclass.dev for an account (Solo Dev at a flat monthly price since 24
-November 2026; Startup per seat, monthly or yearly, since 29 November 2026; per developer from 13 November, per
+Business until 29 November 2026) are sold on genclass.dev for an account (Solo Dev at a flat price since 24
+November 2026, monthly or yearly; Startup per seat, monthly or yearly, since 29 November 2026; per developer from 13 November, per
 project on 12 November 2026 only), and Enterprise is agreed in writing. A plan decides what your dashboard shows,
 never what is collected: an app past the apps its plan covers is still counted, and shows once a plan covers it. A
 paid plan (Solo Dev or Startup; the Individual plan was one until 22 October 2026) is paid through Stripe, which
 processes payments for us. We keep the number of developers a subscription pays for (for one bought per project on 12 November 2026,
 which app it pays for), next to its status. When you choose Free for an app, we keep when, the reason you picked and anything you wrote (at most 500 characters), and we read them to improve our plans. When you upgrade, we send Stripe
 your account's email (if it has one) and your GenClass account id, and you type your card or other payment details
-into Stripe's own checkout page: they go to Stripe and never reach GenClass. Stripe handles them under its own privacy
+into Stripe's checkout form (shown on genclass.dev in a frame Stripe serves, or on Stripe's own page): they go to
+Stripe and never reach GenClass. Three days before a free trial ends, we email your account's address, once it is
+confirmed (see "Reports and alerts by email"), when it ends, what is charged then and where to cancel. An account without
+a confirmed address, such as one made with GitHub, gets no such email: we do not write to the address you type into
+Stripe's form. Stripe handles your payment details under its own privacy
 policy (stripe.com/privacy) and keeps your invoices and receipts, which you can see under Manage billing on your
 billing page.
 
 GenClass stores only your Stripe customer id, your subscription id, the subscription's status and renewal or end date,
-and your plan. Never card numbers, bank details or billing addresses. For a purchase of a plan with a custom
+your plan, and whether it is billed monthly or yearly. Never card numbers, bank details or billing addresses. For a purchase of a plan with a custom
 model trained by GenClass (Startup since 4 December 2026; the Individual plan until 22 October 2026) we also keep a record of the
 purchase (account id, email, subscription id, time) so that a person from GenClass can write to the buyer to start the
 work.
@@ -310,9 +319,10 @@ are stored encrypted.
 stored. Export keys are stored as one-way hashes.
 
 For apps on a plan with more than 90 days of history (Solo Dev, Startup and Enterprise; the Individual plan while it
-was paid for), the dashboard data and the stored events are kept longer than 90 days, at most 1 year: for a paid plan,
-also for 30 days after the paid period ends; for one agreed in writing, until the agreement ends. Then they are
-deleted as for every other app. Deleting your
+was paid for; in GenClass for Shopify, Scale and Custom), the dashboard data and the stored events are kept longer than
+90 days, at most 1 year: for a plan bought on genclass.dev, also for 30 days after the paid period ends; for a store's
+plan in Shopify, while the store is on it; for one agreed in writing, until the agreement ends. Then they are deleted
+as for every other app. Deleting your
 account cancels a paid plan at once and deletes the forwarding settings, export keys and stored copies made for your apps; Stripe keeps its
 own records of past payments as the law requires.
 
@@ -369,12 +379,14 @@ comments on your own pull requests.
 
 GenClass for Shopify is an app a Shopify store installs from its Shopify admin. It puts the GenClass runtime on the
 store's pages through a theme app embed the store turns on, and shows the store's GenClass dashboard inside the admin.
-It needs no GenClass account and asks Shopify for no access scope.
+It needs no GenClass account and asks Shopify for one permission: to read products (`read_products`).
 
 **What we get from Shopify:** the store's myshopify.com address, its name and its primary domain, and an access token
-for the store's Admin API. With that token we only read the store's name and domain and write one setting of our own
-(an app metafield: the store's GenClass key and what the runtime should do). We cannot read the store's products,
-orders or customers. The token is encrypted at rest, expires within an hour (we renew it while the app is installed)
+for the store's Admin API. With that token we read the store's name and domain, read its products (title, address,
+status, picture, price and stock) to show them on the app's Home page beside what happened on each product's page, and
+write one setting of our own (an app metafield: the store's GenClass key and what the runtime should do). Products are
+read when the app is open and are not stored. We cannot change products, and we cannot read orders or customers. The
+token is encrypted at rest, expires within an hour (we renew it while the app is installed)
 and is deleted the moment the store uninstalls the app.
 
 **What the runtime sends from the store's pages** is what it sends from any site (sections above), to the store's own
@@ -389,9 +401,6 @@ it as text.
 **What we store:** for each store, its myshopify.com address, name and primary domain, the settings chosen in the app,
 the encrypted access token, and the store's GenClass app with its private dashboard link (encrypted). The store's
 dashboard data is kept like any app's (sections above).
-
-**Adding the store to a GenClass account** is optional: "Add to my GenClass account" opens genclass.dev with a link
-that works once, for 15 minutes. The store's app then belongs to that account, as when you claim any private dashboard.
 
 **Cluks in the app** is the same helper as on genclass.dev (section [Cluks](#cluks-the-dashboards-helper)), for the
 store. When the store's staff ask it something, their question, the earlier messages of that conversation (at most 10),

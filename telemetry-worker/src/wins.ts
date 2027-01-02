@@ -598,8 +598,8 @@ export interface Good {
   ask: (WinGuess & { text: string }) | null;
 }
 
-const BEFORE: Record<Range, string> = { "24h": "the day before", "7d": "the week before", "30d": "the 30 days before", "90d": "the 90 days before", "1y": "the year before" };
-const DURING: Record<Range, string> = { "24h": "in the last 24 hours", "7d": "in the last 7 days", "30d": "in the last 30 days", "90d": "in the last 90 days", "1y": "in the last year" };
+const BEFORE: Record<Range, string> = { "24h": "the day before", "7d": "the week before", "30d": "the 30 days before", "90d": "the 90 days before", "180d": "the 180 days before", "1y": "the year before" };
+const DURING: Record<Range, string> = { "24h": "in the last 24 hours", "7d": "in the last 7 days", "30d": "in the last 30 days", "90d": "in the last 90 days", "180d": "in the last 180 days", "1y": "in the last year" };
 const fmt = (n: number): string => Math.round(n).toLocaleString("en-US");
 const plural = (n: number, one: string, many: string): string => `${fmt(n)} ${n === 1 ? one : many}`;
 

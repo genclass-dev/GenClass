@@ -39,6 +39,11 @@ export async function fetchOverview(creds, opts = {}) {
   if (!r.ok) return { ok: false, status: r.status, reason: failure(r) };
   const j = r.json ?? {};
   const projects = (Array.isArray(j.projects) ? j.projects : []).map((p) => withPlan(cleanProject(p, creds.host), p, creds.host)).filter(Boolean);
+  // whether init ever reported the app's install (a newer server says it): actions.mjs appFor
+  for (const p of Array.isArray(j.projects) ? j.projects : []) {
+    const mine = typeof p?.installed === "boolean" ? projects.find((x) => x.token === p.token) : null;
+    if (mine) mine.installed = p.installed;
+  }
   // team_plan (a newer server): the plan of a paying team the account is in, whose account its new apps go into
   const tp = j.account?.team_plan;
   const account = j.account && typeof j.account === "object" ? { id: String(j.account.id ?? ""), email: str(j.account.email), github_login: str(j.account.github_login, 60), ...(tp && typeof tp === "object" && str(tp.id, 40) ? { teamPlan: { id: str(tp.id, 40), name: str(tp.name, 40) ?? str(tp.id, 40) } } : {}) } : creds.account;
@@ -588,6 +593,50 @@ export async function reportOnboard(creds, body, opts = {}) {
 // as a story (sentences and where each click landed), never a recording's chunks: there is nothing here that could
 // draw a visitor's page.
 
+/** What may follow a request's body in a finding: its number, a quote that closes, a comma, the end. Else the cut was wrong. */
+const AFTER_BODY = /^(?:,\s*…)?(?:\s*\(#\d+\)|\s*["'”.,;)]|\s*$)/;
+/**
+ * A finding's request without what was sent in it: that can hold what a visitor typed (a name, an address), which this
+ * command neither prints nor keeps. `POST /api/order {to: "..."} (#2), waiting 3 s` -> `POST /api/order (#2), waiting 3 s`.
+ * A body whose end is not certain takes the rest of its line with it.
+ */
+export function withoutBodies(s) {
+  const text = String(s ?? "");
+  let out = "";
+  let from = 0;
+  for (const m of text.matchAll(/\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)[ \t]+[^\s{[]+([ \t]*[{[])/g)) {
+    if (m.index < from) continue;
+    const start = m.index + m[0].length - m[1].length;
+    const line = text.indexOf("\n", start) < 0 ? text.length : text.indexOf("\n", start);
+    let depth = 0;
+    let quote = "";
+    let end = line;
+    for (let i = start; i < line; i++) {
+      const ch = text[i];
+      if (quote) {
+        if (ch === "\\") i++;
+        else if (ch === quote) quote = "";
+      } else if (ch === '"' || (ch === "'" && /[\s:[{,]/.test(text[i - 1]))) quote = ch;
+      else if (ch === "{" || ch === "[") depth++;
+      else if ((ch === "}" || ch === "]") && --depth === 0) {
+        end = i + 1;
+        break;
+      }
+    }
+    if (end < line && !AFTER_BODY.test(text.slice(end, Math.min(line, end + 40)))) end = line;
+    out += text.slice(from, start);
+    from = end;
+  }
+  return out + text.slice(from);
+}
+/** The same for every text in an answer about visits, however deep: the list, a story, the heatmap's findings. */
+export const quietAll = (v) => (typeof v === "string" ? (/\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s/.test(v) ? withoutBodies(v) : v) : Array.isArray(v) ? v.map(quietAll) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, quietAll(x)])) : v);
+/** An answer about visits. Every route that names a finding is read through here, so nothing a visitor sent gets past. */
+const visitsAnswer = async (path, opts) => {
+  const r = await request(path, opts);
+  return r.json ? { ...r, json: quietAll(r.json) } : r;
+};
+
 const hex16 = (v) => (typeof v === "string" && /^[0-9a-f]{16}$/.test(v) ? v : null);
 const PROBLEM_KINDS = ["error", "finding", "rage"];
 /** A problem of a visit or of many: what it was as one line; `named` false when the recording only says its kind. */
@@ -622,7 +671,7 @@ const visitOf = (r) => ({
  * limit, and who is on the site now (`live`: recordings' ids, or null when the app's plan has no Live Watch).
  */
 export async function fetchRecordings(creds, id, opts = {}) {
-  const r = await request(`/api/cli/watch?id=${encodeURIComponent(id)}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 30_000 });
+  const r = await visitsAnswer(`/api/cli/watch?id=${encodeURIComponent(id)}${opts.before ? `&before=${encodeURIComponent(opts.before)}` : ""}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 30_000 });
   if (!r.ok) return refused(r, creds.host);
   const j = r.json ?? {};
   const recordings = (Array.isArray(j.recordings) ? j.recordings : []).slice(0, 200).map(visitOf).filter((v) => v.rec);
@@ -634,6 +683,8 @@ export async function fetchRecordings(creds, id, opts = {}) {
     plan: { name: str(j.plan?.name, 40), liveWatch: j.plan?.live_watch === true, limit: numOrNull(j.plan?.limit), used: count(j.plan?.used), resets: str(j.plan?.resets, 40) },
     upgrade: up ? { plan: str(up.plan, 40), trialDays: numOrNull(up.trial_days), limit: numOrNull(up.limit), upgradeUrl: sameOrigin(up.url, creds.host) } : null,
     recordings,
+    // where the next, older page of the list begins; null at its end, undefined from a server without pages
+    older: j.older === undefined ? undefined : /^[\w:.-]{10,40}~[0-9a-f]{16}$/.test(j.older) ? j.older : null,
     live: Array.isArray(j.live) ? j.live.map(hex16).filter(Boolean) : null,
     dashboardUrl: sameOrigin(j.dashboard_url, creds.host),
   };
@@ -645,7 +696,7 @@ export async function fetchRecordings(creds, id, opts = {}) {
  * with `error` when the recording could not be read just now.
  */
 export async function fetchStory(creds, id, rec, opts = {}) {
-  const r = await request(`/api/cli/watch/story?id=${encodeURIComponent(id)}&rec=${encodeURIComponent(rec)}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 60_000 });
+  const r = await visitsAnswer(`/api/cli/watch/story?id=${encodeURIComponent(id)}&rec=${encodeURIComponent(rec)}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 60_000 });
   if (!r.ok) return refused(r, creds.host);
   const j = r.json ?? {};
   return {
@@ -673,7 +724,7 @@ export async function fetchHeat(creds, id, q = {}, opts = {}) {
   const p = new URLSearchParams({ id, days: String([1, 7, 30].includes(q.days) ? q.days : 7) });
   if (q.route) p.set("route", q.route);
   if (q.device) p.set("dev", q.device);
-  const r = await request(`/api/cli/watch/heat?${p}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 60_000 });
+  const r = await visitsAnswer(`/api/cli/watch/heat?${p}`, { ...base(creds, opts), timeoutMs: opts.timeoutMs ?? 60_000 });
   if (!r.ok) return refused(r, creds.host);
   const j = r.json ?? {};
   const pg = j.page && typeof j.page === "object" ? j.page : null;

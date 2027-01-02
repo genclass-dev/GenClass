@@ -296,8 +296,8 @@ export function canBuy(env: Env, account: { id: string; email: string | null }):
   return list.some((x) => x === account.id || (!!email && x.toLowerCase() === email));
 }
 
-/** US cents as dollars: "$50", "$12.50". */
-export const dollars = (cents: number): string => `$${cents % 100 ? (cents / 100).toFixed(2) : String(cents / 100)}`;
+/** US cents as dollars: "$50", "$12.50", "$3,950". */
+export const dollars = (cents: number): string => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
 /**
  * "$29 / month", "$79 / seat / month" (a per_seat plan), "$0", or "By agreement" for a plan agreed by email, for
@@ -313,17 +313,42 @@ export function priceText(plan: Plan, country?: string | null): string {
 /** How a plan is billed: each month (every paid plan) or once a year (a plan with a yearly price: Business, version 8). */
 export type Interval = "monthly" | "yearly";
 
-/** The interval a request or a link names ("yearly"), when `plan` sells it; anything else is monthly. */
+/**
+ * The interval a Checkout request names ("yearly"), when `plan` sells it; anything else is monthly. A request that names
+ * none is monthly on purpose: it comes from a page that showed the monthly price, so it never buys a year unasked.
+ */
 export const intervalOf = (plan: Plan, v: unknown): Interval => (v === "yearly" && hasYearly(plan) ? "yearly" : "monthly");
 
 /** `plan` has a yearly price on Stripe (its own price and lookup key; country prices are monthly only). */
 export const hasYearly = (plan: Plan): boolean => (plan.price_usd_cents.yearly ?? 0) > 0 && !!plan.stripe_lookup_keys.yearly;
+
+/**
+ * A plan's yearly price in US cents for the visitor's country, or null when it is not offered there: the plan has none,
+ * or a private monthly price (priceFor) makes twelve months cost no more than the year.
+ */
+export function yearlyCents(plan: Plan, country?: string | null): number | null {
+  if (!hasYearly(plan)) return null;
+  const y = plan.price_usd_cents.yearly!;
+  return y < 12 * (priceFor(plan, country).price_usd_cents.monthly ?? 0) ? y : null;
+}
+
+/** What a screen that sells `plan` opens on: yearly wherever it is offered (the owner, 2026-12-29), unless `v` says monthly. */
+export const shownInterval = (plan: Plan, v: unknown, country?: string | null): Interval => (v !== "monthly" && yearlyCents(plan, country) !== null ? "yearly" : "monthly");
+
+/** `v` names an interval this plan sells here, so a link that carries it may open Checkout without asking again. */
+export const namesInterval = (plan: Plan, v: unknown, country?: string | null): boolean => yearlyCents(plan, country) === null || v === "monthly" || v === "yearly";
 
 /** "$790 / seat / year": a plan's yearly price, or null when it has none. */
 export function yearlyText(plan: Plan): string | null {
   if (!hasYearly(plan)) return null;
   return `${dollars(plan.price_usd_cents.yearly!)}${plan.per_project === true ? " / project" : plan.per_seat === true ? " / seat" : ""} / year`;
 }
+
+/** What a plan on offer costs, both ways it is sold: "$250 / year or $25 / month"; the monthly price alone without a yearly one. */
+export const offerText = (plan: Plan, country?: string | null): string => (yearlyCents(plan, country) === null ? "" : `${yearlyText(plan)} or `) + priceText(plan, country);
+
+/** What a subscription costs as it is billed (accounts.billing_interval): "$250 / year", else the monthly price. */
+export const billedText = (plan: Plan, interval: string | null | undefined, country?: string | null): string => (interval === "yearly" ? yearlyText(plan) : null) ?? priceText(plan, country);
 
 /**
  * A plan's feature lines for a pitch (an app's plan page, a new account's trial screen): the available ones, without
@@ -338,6 +363,21 @@ export function pitchLines(plan: Plan): string[] {
  * with the plan's id (`?plan=team`, the links sent before 2026-11-13) still works (planFromParam).
  */
 export const planParam = (plan: Plan): string => plan.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+/**
+ * The checkout page on genclass.dev for a plan (src/billing.ts checkoutStart): ?plan= as links name it, and as given,
+ * the seats, yearly billing, an offer link's code, the app's plan page it was started from and the page check to go
+ * back to. The page itself checks each of them again.
+ */
+export function checkoutPath(plan: Plan, o: { seats?: number | null; yearly?: boolean; offer?: string | null; project?: string | null; next?: string | null } = {}): string {
+  const q = new URLSearchParams({ plan: planParam(plan) });
+  if (o.seats) q.set("seats", String(o.seats));
+  if (o.yearly) q.set("interval", "yearly");
+  if (o.offer) q.set("offer", o.offer);
+  if (o.project) q.set("project", o.project);
+  if (o.next) q.set("next", o.next);
+  return `/account/billing/start?${q}`;
+}
 /**
  * The names plans had before, as links name them (planParam): Pro is Solo Dev and Business is Startup since 2026-11-29
  * (the owner), so `?plan=pro` and `?plan=business` in links already sent still reach the same plan.
@@ -408,9 +448,11 @@ export interface Billing {
   cancel_at_period_end: number;
   /** The Stripe mode the ids belong to ('test' or 'live'), null when there are none. */
   stripe_mode: string | null;
+  /** How the subscription is billed (migration 0052), null without one or when it was last written before that. */
+  billing_interval: string | null;
 }
 
-const NO_BILLING: Billing = { plan: "free", stripe_customer_id: null, subscription_id: null, subscription_status: null, current_period_end: null, cancel_at_period_end: 0, stripe_mode: null };
+const NO_BILLING: Billing = { plan: "free", stripe_customer_id: null, subscription_id: null, subscription_status: null, current_period_end: null, cancel_at_period_end: 0, stripe_mode: null, billing_interval: null };
 
 /** The SQL test for "this account's plan counts under the current key" (`?` binds the key's mode, or ''). */
 export const MODE_OK_SQL = "(a.stripe_mode IS NULL OR a.stripe_mode <> 'test' OR ? = 'test')";
@@ -430,7 +472,7 @@ export function inMode(b: Billing, env: Env): Billing {
 /** The account's billing row; with `env`, as the current Stripe key sees it (inMode). Without, as stored. */
 export async function accountBilling(db: D1Like, accountId: string, env?: Env): Promise<Billing> {
   const row = await db
-    .prepare("SELECT plan, stripe_customer_id, subscription_id, subscription_status, current_period_end, cancel_at_period_end, stripe_mode FROM accounts WHERE id = ?")
+    .prepare("SELECT plan, stripe_customer_id, subscription_id, subscription_status, current_period_end, cancel_at_period_end, stripe_mode, billing_interval FROM accounts WHERE id = ?")
     .bind(accountId)
     .first<Billing>();
   if (!row) return NO_BILLING;
@@ -590,6 +632,13 @@ export function better(a: Access, b: Access): Access {
   return a.seats === null || (b.seats !== null && a.seats >= b.seats) ? a : b;
 }
 
+/**
+ * GenClass gave the account `plan` or one that includes more (a grant by hand or an event code's; a server with its
+ * plans open): nothing of `plan` is left to sell to it, so no page offers it and no checkout opens for it. A plan listed
+ * after the grant's is still for sale.
+ */
+export const givenPlan = (a: Access, plan: Plan): boolean => (a.source === "comp" || a.source === "open") && rank(a.plan) >= rank(plan);
+
 /** The columns a project's own plan is read from (migration 0016). */
 export const PROJECT_PLAN_COLUMNS = "id, token, created, plan, stripe_mode, subscription_status, comp_until, comp_plan";
 export interface ProjectPlanRow {
@@ -694,7 +743,7 @@ export const hasCli = (a: Access): boolean => a.plan.entitlements.cli === true;
 /** What a stats answer says when the problems are left out: the plan that shows them, its trial, and where to start it. */
 export const problemsLock = (upgradeUrl: string, country?: string | null, e: "problems" | "prompts" = "problems"): { plan: string | null; upgrade_url: string; trial_days: number | null; price: string | null } => {
   const p = firstPaidWith(e);
-  return { plan: p?.name ?? null, upgrade_url: upgradeUrl, trial_days: p?.trial_days ?? null, price: p ? priceText(p, country) : null };
+  return { plan: p?.name ?? null, upgrade_url: upgradeUrl, trial_days: p?.trial_days ?? null, price: p ? offerText(p, country) : null };
 };
 /** The first plan on sale with an entitlement a plan file can leave out (problems, ask, prompts): for "comes with Pro". */
 export const firstPaidWith = (e: "problems" | "ask" | "prompts"): Plan | null => PAID_PLANS.find((p) => p.entitlements[e] !== false) ?? null;
@@ -840,9 +889,9 @@ export function appLimitBody(lim: AppLimit, origin: string): { ok: false; error:
 // --------------------------------------------------------------------------------------------- dashboard history
 
 /** Dashboard ranges an owned app can show, shortest first, with the days each one reaches back. */
-export const ACCOUNT_RANGES: Range[] = ["24h", "7d", "30d", "90d", "1y"];
-export const RANGE_DAYS: Record<Range, number> = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365 };
-/** The ranges this plan's dashboard shows (by its history_days: Free 7 days, Team 90, Enterprise a year). */
+export const ACCOUNT_RANGES: Range[] = ["24h", "7d", "30d", "90d", "180d", "1y"];
+export const RANGE_DAYS: Record<Range, number> = { "24h": 1, "7d": 7, "30d": 30, "90d": 90, "180d": 180, "1y": 365 };
+/** The ranges this plan's dashboard shows (by its history_days: Free 90 days, Solo Dev 180, Startup and Enterprise a year). */
 export function viewRanges(plan: Plan): Range[] {
   const out = ACCOUNT_RANGES.filter((r) => RANGE_DAYS[r] <= plan.limits.history_days);
   return out.length ? out : ["24h"];
@@ -864,8 +913,14 @@ export const keepDays = (plan: Plan): number => Math.max(RETENTION_DAYS, plan.li
 /**
  * The apps kept longer than RETENTION_DAYS: those of accounts on a plan with more history, of accounts whose paid
  * period ended less than GRACE_DAYS ago, and of accounts in GenClass's own grant (the grant plan's history; no grace
- * after it). `days` is the longest such plan's history. With `mode` (the current key's, null without one), a plan
- * bought in test mode counts only under a test key.
+ * after it). An app of an account can have such a plan of its own too (projects.plan, projects.comp_until): it is every
+ * app's of that account (coverage shows the best plan to all of them). With no account only a store's app has one
+ * (storeOwnRow: its Shopify plan, its pilot), and only a plan with a year of history counts: the store's dashboard has
+ * no other range past 90 days (src/shopify/billing.ts linkRanges), so Grow keeps RETENTION_DAYS. A store's plan that
+ * ended has no grace: clearPlan (src/shopify/billing.ts) leaves nothing on the row to read it from. Any other app with
+ * no account is on Free, whatever an earlier account left on its row.
+ * `days` is the longest such plan's history. With `mode` (the current key's, null without one), a plan bought in test
+ * mode counts only under a test key; it is the last parameter.
  */
 export function longRetention(now: Date, mode?: StripeMode | null): { tokens: string; params: unknown[]; days: number } | undefined {
   const long = PLANS.filter((p) => p.limits.history_days > RETENTION_DAYS);
@@ -873,14 +928,25 @@ export function longRetention(now: Date, mode?: StripeMode | null): { tokens: st
   const grace = new Date(now.getTime() - GRACE_DAYS * DAY).toISOString();
   const iso = now.toISOString();
   const granted = GRANT_PLAN.limits.history_days > RETENTION_DAYS;
+  const marks = (list: Plan[]): string => list.map(() => "?").join(", ");
+  const ids = (list: Plan[]): string[] => list.map((p) => p.id);
+  // the same test on an account's row (a) and on an app's own (q)
+  const kept = (t: "a" | "q"): string =>
+    (granted ? `${t}.comp_until > ? OR ` : "") +
+    `((${t}.plan IN (${marks(long)}) OR (${t}.subscription_id IS NOT NULL AND ${t}.current_period_end > ?))` +
+    (mode !== undefined ? ` AND ${MODE_OK_SQL.replace(/\ba\./g, `${t}.`)}` : "") +
+    ")";
+  const params = [...(granted ? [iso] : []), ...ids(long), grace, ...(mode !== undefined ? [mode ?? ""] : [])];
+  // a store's app with no account; a pilot whose plan is not named gets GRANT_PLAN (grantPlan)
+  const year = long.filter((p) => viewRanges(p).includes("1y"));
+  const short = PLANS.filter((p) => p.id !== FREE.id && !year.includes(p));
+  const pilot = `p.comp_until > ? AND COALESCE(p.comp_plan, '') NOT IN (${marks(short)}) AND EXISTS (SELECT 1 FROM shopify_shops s WHERE s.token = p.token)`;
   return {
     tokens:
-      "SELECT p.token FROM projects p JOIN accounts a ON a.id = p.account_id WHERE " +
-      (granted ? "a.comp_until > ? OR " : "") +
-      `((a.plan IN (${long.map(() => "?").join(", ")}) OR (a.subscription_id IS NOT NULL AND a.current_period_end > ?))` +
-      (mode !== undefined ? ` AND ${MODE_OK_SQL}` : "") +
-      ")",
-    params: [...(granted ? [iso] : []), ...long.map((p) => p.id), grace, ...(mode !== undefined ? [mode ?? ""] : [])],
+      `SELECT p.token FROM projects p WHERE p.account_id IS NULL AND (${granted ? `(${pilot}) OR ` : ""}(p.stripe_mode = 'shopify' AND p.plan IN (${marks(year)})))` +
+      ` UNION SELECT p.token FROM projects p JOIN accounts a ON a.id = p.account_id WHERE ${kept("a")}` +
+      ` UNION SELECT p.token FROM projects p WHERE p.account_id IN (SELECT q.account_id FROM projects q WHERE q.account_id IS NOT NULL AND (${kept("q")}))`,
+    params: [...(granted ? [iso, ...ids(short)] : []), ...ids(year), ...params, ...params],
     days: Math.max(...long.map((p) => p.limits.history_days)),
   };
 }

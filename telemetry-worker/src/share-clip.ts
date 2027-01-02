@@ -14,6 +14,10 @@
 //   shows it to the recorder (data-genclass-unmask): that was for its own team, not for a public page.
 // - `images: false`: no address of the app or of anyone else is in the clip, in styles either (the frame it plays in
 //   also refuses them: src/share.ts), so opening a link loads nothing from the app and does not say whose it is.
+// - Bounded work, whatever was sent (an app's key is public, so anyone can send a recording): every pattern reads its
+//   text once (none goes back over what it read: a new one goes through the timing test in
+//   test/recording-limits.test.ts), and what the page's tree costs is counted: past MAX_CLIP_WORK the page is too big
+//   for a clip.
 
 /** Text in one of these is what somebody wrote there (the recorder's own list: packages/runtime/src/watch EDITOR). */
 const isEditor = (n: Node): boolean =>
@@ -25,6 +29,10 @@ export const MAX_CLIP_MS = 60_000;
 export const MIN_CLIP_MS = 2_000;
 /** A clip's JSON, at most. */
 export const MAX_CLIP_CHARS = 5 * 1024 * 1024;
+/** Steps one clip may take to find places among siblings and to look up a text's ancestors. */
+export const MAX_CLIP_WORK = 50_000_000;
+/** Ancestors looked at for an editor around a text. Deeper than any page; also where a recording makes a ring of them. */
+const MAX_DEPTH = 1000;
 
 export type Words = "none" | "buttons" | "all";
 export interface ClipOptions {
@@ -68,7 +76,8 @@ interface Node {
 
 const DOT = "\u2022";
 export const dotted = (s: string): string => s.replace(/\S/g, DOT);
-const str = (v: unknown): string => (typeof v === "string" ? v : v === null || v === undefined ? "" : String(v));
+/** A name, a value or a text. Lists are none: String() of 3,000 in each other copies what is inside 3,000 times. */
+const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "");
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : 0);
 
 /** Nothing of these is in a clip, their contents neither. */
@@ -100,25 +109,60 @@ const absolute = (v: string, base: string): string | null => {
   }
 };
 
+/**
+ * CSS in pieces, each read once: a comment, an escaped quote, a string (after `@import` or `url(`, or on its own) or an
+ * unquoted url(). What is not closed ends with the text or its line, as CSS has it, and a string after 50,000 escapes
+ * (an engine throws on a loop of millions). The player has the same pattern
+ * (src/watch-ui.ts Mirror.css), and the recorder one like it (packages/runtime/src/watch CSS_PARTS).
+ */
+export const CSS_PARTS =
+  /\/\*[^]*?(?:\*\/|$)|\\["'\\/]|(@import\s+|url\(\s*)?(?:"([^"\\\n\r\f]*(?:\\[^][^"\\\n\r\f]*){0,50000})"?|'([^'\\\n\r\f]*(?:\\[^][^'\\\n\r\f]*){0,50000})'?)|(url\(\s*)([^"')\s][^)\\]*(?:\\[^][^)\\]*){0,50000})/gi;
+/** Text of a CSS string or address with its escapes read (`\\3f`, `\\?`). */
+const unescapeCss = (s: string): string =>
+  s.indexOf("\\") < 0 ? s : s.replace(/\\(?:([0-9a-f]{1,6})\s?|\n|([^]))/gi, (_, hex?: string, c?: string) => (hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : (c ?? "")));
+
+/**
+ * Each @import, up to its `;` (one in a string or in brackets is none), as `to` has it. A loop, not one pattern: an
+ * engine throws on a pattern that repeats millions of times.
+ */
+function eachImport(t: string, to: (rule: string) => string): string {
+  const start = /@import\b/gi;
+  const part = /"[^"]*"?|'[^']*'?|\([^)]*\)?|[^;"'(]+/y;
+  let out = "";
+  let from = 0;
+  for (let m = start.exec(t); m; m = start.exec(t)) {
+    let end = start.lastIndex;
+    for (part.lastIndex = end; part.test(t); ) end = part.lastIndex;
+    if (t[end] === ";") end++;
+    out += t.slice(from, m.index) + to(t.slice(m.index, end));
+    start.lastIndex = from = end;
+  }
+  return from ? out + t.slice(from) : t;
+}
+
 /** A stylesheet's or a style attribute's text for the clip. */
 export function clipCss(text: string, base: string, o: ClipOptions): string {
-  let t = text.replace(/\/\*[\s\S]*?\*\//g, " ");
+  // comments (a `/*` in a string or an address is none: `[accept="image/*"]`)
+  let t = text.replace(CSS_PARTS, (m: string) => (m.startsWith("/*") ? " " : m));
   // @import: a sheet of the app's, which the recording did not read. The empty rule keeps the count of rules
-  t = t.replace(/@import\b(?:"[^"]*"|'[^']*'|\([^)]*\)|[^;"'(])*(?:;|$)/gi, (m) => {
+  t = eachImport(t, (m) => {
     const u = /(?:url\(\s*)?["']?([^"')\s;]+)/i.exec(m.slice(7).trim())?.[1];
     const at = o.images && u ? absolute(u, base) : null;
     return at ? `@import "${at.replace(/["\\\n]/g, "")}";` : "@media not all{}";
   });
-  t = t.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')]*))\s*\)/gi, (_m, a?: string, b?: string, c?: string) => {
-    const u = (a ?? b ?? c ?? "").trim();
-    if (u.startsWith("#") || /^data:(?:image|font|application\/(?:x-)?font)/i.test(u)) return `url("${u.replace(/["\\\n]/g, (x) => (x === '"' ? "%22" : ""))}")`;
+  t = t.replace(CSS_PARTS, (m: string, lead?: string, a?: string, b?: string, open?: string, c?: string) => {
+    // a plain string (or an escape): none of its own addresses either
+    if (!open && !/^url/i.test(lead ?? "")) return o.images ? m : m.replace(/url\([^)]*/gi, "url(");
+    const u = unescapeCss(a ?? b ?? c ?? "").trim();
+    if (u.startsWith("#") || /^data:(?:image|font|application\/(?:x-)?font)/i.test(u)) return `url("${u.replace(/["\\\n]/g, (x) => (x === '"' ? "%22" : ""))}"`;
     const at = o.images ? absolute(u, base) : null;
-    return at ? `url("${at.replace(/["\\\n]/g, "")}")` : 'url("data:,")';
+    // its `)` is not part of the match
+    return at ? `url("${at.replace(/["\\\n]/g, "")}"` : 'url("data:,"';
   });
   if (!o.images) t = t.replace(/(?:-webkit-)?image-set\(/gi, "none-set(");
   // words a style puts on the page (content: "New"); a sign or an icon font's character stays
   if (o.words !== "all")
-    t = t.replace(/(content\s*:\s*)("(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*')/gi, (_m, k: string, v: string) => {
+    t = t.replace(/(content\s*:\s*)("[^"\\]*(?:\\[^][^"\\]*){0,50000}"|'[^'\\]*(?:\\[^][^'\\]*){0,50000}')/gi, (_m, k: string, v: string) => {
       const plain = v.slice(1, -1).replace(/\\[0-9a-f]{1,6}\s?|\\[\s\S]/gi, "");
       return k + (/[\p{L}\p{N}]{2}/u.test(plain) ? `"${dotted(plain)}"` : v);
     });
@@ -139,6 +183,8 @@ class Page {
   sheets = new Map<string, { css: string; base: string }>();
   /** the ids and attributes styles select on */
   asked = new Set<string>();
+  /** steps taken so far (MAX_CLIP_WORK) */
+  work = 0;
 
   private hear(css: string): void {
     for (const m of css.matchAll(/([#[])\s*(-?[A-Za-z_][\w-]*)/g)) this.asked.add(m[1]! + m[2]!);
@@ -154,10 +200,12 @@ class Page {
       const a = k !== 3 && r[4] && typeof r[4] === "object" ? { ...(r[4] as Record<string, unknown>) } : null;
       this.detach(id);
       const p = first ? num(r[1]) : parent;
+      // never its own child: a copy of the page would not end
+      if (p === id) continue;
       this.nodes.set(id, { p, k, g: k === 3 ? str(r[3]) : str(r[3]).toLowerCase(), a, c: [] });
       const up = this.nodes.get(p);
       if (up) {
-        const i = !first && before ? up.c.indexOf(before) : -1;
+        const i = !first && before ? this.at(up.c, before) : -1;
         if (i >= 0) up.c.splice(i, 0, id);
         else up.c.push(id);
         if (k === 3 && up.g === "style" && up.k !== 3) this.hear(str(r[3]));
@@ -173,11 +221,16 @@ class Page {
     }
     return first;
   }
+  /** Where `id` is in a list of children. An engine reads about 16 of them in the time of one step. */
+  at(list: number[], id: number): number {
+    this.work += 1 + list.length / 16;
+    return this.work > MAX_CLIP_WORK ? -1 : list.indexOf(id);
+  }
   detach(id: number): void {
     const n = this.nodes.get(id);
     const up = n && this.nodes.get(n.p);
     if (!up) return;
-    const i = up.c.indexOf(id);
+    const i = this.at(up.c, id);
     if (i >= 0) up.c.splice(i, 1);
   }
   apply(e: unknown[]): void {
@@ -270,6 +323,7 @@ export class ClipBuilder {
   add(events: readonly unknown[][]): boolean {
     for (const e of events) {
       if (!Array.isArray(e) || typeof e[1] !== "number") continue;
+      if (this.page.work > MAX_CLIP_WORK) this.tooBig = true;
       if (e[1] > this.to || this.tooBig) {
         this.start();
         return true;
@@ -298,13 +352,13 @@ export class ClipBuilder {
 
   private push(e: unknown[]): void {
     this.chars += e[0] === "S" || e[0] === "M" || e[0] === "Ri" ? JSON.stringify(e).length : 24;
-    if (this.chars > MAX_CLIP_CHARS) this.tooBig = true;
+    if (this.chars > MAX_CLIP_CHARS || this.page.work > MAX_CLIP_WORK) this.tooBig = true;
     else this.ev.push(e);
   }
 
   /** The page as it is at the clip's first moment. */
   private start(): void {
-    if (this.started) return;
+    if (this.started || this.tooBig) return;
     this.started = true;
     const p = this.page;
     this.size = { w: p.w, h: p.h, dev: p.dev };
@@ -320,14 +374,14 @@ export class ClipBuilder {
     const rules: unknown[][] = [];
     // parents first, children in order; no recursion, a page can be deep
     const stack = [p.root];
-    while (stack.length) {
+    while (stack.length && p.work++ <= MAX_CLIP_WORK) {
       const id = stack.pop()!;
       const n = p.nodes.get(id);
       if (!n) continue;
       const r = this.record(id, n, recs.length === 0);
       if (!r) continue;
       recs.push(r);
-      if (n.s) rules.push(...n.s);
+      for (const e of n.s ?? []) rules.push(e);
       for (let i = n.c.length - 1; i >= 0; i--) stack.push(n.c[i]!);
     }
     const at = p.scroll.get(0) ?? [0, 0];
@@ -414,7 +468,7 @@ export class ClipBuilder {
       // before the next one that is in the clip (the one it stood before can be left out of it)
       const first = num(recs[0]![0]);
       let next: number | null = null;
-      for (let i = n.c.indexOf(first) + 1; i > 0 && i < n.c.length && next === null; i++) if (this.out.has(n.c[i]!)) next = n.c[i]!;
+      for (let i = p.at(n.c, first) + 1; i > 0 && i < n.c.length && next === null; i++, p.work++) if (this.out.has(n.c[i]!)) next = n.c[i]!;
       return ["+", id, next, recs];
     }
     if (op[0] === "t") return n.k === 3 ? ["t", id, this.text(n)] : null;
@@ -511,7 +565,9 @@ export class ClipBuilder {
     let up = this.page.nodes.get(n.p);
     if (up?.k === 1 && up.g === "style") return clipCss(n.g, this.page.url, this.o);
     if (up?.g === "textarea") return dotted(n.g);
-    for (let q = up; q; q = this.page.nodes.get(q.p)) if (isEditor(q)) return dotted(n.g);
+    // in an editor, or too deep to tell: dots
+    let depth = 0;
+    for (let q = up; q; q = this.page.nodes.get(q.p), this.page.work += 10) if (isEditor(q) || ++depth > MAX_DEPTH) return dotted(n.g);
     if (this.o.words === "all") return n.g;
     if (up?.g === "option") return dotted(n.g);
     if (ICON.test(str(up?.a?.class))) return "";

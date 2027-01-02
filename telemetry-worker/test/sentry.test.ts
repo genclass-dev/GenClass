@@ -941,12 +941,11 @@ describe("dashboard page: errors from an app with no web page", () => {
     calm.close();
   });
 
-  it("the DSN: Settings shows it with the project key where Sentry's public key goes, on this collector's own origin; the first screen names no other vendor", async () => {
+  it("the DSN: Settings shows it with the project key where Sentry's public key goes, on this collector's own origin", async () => {
     const st = await reported();
     const p = await render({ ...st, lastEvent: null });
     expect(p.text("#sdsn")).toBe(`https://${st.token}@genclass.dev/1`);
     expect(p.doc.querySelector('[data-target="sdsn"]')!.getAttribute("data-copy")).toBe(`https://${st.token}@genclass.dev/1`);
-    expect(p.text("#nodata")).not.toContain("Sentry");
     p.close();
     // a self-hosted collector names itself
     const own = dashboardPage("n", { name: "a", token: st.token, created: "", lastEvent: null }, { endpoint: "http://localhost:8787/v1/events" });

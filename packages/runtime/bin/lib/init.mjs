@@ -10,11 +10,11 @@
 // (POST /api/account/projects) instead of getting a private dashboard link (POST /api/projects); without saved
 // credentials it behaves exactly as before. `connect` (login.mjs) runs this same flow with an app of the account.
 
-import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, readJson, readText, walkSkipped, walkSources } from "./detect.mjs";
 import { MARK, hasMarker, isEmptyConfig, planRemoval, removeMarked, sinkBase, sinkNoEvidence, switchMetaConfig, switchMode, switchTagConfig, updateConfigText, writtenConfig } from "./edit.mjs";
-import { AUTO, configFileChange, configFileFor, planInit, scriptTag } from "./plan.mjs";
+import { AUTO, configFileChange, configFileFor, planInit, plannedFiles, scriptTag } from "./plan.mjs";
 import { CONFIG_FILE_RE, keepChange, keepNote, unkeepChange } from "./side-effects.mjs";
 import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./agent-link.mjs";
 import { createAccountProject, readCredentials } from "./account.mjs";
@@ -61,7 +61,8 @@ init     finds your framework, installs ${PKG} (this version, ${VERSION}; an old
          version and asks npm's dist-tags (at most 3 s) whether a newer release exists.
 remove   takes out exactly what init added (the lines and blocks marked "${MARK}"; it changes nothing if
          one of them was edited, though attributes added to its script tag, such as defer, are fine) and
-         uninstalls the package if nothing else imports it.
+         uninstalls the package if nothing else imports it and no other GenClass package (such as
+         @genclass/playwright) needs it.
 
   --mode <m>       observe (default: reports, never changes anything), guard or heal
   --token <gc_...> use this app token (no new app is made). By default, on a new setup and only once you
@@ -347,6 +348,32 @@ const posix = (p) => p.split(sep).join("/");
 // framework integrations (@genclass/nuxt in nuxt.config, @genclass/astro in astro.config), which add the runtime
 // themselves
 const REF_RE = /(?:from\s+|import\s*\(?\s*|require\s*\(\s*)['"]@genclass\/(?:runtime(?:\/[\w/-]+)?|nuxt|astro)['"]|['"]@genclass\/nuxt['"]|genclass\.global(?:\.min)?\.js/;
+
+// GenClass packages that need the runtime installed beside them (it is their peer dependency): the Playwright fixture
+// loads its script-tag build into every test page, the Nuxt and Astro integrations add its import
+const NEEDS_RUNTIME = new Set(["@genclass/playwright", "@genclass/nuxt", "@genclass/astro"]);
+
+/** One key per file on disk, however its path is written. */
+function fileId(f) {
+  try {
+    const st = statSync(f, { bigint: true });
+    return `${st.dev}:${st.ino}`;
+  } catch {
+    return resolve(f);
+  }
+}
+
+/** The project's other @genclass/* packages that need the runtime (known ones, or a peer dependency in their installed package.json). */
+function runtimeNeeders(project) {
+  return Object.keys(project.deps ?? {})
+    .filter((n) => n !== PKG && n.startsWith("@genclass/"))
+    .filter((n) => {
+      if (NEEDS_RUNTIME.has(n)) return true;
+      const peers = readJson(join(project.dir, "node_modules", ...n.split("/"), "package.json"))?.peerDependencies;
+      return !!peers && Object.prototype.hasOwnProperty.call(peers, PKG);
+    })
+    .sort();
+}
 
 /** Files that use GenClass outside init's markers (a hand-written setup). */
 function manualRefs(files) {
@@ -1529,14 +1556,27 @@ async function remove(o) {
     return 1;
   }
   const users = files.filter((f) => REF_RE.test(after.has(f) ? after.get(f) : readText(f) ?? ""));
-  // also the places walkSources skips (.storybook, tmp, out, build, ...): read only, never edited
   const hasPkg = !!project.pkg && project.has(PKG);
+  // the entry init would edit, wherever it is: one outside the project (an init before planInit refused those edited it)
+  // is not in walkSources, and its import would stay under an uninstalled package. The same file on disk reached another
+  // way (a link, another case in the path) was read above.
+  if (hasPkg && !o.keepPackage) {
+    const known = new Set(files.map(fileId));
+    for (const f of plannedFiles(project, { pkgDir: PKG_DIR, version: VERSION })) if (!known.has(fileId(f)) && REF_RE.test(readText(f) ?? "")) users.push(f);
+  }
+  // also the places walkSources skips (.storybook, tmp, out, build, ...): read only, never edited
   if (hasPkg && !users.length && !o.keepPackage) for (const f of walkSkipped(cwd)) if (REF_RE.test(readText(f) ?? "")) users.push(f);
-  const stillUsed = users.length > 0;
+  // another GenClass package needs it beside it (@genclass/playwright's fixture fails without it)
+  const needers = hasPkg ? runtimeNeeders(project) : [];
+  const stillUsed = users.length > 0 || needers.length > 0;
   const uninstall = hasPkg && !o.keepPackage && !stillUsed && !o.noInstall;
 
-  const keptBecause = () =>
-    out(`  ${c.gray(`${PKG} stays installed${stillUsed ? `: still imported in ${users.slice(0, 10).map((f) => posix(relative(cwd, f))).join(", ")}${users.length > 10 ? ` and ${users.length - 10} more` : ""}` : ""}.`)}`);
+  const keptBecause = () => {
+    const why = [];
+    if (users.length) why.push(`still imported in ${users.slice(0, 10).map((f) => posix(relative(cwd, f))).join(", ")}${users.length > 10 ? ` and ${users.length - 10} more` : ""}`);
+    if (needers.length) why.push(`${needers.join(", ")} need${needers.length === 1 ? "s" : ""} it`);
+    out(`  ${c.gray(`${PKG} stays installed${why.length ? `: ${why.join("; ")}` : ""}.`)}`);
+  };
 
   if (!changes.length && !uninstall) {
     out(`  Nothing to remove: no lines marked ${c.bold(MARK)} in ${c.bold(cwd)}.`);

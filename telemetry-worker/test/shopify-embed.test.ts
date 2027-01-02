@@ -3,6 +3,8 @@
 // Customer Privacy API are fakes that record what was called.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { SHOPIFY_IGNORE } from "../src/connect-ways.js";
+import { PRODUCT_SCOPE } from "../src/shopify/products.js";
 
 const ASSET = readFileSync(new URL("../../shopify-app/extensions/genclass/assets/genclass.js", import.meta.url), "utf8");
 const LIQUID = readFileSync(new URL("../../shopify-app/extensions/genclass/blocks/genclass.liquid", import.meta.url), "utf8");
@@ -88,9 +90,38 @@ describe("GenClass for Shopify: the embed and the app configuration", () => {
     expect(schema).toMatchObject({ name: "GenClass", target: "head" });
   });
 
-  it("declares genclass.dev as the storefront's only server, no scopes, and the compliance webhooks", () => {
+  // the owner, 2026-12-21: "ignore Shopify's own background calls" (a slow otlp-http-production.shopifysvc.com metrics
+  // call made the test store's dashboard say Critical, 2026-12-30)
+  describe("leaves Shopify's own background calls alone", () => {
+    const scripts = [...LIQUID.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+    const configure = (before?: unknown, endpoint?: string): Record<string, any> => {
+      const win: Record<string, any> = before === undefined ? {} : { GENCLASS_CONFIG: before };
+      new Function("window", scripts[0]!)(win);
+      if (endpoint) new Function("window", scripts[1]!.replace("{{ gc.endpoint | json }}", JSON.stringify(endpoint)))(win);
+      return win.GENCLASS_CONFIG;
+    };
+
+    it("with the same list as a store set up by hand, set before the runtime loads", () => {
+      expect(configure()).toEqual({ requests: { ignore: SHOPIFY_IGNORE } });
+      expect(LIQUID.indexOf("requests:")).toBeGreaterThan(LIQUID.indexOf("gc.token != blank"));
+      expect(LIQUID.indexOf("requests:")).toBeLessThan(LIQUID.indexOf('src="{{ gc.src | escape }}"'));
+    });
+
+    it("keeping what the theme's own config says, and the collector's address when it is not genclass.dev", () => {
+      const own = { mode: "observe", requests: { ignore: ["/apps/reviews"], protect: ["preset:payments"] } };
+      expect(configure(own, "https://dev.genclass.dev/api/v1/events")).toEqual({
+        mode: "observe",
+        requests: { ignore: [...SHOPIFY_IGNORE, "/apps/reviews"], protect: ["preset:payments"] },
+        telemetry: { endpoint: "https://dev.genclass.dev/api/v1/events" },
+      });
+      expect(own.requests.ignore).toEqual(["/apps/reviews"]);
+      expect(configure({ requests: { ignore: "/apps/chat" } }).requests.ignore).toEqual([...SHOPIFY_IGNORE, "/apps/chat"]);
+    });
+  });
+
+  it("declares genclass.dev as the storefront's only server, products as its one scope, and the compliance webhooks", () => {
     expect(TOML).toContain('allowed_sources = ["https://genclass.dev"]');
-    expect(TOML).toContain('scopes = ""');
+    expect(TOML).toContain(`scopes = "${PRODUCT_SCOPE}"`);
     expect(TOML).toContain('compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]');
     expect(TOML).toContain('application_url = "https://genclass.dev/shopify"');
     expect(TOML).toContain('api_version = "2026-10"');

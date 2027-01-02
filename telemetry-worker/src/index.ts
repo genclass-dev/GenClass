@@ -57,11 +57,15 @@ export default {
     const db = env.DB;
     if (!db) return;
     if (event?.cron === SWEEP_CRON) {
-      ctx.waitUntil(githubSweep(env).catch(() => undefined));
+      const bucket = env.BUCKET;
+      const reviews = githubSweep(env).catch(() => undefined);
+      ctx.waitUntil(reviews);
       // recordings past their 30 days, the oldest first (src/watch.ts recordingSweep)
-      if (env.BUCKET) ctx.waitUntil(recordingSweep(db, env.BUCKET, new Date()).catch(() => undefined));
-      // recordings' stories, made ahead of the dashboard so the Heatmap and the lists do not wait for them
-      if (env.BUCKET) ctx.waitUntil(storySweep(db, env.BUCKET, new Date()).catch(() => undefined));
+      const old = bucket ? recordingSweep(db, bucket, new Date()).catch(() => undefined) : undefined;
+      if (old) ctx.waitUntil(old);
+      // recordings' stories, made ahead of the dashboard so the Heatmap and the lists do not wait for them. After the two
+      // above: it computes the most, and past its limit Cloudflare stops the whole run
+      if (bucket) ctx.waitUntil(Promise.all([reviews, old]).then(() => storySweep(db, bucket, new Date())).catch(() => undefined));
       // Cluks's suggestions from recordings, made ahead for the accounts that have them (src/cluks-insights.ts)
       ctx.waitUntil(insightSweep(env, (u, i) => fetch(u, i), new Date()).catch(() => 0));
       return;

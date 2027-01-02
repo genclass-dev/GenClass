@@ -23,6 +23,7 @@ export interface ShopRow {
   domain: string | null;
   settings: string;
   pushed: string | null;
+  /** What the app's old "Add to my GenClass account" link used (gone since 2026-12-30); cleared on an uninstall. */
   connect_hash: string | null;
   connect_expires: string | null;
   installed: string;
@@ -76,10 +77,11 @@ export function readSettings(v: unknown): Settings {
  * shopifyLines). With it the SRI hash of its script-tag file (`npx @genclass/runtime@<version> init --dry-run` prints
  * it) and the onnxruntime-web version it depends on (its package.json). Change the three together, only when the
  * owner has said yes to stores moving, and add the version they replace to routes.ts EARLIER_RUNTIMES.
- * 0.3.5, not 1.0.0 (2026-12-27): 1.0.0 decides with a new model, and it runs on genclass.dev's own pages first.
+ * 1.0.0 (GenClass 1) since January 2027; it ran on genclass.dev's own pages from 2026-12-27 (src/self.ts). It decides with
+ * the network in its own package, so a store loads neither onnxruntime-web nor the text model unless its files cannot load.
  */
-export const SHOPIFY_RUNTIME = "0.3.5";
-export const SHOPIFY_RUNTIME_SRI = "sha384-DqO9wfIdtvb+eIqZRDNTIiOlW0JSGyB2+A6hHDBqnjU4syuIQP67LT1Aq9gmxWzM";
+export const SHOPIFY_RUNTIME = "1.0.0";
+export const SHOPIFY_RUNTIME_SRI = "sha384-kIJdjkAhW7Ph6Yglrbdl6Jh3LJAqrdqXIZvMjgOkBKxBdrLGUIDOsrHMLe9HmuSD";
 export const SHOPIFY_ORT = "1.30.0";
 
 /** The model files the runtime asks for (packages/runtime/src/model/host.ts DEFAULT_MODEL_BASE_URL's version). */
@@ -174,16 +176,4 @@ export async function markUninstalled(db: D1Like, shop: string, now: Date): Prom
  */
 export async function forgetShop(db: D1Like, shop: string): Promise<void> {
   await db.prepare("DELETE FROM shopify_shops WHERE shop = ?").bind(shop).run();
-}
-
-export async function setConnectCode(db: D1Like, shop: string, hash: string, expires: string, now: Date): Promise<void> {
-  await db.prepare("UPDATE shopify_shops SET connect_hash = ?, connect_expires = ?, updated = ? WHERE shop = ?").bind(hash, expires, now.toISOString(), shop).run();
-}
-
-export function shopByConnect(db: D1Like, hash: string): Promise<ShopRow | null> {
-  return db.prepare(`SELECT ${COLUMNS} FROM shopify_shops WHERE connect_hash = ?`).bind(hash).first<ShopRow>();
-}
-
-export async function clearConnect(db: D1Like, shop: string): Promise<void> {
-  await db.prepare("UPDATE shopify_shops SET connect_hash = NULL, connect_expires = NULL WHERE shop = ?").bind(shop).run();
 }

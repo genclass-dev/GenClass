@@ -11,6 +11,18 @@ storms, retries and stalls.
 
 ## Install
 
+<!-- @genclass/sv on npm: delete from here to "end of the note" -->
+**`@genclass/sv` is not on npm yet**, so the `sv` commands below fail today. Until it is, GenClass's own command makes the
+same setup (observe mode, no diagnostics) and shows the change first:
+
+```sh
+npx @genclass/runtime init --no-telemetry     # add --mode guard for guard mode
+```
+
+It writes the telemetry opt-out to `src/genclass.config.ts` instead of `src/app.html`; everything else on this page
+holds, and [Remove it](#remove-it) works the same. Once the add-on is released:
+<!-- end of the note -->
+
 ```sh
 npx sv add @genclass
 ```
@@ -28,7 +40,7 @@ Svelte + Vite project it stops with "Requires SvelteKit".
 
 | file | change |
 |---|---|
-| `package.json` | adds `@genclass/runtime` `^1.0.0` to `dependencies` (the release the GenClass README documents; the range takes later 1.x) |
+| `package.json` | adds `@genclass/runtime` `^1.0.0` to `dependencies` (what `npm install @genclass/runtime` writes today; the range takes later 1.x) |
 | `src/hooks.client.ts` (or `.js`) | `import "@genclass/runtime/auto";` as the first line. Creates the file if the app has none; an existing file keeps all its code |
 | `src/app.html` | with telemetry off (the default): `<meta name="genclass" content="telemetry=off" />` in `<head>` |
 
@@ -44,7 +56,7 @@ with other answers switches the mode or the telemetry line in place.
 
 | option | values | default |
 |---|---|---|
-| `mode` | `observe`: reports what it finds and never holds, drops or changes a request. `guard`: also prevents some failures with small, reversible actions (reuse a duplicate's result, back off) when its model is confident; every action is logged with its evidence | `observe` |
+| `mode` | `observe`: reports what it finds and never holds, drops or changes a request. `guard`: also prevents some failures with small, reversible actions (drop a stale response, reuse a duplicate's result, keep a double click from counting twice) when its model is confident; every action is logged with its evidence | `observe` |
 | `telemetry` | `yes`: GenClass's default, anonymous diagnostics from your deployed site. `no`: writes the opt-out | `no` |
 
 ```sh
@@ -57,12 +69,12 @@ yourself.
 
 ## What happens in the browser
 
-- **The model.** GenClass 1 comes with the package: two files of your own build, about 0.7 MB (0.4 MB compressed), loaded
-  after the start. It runs in plain JavaScript in the page, with no worker and no WebAssembly, on small devices and
-  Save-Data connections too, and needs no change to a Content-Security-Policy. The larger text model (about 13 MB from
-  jsDelivr, cached) loads only if your app asks its own questions or adds its own actions or labels
-  ([costs](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#costs)).
-- **The console.** One line when the model is ready (`[GenClass] Model ready (GenClass 1). Mode: observe.`), then one
+- **What a page loads.** After the start, GenClass loads two files of the package from your own site: about 0.7 MB,
+  0.4 MB compressed. There is no worker, no WebAssembly and no download from another host. The larger text model
+  (about 13 MB from jsDelivr) loads only when your code needs it (for example `rt.ask()`). For a strict
+  Content-Security-Policy or to serve that model yourself, see
+  [self-hosting](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#content-security-policy-and-self-hosting).
+- **The console.** One line when the model is ready (`[GenClass] Model ready (...). Mode: observe.`), then one
   plain-English line per finding. Nothing is drawn on the page.
 - **What it sees in Svelte.** Automatic state discovery covers React, Redux and Zustand, not Svelte runes or stores
   yet, so in SvelteKit GenClass works from the network and user input. To compare a late response with newer data in
@@ -84,7 +96,9 @@ your visitors' browsers without anyone having decided to. If you want to help im
 delete the meta line later.
 
 Other ways to turn it off: `?genclass=no-telemetry` in the URL (one page load),
-`localStorage.setItem("genclass.telemetry", "off")` (one browser), or `GenClass.init({ telemetry: false })`.
+`localStorage.setItem("genclass.telemetry", "off")` (one browser), or `window.GENCLASS_CONFIG = { telemetry: false }` in
+an inline script in `src/app.html`'s `<head>` (every visitor). `GenClass.init({ telemetry: false })` does nothing here:
+the import has already started GenClass.
 To turn GenClass off for a page load: `?genclass=off`.
 
 ## Remove it
@@ -94,9 +108,9 @@ npx @genclass/runtime remove
 ```
 
 It deletes the marked lines and the hooks file if the add-on created it, gives `src/app.html` back as it was, and
-uninstalls `@genclass/runtime` if nothing else imports it. It changes nothing if you edited a marked line, and says
-where. By hand: delete the two marked lines in `src/hooks.client.ts` (or the file), the marked meta line in
-`src/app.html`, and run `npm uninstall @genclass/runtime`.
+uninstalls `@genclass/runtime` if nothing else imports or needs it (`@genclass/playwright` does). It changes nothing
+if you edited a marked line, and says where. By hand: delete the two marked lines in `src/hooks.client.ts` (or the
+file), the marked meta line in `src/app.html`, and run `npm uninstall @genclass/runtime`.
 
 ## Development
 

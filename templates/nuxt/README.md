@@ -4,6 +4,16 @@ A Nuxt 4 app with [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/
 way for Nuxt: the [`@genclass/nuxt`](https://www.npmjs.com/package/@genclass/nuxt) module, one line in
 `nuxt.config.ts`.
 
+**`@genclass/nuxt` is not on npm yet, so `npm install` stops here today.** Until it is: take the `@genclass/nuxt` line
+out of `package.json`, take `modules` and `genclass` out of `nuxt.config.ts`, and add `plugins/genclass.client.ts` with
+the two lines the module would generate:
+
+```ts
+import "@genclass/runtime/auto";
+
+export default defineNuxtPlugin(() => {});
+```
+
 ```bash
 npm install
 npm run dev                                     # http://localhost:3000
@@ -11,8 +21,9 @@ npm run build && node .output/server/index.mjs  # production build
 ```
 
 Type a city quickly in the search box. The API route (`server/api/search.get.ts`) answers in a random 50-900 ms, so an
-older answer can overwrite a newer one: the classic stale typeahead. Open the browser console to see what GenClass
-noticed: one plain-English `[GenClass]` line per finding.
+older answer can overwrite a newer one: the classic stale typeahead. Open the browser console:
+`[GenClass] Model ready` says that it is running, and every finding is one plain-English `[GenClass]` line. It does not
+name every stale answer: registering your app's state helps ("What it sees" below).
 
 ## The one line
 
@@ -29,9 +40,9 @@ WebSocket, EventSource, user input and timers. `npx @genclass/runtime init` inst
 project without the module (a `plugins/genclass.client.ts` with the same line).
 
 **What it sees in a Nuxt app.** Automatic state discovery covers React, Redux and Zustand, not Vue refs or Pinia
-yet, so in a Nuxt app GenClass works from the network and user input: duplicate submits, failure storms, retries and
-stalls. Decisions that compare a late response with newer data already in your state need that state registered
-(`genclass.atom(...)` / `genclass.guard(...)`, see
+yet, so in a Nuxt app GenClass works from the network, user input and what the page shows: stale typeahead responses,
+duplicate submits, failure storms, retries and stalls. Decisions that compare a late response with newer data already
+in your state need that state registered (`genclass.atom(...)` / `genclass.guard(...)`, see
 [State it can protect](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#state-it-can-protect)).
 
 ## Observe, then guard
@@ -39,7 +50,7 @@ stalls. Decisions that compare a late response with newer data already in your s
 | mode | config | what it does |
 |---|---|---|
 | observe (default) | `genclass: {}` | reports what it finds; never holds, drops or changes anything |
-| guard | `genclass: { mode: "guard" }` | also prevents failures with small, reversible actions (keep an accidental second press from the page) when its model is confident |
+| guard | `genclass: { mode: "guard" }` | also prevents failures with small, reversible actions (drop a stale response, keep an accidental second press from the page) when its model is confident |
 
 Start in observe, watch the console for a while on real traffic, then switch to `guard`. Every action is logged with
 its evidence.

@@ -29,7 +29,12 @@ Testing; getting there means being noticed, not applying.
 
 ## What the entry needs
 
-GenClass has no Svelte-specific package: the runtime is framework-agnostic, and the SvelteKit path is one import in
+Since this was written the SvelteKit path has its own package, `@genclass/sv` (`packages/sv`, 0.1.0, not on npm on
+2026-12-29): `npx sv add @genclass` through the Svelte CLI. Once it is on npm, the entry to submit is the one for the
+add-on in [svelte.md](svelte.md), not the draft below; submit one entry, not both. The draft below is for the case
+where the entry goes in before the add-on is published.
+
+The runtime itself is framework-agnostic, and by hand the SvelteKit path is one import in
 `src/hooks.client.ts` ([templates/sveltekit](../../../templates/sveltekit/README.md); `npx @genclass/runtime init`
 writes it). The entry should therefore describe `@genclass/runtime` as it behaves in a SvelteKit app, which is what the
 template's README already does honestly: it works from the network and user input (stale typeahead responses, duplicate
@@ -51,7 +56,7 @@ Before submitting:
 - **Tags:** DevTools, SvelteKit, Utility (Testing fits the coding-agent link in `@genclass/mcp`, but that package is
   not what a Svelte reader installs; leave it out unless the form asks for every applicable tag)
 - **Description (draft):** Reports race conditions, stale responses and duplicate submits in the browser while they
-  happen. One import in `src/hooks.client.ts`; a small model that runs in the page decides what is worth
+  happen. One import in `src/hooks.client.ts`; a small model inside the package decides what is worth
   reporting; observe mode, the default, changes nothing. Svelte state is not discovered automatically, so in a
   SvelteKit app GenClass works from the network and user input. Apache-2.0. Anonymous diagnostics are on by default
   on public hosts and off with one option.

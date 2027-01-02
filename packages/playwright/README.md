@@ -6,7 +6,8 @@
 [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime) ([genclass.dev](https://genclass.dev)), the
 open-source (Apache-2.0) browser library that reports race conditions in web apps while they happen, on every page
 your tests open, and turns what it flagged into one pull-request report. This page covers `@genclass/playwright`
-0.1.1 and the `genclass-races/1` file format. Two parts that share that file format:
+0.1.1 and the `genclass-races/1` file format. This copy is ahead of npm in places:
+[Not in 0.1.1 yet](#not-in-011-yet) lists them. Two parts that share that file format:
 
 - **The fixture** (`@genclass/playwright/fixture`) puts [`@genclass/runtime`](../runtime) on every page your tests
   open, before the app's first script, in observe mode with telemetry off. With `chaos` it holds the app's API
@@ -38,6 +39,9 @@ outcome, and the fixture logs nothing to the page's console. No runtime dependen
 npm install -D @genclass/playwright @genclass/runtime
 ```
 
+In a project without Playwright, first `npm install -D @playwright/test` and `npx playwright install chromium`: npm does
+not add it for you.
+
 If your app already has `@genclass/runtime`, use these two lines instead. The line above would move it from
 `dependencies` to `devDependencies`, and a 0.2.x that is in `devDependencies` would stay as it is, which makes the next
 `npm ci` fail:
@@ -48,9 +52,30 @@ npm install -D @genclass/playwright
 ```
 
 Playwright 1.40 or later; `@genclass/runtime` 0.3.0-beta.1 or later (npm's `latest` is; 0.2.x has no agent entry,
-so the fixture stops with an error naming it, and the command below stops before it runs a test). The package is ESM
-only. A test project that is CommonJS (no `"type": "module"`) needs Node 20.19+ or 22.12+, where `require` loads ES
-modules, and, to type-check its specs, `module` and `moduleResolution` set to `nodenext` (or `bundler`).
+so the fixture stops with an error naming it; after 0.1.1 the command below stops too, before it runs a test). The
+package is ESM only. A test project that is CommonJS (no `"type": "module"`) needs Node 20.19+ or 22.12+, where
+`require` loads ES modules, and, to type-check its specs, `module` and `moduleResolution` set to `nodenext` (or
+`bundler`).
+
+### Not in 0.1.1 yet
+
+These parts of this page are on `main` and come with the next version. With 0.1.1 from npm:
+
+- **What could not be checked.** The report and the command do not count such tests apart: a run that recorded nothing
+  can end as "Nothing flagged", or "0 signatures in 0 tests". Open the list of tests with nothing flagged: a test that
+  was not recorded says `not checked in 2 of 2 files` there, with the reason.
+- **Where the recorder comes from.** The page loads it as a second file, `/__genclass__/agent.js`. A
+  Content-Security-Policy with nonces only, a route of the test that answers every request, or a test that ends right
+  after its page loads can keep it out. No witnesses are recorded then.
+- **Pages the fixture is not on, iframes, and an app with its own GenClass from npm.** The file does not say so. A test is
+  judged by the last page it was on.
+- **Popups.** A window the app opens on a page of its own is not recorded, with `genclass-playwright-run` either.
+- **An old runtime.** `genclass-playwright-run` does not stop at `@genclass/runtime` 0.2.x: it runs the suite and
+  records nothing. The fixture does stop.
+- **`GENCLASS_CHAOS`.** A value that is not on or off turns chaos off.
+- **`--grep`.** `genclass-playwright-run` can read a title that begins like one of its own options (`-can remove`) as
+  that option.
+- **In the files and in code.** `fixture.recorded`, `fixture.framed` and `buildSummary`'s `notChecked` are not there.
 
 ## Use
 
@@ -68,6 +93,7 @@ export default defineConfig<GenClassFixtures>({
 ```
 
 The type argument tells TypeScript about the `genclass` option (without it, `defineConfig` rejects `use.genclass`).
+`page.goto("/")` below needs your app's address: `baseURL` in `use`, and `webServer` if Playwright should start it.
 
 ```ts
 // tests/search.spec.ts
@@ -146,10 +172,12 @@ store field), with no model involved:
   user actions.
 
 A witness is a fact, not a diagnosis: some overwrites are intended, and many are repaired a moment later. The report
-keeps them in their own group, shows no confidence for them and says so in its footer. They need state the runtime
-can see: stores registered with the runtime, or found by automatic state discovery (React component state, Redux,
+keeps them in their own group, shows no confidence for them and says so in its footer. `overwrote-newer` needs state the
+runtime can see: stores registered with the runtime, or found by automatic state discovery (React component state, Redux,
 and Zustand stores whose devtools middleware is enabled, `devtools(..., { enabled: true })`; at its default the
-middleware is off outside development builds and the store is not found), which the fixture turns on.
+middleware is off outside development builds and the store is not found), which the fixture turns on. Pinia
+stores and Vue refs are not found: register them with `rt.guard`, which reaches the fixture's runtime only in an app that
+loads GenClass with the script tag.
 
 With `model: "load"` and runtime 1.0.0 the model is GenClass 1, served from the installed package with no download from
 another host. With runtime 0.3.x it is the text model (about 13 MB with onnxruntime-web's wasm). Each Playwright test
@@ -207,6 +235,8 @@ Limits, as they are today:
   that say they hold a secret), not by yours.
 
 ### What could not be checked
+
+Not in 0.1.1 yet ([the list](#not-in-011-yet)): there, such a test is among the ones with nothing flagged.
 
 A page GenClass did not start on, or could not record everything on, is never counted as clean. The report and the
 command's summary count such tests apart from the ones with nothing flagged, and say how many files that is and why:
@@ -306,8 +336,8 @@ What the command does, in order:
    working directory, whatever your config's `outputDir` is. Race files of an earlier run in that directory are
    removed first (files whose `schema` is `genclass-races/1`; nothing else is touched).
 5. Its exit code is Playwright's, whatever GenClass found or could not check. It is 2 when Playwright was not started
-   at all (it is not installed there, `@genclass/runtime` is not installed or is older than 0.3.0-beta.1, or the file
-   of step 2 could not be written); nothing has run then.
+   at all (it is not installed there, `@genclass/runtime` is not installed or, after 0.1.1, is older than 0.3.0-beta.1,
+   or the file of step 2 could not be written); nothing has run then.
 
 What the register entry does in each Playwright worker: through the prototypes of Playwright's public objects, it
 wraps `browserType.launch`, `launchPersistentContext`, `connect` and `connectOverCDP` (the browser they return is the
@@ -385,8 +415,8 @@ separate from your own e2e job and allowed to fail (`continue-on-error: true`): 
 `GENCLASS_CHAOS=off` keeps the runtime and its witnesses without the holds.
 
 Installed outside the project, `@playwright/test` stays your project's only copy: it is an optional peer dependency
-of this package, and npm does not install optional peer dependencies on its own (read from npm 10.9's installer, not
-measured with a published package).
+of this package, and npm does not install optional peer dependencies on its own (measured with npm 10.9 and the
+published 0.1.1).
 
 ### What it covers, and what it does not
 
@@ -518,7 +548,8 @@ Playwright run (no browser).
 The reporter never changes the run's status and never throws into Playwright: a report it cannot write is one line
 on stderr. It reads files; it does not inject anything (the fixture does that), and Playwright is not imported by
 it: the reporter implements Playwright's reporter interface by shape, and the summariser is a pure function you can
-call from any script.
+call from any script. To fail the build, exit 1 from a script of your own when `buildSummary(...).totals.reproducible`
+is above 0 ([From code](#without-the-reporter-or-with-shards)), or use the GitHub App with `check.fail_on: reproducible`.
 
 ### Without the reporter, or with shards
 
@@ -538,14 +569,14 @@ import { summarize } from "@genclass/playwright/summarize";
 const markdown = summarize([{ name: "checkout-1.json", content: jsonText }], { minSeeds: 2 });
 ```
 
-`buildSummary` returns the same report as data (tests, signatures, seeds, totals, what could not be checked and why,
-skipped files), and `validateRaces` / `parseRaces` check one file.
+`buildSummary` returns the same report as data (tests, signatures, seeds, totals, skipped files; after 0.1.1 also what
+could not be checked and why), and `validateRaces` / `parseRaces` check one file.
 
 ### The file format
 
 One JSON file per test and seed in `test-results/genclass/`, format `genclass-races/1`:
 
-```ts
+```ts reference
 interface GenClassRacesFile {
   schema: "genclass-races/1";
   test: string;                  // "[chromium] checkout.spec.ts > checkout > places one order"
@@ -569,8 +600,8 @@ interface GenClassRacesFile {
     chaosApplied: number | null; // how many requests chaos held (null: chaos off)
     serviceWorker: boolean;      // a service worker controlled one of the pages
     modeOverridden?: string;     // a URL or localStorage switch had asked for this mode; set back to observe
-    recorded?: number;           // how many page loads were recorded, a reload counted again (files of 0.1.1 and older: absent)
-    framed?: number;             // how many of the requests chaos held came from an iframe of the app's
+    recorded?: number;           // how many page loads were recorded, a reload counted again (after 0.1.1)
+    framed?: number;             // how many of the requests chaos held came from an iframe of the app's (after 0.1.1)
   };
   location?: {                   // written by the fixture: where the test is declared
     file: string;                // "tests/checkout.spec.ts": relative to the repository root, "/" separators
@@ -835,7 +866,8 @@ only on the one page above so far.
 
 This package reads and writes files on the machine that runs it, serves the runtime's files to the page it tests
 from disk, and sends nothing anywhere: with `model: "skip"` no network request leaves your test environment
-because of it; with `model: "load"` the page downloads the model (from jsDelivr, or `modelUrl`) and
+because of it; with `model: "load"` neither does one with `@genclass/runtime` 1.0.0 (GenClass 1 is served from the
+installed package), while with 0.3.x the page downloads the text model (from jsDelivr, or `modelUrl`) and
 onnxruntime-web's wasm (from jsDelivr). The runtime on the page runs with `telemetry: false`. The register entry and
 `genclass-playwright-run` are the same in this: they write the generated config next to yours, the race files, and
 one temporary file for the lines the workers remember, and send nothing.

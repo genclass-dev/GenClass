@@ -29,14 +29,16 @@
 //   how to change or stop these emails. Every
 //   section is about the account's own sites: while GenClass has measured none of them and has no genclass suggest
 //   answer, the lead names the apps that send nothing yet and the details hold no generic ideas.
+// - A setup reminder (nothing measured, src/report.ts setupOnly) has a layout of its own: the step as its subject, one
+//   button, the steps, an example of a report that says it is one, and that it stops. No date and no schedule.
 // - An app on Free is counted, not listed: its problems' count shows with Pro's box, never its pages or prompts.
 
 import { esc } from "./escape.js";
 import { byImpact, impactOf } from "./impact.js";
 import type { Moment } from "./milestones.js";
-import { DESIGN_CHECKS, EVERY_WORDS, isCosmetic, measuredApps, PRIORITY_WORDS, showcasePrompt, words, type AppReport, type Every, type Item, type Mailed, type Priority, type Report } from "./report.js";
+import { DESIGN_CHECKS, EVERY_WORDS, isCosmetic, KINDS, measuredApps, PRIORITY_WORDS, setupOnly, showcasePrompt, words, type AppReport, type Every, type Item, type Mailed, type Priority, type Report } from "./report.js";
 import { line } from "./suggest.js";
-import { MAX_ITEMS, WIN_KINDS, type GoodItem, type WinKind } from "./wins.js";
+import { countWords, MAX_ITEMS, WIN_KINDS, type GoodItem, type WinKind } from "./wins.js";
 
 /** Light colours (inline) and their dark twins (the <style> block): the dashboard's light theme and genclass.dev. */
 // genclass.dev's palette (the 2026-11-24 redesign: warm paper, soft ink, sage green; "dev mode" at night), with the
@@ -92,7 +94,7 @@ const onlyCosmetic = (r: Report): boolean => !reporting(r).length && !counted(r)
 const measured = measuredApps;
 /** Whether GenClass knows anything about the account's sites: a measured app, or a genclass suggest answer. */
 const knowsSites = (r: Report): boolean => measured(r).length > 0 || r.suggestions.length + r.suggestionsHidden + r.designs.length + r.designsHidden > 0;
-/** "Glyco site" or "3 apps": what the report is about, by name when there is one. */
+/** "Harbor site" or "3 apps": what the report is about, by name when there is one. */
 const appsName = (r: Report): string => (r.apps.length === 1 ? r.apps[0]!.name : plural(r.apps.length, "app", "apps"));
 /** The headline when no app has measured data: the apps by name. */
 const notSending = (r: Report): string => (r.apps.length === 1 ? `${r.apps[0]!.name} isn't sending data yet` : `${plural(r.apps.length, "app isn't", "apps aren't")} sending data yet`);
@@ -193,6 +195,7 @@ export function subjectOf(r: Report): string {
   const test = r.kind === "test" ? "[Test] " : "";
   const p0 = r.items.filter((i) => i.p === 0);
   if (r.kind === "alert" && p0[0]) return `${test}[P0] ${p0[0].app}: ${bareTitle(p0[0])}${p0.length > 1 ? ` (+${p0.length - 1} more)` : ""}`.slice(0, 200);
+  if (isReminder(r)) return `${test}${reminderOf(r).subject}`.slice(0, 200);
   const c = counts(counted(r));
   const adj = ADJ[r.every] || "daily";
   if (!r.apps.length) return `${test}GenClass ${adj} report: add your first app`;
@@ -694,8 +697,7 @@ function footer(r: Report): string {
         .join(" &nbsp;·&nbsp; ")
     : "";
   const alerts = r.every === "off" || r.alerts === false ? "" : r.kind === "alert" ? "You get alerts like this one when GenClass sees something critical. " : `You also get an email as soon as GenClass sees something critical${heard(r).some((x) => x.good!.counted) ? ", and for a first purchase, sign-up or visit from an AI assistant" : ""}. `;
-  const stop = s ? qa(`${s}&every=off`, "Stop these emails") : qa(r.links.account, "Change how often");
-  return footOf(r.account, r.links.origin, `${often ? `<p style="margin:0 0 8px">How often: ${often}</p>` : ""}<p style="margin:0 0 8px">${alerts}${stop}</p>`);
+  return footOf(r.account, r.links.origin, `${often ? `<p style="margin:0 0 8px">How often: ${often}</p>` : ""}<p style="margin:0 0 8px">${alerts}${stopLink(r)}</p>`);
 }
 
 /** The end of every email: why it came and how to stop it (`why`), whose it is, and who sent it. */
@@ -705,6 +707,135 @@ function footOf(to: Report["account"], origin: string, why: string): string {
 ${why}
 <p style="margin:0">Sent to ${esc(to.email)} for your GenClass account.${who} Reply to reach a person.<br>GenClass, Inc. · ${qa(`${origin}/privacy`, "Privacy")}</p>
 </td></tr></table>`;
+}
+
+// --------------------------------------------------------------------------------------------- the setup reminder
+//
+// A scheduled report with nothing measured in it is not a report, and is not dressed as one: it is a short reminder
+// with one thing to do, the steps, an example of what a report holds, and a line that says it stops (src/report.ts
+// setupReminderDue sends at most three). Someone who signed up and did not finish decides here whether GenClass is
+// worth a minute or is spam. An account Karan writes to gets none (src/founder.ts).
+
+/** What the reminder's layout has a place for; the GitHub App waits for the first report. */
+const REMINDER_RULES = new Set(["setup:first-app", "setup:no-data", "setup:github", "account:web"]);
+/** The reminder layout: nothing measured, and either no app yet or an app waiting for its first page load. */
+function isReminder(r: Report): boolean {
+  return r.kind !== "alert" && setupOnly(r) && r.items.every((i) => REMINDER_RULES.has(i.rule)) && (!r.apps.length || r.items.some((i) => i.rule === "setup:no-data"));
+}
+
+/** Three problems and two good things in the rules' own words (src/report.ts KINDS and appItems, src/wins.ts goodNews), as an example of a report. */
+const EXAMPLE: { p: Priority; title: string; detail: string }[] = [
+  { p: 0, title: `${KINDS.duplicate!.name} on a payment page (/checkout)`, detail: "On a page that takes money, this can charge someone twice or lose an order." },
+  { p: 0, title: `${KINDS.failing!.name} on /products`, detail: KINDS.failing!.what },
+  { p: 1, title: `${KINDS.stale!.name} on /search`, detail: KINDS.stale!.what },
+];
+const EXAMPLE_GOOD = [countWords({ kind: "purchase", name: null, steps: [] }, 9), "38 visits came from ChatGPT"];
+const EXAMPLE_NOTE = "An example, not your data. Your report lists each problem with the pages it happened on and how often, and what went well.";
+/** What ends the silence is src/report.ts setupReminderDue: data from an app, or a new app, which starts reminders of its own. */
+const REMINDER_STOPS = "This is a setup reminder, not a daily email. GenClass sends it at most three times, then stays quiet until you add or connect an app.";
+/** When the first report comes once an app sends data: the account's own schedule (src/report.ts nextSlot). */
+const FIRST_REPORT: Record<Every, string> = {
+  hourly: "Your first report follows when GenClass has something to tell you.",
+  daily: "Your first report follows within a day.",
+  weekly: "Your first report follows on Monday.",
+  monthly: "Your first report follows on the 1st of the month.",
+  off: "What GenClass finds shows on your dashboard.",
+};
+
+interface Reminder extends Lead {
+  subject: string;
+  stepsTitle: string;
+  /** Each step's title and its line: `html` for the HTML part, `text` for the plain one. */
+  todo: { title: string; html: string; text: string }[];
+  /** The apps waiting for their first page load, with their setup prompts (in full in the text part). */
+  waiting: Item[];
+}
+
+/** What the reminder says. Pure. */
+function reminderOf(r: Report): Reminder {
+  const npx = (text: boolean): string => (text ? "npx genclass" : code("npx genclass"));
+  const then = `Visits on localhost are not sent. The first page load on your live site connects it. ${FIRST_REPORT[r.every] ?? FIRST_REPORT.daily}`;
+  const last = { title: "Publish it, then open your site once", html: then, text: then };
+  const lead = { steps: [], pages: [], model: false };
+  if (!r.apps.length) {
+    const add = r.items.find((i) => i.rule === "setup:first-app");
+    const step2 = (text: boolean): string => `Run ${npx(text)} in the app's folder, or paste the setup prompt into your coding agent.`;
+    return {
+      ...lead,
+      subject: "Add your first app to GenClass",
+      headline: "Add your first app to GenClass",
+      text: "Your account is ready and has no app yet. Add one and GenClass watches your live site for you: what breaks for your visitors, and on which pages.",
+      button: add?.link ?? { href: r.links.account, label: "Add your first app" },
+      link: null,
+      stepsTitle: "Three steps",
+      todo: [{ title: "Name your app", html: "On genclass.dev, in your account.", text: "On genclass.dev, in your account." }, { title: "Add GenClass to it", html: step2(false), text: step2(true) }, last],
+      waiting: [],
+    };
+  }
+  const waiting = r.items.filter((i) => i.rule === "setup:no-data");
+  const first = waiting[0]!;
+  const one = waiting.length === 1;
+  const act = itemAction(r, first);
+  const per = (text: boolean): string =>
+    one
+      ? ""
+      : text
+        ? " Each app has its own prompt, below."
+        : ` Each app has its own: ${waiting.map((i) => { const href = (i.prompt && r.promptLinks[i.prompt]) || i.link?.href; return href ? a(href, i.app) : esc(i.app); }).join(GAP)}`;
+  const step1 = (text: boolean): string => `Paste the setup prompt into Claude Code, Codex or Cursor, or run ${npx(text)} in ${one ? "the app's" : "each app's"} folder.${per(text)}`;
+  const connect = one ? `Connect ${first.app} to GenClass` : `Connect your ${waiting.length} apps to GenClass`;
+  return {
+    ...lead,
+    subject: connect,
+    headline: connect,
+    text: `${andList(waiting.map((i) => i.app))} ${one ? "is" : "are"} in your account, but GenClass has not had a page load from ${one ? "it" : "them"} yet. Once it has, GenClass tells you what breaks for your visitors, and on which pages.`,
+    button: act && !one ? { ...act, label: `${act.label} for ${first.app}` } : act,
+    link: first.link && first.link.href !== act?.href ? { href: first.link.href, label: "Already added it? Check the connection" } : null,
+    stepsTitle: "What is left",
+    todo: [{ title: one ? `Add GenClass to ${first.app}` : "Add GenClass to each app", html: step1(false), text: step1(true) }, last],
+    waiting,
+  };
+}
+
+/** New browser sign-ins, as one quiet line (a reminder has no security section). */
+function activityLine(r: Report, text: boolean): string {
+  const i = r.items.find((x) => x.rule === "account:web");
+  if (!i) return "";
+  const what = `Account activity: ${i.title}, ${i.detail}`;
+  if (text) return `${what}${i.link ? ` ${i.link.label}: ${i.link.href}` : ""}`;
+  return note(`${esc(what)}${i.link ? ` ${qa(i.link.href, i.link.label)}` : ""}`, "margin:8px 0 0");
+}
+
+/** The link that stops these emails. */
+const stopLink = (r: Report): string => (r.links.settings ? qa(`${r.links.settings}&every=off`, "Stop these emails") : qa(r.links.account, "Change how often"));
+
+/** The reminder's body, as docOf() takes it. */
+function reminderHtml(r: Report, m: Reminder): string {
+  const numbered = rows(
+    m.todo.map((s, k) => `<table ${TABLE}><tr><td class="gc-a" width="28" style="width:28px;vertical-align:top;font-size:15px;line-height:22px;font-weight:700;color:${C.green}">${k + 1}.</td><td style="vertical-align:top">${title(s.title)}${p(s.html, "margin-top:2px")}</td></tr></table>`),
+  );
+  // a framed panel, so nobody reads the example as findings on their own site
+  const fix = rows(EXAMPLE.map((x) => barred(x.p, `${title(x.title)}${meta(r, x.p, "")}${p(esc(x.detail))}`)));
+  const good = EXAMPLE_GOOD.map((t) => `<p class="gc-i1" style="margin:8px 0 0;font-size:14px;line-height:21px;font-weight:600;color:${C.ink}">${esc(t)}</p>`).join("");
+  const example = `${note(esc(EXAMPLE_NOTE), "margin:4px 0 0")}<table ${TABLE} style="margin:14px 0 0"><tr><td class="gc-code" bgcolor="${C.code}" style="background:${C.code};border:1px solid ${C.rule};padding:16px 18px">${sideTitle("To fix")}${fix}<table ${TABLE}><tr><td style="padding:20px 0 0">${sideTitle("Going well")}${good}</td></tr></table></td></tr></table>`;
+  const stops = `<table ${TABLE}><tr><td style="height:36px;line-height:36px;font-size:0">&nbsp;</td></tr><tr><td class="gc-rule" style="border-top:1px solid ${C.rule};padding:14px 0 0">${note(esc(REMINDER_STOPS), "margin:0")}${activityLine(r, false)}</td></tr></table>`;
+  return `${leadHtml(r, m)}</td></tr></table>${section(m.stepsTitle, numbered)}${section("What a report looks like", example)}${stops}${footOf(r.account, r.links.origin, `<p style="margin:0 0 8px">${stopLink(r)}</p>`)}`;
+}
+
+function reminderText(r: Report, m: Reminder): string {
+  const out: string[] = [m.headline, "", m.text, ""];
+  if (m.button && !m.button.prompt) out.push(`${m.button.label}: ${m.button.href}`, "");
+  out.push(m.stepsTitle.toUpperCase(), ...m.todo.map((s, k) => `${k + 1}. ${s.title}. ${s.text}`), "");
+  for (const i of m.waiting) {
+    if (i.prompt) out.push(`Setup prompt for ${i.app}:`, ...promptLines(i.prompt).map((l) => `  ${l}`.trimEnd()));
+    if (i.link) out.push(`Check the connection: ${i.link.href}`);
+    out.push("");
+  }
+  out.push("WHAT A REPORT LOOKS LIKE", EXAMPLE_NOTE, "To fix:", ...EXAMPLE.map((x) => `- ${PRIORITY_WORDS[x.p]}: ${x.title}. ${x.detail}`), "Going well:", ...EXAMPLE_GOOD.map((t) => `- ${t}`), "", REMINDER_STOPS);
+  const act = activityLine(r, true);
+  if (act) out.push(act);
+  out.push("", "--", sentTo(r), r.links.settings ? `Stop these emails: ${r.links.settings}&every=off` : `Change how often: ${r.links.account}`, "Reply to reach a person at GenClass.");
+  return out.join("\n");
 }
 
 /** The dark colours, for clients that read a <style> block: prefers-color-scheme, and Outlook.com's dark mode. */
@@ -757,6 +888,11 @@ ${head}<table ${TABLE}><tr><td style="padding:32px 0 0">${body}
 
 /** The HTML body. Pure. */
 export function htmlOf(r: Report): string {
+  if (isReminder(r)) {
+    const m = reminderOf(r);
+    // not a dated report: the corner says "Test" when it is one, else nothing
+    return docOf({ subject: subjectOf(r), preview: m.text, origin: r.links.origin, when: r.kind === "test" ? "Test" : "" }, reminderHtml(r, m));
+  }
   const l = leadOf(r);
   // the date (the subject says which report); the hour too when reports come hourly or this is an alert
   const when = `${r.kind === "alert" ? "Alert · " : r.kind === "test" ? "Test · " : ""}${day(r.generated)}${r.kind === "alert" || r.every === "hourly" ? `, ${clock(r.generated)}` : ""}`;
@@ -799,6 +935,9 @@ function textItem(i: Item): string[] {
   return [...out, ""];
 }
 
+/** Whose email it is, in the plain-text footer. */
+const sentTo = (r: Report): string => `Sent to ${r.account.email} for your GenClass account.${r.account.verified ? "" : ` ${NOT_YOURS}`}`;
+
 /** "TO FIX" and "GOING WELL" as text; none where the HTML has no two lists. */
 function twoTexts(r: Report): string[] {
   if (!twoSided(r)) return [];
@@ -821,6 +960,7 @@ function twoTexts(r: Report): string[] {
 
 /** The plain-text body: the same lead first, then every section with its prompts in full. Pure. */
 export function textOf(r: Report): string {
+  if (isReminder(r)) return reminderText(r, reminderOf(r));
   const adj = ADJ[r.every] || "daily";
   const l = leadOf(r);
   const cl = leadCounts(r);
@@ -876,7 +1016,7 @@ export function textOf(r: Report): string {
       out.push("IDEAS BEFORE THE DATA", "Run npx genclass suggest in the app's folder: it suggests what to fix and website designs from sites in your field.", "");
     }
   }
-  out.push("--", `Sent to ${r.account.email} for your GenClass account.${r.account.verified ? "" : ` ${NOT_YOURS}`}`, r.links.settings ? `Change how often, or stop these emails: ${r.links.settings}` : `Change how often: ${r.links.account}`, "Reply to reach a person at GenClass.");
+  out.push("--", sentTo(r), r.links.settings ? `Change how often, or stop these emails: ${r.links.settings}` : `Change how often: ${r.links.account}`, "Reply to reach a person at GenClass.");
   return out.join("\n");
 }
 

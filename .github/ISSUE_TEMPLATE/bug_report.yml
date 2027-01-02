@@ -1,0 +1,43 @@
+name: Something is broken
+description: A crash, an install problem, or GenClass doing something it shouldn't.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got. A screenshot or a small repository helps a lot. Issues are public, so leave out anything private.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The @genclass/runtime (or genclass, @genclass/mcp) version in your package.json.
+      placeholder: "@genclass/runtime 1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Your app and browser
+      placeholder: Next.js 16, Chrome on macOS
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      description: It is observe unless you changed it.
+      options: [observe, guard, heal, I don't know]
+  - type: dropdown
+    id: kill-switch
+    attributes:
+      label: Does it still happen with ?genclass=off at the end of the address?
+      options: ["Yes, so it may not be GenClass", "No, it only happens with GenClass on", "I didn't try"]
+  - type: textarea
+    id: console
+    attributes:
+      label: Console lines that start with [GenClass]
+      description: Open the collapsed groups before you copy them. Take out anything private.
+      render: text
