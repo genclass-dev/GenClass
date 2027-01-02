@@ -6,7 +6,8 @@
 // - This file imports only assets.mjs statically. Everything else is imported after the name is set, because those
 //   modules read it once, when they load.
 // - The exit code is the command's own; an error nobody caught prints one line and exits 1, never a stack trace.
-// - After a command on a terminal, an installed copy older than npm's is updated (once a day, home.mjs keepCurrent).
+// - After a command on a terminal, an installed copy older than npm's is updated (once a day, home.mjs keepCurrent);
+//   not after a command that sends nothing (home.mjs keepsCurrentAfter).
 
 import { BUILD } from "./assets.mjs";
 
@@ -20,10 +21,10 @@ try {
   const argv = process.argv.slice(2);
   process.exitCode = await run(argv);
   // after the command (never before it, so its answer is not held up): an installed copy stays current, once a day
-  // (home.mjs keepCurrent: only on a terminal, never in CI); not for output a program reads, nor after remove
-  if (!argv.some((a) => ["--json", "--print", "--yes", "-y", "--help", "-h", "--version", "-v"].includes(a)) && argv[0] !== "remove" && process.stdout.isTTY) {
-    await (await import("./home.mjs")).keepCurrent().catch(() => "skipped");
-  }
+  // (home.mjs keepCurrent: only on a terminal, never in CI); not for output a program reads, nor after remove or a
+  // command that sends nothing (keepsCurrentAfter)
+  const home = process.stdout.isTTY ? await import("./home.mjs") : null;
+  if (home?.keepsCurrentAfter(argv)) await home.keepCurrent().catch(() => "skipped");
 } catch (e) {
   process.stderr.write(`genclass: ${e?.message ?? e}\n`);
   process.exitCode = 1;

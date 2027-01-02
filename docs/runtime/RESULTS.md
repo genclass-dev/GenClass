@@ -48,6 +48,7 @@ round 1, `r17-v2a` to `r17-v2c` and model 0.1.0 (`r17-v2b`) are superseded and k
 | Measured visual checks (deterministic, not the model) | fixture pages: 35 of 35 planted faults found, 0 false reports. Bench: 0 false reports and 0 fixes in 128 page views of the demos, templates and compat apps; recall 1.00 on 20 of 23 planted fault kinds (run 4), 19 of 23 (run 5); public sites: 8 findings in 96 loads in run 4 (5 confirmed real, 0 check errors, 3 unconfirmed), 6 findings in 97 loads in run 5 (after the review; not looked at) | §13, §14 |
 | Flow expectations (opt-in) | false-report rate not measured yet | §5 |
 | Coding agents: `genclass_explore` and `genclass_replay` on one real page (train VM, headless Chromium, 2026-10-20; one page, one bug class, not a recall figure) | explore found the stale-results race in 5 of 6 reordered runs of the buggy page and reported nothing on the fixed page (0 of 6 differ: no false report); replay reproduced it before the fix and not after; the generated Playwright test failed before and passed after | §18 |
+| `genclass flake` on one fixture (development Mac, headless Chromium 153, 2026-12-31; one page, one planted bug, not a recall figure) | four runs: the buggy page's test racy in 4 of 4, the race seen on 12 of its 12 failing runs; no race seen on any of the 72 runs of the three tests on the fixed page (false reports on the correct variant: 0 of 72); tests that pass where GenClass could not check: 0 of 8 listed as passed; replays of seeds 1 and 3 failed again with the same race in 4 of 4 each | §32 |
 
 ## 1. Model stages compared (held-out simulated apps)
 
@@ -1963,6 +1964,51 @@ slices of 8 ms; the first load grows by 5.5 KB, with `/auto` and with the main e
   look at it, it seems to last, and is shared: 1 page.
 - Seven of eight names are right. The eighth is a real problem with the wrong name, or no problem at all.
 - Start with reports (`observe`), then `guard`.
+
+## 32. `genclass flake` on its fixture (development Mac, Chromium 153 through Playwright 1.63.0, 2026-12-31, branch `feat/cli-flake`)
+
+`packages/cli/test/e2e/flake.e2e.mjs`, run four times one after another (Apple M4, macOS 27.2.1, Node 25.6,
+`@playwright/test` 1.63.0, headless Chromium 153.0.8010.12; the runtime 1.0.0, `@genclass/playwright` and `genclass` built
+from the branch, which starts at `f2f840b6`). It makes Playwright projects in temporary folders that name GenClass
+nowhere: the search page of `@genclass/playwright`'s own end-to-end check (a buggy page, where a slower older answer can
+land over newer results, and the fixed page, which keeps only the latest) and ordinary tests. `genclass flake --json
+--runs 5` runs each test once in the natural order and on seeds 1 to 5, 6 runs a test. The four projects of a run have
+nothing in common and run at the same time; about 40 s in all. The four runs gave the same answers, and so did one more on
+the final build (it is not in the counts below).
+
+| what | expected | in the four runs |
+|---|---|---|
+| the buggy page's test (asserts the results of the last query) | racy | racy in 4 of 4: failed on seeds 1, 3 and 4, passed in the natural order; the race (`overwrote-newer` on `GET /api/search`) seen on 12 of its 12 failing runs |
+| the three tests on the fixed page: a race seen (false reports on the correct variant) | none | **0 of 72 runs**, all 72 checked in full |
+| the same test on the fixed page | passed | passed in 4 of 4 |
+| a planted flake on the fixed page (fails on its third repeat, whatever the network did) | flaky, seed 3 only | flaky in 4 of 4, its failing run checked, no race |
+| a test that asserts what the page never shows | broken | broken in 4 of 4 |
+| the replay the command printed (`--seed 1`), and one of a later failing seed (`--seed 3`) | the same race again | 4 of 4 and 4 of 4 |
+| the fixed page with GenClass switched off in its address, and a test of the API that opens no page: both pass every time | unchecked, with why | 8 of 8 unchecked on every run, **0 of 8 listed as passed** |
+| the buggy page with GenClass switched off: a real race GenClass cannot see | flaky, a race not ruled out | 4 of 4 (failed on the same seeds 1, 3 and 4); called "likely the test" in 0 of 4 |
+| a test behind a setup that fails on the seeds: it ran in the natural order only | not passed, exit code 1 | 4 of 4 |
+| the test after the first failure of a run with `-x` | counted as never run, exit code 1 | 4 of 4 |
+
+**The released `@genclass/playwright` 0.1.1.** Its race file is the same for a page GenClass was switched off in as for
+one it recorded (`agent: null`, no `recorded`). One run of the same check with 0.1.1 built from its tag, before and after
+`genclass flake` was told so:
+
+| with 0.1.1 | before | after |
+|---|---|---|
+| the fixed page with GenClass switched off: passes every time | **listed as passed** | not passed: what GenClass checked is not known |
+| the buggy page with GenClass switched off | **"likely the test"** | a race is not ruled out |
+| the fixed page's test, which GenClass did record | listed as passed | not passed: what GenClass checked is not known |
+| the buggy page's test: verdict, failing runs with the race seen, replays that failed again | racy, 3 of 3, 2 of 2 | racy, 3 of 3, 2 of 2 |
+| a race seen on the fixed page (false reports) | 0 of 18 runs | 0 of 18 runs |
+
+So with 0.1.1 no test is ever listed as passed, and the exit code still says whether every test passed.
+
+What this covers: one fixture written by this team, one planted bug class (a stale response written over newer data), one
+browser, one machine. The seeds are the same in every run, so the four runs show that the verdicts repeat; they are not
+four samples of response orders. The race was also seen on the buggy page's two passing seeds (2 and 5), where the order
+did not break what the test checks. It is no recall figure for real suites: GenClass sees what responses write to React,
+Redux and Zustand (with `devtools`) state and to registered stores, and only the requests the run holds change their
+order. What it cannot see and no race file tells of (state kept elsewhere) is said on the screen next to "likely the test".
 
 ## 33. React state in production builds, and what a test run could not check (development Mac, Chromium 153 through Playwright 1.63.0, 2026-12-25, branches `fix/react-unnamed-components` and `fix/playwright-unchecked-runs`)
 

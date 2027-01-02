@@ -83,7 +83,8 @@ opens one in your browser (the card is asked for on Stripe; the command never se
 plan covers (the oldest are covered first) waits on its plan page until a plan covers it; plans bought before 13
 November 2026 keep every app they cover. What the website's page check gives without an account, the command gives
 too: `scan <url>` and `fix <url>` need no sign-in, and show a page's score and its three worst problems in full,
-which `fix` hands to your coding agent; signed in, every finding.
+which `fix` hands to your coding agent; signed in, every finding. `flake` needs no account either: it runs your own
+tests on your machine and sends nothing.
 
 **In your project.** Setup keeps the command in your app: `genclass` as a dev dependency and a `"genclass"` script in
 its `package.json`, added with your own package manager (npm, pnpm, yarn or bun). Commit both files it changes, and
@@ -287,6 +288,75 @@ GenClass changes no code. The agent does, in your own session with it, where you
 Nothing starts without a key press. `npx genclass fix stale --print` prints the prompt for one kind and nothing
 else, which is how an agent asks for it itself.
 
+## Flaky test, or racy app?
+
+```bash
+npx genclass flake                          # your whole Playwright suite
+npx genclass flake tests/search.spec.ts     # any arguments of "playwright test": a file, file:line, --grep, --project, -c
+```
+
+It runs your own Playwright suite with your own `@genclass/playwright`: once with responses in their natural order,
+then once per seed (5 by default, `--runs N`) with your app's API requests held for a seeded time before they leave,
+so their responses can arrive in another order. Then it says one of five things for each test, from what the run
+measured and nothing else:
+
+| Verdict | What it means |
+|---|---|
+| passed | it passed on every run, and GenClass could check every one of them |
+| racy | it failed on some runs, and on a failing run GenClass saw a race on the page (a late response that wrote over newer data, a request sent again while the identical one was in flight): which request, the seeds, and the command that replays one |
+| flaky | it failed on some runs and GenClass saw no race there: likely the test itself (a fixed wait, a timeout too tight for slower responses, state shared between tests). When GenClass could not check those runs in full, the test is listed apart ("a race is not ruled out"), with why |
+| broken | it failed on every run, in the natural order too: not about the order of responses. With `--seed` or `--no-baseline` there is no natural-order run: a test that failed on every seed with no race seen is listed apart ("Failed on every seed"), with the command that runs it in the natural order too |
+| unchecked | it passed every time it ran, but GenClass could not check every run in full: which runs, and why. It is never listed as passed |
+
+**What could not be checked.** A test of the API opens no page. A page can have GenClass switched off, be written anew
+by the test, or send its requests from an iframe. Playwright does not get to a test whose setup failed on the seeds. The
+list says which it was, test by test, in the words of
+[`@genclass/playwright`](../playwright/README.md#what-could-not-be-checked), which also says what helps.
+`@genclass/playwright` 0.1.1 does not record any of this: its files are the same for a page GenClass was switched off
+in as for one it watched. With it no test is listed as passed, but as "what GenClass checked is not known", and no
+failing test is called the likely cause. Versions after 0.1.1 record it.
+
+It ends with the one command that replays a failing seed, such as
+`npx genclass flake tests/search.spec.ts:12 --project chromium --seed 2` (the same seed holds the same requests for
+the same time, so the responses come back in the order the run saw, unless your server's own timing changes it), and
+a prompt for your coding agent: what failed, on which seeds, what GenClass recorded, and how to prove the fix with the
+same seed. On a terminal, Enter starts the agent with it (as `genclass fix` does), `c` copies it and `p` prints it;
+piped, it is printed. `--json` gives the same as data, `--print` only the prompt.
+
+Exit code 0 when every test passed every time, 1 when one did not or Playwright did not get to one in some order, 2
+when nothing could be judged. What GenClass could not check does not change it: `--json` has it as `checked`, for the
+run and for each test, with the reasons in the test's `unchecked`.
+
+What it needs: Playwright, and in the same project `npm install -D @genclass/playwright @genclass/runtime`. Without
+them it prints that line (with your package manager) and runs nothing. An app that lists `@genclass/runtime` in its
+dependencies is told to install it without `-D`, so a production install keeps it, and one whose runtime is too old to
+take `@genclass/runtime@latest`, because npm leaves an installed 0.2.x in place under the plain name. Your tests and
+your `playwright.config` stay as they are. In a suite that already imports the `@genclass/playwright` fixture, these
+runs take their options from this command and the `GENCLASS_CHAOS_*` variables, not from `use.genclass`. It adds a
+reporter of its own, which writes to a temporary folder, on top of yours with `--add-reporter`. A Playwright without
+`--add-reporter` only has `--reporter`, which replaces the config's reporters for these runs: `genclass flake` says so
+before it starts, and the reporters you pass with `--reporter` run next to its own. Retries are off unless you pass
+`--retries` (a retry would hide the failure), and the HTML report does not open a browser. It runs on your machine: no
+sign-in, and nothing is sent anywhere.
+
+`--seed N` starts at seed N without the natural-order run (alone, it replays that one seed), `--no-baseline` skips the
+natural-order run, `--no-chaos` repeats every run in the natural order (plain repeats, nothing held). The race files
+stay in `test-results/genclass`, one per test and seed of the last run.
+
+**"No race seen" is not "no race".** GenClass sees what responses write to React state, Redux stores, Zustand stores with
+`devtools`, and stores registered with the runtime. In an app that keeps its state elsewhere (Vue, Svelte, the DOM of a
+plain page) a late response that writes over newer data goes unseen, and nothing in a race file tells of it. By default
+only the app's own requests to `/api` or for JSON are held (`GENCLASS_CHAOS_MATCH` names others), and an answer the
+test gives itself (`page.route`) is not: a passing test no request was held for is said to have tried no other order.
+
+Measured on the fixture of [`test/e2e/flake.e2e.mjs`](test/e2e/flake.e2e.mjs) (Chromium, the search page of
+`@genclass/playwright`'s own end-to-end check; one page and one planted bug by this team, so not a recall figure for
+real suites), four runs of 6 runs a test: the buggy page's test was racy each time (it failed on seeds 1, 3 and 4, with
+the late response seen on all 12 failing runs, and passed in the natural order), and the three tests on the fixed page
+showed no race on any of their 72 runs (false reports on the correct variant: 0). The tests that pass on what GenClass
+could not check were listed as passed 0 times out of 8. Every replay, four of seed 1 and four of seed 3, failed again
+with the same race ([RESULTS.md §32](../../docs/runtime/RESULTS.md)).
+
 ## Ask
 
 ```bash
@@ -424,6 +494,7 @@ The first `npx genclass` or `npx genclass setup` on a terminal also installs it 
 | `npx genclass apps`, `plan`, `team` | your apps, your plan, the people on it |
 | `npx genclass profile`, `upgrade` | your account and each app's plan; start a paid plan |
 | `npx genclass login`, `logout`, `whoami` | your account |
+| `npx genclass flake [tests]` | is a failing Playwright test flaky, or is your app racy (`--runs N`, `--seed N`, `--json`, `--print`; on your machine, no account) |
 | `npx genclass remove` | take GenClass out of the app again, this command with it |
 | `npx genclass wrapped` | your year in AI, read on this computer (`--import <zip>`, `--last`, `--no-quotes`, `--json`) |
 
@@ -431,9 +502,9 @@ Options: `--app <name>`, `--range 24h|7d|30d|90d|180d|1y`, `--all`, `--json`, `-
 
 Recordings are kept 30 days, so `sessions` and `brief` take a range of up to `30d`.
 
-Exit codes: 0 when the command did its work, 1 when it failed (`scan`: when it found problems), 2 for a command, an
-option or a value it cannot use, and for a scan that could not run. Signed out, a command that needs the
-account exits 1; with `--json` it prints
+Exit codes: 0 when the command did its work, 1 when it failed (`scan`: when it found problems; `flake`: when a test did
+not pass every time), 2 for a command, an option or a value it cannot use, and for a scan or a `flake` that could not
+run. Signed out, a command that needs the account exits 1; with `--json` it prints
 `{ "ok": false, "error": "not signed in", "signed_in": false, "run": "npx genclass login" }` (`genclass login` where the
 command is installed globally).
 
@@ -449,6 +520,8 @@ npx genclass suggest --json    # the checks that failed, with evidence, in order
 npx genclass dashboard --json  # what GenClass found on the live site, and what goes well ("good")
 npx genclass problems --json   # the same by kind and page; also analytics, events, health, agent
 npx genclass fix --print       # the prompt to fix what was found (fix stale --print: one kind)
+npx genclass flake --json      # each Playwright test: passed, racy (seed, request, replay), flaky, broken or unchecked
+                               # (why), and a prompt
 npx genclass recordings --json # the recorded visits; recording <id> --json: one visit, what the visitor did
 npx genclass heatmap --json    # clicks per element, FCP and LCP per page, findings (heatmap --print: the fix prompt)
 npx genclass site shop.example.com --json   # the site check (the site shown to be yours first)
@@ -475,3 +548,6 @@ and MCP server versions it was built with. Sources: [`src/`](src). The server si
 npm run build -w genclass          # dist/genclass.mjs
 (cd packages/cli && npx vitest run)
 ```
+
+`genclass flake` in a real browser is a check of its own, not in the vitest run (it needs Chromium and the built runtime
+and `@genclass/playwright`; about 40 s): `npm run build -w @genclass/runtime && npm run build -w @genclass/playwright && npm run build -w genclass && node packages/cli/test/e2e/flake.e2e.mjs`.

@@ -55,7 +55,19 @@ export const COMMANDS = [
   ["login", "sign in (logout, whoami)", false],
   ["remove", "take GenClass out of this app", false],
   ["wrapped", "AI Wrapped: your year in AI", false],
+  // on this machine only: after it the home asks genclass.dev nothing (LOCAL)
+  ["flake", "flaky test or racy app (no account)", false],
 ];
+
+/** The commands that send nothing: no line about the plan follows them (that line asks genclass.dev). */
+const LOCAL = ["flake"];
+
+/**
+ * Whether an installed copy is updated after this command (main.mjs, keepCurrent below): not after output a program
+ * reads, nor after remove, nor after a command that sends nothing (it would ask npm for the newest version).
+ */
+export const keepsCurrentAfter = (argv) =>
+  !argv.some((a) => ["--json", "--print", "--yes", "-y", "--help", "-h", "--version", "-v"].includes(a)) && argv[0] !== "remove" && !LOCAL.includes(argv[0]);
 
 const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout", "whoami", "version", "connect", "init", "audit"];
 
@@ -124,7 +136,7 @@ export function menu(all = false, free = false) {
     if (all) {
       const names = COMMANDS.map(([n]) => n);
       for (let i = 0; i < names.length; i += 4) out(`    ${c.cyan(names.slice(i, i + 4).map((n) => n.padEnd(13)).join(""))}`);
-      note(free === "out" ? "Every command works once you sign in, and the account is free: setup signs you in." : "All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url> and fix <url> come with Solo Dev.");
+      note(free === "out" ? "Every command works once you sign in, and the account is free: setup signs you in." : "All but setup, apps, upgrade, profile, plan, status, login, remove, scan <url>, fix <url> and the local flake come with Solo Dev.");
       return;
     }
     const pad = Math.max(...FREE_MENU.map(([n]) => n.length)) + 2;
@@ -335,8 +347,9 @@ export async function home(o = {}, deps = {}) {
     } catch {
       /* nothing to read */
     }
-    // (not after the commands that say where the plan stands themselves: status and setup show Pro's step)
-    if (!stopped && !["upgrade", "profile", "plan", "login", "logout", "remove", "status", "setup"].includes(argv[0])) {
+    // (not after the commands that say where the plan stands themselves: status and setup show Pro's step; nor after
+    // one that sends nothing)
+    if (!stopped && !["upgrade", "profile", "plan", "login", "logout", "remove", "status", "setup", ...LOCAL].includes(argv[0])) {
       try {
         await deps.afterCommand?.();
       } catch {

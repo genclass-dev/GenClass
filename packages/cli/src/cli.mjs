@@ -26,6 +26,8 @@
 //   `init --no-analytics` on an app that has GenClass change only that option, and pass without the gate; so does
 //   `analytics off`, the same switch by its short name.
 // - A command's own usage errors come before the gate: nothing is asked of genclass.dev for words that are wrong.
+// - `flake` takes Playwright's own arguments (-g, -c, --project, ...), so it reads its words itself (flake.mjs). It runs
+//   the project's tests on this machine, sends nothing and needs no account.
 // - Nothing here reads the network but that gate, and nothing reads a file but the two checks before it (whether
 //   the app has GenClass, for the opt-out; its private dashboard link, signed out): it parses and dispatches.
 
@@ -63,6 +65,7 @@ const HELP = [
     ["npx genclass suggest [url]", "what your app is missing, most important first (--yes, --no-model, --all; the site read's limits: --max-requests, --concurrency, --gap-ms)"],
     ["npx genclass scan <url>", "check one page on genclass.dev's page check: its score and the three worst problems, no account needed (signed in: all of them; --local: on this machine)"],
     ["npx genclass site <address>", "the site check: your site's pages from that address, their links, buttons and accessibility, signed in with a test account if you like (--user, --login-page, --out; --allow-writes=test-environment for a copy you marked a test environment)"],
+    ["npx genclass flake [tests]", "is a failing Playwright test flaky, or is your app racy? Runs your suite on seeded response orders and says which, with the seed that replays it (--runs N, --seed N, --json; free, local)"],
   ]],
   ["Connect", [
     ["npx genclass connections", "where alerts go (Slack, Sentry, PostHog, Datadog, a webhook), GitHub, agent (connections add | test | on | off | remove <kind>)"],
@@ -97,7 +100,7 @@ export function usage(cols = width()) {
   lines.push("");
   text("Looking for a bug to fix, or a coding agent? Start with npx genclass brief: what goes wrong for visitors of the live site, the worst first, with the file and line behind each.", "  ");
   lines.push("");
-  text("Every command works with a free genclass.dev account; scan <url> and fix <url> need none. Plans differ in apps, history, model runs and team: https://genclass.dev/pricing.", "  ");
+  text("Every command works with a free genclass.dev account; scan <url> and fix <url> need none. Plans differ in apps, history, model runs and team: https://genclass.dev/pricing. Local, with no account: flake, remove, help.", "  ");
   const side = w >= 78;
   const col = 30;
   for (const [head, rows] of HELP) {
@@ -217,6 +220,8 @@ export async function run(argv, ctx = {}) {
   if (cmd === "remove") return (await import("./remove.mjs")).remove(args);
   // AI Wrapped: read on this machine, no account and no network (wrapped.mjs)
   if (cmd === "wrapped") return (await import("./wrapped.mjs")).wrapped(args);
+  // the project's own Playwright suite on seeded response orders: on this machine, no account and no network of its own
+  if (cmd === "flake") return (await import("./flake.mjs")).flake(args);
   // the whole setup in one go, with the code Get started gives (setup.mjs onboard): the code is its sign-in
   if (cmd === "onboard" && !asksHelp) {
     const h = hostConfig();
@@ -585,8 +590,8 @@ async function privateLinkHere(cwd) {
   }
 }
 
-/** The commands that never ask whether the command runs for the account: signing in and out, the plan itself, where things stand, help, the version, and taking GenClass out. */
-export const FREE_COMMANDS = ["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version", "wrapped"];
+/** The commands that never ask whether the command runs for the account: signing in and out, the plan itself, where things stand, help, the version, taking GenClass out, and what runs on this machine only (wrapped, flake). */
+export const FREE_COMMANDS = ["login", "logout", "whoami", "plan", "upgrade", "profile", "status", "remove", "help", "version", "wrapped", "flake"];
 
 /**
  * The setup's commands: they need the sign-in, not Pro (the owner's call, 2026-11-24: set the app up first, start
@@ -598,7 +603,7 @@ export const SETUP_COMMANDS = ["setup", "init", "connect", "apps", "onboard"];
 /** Every command, for the "did you mean" of a mistyped one. */
 export const COMMANDS = [
   "setup", "onboard", "status", "suggest", "dashboard", "problems", "analytics", "events", "recordings", "recording", "sessions", "brief", "live", "heatmap", "health", "report", "export", "fix", "ask", "scan", "site", "connections", "agent", "funnels",
-  "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version", "wrapped",
+  "apps", "plan", "upgrade", "profile", "team", "login", "logout", "whoami", "connect", "init", "remove", "help", "version", "wrapped", "flake",
 ];
 
 /** The command a mistyped one is closest to (at most two edits away), or null. */
