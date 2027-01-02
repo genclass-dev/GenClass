@@ -9,7 +9,7 @@
 //   change_settings sends PUT /shopify/api/settings with the checked settings; open_dashboard goes to this app's own
 //   Dashboard page with a view name and a recording id that match fixed patterns; open_shopify opens only an address on
 //   this store's own admin (https://<shop>/admin/...) at the top of the admin; developer_prompt copies text;
-//   security_check and add_to_account call this app's own routes. Every call carries a fresh session token (gcApi).
+//   security_check calls this app's own routes. Every call carries a fresh session token (gcApi).
 // - The conversation lives in this tab's sessionStorage, per store. Storage that throws is not used.
 // - Never throws into the page. Needs API_JS (gcApi, gcToast, gcEl, CFG) before it. Imports nothing.
 
@@ -78,7 +78,7 @@ export const STORE_CLUKS_JS = `
   var b = document.getElementById("ck-b"), box = document.getElementById("ck"), log = document.getElementById("ck-log"), form = document.getElementById("ck-f"), q = document.getElementById("ck-q");
   if (!b || !box || !log || !form || !q) return;
   var send = document.getElementById("ck-send"), fresh = document.getElementById("ck-new"), KEY = "gc-cluks:" + CFG.shop;
-  var KINDS = { change_settings: 1, open_dashboard: 1, open_shopify: 1, developer_prompt: 1, security_check: 1, add_to_account: 1 };
+  var KINDS = { change_settings: 1, open_dashboard: 1, open_shopify: 1, developer_prompt: 1, security_check: 1 };
   var S = { open: false, dock: true, turns: [] }, ready = null, busy = false, ins = null, had = false;
   // docked: on the Live view the panel is a layer beside the screens, open unless the owner hid it (src/shopify/live-ui.ts)
   var dock = box.classList.contains("dock"), scroller = document.getElementById("ck-body") || log;
@@ -187,7 +187,7 @@ export const STORE_CLUKS_JS = `
     }).then(function(j){
       busy = false;
       if (j.ready === false) { ready = false; S.turns.pop(); save(); draw(); return; }
-      if (!j.reply) { S.turns.push({ r: "cluks", err: true, t: j.why === "limit" ? "Your store has used today's answers from Cluks. Ask again tomorrow, or get more a day on the Plan page." : j.why === "busy" ? "Cluks is busy today. Ask again tomorrow." : "Cluks could not answer that. Try again in a moment." }); save(); draw(); return; }
+      if (!j.reply) { S.turns.push({ r: "cluks", err: true, t: j.why === "limit" ? "Your store has used today's answers from Cluks. Ask again tomorrow." : j.why === "busy" ? "Cluks is busy today. Ask again tomorrow." : "Cluks could not answer that. Try again in a moment." }); save(); draw(); return; }
       S.turns.push({ r: "cluks", t: j.reply, actions: (j.actions || []).filter(function(a){ return KINDS[a.kind]; }).slice(0, 3) }); save(); draw();
     }, function(e){
       busy = false;
@@ -228,10 +228,6 @@ export const STORE_CLUKS_JS = `
           done(a, !f.length ? "no known security holes in what your store shows" : now.length ? now.length + " to fix now and " + (f.length - now.length) + " to watch. The list is on Home" : f.length + " to watch, none urgent. The list is on Home");
         }, function(e){ failed(a, e); });
         return;
-      }
-      if (a.kind === "add_to_account") {
-        var w = window.open("about:blank", "_blank");
-        gcApi("/shopify/api/connect", "POST").then(function(j){ if (w) w.location.href = j.url; else window.open(j.url, "_blank"); done(a, "finish on genclass.dev, in the new tab"); }, function(e){ if (w) w.close(); failed(a, e); });
       }
     } catch (e) {}
   }

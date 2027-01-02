@@ -4,10 +4,14 @@
   (telemetry-worker/src/shopify/store.ts runtimeConfig), so the merchant never pastes a key and a new runtime needs
   no new extension. Nothing runs in the theme editor's preview, and nothing without the metafield.
   Recordings and visitor analytics start off; assets/genclass.js turns them on once the shopper allows analytics.
+  Shopify's own background calls (metrics, logs, analytics beacons) are left alone: they are slow by design and not the
+  store's, so they must never show as its problems. The list is telemetry-worker/src/connect-ways.ts SHOPIFY_IGNORE
+  (test/shopify-embed.test.ts keeps the two the same); what the theme's own GENCLASS_CONFIG ignores stays ignored.
 {%- endcomment -%}
 {%- assign gc = app.metafields.genclass.config.value -%}
 {%- unless request.design_mode -%}
   {%- if gc and gc.token != blank and gc.src != blank -%}
+    <script>(function(w){var c=w.GENCLASS_CONFIG||{},r=c.requests||{};w.GENCLASS_CONFIG=Object.assign({},c,{requests:Object.assign({},r,{ignore:["https://*.shopifysvc.com/*","/.well-known/shopify/","/api/collect"].concat(r.ignore||[])})});})(window);</script>
     {%- if gc.endpoint != blank -%}
       <script>window.GENCLASS_CONFIG=Object.assign(window.GENCLASS_CONFIG||{},{telemetry:{endpoint:{{ gc.endpoint | json }}}});</script>
     {%- endif -%}

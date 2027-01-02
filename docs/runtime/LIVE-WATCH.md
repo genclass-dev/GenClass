@@ -227,7 +227,7 @@ three failures in a row, an hour or 8 MB end the recording.
 preflight), also under `/api/v1/watch`. The query carries the visit's running summary: duration, page loads, clicks,
 flags, device class, window size, the route it started on, `e=1` on the last chunk.
 
-- The chunk is checked (at most 1 MB compressed, 8 MB plain, 5,000 events, a JSON array of arrays) and stored as it
+- The chunk is checked (at most 1 MB compressed, 8 MB plain, 5,000 events, 500,000 lists and objects, a JSON array of arrays) and stored as it
   came in R2 at `watch/<token>/<recording>/<chunk, 6 digits>.json.gz`.
 - D1 (`watch_recordings`, migration 0028) gets one row per recording, written with chunk 0 in the same statement that
   checks the plan's monthly count, and updated every 6th chunk and on the last from the summary (values set, never
@@ -409,8 +409,8 @@ front; clicks on fields and links are never counted, and a click on the page its
 never dead). A label is the element's own `aria-label`, `title`, `alt`, `placeholder` or words, as the recorder
 masked them, cut to 60 characters. Each click keeps its element's key (a short selector from the markup), tag, label,
 position and whether it was dead or part of a rage click. Pure: the same chunks give the same story. Bounded: 400
-steps, 800 clicks, 80 pages, 60,000 nodes a page, 400 chunks or 24 MB a recording (`cut: 1` says something was left
-out).
+steps, 800 clicks, 80 pages, 60,000 nodes a page, 400 chunks or 24 MB a recording, and 50 million steps of work
+(`MAX_WORK`: a made-up page can make each click cost thousands). `cut: 1` says something was left out.
 
 A story is made the first time something asks for it and kept in `watch_stories` until its recording changes;
 `GET .../watch/<recording>?story=1` answers `{ schema: "genclass-story/1", recording, story, text }`, where `text` is
@@ -459,6 +459,9 @@ visit costs storage reads. Three rules keep that away from the person looking at
 
 - Stories are made ahead: `storySweep` runs on the worker's 20-minute cron and makes the story of every recording
   that ended or went quiet (no chunk for 90 seconds) and has none of its last chunk, 500 chunks a run, newest first.
+  Anyone with an app's public key can send a recording that is slow to read, so a run also counts its work
+  (`SWEEP_SPEND`), lets the other apps go first once one app took a quarter of it, and counts each try before it
+  starts: a recording that got a run stopped comes last the next time, at most 6 tries a day (`STORY_TRIES`).
 - A visit that still goes on keeps the story it has until it goes quiet. Its recording changes with its chunks; making
   its story again each time spent a whole answer's reading on that one visit, and the visits after it were never
   reached.

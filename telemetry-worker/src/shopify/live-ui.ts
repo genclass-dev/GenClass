@@ -21,7 +21,7 @@ const ICON = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"
 export function liveHtml(mark: string, src: string | null, name: string): string {
   const stage = src
     ? `<div class="lv-load" aria-hidden="true"><span class="lv-ring"></span>Opening your live screens</div><iframe class="lv-frame" id="dash" title="Live Watch for ${name}" data-src="${src}" allow="clipboard-write"></iframe>`
-    : `<div class="lv-gone"><p><b>This dashboard moved</b></p><p>This store's GenClass app now opens from your GenClass account.</p></div>`;
+    : `<div class="lv-gone"><p><b>This dashboard moved</b></p><p>This store's private dashboard link was replaced outside Shopify, so it no longer opens here. Write to support@genclass.dev from your store's email address and we will put it back.</p></div>`;
   return `<div class="lv-stage" id="lv-stage">${stage}</div>
 <button class="ck-b lv-pill" type="button" id="ck-b" aria-expanded="true" aria-controls="ck">${ICON}<span>Cluks</span><span class="lv-pc" id="lv-pc"></span></button>
 <section class="ck dock" id="ck" role="complementary" aria-labelledby="ck-h">
@@ -207,7 +207,7 @@ export const LIVE_JS = `
     var s3 = el("div", "lv-sec"); s3.appendChild(el("span", null, "The fix in Shopify")); s3.appendChild(el("p", null, x.fix)); card.appendChild(s3);
     var acts = el("div", "lv-acts"), tp = template(x.page);
     acts.appendChild(btn(tp ? "Open the " + tp.w + " in the theme editor" : "Open the theme editor", "", function(){ window.open(editor(tp && tp.t), "_blank", "noopener"); }));
-    acts.appendChild(btn("Write it up for my developer", "sec", function(){ if (window.gcCluks) gcCluks.ask("Write a prompt for my theme developer to fix this: " + x.title + (x.page ? " (on " + x.page + ")" : "") + "."); }));
+    acts.appendChild(btn("Write it up for my developer", "sec", function(){ if (window.gcCluks) gcCluks.ask("Write a note for my theme developer to fix this: " + x.title + (x.page ? " (on " + x.page + ")" : "") + "."); }));
     card.appendChild(acts);
     if (x.evidence) card.appendChild(el("p", "lv-ev", x.evidence));
     var foot = el("div", "lv-foot");
