@@ -164,7 +164,8 @@ namespace_id = "4803"
 simple = { limit = 30, period = 60 }
 
 # Sign-up, sign-in (passwords too) and the CLI's device flow: 20 per 60 s per client IP and route (the key is a hash of
-# the route and the IP; the IP is never stored). Wrong passwords also slow down per account (src/password.ts).
+# the route and the IP; the IP is never stored). Wrong passwords also slow down per account (src/password.ts). The public
+# Cyber Safe check (src/cyber.ts) has the same budget per client IP.
 [[ratelimits]]
 name = "AUTH_LIMIT"
 namespace_id = "7302"
