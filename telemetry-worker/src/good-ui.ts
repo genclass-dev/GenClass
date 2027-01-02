@@ -118,7 +118,10 @@ export const GOOD_JS = `
       var lock = S.locked && S.locked.analytics, o = el("div", "goodask"), a = el("div", "acts"), on = el(lock ? "a" : "button", "btn sm", lock ? "See the plans" : "Turn on visitor counting");
       if (lock) on.href = typeof lock.upgrade_url === "string" && lock.upgrade_url.indexOf("https://") === 0 ? lock.upgrade_url : "/account/billing";
       else { on.type = "button"; on.setAttribute("data-open", "m-connect"); on.setAttribute("data-tab", "ana"); }
-      o.appendChild(el("p", null, g.empty)); a.appendChild(on); o.appendChild(a); host.appendChild(o);
+      // inside the Shopify app counting is a switch in its Settings, on from the start
+      var shop = !lock && /[?&]embed=shopify(&|$)/.test(location.search);
+      if (shop) { on.textContent = "Visitor settings"; on.setAttribute("data-shop", "settings"); }
+      o.appendChild(el("p", null, shop ? "No visits counted yet. Counting starts once a shopper allows analytics in your store's cookie banner." : g.empty)); a.appendChild(on); o.appendChild(a); host.appendChild(o);
     }
     // it opens a part of the Visitors view, which is there only with page views or clicks in the period (visits())
     var ed = document.getElementById("goodedit"); if (ed) ed.classList.toggle("hidden", !(S.totals.ix_views || (S.breakdowns.ix_click || []).length) || !S.wins || !!(S.locked && S.locked.analytics));

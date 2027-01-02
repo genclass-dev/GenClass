@@ -295,14 +295,16 @@ function watchClient(): void {
      *  later; Live Watch on a Next.js store showed no CSS until this, 2026-11-30). */
     url: string = "";
     /** Stylesheets the recording sent as text, by key (a later page sends only the key). */
-    sheets = new Map<string, { css: string; base: string }>();
+    sheets = new Map<string, { css: string; base: string; at?: string; out?: string }>();
+    /** Characters of these sheets put in this copy of the page: a made-up recording can link one sheet 60,000 times. */
+    styled = 0;
     /** Keep the stylesheet text the records carry (a recording's events, read before playing from anywhere in it). */
     learn(events: any[][]): void {
       const take = (recs: any) => {
         if (!Array.isArray(recs)) return;
         for (const r of recs) {
           const a = r && r[4];
-          if (a && typeof a[":css"] === "string" && typeof a[":csskey"] === "string") this.sheets.set(a[":csskey"], { css: a[":css"], base: String(a[":cssbase"] || "") });
+          if (a && typeof a[":css"] === "string" && typeof a[":csskey"] === "string") this.sheets.set(a[":csskey"], { css: a[":css"], base: this.txt(a[":cssbase"]) });
         }
       };
       for (const e of events) {
@@ -310,6 +312,11 @@ function watchClient(): void {
         if (e[0] === "S") take(e[3]);
         else if (e[0] === "M" && Array.isArray(e[2])) for (const op of e[2]) if (op && op[0] === "+") take(op[3]);
       }
+    }
+    /** A name, a value or a text of the recording. Lists are none: String() of 3,000 in each other copies what is inside
+     *  3,000 times. */
+    txt(v: any): string {
+      return typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "";
     }
     abs(v: string, base?: string): string {
       const t = v.trim();
@@ -333,12 +340,22 @@ function watchClient(): void {
         })
         .join(", ");
     }
-    /** CSS text with every url(...) and @import "..." resolved, against `base` (a sheet's own address) or the page. */
+    /** CSS text with every url(...) and @import "..." resolved, against `base` (a sheet's own address) or the page.
+     *  Anyone can send a recording, so the pattern reads the text once, whatever is in it (src/share-clip.ts CSS_PARTS:
+     *  a comment, an escaped quote, a string or an unquoted url() at a time). An earlier one went back over runs of spaces:
+     *  one style attribute of 4,000 of them held this tab for 20 s. */
     css(t: string, base?: string): string {
-      if (!(base || this.url) || !t) return t;
-      return t
-        .replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (m: string, q: string, u: string) => "url(" + q + this.abs(u, base) + q + ")")
-        .replace(/@import\s+(['"])([^'"]+)\1/gi, (m: string, q: string, u: string) => "@import " + q + this.abs(u, base) + q);
+      if (!(base || this.url) || !/url\(|@import/i.test(t)) return t;
+      return t.replace(/\/\*[^]*?(?:\*\/|$)|\\["'\\/]|(@import\s+|url\(\s*)?(?:"([^"\\\n\r\f]*(?:\\[^][^"\\\n\r\f]*){0,50000})"?|'([^'\\\n\r\f]*(?:\\[^][^'\\\n\r\f]*){0,50000})'?)|(url\(\s*)([^"')\s][^)\\]*(?:\\[^][^)\\]*){0,50000})/gi, (m: string, lead?: string, dq?: string, sq?: string, open?: string, bare?: string) => {
+        const raw = bare ?? dq ?? sq;
+        // quotes, brackets or spaces inside an unquoted address make it none, for the browser too, unless escaped
+        if (!raw || !(lead || open) || (open && /["'(\s]/.test(raw.trim().replace(/\\[^]/g, "")))) return m;
+        const u = raw.indexOf("\\") < 0 ? raw : raw.replace(/\\(?:([0-9a-f]{1,6})\s?|\n|([^]))/gi, (_: string, hex?: string, c?: string) => (hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : c || ""));
+        const at = this.abs(u, base);
+        if (at === u) return m;
+        const head = open || lead + (dq === undefined ? "'" : '"');
+        return head + at.replace(open ? /[\\"'()\s]/g : /[\\"'\n]/g, (x) => "\\" + x.charCodeAt(0).toString(16) + " ") + m.slice(head.length + raw.length);
+      });
     }
     /** An attribute's value as the frame gets it: addresses resolved, and the CSS of a style attribute. */
     value(k: string, v: string): string {
@@ -381,20 +398,26 @@ function watchClient(): void {
       }
     }
     make(d: Document, r: any[]): Node | null {
-      if (r[2] === 3) return d.createTextNode(String(r[3]));
-      let tag = String(r[3]).toLowerCase();
+      if (r[2] === 3) return d.createTextNode(this.txt(r[3]));
+      let tag = this.txt(r[3]).toLowerCase();
       if (!/^[a-z][a-z0-9-]*$/.test(tag)) return null;
       // a stylesheet the recording carries as text: played from that text, not loaded again from the app (a private
       // app, a deploy that removed it, a header that keeps it from other sites); its url()s against its own address
       const la = r[4] || {};
       if (tag === "link" && (typeof la[":css"] === "string" || typeof la[":cssref"] === "string")) {
-        if (typeof la[":css"] === "string" && typeof la[":csskey"] === "string") this.sheets.set(la[":csskey"], { css: la[":css"], base: String(la[":cssbase"] || "") });
-        const sheet = typeof la[":css"] === "string" ? { css: la[":css"], base: String(la[":cssbase"] || "") } : this.sheets.get(la[":cssref"]);
+        if (typeof la[":css"] === "string" && typeof la[":csskey"] === "string") this.sheets.set(la[":csskey"], { css: la[":css"], base: this.txt(la[":cssbase"]) });
+        const sheet: { css: string; base: string; at?: string; out?: string } | undefined = typeof la[":css"] === "string" ? { css: la[":css"], base: this.txt(la[":cssbase"]) } : this.sheets.get(la[":cssref"]);
         if (sheet) {
           const st = d.createElement("style");
-          st.setAttribute("data-gc-sheet", this.abs(String(la.href || "")));
+          st.setAttribute("data-gc-sheet", this.abs(this.txt(la.href)));
           if (typeof la.media === "string") st.setAttribute("media", la.media);
-          st.textContent = this.css(sheet.css, sheet.base || this.abs(String(la.href || "")));
+          const at = sheet.base || this.abs(this.txt(la.href));
+          if (sheet.out === undefined || sheet.at !== at) {
+            sheet.at = at;
+            sheet.out = this.css(sheet.css, at);
+          }
+          // 100 million characters: some hundred times what a big site has
+          if ((this.styled += sheet.out.length) <= 1e8) st.textContent = sheet.out;
           return st;
         }
       }
@@ -404,7 +427,7 @@ function watchClient(): void {
       for (const k in a) {
         if (k.charAt(0) === ":") continue;
         if (BAD_ATTR.test(k)) continue;
-        const v = String(a[k]);
+        const v = this.txt(a[k]);
         if (/^(href|src|action|formaction|xlink:href|poster|data)$/i.test(k) && BAD_URL.test(v)) continue;
         if (tag === "meta" && /^http-equiv$/i.test(k)) continue;
         if (tag === "link" && k === "rel" && !KEEP_LINK.test(v)) continue;
@@ -432,7 +455,7 @@ function watchClient(): void {
         if (":sel" in a) n.selectedIndex = a[":sel"];
         if (a[":rules"] && n.sheet) for (const rule of a[":rules"]) {
           try {
-            n.sheet.insertRule(this.css(String(rule)), n.sheet.cssRules.length);
+            n.sheet.insertRule(this.css(this.txt(rule)), n.sheet.cssRules.length);
           } catch (e) {
             /* a rule this browser does not take */
           }
@@ -470,6 +493,7 @@ function watchClient(): void {
         const d = this.doc;
         if (!d) return;
         this.nodes.clear();
+        this.styled = 0;
         this.url = meta && typeof meta.url === "string" && /^https?:\/\//.test(meta.url) ? meta.url : "";
         const root = this.build(d, recs, false) as Element | null;
         if (!root || root.nodeType !== 1) return;
@@ -516,12 +540,12 @@ function watchClient(): void {
             } else if (op[0] === "a") {
               const n = this.nodes.get(op[1]) as Element | undefined;
               if (!n || n.nodeType !== 1) continue;
-              const k = String(op[2]);
+              const k = this.txt(op[2]);
               if (op[3] === null) n.removeAttribute(k);
-              else if (!BAD_ATTR.test(k) && !(/^(href|src|action|formaction|xlink:href)$/i.test(k) && BAD_URL.test(String(op[3])))) n.setAttribute(k, this.value(k, String(op[3])));
+              else if (!BAD_ATTR.test(k) && !(/^(href|src|action|formaction|xlink:href)$/i.test(k) && BAD_URL.test(this.txt(op[3])))) n.setAttribute(k, this.value(k, this.txt(op[3])));
             } else if (op[0] === "t") {
               const n = this.nodes.get(op[1]);
-              if (n) n.nodeValue = n.parentNode && (n.parentNode as Element).localName === "style" ? this.css(String(op[2])) : String(op[2]);
+              if (n) n.nodeValue = n.parentNode && (n.parentNode as Element).localName === "style" ? this.css(this.txt(op[2])) : this.txt(op[2]);
             }
           } catch (e) {
             /* keep going */
@@ -535,7 +559,7 @@ function watchClient(): void {
         if (!n) return;
         if (typeof v === "boolean") n.checked = v;
         else if (typeof v === "number") n.selectedIndex = v;
-        else n.value = String(v);
+        else n.value = this.txt(v);
       });
     }
     scroll(id: number, x: number, y: number): void {
@@ -695,7 +719,7 @@ function watchClient(): void {
           this.mirror.input(e[2], e[3]);
           return typeof e[3] === "string" ? "Typed" : null;
         case "Ri":
-          this.mirror.rule(e[2], e[3], String(e[4]));
+          this.mirror.rule(e[2], e[3], this.mirror.txt(e[4]));
           return null;
         case "Rd":
           this.mirror.rule(e[2], e[3], null);
@@ -1913,6 +1937,21 @@ function watchClient(): void {
   function renderSetup(j: any): void {
     const runtime = j.runtime || "0.3.0";
     const box = mk("section", "blk first rc-setup");
+    // inside the Shopify app: its Settings have the switch, and there is no code to paste
+    if (/[?&]embed=shopify(&|$)/.test(location.search)) {
+      const sh = mk("div", "blk-h");
+      sh.appendChild(mk("h2", "", "No visits recorded yet"));
+      box.appendChild(sh);
+      box.appendChild(mk("p", "", "Recordings start once a shopper allows analytics in your store's cookie banner. Typed text is hidden. Visits from the EU, the UK, Switzerland and Quebec are never recorded, yours included."));
+      const go = mk("button", "btn sm", "Recording settings");
+      go.type = "button";
+      go.setAttribute("data-shop", "settings");
+      const row = mk("div", "acts");
+      row.appendChild(go);
+      box.appendChild(row);
+      body.appendChild(box);
+      return;
+    }
     const h = mk("div", "blk-h");
     h.appendChild(mk("h2", "", "No visits recorded yet"));
     h.appendChild(mk("span", "aside", "One line in your app"));

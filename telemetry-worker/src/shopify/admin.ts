@@ -1,5 +1,6 @@
-// GenClass for Shopify: the two things it asks a store's Admin API (GraphQL), with the store's offline token. The app
-// asks for no access scope: both work for every app on its own installation.
+// GenClass for Shopify: what it asks a store's Admin API (GraphQL) about the app itself, with the store's offline token.
+// Both work for every app on its own installation, without a scope; the store's products (read_products) are
+// products.ts's.
 //
 // - shopInfo: the store's name and primary domain (for the GenClass app's name and the store links) and the app's own
 //   installation id (the owner of the app metafield).

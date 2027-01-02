@@ -6,45 +6,49 @@
 // the store's GenClass app (an ordinary app with a private dashboard link, no account) and writes the app metafield
 // the theme embed reads -> "Turn on" opens the theme editor with the embed switched on -> the first visit arrives.
 //
-// Routes (all under genclass.dev/shopify*, plus two account routes for "Add to my GenClass account"):
+// Routes (all under genclass.dev/shopify*):
 //   GET  /shopify, /shopify/live, /shopify/dashboard, /shopify/settings, /shopify/plan
 //                                                           the embedded pages (a session token in the query)
 //   GET  /shopify/bounce                                    App Bridge's page that comes back with a session token
-//   GET  /shopify/api/state      PUT /shopify/api/settings  POST /shopify/api/connect   POST /shopify/api/security
+//   GET  /shopify/api/state      PUT /shopify/api/settings  POST /shopify/api/security
+//   GET  /shopify/api/products   the store's products from Shopify, with what shoppers met on each (src/shopify/products.ts)
 //   GET|POST /shopify/api/cluks  GET /shopify/api/cluks/insights (Cluks for the store, src/shopify/cluks.ts)
 //   GET|POST /shopify/api/plan   the store's plan, charged through Shopify Billing (src/shopify/billing.ts); 404 unless SHOPIFY_PLANS = "on"
 //   POST /shopify/api/offer      accept the store's own offer (Shopify's approval page) or cancel its Custom plan
 //                                                           (Authorization: Bearer <session token>)
 //   POST /shopify/webhooks       app/uninstalled, app_subscriptions/update and the three compliance topics (HMAC)
-//   GET  /account/shopify/<code>  POST /api/account/shopify/<code>   on genclass.dev itself, with the account cookie
 //
 // Invariants:
 // - The store is always the session token's `dest` (or the webhook's signed body and header), never the query alone.
 // - The store's dashboard is GenClass's own private-link dashboard, framed in the admin only for the store that owns
 //   it (shopifyFrame: frame-ancestors names that store and admin.shopify.com; nothing else changes on it).
+// - Nothing in the app leads to GenClass's own site, accounts or plans, where paying goes through Stripe: an App Store
+//   app charges only through Shopify Billing (App Store requirements 1.2.1 and 1.2.2; Shopify's review of 2026-12-21).
+//   The framed dashboard is GenClass's own page, so shopifyFrame takes those links out of it. The app once offered to
+//   add the store to a GenClass account; that was the way there, and it is gone. A store whose app joined an account
+//   before then keeps both.
 // - Uninstalling drops the Admin API token at once; the app and its data stay for a reinstall until shop/redact,
 //   which deletes them when no GenClass account holds the app (an app added to an account is the account's).
 // - Nothing here changes what the runtime does on a page: it writes the settings the store chose to the metafield.
 import type { Env, HandleOptions } from "../collector.js";
-import { accountContext, authConfig, authenticate, fail, overAppLimit } from "../auth.js";
-import { createProject, forgetToken, newProjectId, PROJECT_COLUMNS, projectBySecret, randomBase62, sanitizeName, sha256Hex, type D1Like, type Project } from "../dashboard.js";
+import { authConfig } from "../auth.js";
+import { createProject, forgetToken, PROJECT_COLUMNS, projectBySecret, randomBase62, sanitizeName, type D1Like, type Project } from "../dashboard.js";
 import { forgetExports } from "../export.js";
 import { esc } from "../escape.js";
 import { securityHeaders } from "../pages.js";
 import { unlinkProject } from "../github/store.js";
 import { overBudget } from "../billing.js";
 import { json, readCapped } from "../http.js";
-import { appsCovered, accountPlan } from "../plans.js";
 import { routeCyber } from "../cyber.js";
 import { forgetRecordings } from "../watch.js";
 import { forgetMilestones } from "../milestones.js";
 import { adminGql, setRuntimeConfig, shopInfo, type Gql } from "./admin.js";
 import { billingJson, cancelPlan, clearPlan, customPlan, devStore, FREE_BILLING, planList, plansOn, readOffer, startPlan, storeDeal, STORE_PLANS, storedPlan, storePlanById, syncStorePlan, testShop, trialLeft, type Interval, type StoreBilling } from "./billing.js";
 import { routeStoreCluks } from "./cluks.js";
-import { appPage, bouncePage, connectPage, errorPage, landingPage, tokenPage, type AppView } from "./pages.js";
+import { appPage, bouncePage, errorPage, landingPage, tokenPage, type AppView } from "./pages.js";
+import { readsProducts, storeProducts } from "./products.js";
 import { cleanShop, exchangeToken, refreshAccess, seal, shopifyApp, storeHandle, unseal, verifySessionToken, verifyWebhook, type AccessGrant, type Fetch, type ShopifyApp } from "./session.js";
 import {
-  clearConnect,
   DEFAULT_SETTINGS,
   forgetShop,
   getShop,
@@ -59,20 +63,15 @@ import {
   CONFIG_PIN,
   saveDetails,
   saveSettings,
-  setConnectCode,
-  shopByConnect,
   shopByToken,
   type Settings,
   type ShopRow,
 } from "./store.js";
 
-const CONNECT_MS = 15 * 60_000;
 const WEBHOOK_MAX = 256 * 1024;
-const CODE_RE = /^[A-Za-z0-9]{24}$/;
 
-/** Whether `path` is one of this module's routes (collector.ts asks before the account routes, which share prefixes). */
-export const shopifyPath = (path: string): boolean =>
-  path === "/shopify" || path.startsWith("/shopify/") || /^\/account\/shopify\/[^/]+$/.test(path) || /^\/api\/account\/shopify\/[^/]+$/.test(path);
+/** Whether `path` is one of this module's routes. */
+export const shopifyPath = (path: string): boolean => path === "/shopify" || path.startsWith("/shopify/");
 
 function nonceOf(): string {
   return randomBase62(22);
@@ -165,15 +164,16 @@ async function pushConfig(env: Env, db: D1Like, s: Store, now: Date, force = fal
 /**
  * The store behind a checked session token, made on its first open: the Admin API token (token exchange), the
  * store's GenClass app and its row, and the embed's configuration. A string is what went wrong, for the page.
+ * A store whose token was given before the app read products gets a new one, with what it has approved since.
  */
 async function ensureStore(env: Env, db: D1Like, app: ShopifyApp, shop: string, idToken: string, f: Fetch, now: Date): Promise<Store | string> {
   let row = await getShop(db, shop);
-  let access = row ? await accessFor(env, db, app, row, f, now) : null;
+  let access = row && readsProducts(row.scopes) ? await accessFor(env, db, app, row, f, now) : null;
   let grant: AccessGrant | null = null;
   if (!access) {
     grant = await exchangeToken(shop, idToken, app, f, now);
-    if (!grant) return "Shopify did not let GenClass into this store just now. Reload the page; if it keeps happening, reinstall the app.";
-    access = grant.access;
+    access = grant ? grant.access : row ? await accessFor(env, db, app, row, f, now) : null;
+    if (!access) return "Shopify did not let GenClass into this store just now. Reload the page; if it keeps happening, reinstall the app.";
   }
   const gql = adminGql(shop, access, f);
   try {
@@ -251,7 +251,6 @@ function viewOf(s: Store, env: Env, app: ShopifyApp, kind: AppView["kind"], idTo
     lastEvent: s.project?.last_event ?? null,
     settings: s.settings,
     activateUrl: activateUrl(s.row.shop, app),
-    accountUrl: s.project?.account_id && s.project.id ? `${origin}/account/apps/${s.project.id}` : null,
     plans: plansOn(env),
     origin,
     idToken,
@@ -401,7 +400,7 @@ export async function routeShopify(request: Request, url: URL, path: string, env
   // the runtime's files for storefronts: needed by every store, whatever this collector's Shopify settings
   if (path.startsWith("/shopify/cdn/") && (!app || !db)) return m === "GET" || m === "HEAD" ? shopifyCdn(request, path, f) : json(405, { ok: false, error: "method not allowed" });
   if (!app || !db) {
-    if (path.startsWith("/shopify/api/") || path === "/shopify/webhooks" || path.startsWith("/api/")) return json(503, { ok: false, error: "GenClass for Shopify is not set up on this server" });
+    if (path.startsWith("/shopify/api/") || path === "/shopify/webhooks") return json(503, { ok: false, error: "GenClass for Shopify is not set up on this server" });
     const nonce = nonceOf();
     return topPage(503, landingPage(nonce, { installUrl: null, ready: false }), nonce);
   }
@@ -445,7 +444,6 @@ export async function routeShopify(request: Request, url: URL, path: string, env
         lastEvent: s.project?.last_event ?? null,
         name: s.row.name || storeHandle(s.row.shop),
         domain: s.row.domain || s.row.shop,
-        account: s.project?.account_id && s.project.id ? `${authConfig(env).origin}/account/apps/${s.project.id}` : null,
         linked: !!s.secret,
       });
     }
@@ -466,13 +464,10 @@ export async function routeShopify(request: Request, url: URL, path: string, env
       const pushed = await pushConfig(env, db, s, now, true).catch(() => false);
       return json(200, { ok: true, settings: next, pushed });
     }
-    if (path === "/shopify/api/connect") {
-      if (m !== "POST") return json(405, { ok: false, error: "method not allowed" });
-      const origin = authConfig(env).origin;
-      if (s.project?.account_id && s.project.id) return json(200, { ok: true, connected: true, url: `${origin}/account/apps/${s.project.id}` });
-      const code = randomBase62(24);
-      await setConnectCode(db, s.row.shop, await sha256Hex(code), new Date(now.getTime() + CONNECT_MS).toISOString(), now);
-      return json(200, { ok: true, connected: false, url: `${origin}/account/shopify/${code}` });
+    if (path === "/shopify/api/products") {
+      if (m !== "GET") return json(405, { ok: false, error: "method not allowed" });
+      const r = s.gql ? await storeProducts(s.gql, db, s.project?.token ?? null, now) : null;
+      return r ? json(200, { ok: true, ...r }, { "cache-control": "no-store" }) : json(502, { ok: false, error: "Shopify did not answer. Try again in a moment." });
     }
     if (path === "/shopify/api/offer") {
       if (m !== "POST") return json(405, { ok: false, error: "method not allowed" });
@@ -501,16 +496,6 @@ export async function routeShopify(request: Request, url: URL, path: string, env
     return json(404, { ok: false, error: "not found" });
   }
 
-  const connectApi = /^\/api\/account\/shopify\/([^/]+)$/.exec(path);
-  if (connectApi) {
-    if (m !== "POST") return json(405, { ok: false, error: "method not allowed" });
-    return connectPost(request, url, env, opts, db, connectApi[1]!, now);
-  }
-  const connectGet = /^\/account\/shopify\/([^/]+)$/.exec(path);
-  if (connectGet) {
-    if (m !== "GET" && m !== "HEAD") return null;
-    return connectView(request, url, env, opts, db, connectGet[1]!, now);
-  }
   return null;
 }
 
@@ -522,7 +507,7 @@ export async function routeShopify(request: Request, url: URL, path: string, env
  * store whose version is not served. So a version is added here when SHOPIFY_RUNTIME moves on, and not taken out while a
  * store's `pushed` (shopify_shops) still names it.
  */
-export const EARLIER_RUNTIMES: readonly string[] = ["0.3.0", "0.3.3", "0.3.4"];
+export const EARLIER_RUNTIMES: readonly string[] = ["0.3.0", "0.3.3", "0.3.4", "0.3.5"];
 
 /** The packages and versions the mirror serves, and nothing else: what runtimeConfig names, or named before. */
 const MIRRORED: readonly string[] = [
@@ -639,80 +624,99 @@ async function redactShop(env: Env, db: D1Like, shop: string): Promise<void> {
   await forgetShop(db, shop);
 }
 
-// --------------------------------------------------------------------------------------------- add to an account
-
-async function connectRow(db: D1Like, code: string, now: Date): Promise<ShopRow | null> {
-  if (!CODE_RE.test(code)) return null;
-  const row = await shopByConnect(db, await sha256Hex(code));
-  if (!row || !row.connect_expires || Date.parse(row.connect_expires) <= now.getTime() || row.uninstalled) return null;
-  return row;
-}
-
-/** GET /account/shopify/<code>: on genclass.dev, signed in or not. */
-async function connectView(request: Request, url: URL, env: Env, opts: HandleOptions, db: D1Like, code: string, now: Date): Promise<Response> {
-  const nonce = nonceOf();
-  const row = await connectRow(db, code, now);
-  const c = accountContext(request, url, env, opts);
-  const a = c ? await authenticate(c) : null;
-  const here = `/account/shopify/${CODE_RE.test(code) ? code : ""}`;
-  if (!row) return topPage(404, connectPage(nonce, { state: "expired", here, store: "" }), nonce);
-  const store = row.name || storeHandle(row.shop);
-  if (!a) return topPage(200, connectPage(nonce, { state: "signed-out", here, store }), nonce);
-  const p = await projectOf(db, row.token);
-  if (p?.account_id && p.account_id !== a.account.id) return topPage(200, connectPage(nonce, { state: "other", here, store }), nonce);
-  if (p?.account_id && p.id) return new Response(null, { status: 303, headers: { location: `/account/apps/${p.id}`, "cache-control": "no-store" } });
-  return topPage(200, connectPage(nonce, { state: "ready", here, store, email: a.account.email ?? null }), nonce);
-}
-
-/** POST /api/account/shopify/<code>: the store's app joins the signed-in account (it keeps its key, data and link). */
-async function connectPost(request: Request, url: URL, env: Env, opts: HandleOptions, db: D1Like, code: string, now: Date): Promise<Response> {
-  const c = accountContext(request, url, env, opts);
-  if (!c) return fail(503, "accounts unavailable");
-  const a = await authenticate(c);
-  if (!a) return fail(401, "not signed in");
-  if (a.via === "cookie" && request.headers.get("origin") !== c.cfg.origin) return fail(403, "cross-site request refused");
-  const row = await connectRow(db, code, now);
-  if (!row) return fail(404, "this link has expired: open GenClass in your Shopify admin and press Add to my GenClass account again");
-  const p = await projectOf(db, row.token);
-  if (!p) return fail(404, "this store's GenClass app is gone");
-  if (p.account_id && p.account_id !== a.account.id) return fail(409, "this store's app already belongs to another GenClass account");
-  if (!p.account_id) {
-    const over = await overAppLimit(c, a.account.id);
-    if (over) return over;
-    // the store's dashboard must keep working: an app past the apps the plan covers would be locked, so it is not added
-    const cap = await appsCovered(db, a.account.id, env, now);
-    if (cap !== null) {
-      const n = Number((await db.prepare("SELECT COUNT(*) AS n FROM projects WHERE account_id = ?").bind(a.account.id).first<{ n: number }>())?.n ?? 0);
-      if (n >= cap) {
-        const plan = await accountPlan(db, a.account.id, env, now);
-        return json(409, { ok: false, error: `Your ${plan.name} plan covers ${cap} app${cap === 1 ? "" : "s"}, and this account has ${n}. Choose a plan with room for this store, then add it.`, upgrade_url: `${c.cfg.origin}/account/billing` });
-      }
-    }
-    await db
-      .prepare("UPDATE projects SET account_id = ?, id = COALESCE(id, ?) WHERE token = ? AND account_id IS NULL")
-      .bind(a.account.id, newProjectId(), p.token)
-      .run();
-  }
-  await clearConnect(db, row.shop);
-  const owned = await db.prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE token = ? AND account_id = ?`).bind(p.token, a.account.id).first<Project>();
-  if (!owned?.id) return fail(409, "this store's app already belongs to another GenClass account");
-  return json(200, { ok: true, id: owned.id, url: `/account/apps/${owned.id}` });
-}
-
 // --------------------------------------------------------------------------------------------- the framed dashboard
 
-/** The script added to a framed dashboard: anything that leaves the dashboard opens in a new tab, not in the frame. */
-const FRAMED_JS =
-  `document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;if(!a||a.target)return;` +
-  `var h=a.getAttribute("href")||"";if(h.charAt(0)==="#")return;try{var u=new URL(a.href,location.href);` +
-  `if(u.origin===location.origin&&u.pathname===location.pathname)return}catch(x){return}a.target="_blank";a.rel="noopener"},true);`;
 /**
- * What a store has no use for inside Shopify: the install commands (the theme embed is the install), and the
- * dashboard's own Sign in (the app's Home adds the store to an account).
+ * GenClass's own site, wherever the dashboard links to it: the site, accounts, signing in, the sample, and where its
+ * code and community are. Its pages sell GenClass's plans through Stripe, so inside Shopify none of them is reachable
+ * (App Store requirement 1.2.1): FRAMED_CSS hides the links and FRAMED_JS refuses a click on one.
  */
-// Inside Shopify, paying goes through Shopify Billing only (App Store rule 1.2): no link to GenClass's own plans.
-// The plan-limit banner's sentence names a GenClass plan's price (pages.ts limitLock): only its heading shows.
-const FRAMED_CSS = `#getc,.uh:has(+#getc),a[href*="/account/billing"],#prolockmsg,.sb-in{display:none!important}`;
+export const OUTSIDE: readonly string[] = [
+  'a[href^="https://genclass.dev"]',
+  'a[href*="/account/billing"]',
+  'a[href^="/account"]',
+  'a[href^="/login"]',
+  'a[href^="/signup"]',
+  'a[href^="/start"]',
+  'a[href^="/dashboard/sample"]',
+  'a[href^="https://discord.gg"]',
+  'a[href^="https://github.com/genclass-dev"]',
+];
+/**
+ * The script added to a framed dashboard: a link to GenClass's own site does nothing (this app's own dashboard and its
+ * exports are not that), and anything else that leaves the dashboard opens in a new tab, not in the frame. What would
+ * open the dashboard's install commands goes where a store does it: the theme editor with the embed on
+ * (data-shop="activate", and any of them before the first visit), else the app's Settings.
+ */
+const FRAMED_JS =
+  `document.addEventListener("click",function(e){var c=e.target&&e.target.closest?e.target.closest('[data-shop],[data-open="m-connect"],#lw-setup'):null;` +
+  `if(c){e.preventDefault();e.stopImmediatePropagation();var k=c.getAttribute("data-shop");try{if(parent!==window){` +
+  `if(k==="activate"||(!k&&!parent.CFG.firstEvent))parent.open(parent.CFG.activateUrl,"_top");else parent.gcGo("/shopify/settings"+parent.CFG.query)}}catch(x){}return}` +
+  `var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;if(!a)return;` +
+  `var h=a.getAttribute("href")||"";if(h.charAt(0)==="#")return;var u;try{u=new URL(a.href,location.href)}catch(x){return}` +
+  `var own=u.origin===location.origin||/(^|\\.)genclass\\.(dev|ai)$/.test(u.hostname),here=u.pathname===location.pathname||u.pathname.indexOf("/api/projects/")===0;` +
+  `if((own&&!here)||u.hostname==="discord.gg"||/^https:\\/\\/github\\.com\\/genclass-dev/i.test(u.href)){e.preventDefault();e.stopImmediatePropagation();return}` +
+  `if(a.target||(own&&u.pathname===location.pathname))return;a.target="_blank";a.rel="noopener"},true);`;
+/**
+ * A store owner sees a Shopify app, never the tools GenClass has for people who write code (the owner, 2026-12-30):
+ * prompts for a coding agent (data-agent), MCP, Closed loop, API keys, install commands, and the tour, which walks
+ * through them. The theme embed is the install and Cluks says every fix the way Shopify's admin does it.
+ */
+export const CODE_ONLY: readonly string[] = [
+  "[data-agent]",
+  "[data-tour-start]",
+  ".ov-meta>#status+span",
+  ...["mcp", "loop", "keys", "connect"].flatMap((id) => [`a[href="#${id}"]`, `#${id}`]),
+  "#getc",
+  "#hconnect",
+  "#m-connect",
+  ".hm-fixbar",
+];
+/**
+ * What a store has no use for inside Shopify: CODE_ONLY, the lock on the private link (it would lock the store out of
+ * its own dashboard here), the link's plan badge, the dashboard's own Sign in and "Add to an account", every link in
+ * OUTSIDE, and the banners that name GenClass's own plans (what a plan leaves out: pages.ts #prolock and #ixlock,
+ * watch-ui.ts .lw-lock and its note).
+ */
+const FRAMED_CSS =
+  `${CODE_ONLY.join(",")},.sb-in,.sb-ws,#hprotect,.sb-help hr,#prolock,#ixlock,.lw-lock,${OUTSIDE.join(",")}{display:none!important}` +
+  // apart: a browser without :has() drops the whole rule
+  `.uh:has(+#getc),li:has(>a[href="#mcp"]),li:has(>a[href="#loop"]),li:has(>a[href="#keys"]),.rc-note:not(.warn):has(a[href*="/account/billing"]),.keyrow:has(a[href^="/login"]){display:none!important}`;
+
+/**
+ * The dashboard of a store with no visit yet, and its Visitors view before the first count: the Shopify setup in place
+ * of the general one (src/connect-ways.ts: a coding agent, a terminal, a script tag), in the same card. The dashboard's
+ * script shows and hides both boxes by their ids and writes into #wz-wt and #ixold.
+ */
+export function shopSetup(html: string, domain: string): string {
+  const at = html.indexOf('<section id="nodata"'), end = html.indexOf('<div id="content"');
+  if (at >= 0 && end > at) {
+    const open = /^<section id="nodata"[^>]*>/.exec(html.slice(at, end))?.[0] ?? '<section id="nodata">';
+    const rail = ["Install GenClass", "Turn it on", "See your first visit"]
+      .map((t, i) => `<li class="${["done", "now", "todo"][i]}"${i === 1 ? ' aria-current="step"' : ""}><span class="wz-n" aria-hidden="true">${i ? i + 1 : "\u2714"}</span><span>${t}</span></li>`)
+      .join("");
+    html =
+      html.slice(0, at) +
+      `${open}<ol class="wz-rail gl pill" aria-label="Setup">${rail}</ol>
+<section class="wz gl" aria-labelledby="wz-h"><h2 id="wz-h">Turn on GenClass in your theme</h2>
+<div class="wz-panel"><p>One click opens your theme editor with GenClass switched on. Press Save there, then open your store once.</p>
+<p class="shop-go"><button class="wz-go gl-btn" type="button" data-shop="activate">Turn on GenClass</button><a href="https://${esc(domain)}/" target="_blank" rel="noopener">Open your store</a></p></div></section>
+<section class="wz wz-wait gl" id="wz-wait" aria-labelledby="wz-wh"><span class="wz-spin" aria-hidden="true"></span><div><h2 id="wz-wh">Waiting for the first visit</h2><p id="wz-wt" role="status">This page fills in by itself once your store is opened.</p><p>Not working? Email <a href="mailto:support@genclass.dev">support@genclass.dev</a>.</p></div></section>
+</section>
+` +
+      html.slice(end);
+  }
+  return html
+    .replace("Add GenClass and this page fills in by itself. It takes about a minute.", "Turn on GenClass and this page fills in by itself. It takes about a minute.")
+    .replace(
+      /(<div id="ixsetup" class="hidden">)[\s\S]*?<p class="fine" id="ixver">[\s\S]*?<\/p><\/div>/,
+      `$1<p>No visitors counted yet. Counting starts once a shopper allows analytics in your store's cookie banner.</p><p class="mt-l"><button class="btn" type="button" data-shop="settings">Visitor settings</button></p><span id="ixold" hidden></span></div>`,
+    );
+}
+/** The setup card's own row of buttons. */
+const SHOP_CSS = `.shop-go{display:flex;flex-wrap:wrap;align-items:center;gap:18px;margin-top:16px}.shop-go a{color:inherit}`;
+/** The framed dashboard's own links that stay: the logo is the overview, and Help writes to GenClass. */
+const framedLinks = (html: string): string => html.replaceAll('href="https://genclass.dev/"', 'href="#top"').replaceAll('href="https://genclass.dev/help"', 'href="mailto:support@genclass.dev"');
 /** The Live view's frame (focus=watch): only the watch views, filling the frame, without the dashboard's rail and bar. */
 const FOCUS_CSS =
   `.sb-rail,.sb-top,.sb-pm,.skip,.sb-burger{display:none!important}.sb-shell,.sb-col,.sb-body{display:block!important;min-height:0!important}` +
@@ -721,7 +725,7 @@ const FOCUS_CSS =
 
 /**
  * /dashboard/<secret>?embed=shopify for the store that owns the app: framable by that store's admin (and GenClass's
- * own /shopify/dashboard, which frames it), with links that leave it opening in a new tab. /dashboard-frame (the empty
+ * own /shopify/dashboard, which frames it), without its links to GenClass's own site (OUTSIDE). /dashboard-frame (the empty
  * document recordings are rebuilt in) may then sit under the admin too. Any other response is returned as it is.
  */
 export async function shopifyFrame(request: Request, env: Env, res: Response): Promise<Response> {
@@ -748,9 +752,9 @@ export async function shopifyFrame(request: Request, env: Env, res: Response): P
     h.delete("x-frame-options");
     h.set("content-security-policy", csp.replace(/frame-ancestors 'none'/, `frame-ancestors 'self' https://${row.shop} https://admin.shopify.com`));
     // the app's Home is the store's welcome: the dashboard's tour waits for Help instead of opening over it
-    const html = (await res.text()).replace(/ data-tour-auto="[^"]*"/, "");
+    const html = framedLinks(shopSetup((await res.text()).replace(/ data-tour-auto="[^"]*"/, ""), row.domain ?? row.shop));
     const focus = url.searchParams.get("focus") === "watch" ? FOCUS_CSS : "";
-    const add = `<style nonce="${nonce}">${FRAMED_CSS}${focus}</style><script nonce="${nonce}">${FRAMED_JS}</script>`;
+    const add = `<style nonce="${nonce}">${FRAMED_CSS}${SHOP_CSS}${focus}</style><script nonce="${nonce}">${FRAMED_JS}</script>`;
     const out = html.includes("</body>") ? html.replace("</body>", `${add}</body>`) : html + add;
     return new Response(out, { status: res.status, headers: h });
   } catch {
