@@ -663,7 +663,8 @@ const FRAMED_JS =
 /**
  * A store owner sees a Shopify app, never the tools GenClass has for people who write code (the owner, 2026-12-30):
  * prompts for a coding agent (data-agent), MCP, Closed loop, API keys, install commands, and the tour, which walks
- * through them. The theme embed is the install and Cluks says every fix the way Shopify's admin does it.
+ * through them. The theme embed is the install and Cluks says every fix the way Shopify's admin does it. The
+ * platform's views (.pf-view, src/platform/ui.ts: traces, logs, source maps, Sentry) are for developers too.
  */
 export const CODE_ONLY: readonly string[] = [
   "[data-agent]",
@@ -674,6 +675,7 @@ export const CODE_ONLY: readonly string[] = [
   "#hconnect",
   "#m-connect",
   ".hm-fixbar",
+  ".pf-view",
 ];
 /**
  * What a store has no use for inside Shopify: CODE_ONLY, the lock on the private link (it would lock the store out of
