@@ -1850,7 +1850,8 @@ what they always did; the order, the grouping and the evidence changed.
   to a visitor. `test/impact.test.ts` fails when a kind in `KINDS` or `CHECK_KINDS` has none.
 - **Urgent** (`src/impact.ts` `urgent`, one rule for the email's critical items, the dashboard and the command): a
   request sent twice, clashing or failing on a page that takes money; one that failed 3 times or more; a blank page; a
-  page that stopped taking clicks, 3 times or more. Within "breaks" these come right after what Cluks saw stop someone,
+  page that stopped taking clicks, 3 times or more. The email leaves out pages on localhost; the dashboard and the
+  command do not. Within "breaks" these come right after what Cluks saw stop someone,
   and To fix moves above the numbers. The status keeps its own rule (the share of page loads).
 - **Evidence** (`src/evidence.ts`, no model): from the stories of the period's recordings (at most 400), each
   JavaScript error, finding, rage click and dead click with the visits that met it, out of those recorded; whether
@@ -2061,7 +2062,11 @@ text), `src/report-sweep.ts` is the hourly run, `src/report-routes.ts` the pages
   conflict, broken state), a failing endpoint, visible checks (invisible text, controls out of reach, covered
   dialogs, stalled requests, broken images, template text), rage clicks, setup items, and a JavaScript error in
   recordings that two visits met or after which one left or tried again; P2 the rest. No model adds an item or makes
-  one critical; a problem Cluks saw stop a visitor in a recording is at least P1.
+  one critical; a problem Cluks saw stop a visitor in a recording is at least P1. No P0 rule counts a page on
+  localhost (`localhost`, `*.localhost`, `127.*`, `[::1]`): an app with telemetry turned on there sends its developer's own
+  visits, and those must not send an alert (a customer got one, 2026-12-30). Their problems stay in the report as P1 or
+  P2 and on the dashboard. The collector counts them a second time under `local_*` (`src/dashboard.ts`) for this. Private
+  networks and `.local` names count as the live site: a company's app can be there.
 - **Order and the cosmetic line** (`test/report-useful.test.ts`): inside a priority, what Cluks saw stop a visitor,
   then what breaks, then what slows. An item from recordings says what visitors met, how many left, and opens the
   recording there. Cosmetic checks share one line with their names and counts and are in no count of the subject or

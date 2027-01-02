@@ -92,7 +92,7 @@ export const KEY_LIMITS: ReadonlyMap<string, KeyLimit> = new Map([
   ...named(
     WORD_KEYS,
     "runtime model_version mode model_kind model_state backend trigger diagnosis detect_diagnosis possible_diagnosis detect_trigger decision_mode " +
-      "acted_action intervention action_outcome model_error_events fail_open model_errors action_limits check_kind error_type",
+      "acted_action intervention action_outcome model_error_events fail_open model_errors action_limits check_kind error_type local_detect_diagnosis local_check_kind",
   ),
   // one per deployment address: a host that gives every preview its own name makes a few dozen a day
   ...named(HOST_KEYS, "host ix_utm_source ix_utm_medium ix_utm_campaign"),

@@ -48,7 +48,7 @@ import type { Env } from "./collector.js";
 import { appDigest } from "./ask.js";
 import { recordedFor } from "./cluks-insights.js";
 import type { Recorded } from "./cluks-problems.js";
-import { dayKey, PROJECT_COLUMNS, stats, stripAnalytics, stripProblems, type D1Like, type Project, type Range, type Stats } from "./dashboard.js";
+import { dayKey, PROJECT_COLUMNS, stats, stripAnalytics, stripProblems, LOCAL, type D1Like, type Project, type Range, type Stats } from "./dashboard.js";
 import { impactOf, impactRank, onMoneyPage, RAGE_FEW, URGENT, urgent, type Impact } from "./impact.js";
 import { backgroundShare, fitting, type ModelCaller } from "./model-budget.js";
 import { NAMES_ARE_DATA, pageName, quotedText, shortPage, UNKNOWN_KIND } from "./names.mjs";
@@ -357,6 +357,13 @@ function pagesOf(s: Stats, metric: string, kind: string): string[] {
     .map((x) => pageName(x.b));
   return [...all.filter(isPath), ...all.filter((p) => !isPath(p))].slice(0, 3);
 }
+/**
+ * How many of a counter's `count` came from anywhere but localhost (src/dashboard.ts LOCAL). Somebody working on the app
+ * at their own computer makes nothing urgent: every P0 rule below counts these only.
+ */
+const live = (s: Stats, metric: string, key: string, count: number): number => Math.max(0, count - (s.breakdowns[`${LOCAL}${metric}`]?.find((x) => x.key === key)?.count ?? 0));
+/** The stats without the pages whose problems (detect_issue) were all seen on localhost. */
+const liveIssues = (s: Stats): Stats => ({ ...s, breakdowns: { ...s.breakdowns, detect_issue: (s.breakdowns.detect_issue ?? []).filter((x) => live(s, "detect_issue", x.key, x.count) > 0) } });
 /** Those pages as an item shows them, each once. */
 const shown = (pages: string[]): string[] => [...new Set(pages.map(cleanPage))];
 /** " on /cart": the first page, when it is one. */
@@ -515,15 +522,17 @@ export function appItems(app: AppReport, s: Stats, series24: Stats | null, origi
 
   const seen = app.recorded?.problems ?? [];
   const isReal = (r: Recorded | undefined): boolean => r?.checked?.verdict === "real";
+  const outside = liveIssues(s);
   // ----- problems by kind
   for (const k of app.kinds) {
     if (ACTIVITY_KINDS.has(k.kind)) continue;
     const mine = seen.filter((r) => r.kind === k.kind);
     const rec = mine.find(isReal) ?? mine[0];
-    const seenOn = pagesOf(s, "detect_issue", k.kind);
+    const real = live(s, "detect_diagnosis", k.kind, k.count);
+    const seenOn = pagesOf(real > 0 ? outside : s, "detect_issue", k.kind);
     const pages = shown(seenOn);
     const money = onMoneyPage(k.kind, seenOn);
-    const p: Priority = urgent({ key: k.kind, count: k.count, check: false }, seenOn) ? 0 : BUG_KINDS.has(k.kind) || k.kind === "failing" || isReal(rec) ? 1 : 2;
+    const p: Priority = real > 0 && urgent({ key: k.kind, count: real, check: false }, seenOn) ? 0 : BUG_KINDS.has(k.kind) || k.kind === "failing" || isReal(rec) ? 1 : 2;
     const what = known(KINDS, k.kind)?.what ?? "";
     add({
       p,
@@ -569,7 +578,8 @@ export function appItems(app: AppReport, s: Stats, series24: Stats | null, origi
   // ----- measured checks
   for (const c of app.checks) {
     const pages = shown(pagesOf(s, "check_issue", c.kind));
-    const p: Priority = urgent({ key: c.kind, count: c.count, check: true }, []) ? 0 : VISIBLE_CHECKS.has(c.kind) ? 1 : 2;
+    const real = live(s, "check_kind", c.kind, c.count);
+    const p: Priority = real > 0 && urgent({ key: c.kind, count: real, check: true }, []) ? 0 : VISIBLE_CHECKS.has(c.kind) ? 1 : 2;
     add({
       p,
       rule: `check:${c.kind}`,
@@ -589,8 +599,8 @@ export function appItems(app: AppReport, s: Stats, series24: Stats | null, origi
   // ----- the P0 rules on the hours
   const h = (series24 ?? (s.range === "24h" ? s : null))?.series ?? [];
   if (h.length >= 24) {
-    const loads = h.map((b) => b.sessions);
-    const problems = h.map((b) => b.detections + b.checks);
+    const loads = h.map((b) => b.sessions - (b.local_sessions ?? 0));
+    const problems = h.map((b) => b.detections + b.checks - (b.local_detections ?? 0) - (b.local_checks ?? 0));
     const before = sum(loads.slice(0, 18));
     // steady means spread over the day, not one burst (someone testing for an hour): loads in most of those 18 hours
     const steady = loads.slice(0, 18).filter((x) => x > 0).length >= SILENT_STEADY_HOURS;

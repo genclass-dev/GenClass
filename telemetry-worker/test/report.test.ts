@@ -127,6 +127,15 @@ describe("reports: the priority rules", () => {
     expect(rules(fakeStats({ hours: burst }))).not.toContain("0 silent");
   });
 
+  it("neither rule on the hours counts pages on localhost: a developer's day that ends is no outage, their bugs no jump", () => {
+    const day = (local: boolean) => fakeStats({ series: Array.from({ length: 24 }, (_, i) => ({ ...fakeStats().series[0]!, bucket: String(i), sessions: i < 18 ? 3 : 0, ...(local && i < 18 ? { local_sessions: 3 } : {}) })) });
+    expect(rules(day(false))).toContain("0 silent");
+    expect(rules(day(true))).not.toContain("0 silent");
+    const jump = (local: boolean) => fakeStats({ series: Array.from({ length: 24 }, (_, i) => ({ ...fakeStats().series[0]!, bucket: String(i), sessions: 2, detections: i === 23 ? 12 : 0, checks: i === 23 ? 8 : 0, ...(local && i === 23 ? { local_detections: 12, local_checks: 8 } : {}) })) });
+    expect(rules(jump(false))).toContain("0 spike");
+    expect(rules(jump(true))).not.toContain("0 spike");
+  });
+
   it("problems that jumped within the hour are critical; a steady level is not", () => {
     const spike = [...Array.from({ length: 22 }, () => ({ detections: 1 })), { detections: 12 }, { detections: 8 }];
     expect(rules(fakeStats({ hours: spike }))).toContain("0 spike");
@@ -608,6 +617,68 @@ describe("reports: the hourly run", () => {
     expect(accountRow(sql, account.id).report_next).toBe("2026-10-14T13:00:00.000Z");
     await reportSweep(env, new Date("2026-10-13T16:07:00Z"), noModel);
     expect(box.sent).toHaveLength(1);
+  });
+
+  // the owner, 2026-12-30: one blank page on a developer's own computer had sent a customer a P0
+  describe("pages on localhost never send an alert", () => {
+    const on = (host: string, route = "/"): Record<string, unknown> => ({ ...page(route), host });
+    /** A page load's summary, as the runtime sends it: later than its session event, in a batch of its own. */
+    const blank = (seq = 1): Record<string, unknown> => ({ t: "summary", seq, at: 9000, reason: "hidden", counts: { detections: 0, checks: { "page-blank": 1 }, checksByRoute: { "/plan": { "page-blank": 1 } } } });
+    const failing = ["1", "2", "3"].flatMap(() => detection("failing", "/api/items"));
+
+    async function alerts(batches: [sid: string, events: Record<string, unknown>[]][]): Promise<string[]> {
+      const { env, sql, box } = world();
+      setNow(new Date("2026-10-13T15:00:00Z"));
+      const { cookie, account } = await signedIn(env);
+      confirmMailbox(sql, account.id);
+      const app = await createApp(env, cookie, "Shop");
+      grantPro(sql, app.id);
+      for (const [sid, events] of batches) await sendBatch(env, app.token, events, { sid });
+      await reportSweep(env, new Date("2026-10-13T15:07:00Z"), noModel);
+      return box.sent.map((m) => m.subject);
+    }
+
+    it("a blank page: from the live site it does, from localhost it does not", async () => {
+      expect(await alerts([["sid-live-0001", [on("shop.example")]], ["sid-live-0001", [blank()]]])).toEqual(["[P0] Shop: Blank page"]);
+      for (const host of ["localhost", "localhost:3000", "app.localhost", "127.0.0.1", "[::1]"]) {
+        expect(await alerts([["sid-local-001", [on(host)]], ["sid-local-001", [blank()]]]), host).toEqual([]);
+      }
+    });
+
+    it("one visitor's blank page still does, however many the developer had", async () => {
+      const dev = Array.from({ length: 5 }, (_, i): [string, Record<string, unknown>[]][] => [[`sid-local-00${i}`, [on("localhost")]], [`sid-local-00${i}`, [blank()]]]).flat();
+      expect(await alerts([...dev, ["sid-live-0001", [on("shop.example")]], ["sid-live-0001", [blank()]]])).toEqual(["[P0] Shop: Blank page"]);
+    });
+
+    it("a summary that arrives before the event that names the host counts as localhost's all the same", async () => {
+      expect(await alerts([["sid-local-001", [blank()]], ["sid-local-001", [on("localhost")]]])).toEqual([]);
+    });
+
+    it("problems the model found: failing endpoints, and a race on a payment page", async () => {
+      expect(await alerts([["sid-live-0001", [on("shop.example"), ...failing]]])).toEqual(["[P0] Shop: Failing endpoints"]);
+      expect(await alerts([["sid-local-001", [on("localhost"), ...failing]]])).toEqual([]);
+      expect(await alerts([["sid-live-0001", [on("shop.example", "/checkout"), ...detection("duplicate", "/checkout")]]])).toHaveLength(1);
+      expect(await alerts([["sid-local-001", [on("localhost", "/checkout"), ...detection("duplicate", "/checkout")]]])).toEqual([]);
+      // the live site's own duplicate was not on a payment page: the developer's does not make it one
+      expect(await alerts([["sid-local-001", [on("localhost", "/checkout"), ...detection("duplicate", "/checkout")]], ["sid-live-0001", [on("shop.example"), ...detection("duplicate", "/search")]]])).toEqual([]);
+      // and three real failures are told by their own page, not as one on the developer's payment page
+      expect(await alerts([["sid-local-001", [on("localhost", "/checkout"), ...detection("failing", "/checkout")]], ["sid-live-0001", [on("shop.example"), ...failing]]])).toEqual(["[P0] Shop: Failing endpoints"]);
+    });
+
+    it("the daily report still lists them, as important and not as critical", async () => {
+      const { env, sql, box } = world();
+      setNow(new Date("2026-10-13T09:07:00Z"));
+      const { cookie, account } = await signedIn(env);
+      confirmMailbox(sql, account.id);
+      const app = await createApp(env, cookie, "Shop");
+      grantPro(sql, app.id);
+      await sendBatch(env, app.token, [on("localhost")], { sid: "sid-local-001" });
+      await sendBatch(env, app.token, [blank()], { sid: "sid-local-001" });
+      await reportSweep(env, new Date("2026-10-13T09:07:00Z"), noModel);
+      await reportSweep(env, new Date("2026-10-13T13:07:00Z"), noModel);
+      expect(box.sent.map((m) => m.subject)).toEqual(["GenClass daily report, Shop: 1 important"]);
+      expect(box.sent[0]!.text).toContain("Blank page");
+    });
   });
 
   it("alerts for any app of the account, past the ten a report covers too", async () => {
