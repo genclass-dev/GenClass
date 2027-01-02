@@ -930,10 +930,10 @@ class Devtools {
           d?.diagnosis
             ? h("span", { class: `chip t-${diagTone(d.diagnosis)}`, title: `Diagnosis, calibrated probability ${dp.toFixed(2)}` }, h("span", { class: "cd" }), h("b", { text: d.diagnosis }), h("span", { class: "p", text: pct(dp) }))
             : null,
-          possible ? h("span", { class: "chip poss", title: d?.wroteNothing ? "Possible: the page wrote nothing from this response" : "Possible: below the report gate, at or above observe's possible gate (rt.gates().possible), or decided late" }, "possible") : null,
+          possible ? h("span", { class: "chip poss", title: d?.wroteNothing ? (d.trigger === "press" ? "Possible: nothing came of the second press" : "Possible: the page wrote nothing from this response") : "Possible: below the report gate, at or above observe's possible gate (rt.gates().possible), or decided late" }, "possible") : null,
           a ? h("span", { class: "chip", title: `Action, ${a.tier} tier` }, h("code", { text: a.action }), h("span", { class: "tier", text: a.tier })) : null,
         ),
-        d?.wroteNothing ? h("div", { class: "note" }, icon("info"), "The page wrote nothing from this response.") : null,
+        d?.wroteNothing ? h("div", { class: "note" }, icon("info"), d.trigger === "press" ? "Nothing came of the second press: no request and no change to the state GenClass can see." : "The page wrote nothing from this response.") : null,
         isAct ? this.changedNote(e) : this.wouldNote(d),
         h(
           "div",

@@ -1715,8 +1715,10 @@ export interface Decision {
   /**
    * Observe: the page wrote no state from the delivered response this is about, for a second after its body was read
    * (and after the answer to a request it started from it), nor was it seen to show it in place of a newer one, as a
-   * correct page does with an old answer (or one that writes it into the page's HTML unseen). Such a detection is
-   * "possible" at most. Unset when it wrote something, or when that could not be told.
+   * correct page does with an old answer (or one that writes it into the page's HTML unseen). About a second press
+   * (`trigger: "press"`): a second later it had led to no request and to no state it wrote, as on a page whose button
+   * waits for the answer. Such a detection is "possible" at most. Unset when something came of it, or when that could
+   * not be told.
    */
   wroteNothing?: true;
 }

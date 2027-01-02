@@ -73,7 +73,7 @@ export function detectionLine(d: Decision): string {
     why = ` Not acted on (would have done ${would}): ${d.reason}.`;
   }
   if (d.loading && !/still loading/.test(why)) why += " It happened while the model was still loading.";
-  if (d.wroteNothing) why += " The page wrote nothing from this response.";
+  if (d.wroteNothing) why += ` The page wrote nothing from this ${NOUN[d.trigger]}.`;
   return `[GenClass] Flagged ${noun(d)}: ${topFact(d)}${why} (${d.diagnosis}, ${p2(d.diagnosisConfidence)})${d.detection === "possible" ? " (possible)" : ""}`;
 }
 

@@ -651,6 +651,9 @@ export class TelemetryClient implements TelemetryStatus {
   /**
    * Send everything queued, in requests of ≤ maxBatch events and ≤ MAX_REQUEST_BYTES. Never rejects. During a
    * back-off only a page-exit flush (`beacon`) sends; otherwise the queue waits for the back-off to end.
+   * A request is written first, and its events leave the queue as it goes out: Firefox stops the script of a tab that is
+   * closed wherever it is (bugzilla 1777198), also in the pagehide handler, and no catch or finally runs then. The
+   * visibilitychange after it still comes, and sends what is still queued.
    */
   flush(beacon = false): Promise<void> {
     try {
@@ -662,33 +665,31 @@ export class TelemetryClient implements TelemetryStatus {
       const sends: Promise<void>[] = [];
       while (this.queue.length) {
         const parts: string[] = [];
-        const batch: Ev[] = [];
         let n = 0;
         const head = this.header();
         let bytes = head.length + 2;
-        while (this.queue.length && n < this.cfg.maxBatch) {
+        while (n < this.queue.length && n < this.cfg.maxBatch) {
           let s: string;
           try {
-            s = JSON.stringify(this.queue[0]);
+            s = JSON.stringify(this.queue[n]);
           } catch {
-            this.queue.shift();
+            this.queue.splice(n, 1);
             this.dropped++;
             continue;
           }
           if (head.length + s.length + 2 > MAX_REQUEST_BYTES) {
             // a single event too large for one request
-            this.queue.shift();
+            this.queue.splice(n, 1);
             this.dropped++;
             continue;
           }
           if (bytes + s.length + 1 > MAX_REQUEST_BYTES) break;
-          batch.push(this.queue.shift()!);
           parts.push(s);
           bytes += s.length + 1;
           n++;
         }
         if (!n) continue;
-        sends.push(this.send(`${head}${parts.join(",")}]}`, batch, beacon));
+        sends.push(this.send(`${head}${parts.join(",")}]}`, n, beacon));
       }
       return Promise.all(sends).then(() => undefined);
     } catch {
@@ -708,12 +709,14 @@ export class TelemetryClient implements TelemetryStatus {
     return `{"schema":${JSON.stringify(TELEMETRY_SCHEMA)},${token}"sid":${JSON.stringify(this.cfg.sessionId)},"sent":${this.at()},"runtime":${JSON.stringify(RUNTIME_VERSION)},"model":${JSON.stringify(model)},"events":[`;
   }
 
-  private send(body: string, batch: Ev[], beacon: boolean): Promise<void> {
+  /** Send a request with the first `n` events of the queue. */
+  private send(body: string, n: number, beacon: boolean): Promise<void> {
     let p: Promise<void>;
+    const batch = this.queue.splice(0, n);
     try {
       p = Promise.resolve(this.cfg.transport.send(this.cfg.endpoint, body, { beacon })).then(
         () => {
-          this.sentEvents += batch.length;
+          this.sentEvents += n;
           this.failStreak = 0;
           this.backoffs = 0;
         },

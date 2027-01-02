@@ -271,6 +271,67 @@ describe("one mistake, one report", () => {
       p.rt.destroy();
     }
   });
+  /** Pages that are right: one press sends one order, however often the button is pressed. */
+  const RIGHT: [string, (p: Page) => string][] = [
+    ["the button waits for the answer", (p) => {
+      let busy = false;
+      on("#c", "click", () => {
+        if (busy) return;
+        busy = true;
+        void p.fetch("/api/x", { method: "POST", body: "{}" }).then(() => (busy = false));
+      });
+      return "#c";
+    }],
+    ["a spinner has taken its place", (p) => {
+      on("#c", "click", () => {
+        $("#c").outerHTML = `<div id="c">Paying</div>`;
+        void p.fetch("/api/x", { method: "POST", body: "{}" });
+      });
+      return "#c";
+    }],
+  ];
+  it.each(RIGHT)("a second press that nothing comes of is a possible one, and says so: %s", async (_, press) => {
+    const p = page({ mode: "observe", detect: "possible", press: "hear", latency: 1500 });
+    const sel = press(p);
+    await p.clock.advance(100);
+    at(sel);
+    await p.clock.advance(140);
+    at(sel);
+    await p.clock.advance(3000);
+    expect(p.sent()).toBe(1);
+    expect(said(p)).toEqual([["detect press possible"], ["press possible"]]);
+    expect(p.rt.decisions().at(-1)!.wroteNothing).toBe(true);
+    expect(p.reports[0].message).toContain("The page wrote nothing from this press.");
+    expect(p.rt.summary().detections).toEqual({});
+  });
+  it("(but what it sends or changes is a finding, and so is one that cannot be followed up)", async () => {
+    const cases: [string, (p: Page) => void, (p: Page) => Promise<void> | void][] = [
+      ["sends something else", (p) => {
+        let n = 0;
+        on("#c", "click", () => void p.fetch(n++ ? "/api/other" : "/api/x", { method: "POST", body: "{}" }));
+      }, (p) => p.clock.advance(3000)],
+      ["only changes the state back", (p) => {
+        const like = p.rt.atom("like", { on: false });
+        on("#c", "click", () => {
+          if (!like.get().on) void p.fetch("/api/x", { method: "POST", body: "{}" });
+          like.set({ on: !like.get().on });
+        });
+      }, (p) => p.clock.advance(3000)],
+      ["the page is left", (p) => void RIGHT[0][1](p), () => void window.dispatchEvent(new Event("pagehide"))],
+    ];
+    for (const [what, app, then] of cases) {
+      const p = page({ mode: "observe", press: "hear", latency: 1500 });
+      p.server.on("POST", "/api/other", { body: {}, latency: 100 });
+      app(p);
+      await p.clock.advance(100);
+      at("#c");
+      await p.clock.advance(140);
+      at("#c");
+      await then(p);
+      expect([what, said(p)[0]]).toEqual([what, ["detect press likely"]]);
+      p.rt.destroy();
+    }
+  });
   it("told before the page goes, when it goes at the answer", async () => {
     const p = page({ mode: "observe", press: "hear", latency: 300 });
     await presses(p, [100, 140], 300);

@@ -34,6 +34,15 @@
 - **Text under a dialog is checked once the dialog is gone**, removed or closed, about a second later. It used to wait
   for the next full pass, or was never checked. A repair also stays in place while a dialog or a sticky header is on
   top of it.
+- **A double click that a page already handles is no likely finding any more (observe).** When the button waits for the answer, or
+  has given way to a spinner, the second press leads to no request and to no change of state. It was reported as a
+  duplicate all the same, with 1.00, also after the bug it named was fixed. It is a possible one now, with
+  `Decision.wroteNothing: true` and "The page wrote nothing from this press." in its line, as a late answer that the page
+  ignores already is. A press that sends something, or changes state GenClass can see, is reported as before.
+- **Closing a tab in Firefox no longer loses the last diagnostics.** Firefox stops the script of a closed tab wherever it is.
+  Sometimes GenClass was writing its last batch just then, and the detections in it were gone: only their counts arrived.
+  What was not sent yet now goes out with the event that follows. Nothing is sent that was not sent before.
+
 The command line:
 
 - `init` puts the script tag after a `<head>` tag that is wrapped over several lines, not above the doctype.

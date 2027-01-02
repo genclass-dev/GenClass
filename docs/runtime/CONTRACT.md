@@ -580,7 +580,9 @@ bit-for-bit compatible with the PyTorch packer (parity fixtures exist in the Gen
   goes on as if nobody had asked, and its request is judged as every request is. One that is skipped is gone. In observe a
   finding about a press and one about its request are one mistake: one report for each press that was one too many, the surer
   of the two; what is done about the request is the report then, and another request of that press that is likely one too many
-  is told as well. When the page goes, what waits to be told is told at once.
+  is told as well. A press that led to no request and wrote no state in the second until it is told, as on a page whose
+  button waits for the answer, is a possible one with `Decision.wroteNothing: true` (where the possible tier is in force, as
+  for a delivered response above). When the page goes, what waits to be told is told at once, as decided.
 - **The visitor's clock** (`src/trace/acts.ts`): how far two presses are apart, or an answer and the press after it, is told
   to Reflex by when the visitor pressed (`event.timeStamp`), without the time the app's own code ran for a press. So the
   numbers do not depend on how fast the device is. The facts of the text model keep the times at which the page got to it.

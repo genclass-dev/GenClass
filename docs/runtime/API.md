@@ -663,6 +663,10 @@ hears it, and the browser does not follow the link, tick the box or send the for
   is in `requests.protect`; on a control where the app already acted as the button went down (`pointerdown`); on a key of a
   keypad or keyboard that the page draws; and the second click of a double click on something that is no button, link or box
   (many lists and tiles open that way).
+- *Heard, and nothing came of it* (observe): when the second press led to no request and to no change of state within a
+  second, as on a page whose button waits for the answer or has given way to a spinner, it is a possible detection with
+  `decision.wroteNothing: true` and "The page wrote nothing from this press." in its line. A page that only changes its own
+  HTML looks the same.
 - *Not asked about at all:* a press when the one before it sent nothing, or only to another origin; a press of the same
   control when the one before only read something ("Next month", "Details"), unless the button sends a form or says that it
   orders, pays, saves or sends (a dialog that has come up under the pointer meanwhile is asked about); text fields, selects,
@@ -1447,7 +1451,7 @@ interface Decision {
   gateKind?: "mass" | "gain"; threshold?: number /* mass gate: what mass was compared with */;
   gain?: number; margin?: number /* gain gate: ĝ of the candidate and its tier margin */; thresholdSource?: "policy" | "model" | "default";
   detection?: "likely" | "possible" /* 0.3.0: set on detections (see "Reports, explain and undo") */;
-  wroteNothing?: true /* 1.0.0, observe: the page wrote no state from the delivered response, nor was seen to show it; "possible" at most */;
+  wroteNothing?: true /* 1.0.0, observe: the page wrote no state from the delivered response, nor was seen to show it, or nothing came of a second press; "possible" at most */;
   loading?: true /* 1.0.0: it happened while the model loaded, reported only */; effectiveMode?: ModeOrOff /* for this subject */;
   shadow?: { action: string; tier: Tier; wouldPass: boolean; reason?: string }; fn?: string /* the protect()ed function it ran in */;
 }
