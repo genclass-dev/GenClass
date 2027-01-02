@@ -26,6 +26,8 @@ import {
   type AppReport,
   type EmailMessage,
 } from "../src/report.js";
+import { baselineIndex, emptyState, mergeFindings, summaryOf } from "../src/github/review.js";
+import { DEFAULT_SETTINGS } from "../src/github/settings.js";
 import { reportSweep } from "../src/report-sweep.js";
 import { MODEL_URL } from "../src/suggest.js";
 import { fakeApp, fakeStats, NOW } from "./report-helpers.js";
@@ -242,6 +244,33 @@ describe("reports: one account's report", () => {
     expect(html).toMatch(/acme\/shop#15<\/a>.{1,40}<span class="gc-i3" style="[^"]*">1 earlier finding not checked at the last commit<\/span>/);
     expect(text).toContain("- acme/shop#15: 1 earlier finding not checked at the last commit https://github.com/acme/shop/pull/15\n- acme/shop#16: 2 earlier findings not checked at the last commit https://github.com/acme/shop/pull/16\n");
     expect(html + text).not.toContain("nothing flagged");
+  });
+
+  it("a pull request's findings that the default branch has too are counted as flagged and not as new, as its review counts them", async () => {
+    const { env, sql } = world();
+    const { cookie, account } = await signedIn(env);
+    const app = await createApp(env, cookie, "Shop");
+    grantPro(sql, app.id);
+    await sendBatch(env, app.token, [page("/cart")]);
+    const at = now().toISOString();
+    sql.db.prepare("INSERT INTO github_repos (repo_id, installation_id, full_name, project_id, updated) VALUES (7001, 9001, 'acme/shop', ?, ?)").run(app.id, at);
+    // the row as a review stores it (src/github/review.ts mergeFindings)
+    const race = (test: string, op: string) => [1, 2].map((seed) => ({ name: `${test}-s${seed}.json`, content: JSON.stringify({ schema: "genclass-races/1", test, seed, signatures: [{ sig: `request|duplicate|${op}`, trigger: "request", diagnosis: "duplicate", op, confidence: 0.95, evidence: "e", seeds: [seed] }] }) }));
+    const known = race("cart.spec.ts > adds", "POST /api/cart");
+    const store = async (number: number, inputs: ReturnType<typeof race>) => {
+      const { state } = await mergeFindings(emptyState(), summaryOf(inputs, DEFAULT_SETTINGS), "a".repeat(40), { baseline: { sha: "b".repeat(40), ...(await baselineIndex(summaryOf(known, DEFAULT_SETTINGS))) } });
+      sql.db.prepare("INSERT INTO github_prs (repo_id, number, installation_id, state, updated) VALUES (7001, ?, 9001, ?, ?)").run(number, JSON.stringify(state), at);
+    };
+    await store(12, known);
+    await store(13, [...known, ...race("checkout.spec.ts > orders", "POST /api/orders")]);
+    const r = (await buildReport(env, accountRow(sql, account.id), { kind: "report", now: now(), model: false, fetch: noModel }))!.report;
+    expect(r.apps[0]!.prs.map((x) => [x.number, x.flagged, x.fresh]).sort()).toEqual([
+      [12, 1, 0],
+      [13, 2, 1],
+    ]);
+    const { html } = renderReport(r);
+    expect(html).toContain("1 race flagged</span>");
+    expect(html).toContain("2 races flagged, 1 new</span>");
   });
 
   it("without signed links a short prompt is printed and a long one is left to the text part", async () => {

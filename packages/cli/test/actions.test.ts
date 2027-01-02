@@ -28,6 +28,13 @@ describe("genclass: the one workflow file (src/assets.mjs, src/actions.mjs workf
     expect(workflowFor("")).toBe(WORKFLOW_FILE);
   });
 
+  it("the step and the README say when the file runs: on pull requests, and on pushes to main or master", () => {
+    expect(WORKFLOW_FILE).toContain("on:\n  pull_request:\n  push:\n    branches: [main, master]\n");
+    const when = /each pull request and each push to `?main`? or `?master`?/;
+    expect(readFileSync(repo("packages/cli/src/state.mjs"), "utf8").split("\n").find((l) => l.includes("runs your Playwright tests once more"))).toMatch(when);
+    expect(readFileSync(repo("packages/cli/README.md"), "utf8").split("\n").find((l) => l.startsWith("| Test workflow |"))).toMatch(when);
+  });
+
   it("for an app below the repository's root, the job runs in its folder and uploads from it; a folder name it cannot use gives no file", () => {
     const sub = workflowFor("apps/web")!;
     expect(sub).toContain("    timeout-minutes: 45\n    defaults:\n      run:\n        working-directory: apps/web\n    steps:\n");
