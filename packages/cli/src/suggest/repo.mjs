@@ -65,7 +65,7 @@ const MINIFIED_NAME = /\.min\.[a-z]+$|\.map$|[.-]bundle\.js$|\.chunk\.js$/i;
 const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|fixtures?|__fixtures__|mocks?|__mocks__|examples?|testdata|e2e|specs?)\/|\.(?:test|spec)\./i;
 
 const ENV_FILE = /^\.env(?:\.[A-Za-z0-9_.-]+)?$/;
-const EXAMPLE_ENV = /^\.env(?:\.[\w-]+)*\.(?:example|sample|template|dist)(?:\.[\w-]+)*$|^\.env[-_](?:example|sample|template)$|^env\.(?:example|sample|template)$|^(?:example|sample|template)\.env$/i;
+export const EXAMPLE_ENV = /^\.env(?:\.[\w-]+)*\.(?:example|sample|template|dist)(?:\.[\w-]+)*$|^\.env[-_](?:example|sample|template)$|^env\.(?:example|sample|template)$|^(?:example|sample|template)\.env$/i;
 const PROD_ENV = /^\.env\.(?:production|prod)(?:\.local)?$/i;
 const STAGING_ENV = /^\.env\.(?:staging|stage|preview)(?:\.local)?$/i;
 const HOSTING_CONFIG = new Map([
@@ -106,11 +106,11 @@ const PAYMENT_DEPS = [
   ["paypal", /^@paypal\/|^paypal-rest-sdk$/],
 ];
 const PAYMENT_ENV = [
-  ["stripe", /^\s*(?:export\s+)?[A-Z0-9_]*STRIPE_/m],
-  ["paddle", /^\s*(?:export\s+)?[A-Z0-9_]*PADDLE_/m],
-  ["lemonsqueezy", /^\s*(?:export\s+)?[A-Z0-9_]*LEMON_?SQUEEZY_/m],
-  ["polar", /^\s*(?:export\s+)?[A-Z0-9_]*POLAR_/m],
-  ["paypal", /^\s*(?:export\s+)?[A-Z0-9_]*PAYPAL_/m],
+  ["stripe", /^[ \t]*(?:export[ \t]+)?[A-Z0-9_]*STRIPE_/m],
+  ["paddle", /^[ \t]*(?:export[ \t]+)?[A-Z0-9_]*PADDLE_/m],
+  ["lemonsqueezy", /^[ \t]*(?:export[ \t]+)?[A-Z0-9_]*LEMON_?SQUEEZY_/m],
+  ["polar", /^[ \t]*(?:export[ \t]+)?[A-Z0-9_]*POLAR_/m],
+  ["paypal", /^[ \t]*(?:export[ \t]+)?[A-Z0-9_]*PAYPAL_/m],
 ];
 const PAYMENT_MARKUP = [
   ["stripe", /js\.stripe\.com|(?<![A-Za-z0-9_])pk_(?:live|test)_[A-Za-z0-9]{16,}/],
@@ -130,7 +130,7 @@ const MONITOR_DEPS = [
 ];
 const SENTRY_DEP = /^@sentry\/|^sentry-|^raven(?:-js)?$/;
 const GENCLASS_DEP = /^@genclass\/(?:runtime|nuxt|astro|sv)$/;
-const GENCLASS_MARK = /genclass:init|["']@genclass\/runtime(?:\/[\w/-]+)?["']|<script\b[^>]*genclass/i;
+const GENCLASS_MARK = /genclass:init|["']@genclass\/runtime(?:\/[\w/-]+)?["']|<script\b[^>]{0,500}genclass/i;
 // Files where an app is started or its page shell is written: the places the runtime's one line goes.
 const ENTRY_FILE = /\.html?$|(?:^|\/)(?:main|index|app|_app|_document|layout|root|entry|entry[.-]client|client|bootstrap|hooks\.client|\+layout|nuxt\.config|astro\.config)\.[a-z]+$/i;
 
@@ -203,9 +203,9 @@ export function redactSecrets(value) {
     let s = String(value);
     for (const [, re] of SECRET_PATTERNS) s = s.replace(re, "[redacted]");
     s = s.replace(PRIVATE_KEY, "[redacted]");
-    s = s.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1");
+    s = s.replace(/([a-z][a-z0-9+.-]{0,30}:\/\/)[^/\s@]+@/gi, "$1");
     s = s.replace(/\b([A-Za-z_][A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_?KEY))=("[^"]*"|'[^']*'|[^\s"']+)/gi, "$1=[redacted]");
-    s = s.replace(/(--[\w-]*(?:token|password|secret|api[-_]?key)[= ])(\S+)/gi, "$1[redacted]");
+    s = s.replace(/(--[\w-]{0,200}(?:token|password|secret|api[-_]?key)[= ])(\S+)/gi, "$1[redacted]");
     s = s.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, "$1[redacted]");
     return s;
   } catch {
@@ -392,6 +392,7 @@ function listFiles(root, maxFiles) {
 function readHead(path, limit = MAX_READ) {
   let fd = null;
   try {
+    if (!statSync(path).isFile()) return null; // only a plain file is read
     fd = openSync(path, "r");
     const max = Math.max(0, Math.min(limit, MAX_READ));
     const buf = Buffer.allocUnsafe(max);
@@ -565,7 +566,7 @@ function readCi(facts, ctx) {
   for (const name of OTHER_CI) if (dirs.some((dir) => exists(join(dir, name)))) facts.ci.other.push(name);
 }
 
-const stripYamlComment = (line) => line.replace(/(^|\s)#.*$/, "$1");
+const stripYamlComment = (line) => line.replace(/(^|\s)#[\s\S]*$/, "$1");
 const stripYamlComments = (text) => text.split(/\r?\n/).map(stripYamlComment).join("\n");
 
 /** Whether the workflow's top-level `on:` names pull_request (as a word, a list item or a key). */
@@ -669,8 +670,10 @@ function ignoreCoversEnv(text) {
 }
 
 function globMatches(pattern, name) {
+  // (stars side by side say the same as one; no real pattern is this long)
+  if (pattern.length > 200) return false;
   let re = "";
-  for (const ch of pattern) re += ch === "*" ? "[^/]*" : ch === "?" ? "[^/]" : ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  for (const ch of pattern.replace(/\*+/g, "*")) re += ch === "*" ? "[^/]*" : ch === "?" ? "[^/]" : ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
   try {
     return new RegExp(`^${re}$`).test(name);
   } catch {
@@ -784,13 +787,27 @@ function isPlaceholder(body) {
 }
 
 /**
+ * The secrets in one file of a project, or null when the file is not one to search: binary, a lockfile, an example of an
+ * .env file, or minified. `text()`: reads the file, asked only when it is one to search.
+ * @param {string} file  its path in the project
+ * @param {() => string | null} text
+ * @returns {{ line: number, kind: string }[] | null}
+ */
+export function secretsOfFile(file, text) {
+  const base = baseOf(file);
+  if (BINARY_EXT.has(extOf(base)) || LOCK_FILES.has(base) || MINIFIED_NAME.test(base) || file.split("/").slice(0, -1).some((d) => SKIP_DIRS.has(d))) return null;
+  const t = text();
+  return t === null || t.includes("\0") || looksMinified(t) ? null : findSecrets(t, ENV_FILE.test(base) && !EXAMPLE_ENV.test(base), TEST_PATH.test(file));
+}
+
+/**
  * The secrets in one file's text, as line numbers and kinds. The values are never kept.
  * @param {string} text
  * @param {boolean} envFile  a tracked .env file: NAME=value lines with a secret-looking name count too
  * @param {boolean} testPath  a test, fixture or example file: sample private keys there are not reported
  * @returns {{ line: number, kind: string }[]}
  */
-function findSecrets(text, envFile, testPath) {
+export function findSecrets(text, envFile, testPath) {
   const out = [];
   if (!envFile && !SECRET_HINT.test(text)) return out;
   const lines = text.split("\n");

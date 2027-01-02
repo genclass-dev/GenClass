@@ -31,6 +31,7 @@ const TOOLS = [
   "@angular/cli", "@anthropic-ai/claude-code", "@modelcontextprotocol/server-postgres", "@shopify/cli", "astro", "create-astro",
   "create-next-app", "create-react-app", "create-react-router", "create-strapi", "create-vite", "degit", "next", "nuxi", "nuxt",
   "playwright", "react-router", "react-scripts", "skills", "sv", "tsup", "vite", "vite-node", "vitest", "wait-on", "wrangler",
+  "vercel", // Vercel's own command (github.com/vercel/vercel): the firewall rules `genclass cyber` gives as shields
 ];
 
 /** Words of a sentence, never a command's name: right after "npx" ("npx would") or after its verb ("npx hands the arguments"). */

@@ -1,5 +1,5 @@
 // Builds the published `genclass` command: one file, dist/genclass.mjs, with no dependencies, so `npx genclass`
-// downloads a few hundred kilobytes and starts at once. The bundle holds this package's sources and the runtime
+// downloads about a megabyte and starts at once. The bundle holds this package's sources and the runtime
 // CLI's modules they reuse (packages/runtime/bin/lib), plus what assets.mjs would otherwise read from the
 // repository: the versions it installs and the text of the one workflow file.
 

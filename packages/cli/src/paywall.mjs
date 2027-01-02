@@ -245,6 +245,7 @@ export async function requirePro(o = {}, deps = {}) {
     // server says the rest once signed in
     if (o.yes || o.json || !interactive()) {
       if (o.json) out(JSON.stringify({ ok: false, error: "not signed in", signed_in: false, run: "npx genclass login" }));
+      else if (o.print) process.stderr.write("genclass: sign in to genclass.dev first (free): npx genclass login\n");
       else {
         out();
         warn("Sign in to genclass.dev first (free): npx genclass login");

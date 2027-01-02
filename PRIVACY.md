@@ -464,6 +464,39 @@ developer's Enter. OpenAI processes it under its API terms, and nothing from it 
 dashboard's numbers (the kind of problem, the pages, the counts) and starts the agent they have installed with it,
 or copies or prints it. The prompt is sent nowhere by us, and GenClass changes no code.
 
+**`genclass cyber`** looks for security holes in the project: its code, its settings, its workflows, its packages and
+what its git history says it ran before. All of that is read on the developer's machine. No code, no file name, no
+address of the project and no key goes anywhere; a key it finds is shown by its kind, file and line. To know which
+packages have a known flaw, the command asks public services from the developer's machine. It does not say who asks or
+for which project; like every website, they see the machine's internet address:
+
+- **the names and versions of the packages** in the project's lockfiles, now and in their git history, the newer
+  versions it may recommend, and the names of the GitHub Actions in its workflows go to [OSV](https://osv.dev) (Google);
+  the names, and the version it may recommend, also go to the npm registry and [deps.dev](https://deps.dev) (Google). A
+  package that the project's settings, its lockfile or its own repository's name show to be from a private place is left
+  out and only counted on the screen; so is one that only the git history shows to be so, unless today's lockfile gives
+  npm's public registry as its address, and one that no lockfile holds and that may be the project's own, because not
+  every folder of its workspace could be looked through. Where a project names an index for Python that the command does
+  not know as a public one, only packages everybody knows, like requests, are asked about from its requirements files,
+  and the others are counted; `uv.lock` and `poetry.lock` say of each package where it is from. Where the settings name
+  a private registry for npm, or a private source of Go modules, and not which packages are from there, only packages
+  of scopes and owners everybody knows are asked about, and the others are counted. To find such settings the command
+  reads the project's settings, build files and scripts, and the settings, build files and shell scripts in its git
+  history, on the developer's machine; it does not open `.env` files for this, now or in the history. Where nothing in
+  the project shows it, a private package's name is among them: one kept on npm's own registry, one whose private
+  registry or index is set only in the developer's home folder or named only in a README, one in a `package.json`
+  without a lockfile, one without a scope in a lockfile that does not say where its packages are from, a Go module or
+  an Action in somebody else's private repository;
+- **the ids of the flaws found** (CVE numbers) go to [FIRST](https://www.first.org/epss/) and to the
+  [CVE Program](https://www.cve.org);
+- CISA's list of flaws used in real attacks is downloaded whole.
+
+genclass.dev checks the account, as with most commands, and receives none of this. (The Cyber Safe tab of a dashboard
+asks OSV and CISA's list, from genclass.dev, about the packages it knows of an app.) `--logs <file>` reads an access log
+on the developer's machine and sends nothing of it. The prompt for a coding agent holds the findings with their file,
+line and that line's code; it is made on the machine and goes to the agent the developer starts, under their own
+agreement with its maker.
+
 **The GitHub App step** asks genclass.dev whether the app is on the project's repository, by the repository's name
 (`owner/name`, read from the git remote). When the answer is "not installed", the command also asks github.com where
 that name leads now (one `HEAD https://github.com/owner/name`, no sign-in, no cookies), because a repository renamed

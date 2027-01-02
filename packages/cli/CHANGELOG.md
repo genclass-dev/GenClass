@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`genclass cyber`: the holes in your whole repository, and how to close them.** The ways into the app and in which of
+  them a check of who is asking was seen; holes in the code, the workflows, the containers, the hosting settings and the
+  database rules; packages with a known flaw, now and in the git history, malicious releases first; keys in the code and
+  in its history; the shields that are up and the ones that are not. Next to a hole stands how often flaws of its kind
+  were used in real attacks, from CISA's list, and Enter hands the list to your coding agent. `--review` has the agent
+  go through the ways in, the riskiest first, `--logs <file>` finds attacks in an access log. Your code is read on your
+  computer, and GenClass sends it nowhere; the agent you hand the list to gets the lines it is about.
 - **Grok Build is one of the agents the command starts** (`grok`, the terminal agent of the product that was Cursor):
   `genclass fix`, `fix <address>` and `suggest` start it when its command is installed, and `--agent grok` picks it,
   with the prompt as its one argument, as its docs show (docs.grok.com/build, read 2026-12-17; not run: there was no
