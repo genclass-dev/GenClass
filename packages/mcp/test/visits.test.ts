@@ -11,7 +11,8 @@ import { resetOwnerCache } from "../../../telemetry-worker/src/paid.js";
 import { resetWatchCaches } from "../../../telemetry-worker/src/watch.js";
 import { createApp, now, resetClock, setNow, setup, signedIn } from "../../../telemetry-worker/test/account-helpers.js";
 import { INSTRUCTIONS, TOOLS, callTool, type ToolContext } from "../src/tools.js";
-import { heatText, pickVisit, visitsText, visitText } from "../src/visits.js";
+import { heatText, ONLY_SLOWS, pickVisit, visitsText, visitText } from "../src/visits.js";
+import { IMPACT } from "../../../telemetry-worker/src/impact.js";
 
 const HOST = "https://genclass.dev";
 const REC = (i: number) => `b${String(i).padStart(15, "0")}`;
@@ -294,11 +295,27 @@ describe("what a recording's problems were (src/visits.ts; LIVE-WATCH.md section
     expect(story.text).toContain('|   0:02 JavaScript error: "TypeError: x is not a function (app.js:120)"');
     expect(story.text).toContain('|   0:03 GenClass finding: Stale response: "GET /api/search was answered."');
     const heat = await callTool("genclass_heatmap", {}, c);
-    expect(heat.text).toContain("Problems visitors ran into (rage clicks, JavaScript errors, GenClass findings; the most visits first):");
+    expect(heat.text).toContain("Problems visitors ran into (what stops them first, then rage clicks, then what slows them; in each, the most visits first):");
     expect(heat.text).toContain(`1. [error] "TypeError: x is not a function (app.js:120)" · on "/checkout" · 2 visits, 4 times · newest: genclass_sessions {id:"${REC(2)}"}`);
     expect(heat.text).toContain("[error] JavaScript errors (the recording does not say which)");
     expect(heat.text).toContain("Which error or finding it was is recorded from @genclass/runtime 0.3.0-beta.11 on; older visits say only that one happened.");
     expect(heat.text).toContain('[poor] /checkout: JavaScript error "TypeError: x is not a function (app.js:120)"');
+  });
+
+  it("what stops visitors comes before what only slows them, however often that happens, and the way to the code is said", () => {
+    const p = (kind: string, what: string, visits: number, diagnosis?: string) => ({ kind, what, named: true, route: "/shop", count: visits, visits, rec: REC(1), t: 1, ...(diagnosis ? { diagnosis } : {}) });
+    // as the dashboard sends them: the most visits first
+    const problems = [p("finding", "Slow operation: GET /api/list", 40, "slow"), p("rage", "Rage click on “Next”", 30), p("finding", "As expected", 25, "expected"), p("error", "TypeError: x is null", 9), p("finding", "Failing endpoint: POST /api/pay", 3, "failing")];
+    const text = heatText({ days: 7, runtime: "1.0.0", visits: { total: 50, read: 50, pending: 0 }, measured: 0, pages: [], page: null, problems, findings: [] });
+    expect([...text.matchAll(/^\d+\. \[[^\]]+\] "([^"]+)"/gm)].map((m) => m[1])).toEqual(["TypeError: x is null", "Failing endpoint: POST /api/pay", "Rage click on “Next”", "Slow operation: GET /api/list"]);
+    expect(text).toContain("`npx genclass brief` in the app's folder");
+    // no problem, no pointer
+    expect(heatText({ days: 7, runtime: "1.0.0", visits: { total: 1, read: 1, pending: 0 }, measured: 0, pages: [], page: null, problems: [], findings: [] })).not.toContain("genclass brief");
+  });
+
+  it("the kinds that only slow visitors down are the dashboard's", () => {
+    const kinds = ["failing", "duplicate", "stale", "conflict", "inconsistent", "slow", "transient", "overload", "unusual"];
+    expect(kinds.filter((k) => IMPACT[k] === "slows").sort()).toEqual([...ONLY_SLOWS].sort());
   });
 
   it("a problem's words from a visitor's page never start a line of their own", () => {

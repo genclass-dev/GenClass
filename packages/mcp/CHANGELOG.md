@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`genclass_heatmap` lists what stops visitors before what only slows them down**, however often that happens, leaves out
+  what the runtime called expected, and names the command that finds the code behind a problem (`npx genclass brief`).
 - **Fixed: a race's regression test counts page lines.** Explore compares page text as counts, so a product name the
   page always shows once, on a card, and a stale search result showed a second time was "only in the failing run".
   The test `genclass_explain` wrote then asserted that the page never shows that name, which the card alone broke:
