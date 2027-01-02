@@ -1,4 +1,4 @@
-# GenClass Runtime options: design spec (@genclass/runtime)
+# GenClass options: design spec (@genclass/runtime)
 
 This page is the design spec for the configuration options of `@genclass/runtime`: why each option exists and how
 the options combine. The reference for each option is [API.md](API.md) and the JSDoc in

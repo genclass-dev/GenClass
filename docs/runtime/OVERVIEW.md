@@ -1,4 +1,4 @@
-# GenClass Runtime: everything in one page
+# GenClass: everything in one page
 
 The short version is the [README](../../README.md). This page is the long one: every install path, mode, measured number,
 privacy detail and folder.
@@ -16,7 +16,7 @@ browser library that GenClass adds to your app.
 
 **Website and docs: [genclass.dev](https://genclass.dev)** · [Docs](https://genclass.dev/docs) · [Guides](https://genclass.dev/guides) · [Benchmarks](https://genclass.dev/benchmarks) · [Pricing](https://genclass.dev/pricing) · [Enterprise](https://genclass.dev/enterprise) · [FAQ](../../FAQ.md) · [Discord](https://discord.gg/KyKbg6HR76)
 
-**GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
+**GenClass (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
 in web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
 inconsistent state and failure storms.** A small model runs on the user's device, in plain JavaScript, and answers at
 once, and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a
@@ -296,7 +296,7 @@ export const submitOrder = protect("checkout submit", (cart) => fetch("/api/orde
 
 ## How it works
 
-GenClass Runtime records what the app does: user actions, async operations and their causal chains, network traffic
+GenClass records what the app does: user actions, async operations and their causal chains, network traffic
 (fetch, XHR, WebSocket, EventSource), store writes with per-field versions, errors and timing. It computes generic
 facts about each write, request and response, and asks the model only about salient situations and the questions you
 ask it yourself (step 3). The model answers two questions: what is happening, and which available action is best.
