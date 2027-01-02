@@ -239,10 +239,11 @@ async function issueOne(w: Way, id: string): Promise<Response> {
       if (!issue) return notFound();
       const s = issue.samples[0];
       // the newest sample's stack, mapped to the original source with the app's uploaded maps (and the lines around)
-      const mapped = s ? await symbolicate(w.db, w.env.BUCKET, w.p.token, s.frames, { ...(s.debugIds ? { debugIds: s.debugIds } : {}), release: s.release, type: issue.type }, w.now) : { frames: [], mapped: 0 };
+      const mapped = s ? await symbolicate(w.db, w.env.BUCKET, w.p.token, s.frames, { ...(s.debugIds ? { debugIds: s.debugIds } : {}), release: s.release, type: issue.title }, w.now) : { frames: [], mapped: 0 };
       // a program's reason for the stop is in its map too: a crash that came before its build's map was sent gets it here
       const why = mapped.frames[mapped.frames.length - 1]?.orig?.why;
-      const named = mapped.names ? { ...issue, ...retitle(issue.type, issue.message, mapped.names) } : issue;
+      const real = mapped.names ? retitle(issue.title, issue.message, mapped.names) : null;
+      const named = real ? { ...issue, title: real.type, message: real.message } : issue;
       return json(200, {
         issue: why && issue.message === NO_REASON ? { ...issue, message: why } : named,
         frames: mapped.frames,

@@ -947,7 +947,8 @@ const J = (k: keyof CarriedIssue | keyof CarriedSample): string => `json_extract
 /**
  * Copy an app's rows of the `errors` table (migration 0026: errors a Sentry SDK sent before this engine) into
  * issues; returns how many issues it created. Nothing of `errors` is changed or deleted, an issue that exists is
- * left as it is (INSERT OR IGNORE), and a second call creates nothing. A row's issue has the id a new event of the
+ * left as it is (INSERT OR IGNORE), and a second call creates nothing. A row our own kits wrote (stores.ts
+ * problemsStore) is left out: its issue was made with it, with an id that can name the build. A row's issue has the id a new event of the
  * same error gets: for a row with a stack, and for an exception with none ("(unknown)"), fingerprintOf on its type,
  * stack and message, which for a place with no hash and no minified name is the id of type + "\n" + place; for a
  * message (a place with no stack) the id of type + "\n" + place itself. Rows that fall into one issue (one place in
@@ -959,7 +960,7 @@ const J = (k: keyof CarriedIssue | keyof CarriedSample): string => `json_extract
 export async function backfillFromErrors(db: D1Like, token: string, now: Date): Promise<number> {
   const read = await db.batch([
     db
-      .prepare("SELECT type, place, message, level, handled, stack, platform, sdk, release, environment, first_seen, last_seen FROM errors WHERE token = ?1 ORDER BY last_seen DESC, rowid DESC LIMIT ?2")
+      .prepare("SELECT type, place, message, level, handled, stack, platform, sdk, release, environment, first_seen, last_seen FROM errors WHERE token = ?1 AND (sdk IS NULL OR sdk NOT LIKE 'genclass%') ORDER BY last_seen DESC, rowid DESC LIMIT ?2")
       .bind(token, BACKFILL_ROWS),
     db.prepare("SELECT id FROM issues WHERE token = ?1 LIMIT ?2").bind(token, ISSUES_MAX),
   ]);

@@ -143,7 +143,7 @@ export class R8Index {
     const max = { left: STACK_MAX };
     for (let i = raw.length - 1; i >= 0; i--) {
       const f = raw[i];
-      const first = top;
+      const first: boolean = top;
       const site = carry;
       top = false;
       carry = -1;

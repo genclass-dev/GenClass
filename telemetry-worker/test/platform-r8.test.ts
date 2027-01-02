@@ -3,10 +3,13 @@
 // tested where the map is made: packages/cli/test/symbols-android.test.ts.
 import { gzipSync } from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
+import { handle } from "../src/collector.js";
+import { resetTokenCache } from "../src/dashboard.js";
 import { fingerprintOf } from "../src/platform/issues.js";
 import { readIngest } from "../src/platform/model.js";
 import { r8Of, retitle, shortJavaName } from "../src/platform/r8.js";
 import { clearSourceMapCache, parseSourceMap, putSourceMap, resolveNative, symbolicate } from "../src/platform/sourcemaps.js";
+import { call, createApp, now, ORIGIN, resetClock, setNow, setup, signedIn } from "./account-helpers.js";
 import { d1 } from "./d1.js";
 
 const TOKEN = "gc_aaaaaaaaaaaaaaaaaaaaaa";
@@ -113,6 +116,33 @@ describe("a crash of a renamed Android build", () => {
     const r = await symbolicate(sql.api, b, TOKEN, e.frames, { debugIds: e.debugIds!, type: e.type }, T0);
     expect(r.frames.map((f) => f.fn)).toEqual(["Handler.dispatchMessage", "Clickable.onClick", "Clinic.open", "Clinic.saveCard"]);
     expect(retitle(e.type, e.message, r.names)).toEqual({ type: "NoSlot", message: "no slot" });
+  });
+  it("opens with its real name and place when its map came after it", async () => {
+    resetClock();
+    resetTokenCache();
+    setNow(T0);
+    const { env } = setup();
+    const s = await signedIn(env);
+    const app = await createApp(env, s.cookie, "Harbor");
+    const raw = { schema: "genclass-ingest/1", source: "other", sdk: "genclass-android/0.1.0", platform: "android", release: "Harbor@2.4.0+118", errors: [{ type: "d", message: "no slot", level: "fatal", handled: false, ts: T0.getTime(), frames: [{ fn: "a.b.a", file: "classes.dex", line: 5, app: true }], debugIds: { "classes.dex": ID } }] };
+    const sent = await handle(new Request(`${ORIGIN}/v1/ingest`, { method: "POST", body: JSON.stringify(raw), headers: { "content-type": "application/json", authorization: `Bearer ${app.token}` } }), env, { now });
+    expect(sent.status).toBe(202);
+    const open = async (path: string) => {
+      const r = await call(env, "GET", `/api/account/projects/${app.id}/platform/${path}`, { cookie: s.cookie });
+      expect([path, r.status]).toEqual([path, 200]);
+      return (await r.json()) as any;
+    };
+    // one crash is one issue, also on the first read, which carries the older `errors` table over
+    const { issues } = await open("issues");
+    expect(issues).toHaveLength(1);
+    const { id } = issues[0];
+    expect((await open(`issues/${id}`)).issue.title).toBe("d");
+    expect(await putSourceMap(env.DB as never, env.BUCKET as never, app.token, { map: new Uint8Array(gzipSync(JSON.stringify(map()))) }, T0)).toMatchObject({ ok: true });
+    clearSourceMapCache();
+    const late = await open(`issues/${id}`);
+    expect(late.issue.title).toBe("NoSlot");
+    expect(late.issue).not.toHaveProperty("type");
+    expect(late.frames.at(-1)).toMatchObject({ fn: "Clinic.saveCard", line: 27 });
   });
   it("keeps two builds apart while their maps are not there, but only by a name the build made up", async () => {
     const other = "ab12ab12-ab12-ab12-ab12-ab12ab12ab12";
