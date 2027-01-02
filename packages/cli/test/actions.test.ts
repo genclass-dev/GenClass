@@ -133,7 +133,7 @@ describe("genclass: nothing is drawn on a page (src/actions.mjs runtimeArgs)", (
     // --brief: the same facts in a few lines, and the telemetry disclosure with its switch and its link is still there
     expect(said).toContain("Vite + React");
     expect(said).toMatch(/Adds @genclass\/runtime \S+ in observe mode: it reports and never changes anything\./);
-    expect(said).toContain("Anonymous diagnostics are on");
+    expect(said).toContain("Anonymous diagnostics: counts and decisions go to GenClass's maintainers");
     expect(said).toContain("init --no-telemetry");
     // the address on a line of its own, so it is never broken by the line before it
     expect(said).toMatch(/What is sent:\s*\n\s*https:\/\/\S+TELEMETRY\.md/);
@@ -335,7 +335,8 @@ describe("genclass: the command line (src/cli.mjs, src/main.mjs)", () => {
     const all = execFileSync(process.execPath, [main, "status", "--all", "--cwd", dir], { env, encoding: "utf8" });
     for (const part of ["Account", "Runtime", "Dashboard", "Test workflow", "GitHub App", "Coding agent", "Suggestions"]) expect(all, part).toContain(part);
     expect(all).not.toContain("Every part:");
-    expect(status).toContain("Run npx genclass login");
+    // no terminal here: the command that does something without one
+    expect(status).toContain("Run npx genclass setup --yes (then: approve the sign-in in your browser)");
     // a command handed to the runtime CLI's own code prints this command's name
     // (signed out, whoami says how to sign in and exits 1)
     const ran = spawnSync(process.execPath, [main, "whoami"], { env, encoding: "utf8" });
@@ -363,9 +364,10 @@ describe("genclass: the setup turns visitor analytics on, says so first, and one
     const { run: runInit, inspectProject } = await import("../../runtime/bin/lib/init.mjs");
     const said = await printed(async () => expect(await runInit("init", [...args, "--no-install", "--no-network", "--token", TOKEN])).toBe(0));
     const flat = said.replace(/\s+/g, " ");
-    expect(flat).toContain("Visitor analytics are on: page views, time on a page, scroll depth, clicks per element (never its text)");
-    expect(flat).toContain("No cookies; one localStorage entry holds the visit. Never from localhost.");
-    expect(flat).toMatch(/consent to analytics \(the EU, EEA and UK\), turn them off and call runtime\.analytics\.start\(\)/);
+    expect(flat).toContain("Visitor analytics: page views, time on a page, scroll depth, clicks per element (never its text)");
+    expect(flat).toContain("No cookies; one localStorage entry holds the visit.");
+    expect(flat).toContain("never on localhost:");
+    expect(flat).toMatch(/Where a visitor has to agree first \(for analytics the law asks it in the EU, EEA and UK\), turn those two off and call runtime\.analytics\.start\(\) and runtime\.watch\.start\(\) once they do\./);
     // the switch, as this command names it (run by the runtime CLI itself it is init's own flag)
     expect(said).toMatch(/Off: \S.* (?:analytics off|init --no-analytics)/);
     expect(readFileSync(join(dir, "src/genclass.config.js"), "utf8")).toContain(`globalThis.GENCLASS_CONFIG = { token: "${TOKEN}", analytics: true, watch: true };`);
@@ -412,8 +414,9 @@ describe("genclass: the setup turns Live Watch on, says so first, and one comman
     const { run: runInit, inspectProject } = await import("../../runtime/bin/lib/init.mjs");
     const said = await printed(async () => expect(await runInit("init", [...runtimeArgs(step(dir), { yes: true }).args, "--no-install", "--no-network", "--token", TOKEN])).toBe(0));
     const flat = said.replace(/\s+/g, " ");
-    expect(flat).toContain("Live Watch is on: you can watch and replay each visit to your live site on this app's dashboard.");
-    expect(flat).toContain("What people type is dots, and passwords and card fields are never read. Kept 30 days. Never from localhost.");
+    expect(flat).toContain("Live Watch: records visits, to watch and replay on this app's dashboard. It sends the page's layout and text, clicks and scrolling.");
+    expect(flat).toContain("What people type is dots, and passwords and card fields are never read. Kept 30 days.");
+    expect(flat).toContain("never on localhost:");
     expect(flat).toContain("Say in your privacy page that visits are recorded. Visits from the EU, the EEA, the UK, Switzerland and Quebec are not.");
     expect(said).toMatch(/Off: \S.* (?:live off|init --no-watch)/);
     expect(inspectProject({ cwd: dir }).watch).toBe(true);

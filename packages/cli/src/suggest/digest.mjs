@@ -40,7 +40,7 @@ export function buildDigest(app, results) {
 export function describeDigest(d) {
   const about = [d.app.name && "its name", d.app.framework && "its framework", d.app.site && "its address", d.app.about && "its site's title and description", d.app.payments && "its payment provider", d.app.hosting && "its host"].filter(Boolean);
   return [
-    `The ${d.checks.length} check${d.checks.length === 1 ? "" : "s"} that failed, each with its title and the evidence lines printed below.`,
+    `The ${d.checks.length} check${d.checks.length === 1 ? "" : "s"} that failed, with what was found: ${d.checks.slice(0, 8).map((x) => x.title).join("; ")}${d.checks.length > 8 ? `; and ${d.checks.length - 8} more` : ""}.`,
     about.length ? `About the app: ${about.join(", ")}.` : null,
     "No source code, no file contents and no secrets. genclass.dev passes this to the model that writes the plan, and keeps the plan it writes for this app, not what was sent.",
   ].filter(Boolean);

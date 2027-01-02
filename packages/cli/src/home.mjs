@@ -64,8 +64,8 @@ const NAMES = [...COMMANDS.map(([n]) => n.split(" ")[0]), "recording", "logout",
  * there, numbered on their own. Since plans.json version 10 a signed-in account has every command (the full list).
  */
 export const FREE_MENU = [
-  ["upgrade", "start Solo Dev: its free trial first"],
   ["setup", "set this app up (free)"],
+  ["upgrade", "start Solo Dev: its free trial first"],
   ["fix <url>", "fix a page's 3 worst problems (free)"],
   ["scan <url>", "check a page's score (free)"],
   ["profile", "your account and plan"],

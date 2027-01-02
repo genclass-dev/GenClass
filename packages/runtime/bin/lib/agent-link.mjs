@@ -46,12 +46,14 @@ export function devCondition(project) {
     case "vite":
     case "sveltekit":
     case "tanstack-start":
+    case "solid-start":
       return VITE;
     case "react-router":
     case "remix":
       return project.details?.vite ? VITE : NODE;
     case "next":
     case "cra":
+    case "gatsby":
       return NODE;
     case "webpack":
       return ["webpack", "@rspack/core", "@rsbuild/core", "parcel"].includes(project.details?.bundler) ? NODE : null;

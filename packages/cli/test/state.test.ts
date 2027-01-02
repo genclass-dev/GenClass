@@ -298,13 +298,14 @@ describe("genclass: a folder that is not a web app (src/state.mjs appsBelow, src
     expect(stateJson(s).app.below.apps[0].dir).toBe("apps/web");
     const said = (await printed(async () => expect(await status({ cwd: root })).toBe(0))).replace(/\s+/g, " ");
     expect(said).toContain("No web app in this folder. There is one below it:");
-    expect(said).toContain("npx genclass --cwd apps/web");
+    // no terminal here: only --yes does anything
+    expect(said).toContain("npx genclass setup --yes --cwd apps/web");
     expect(said).toContain("Vite + React");
     const app = await readState({ cwd: join(root, "apps", "web") }, { runGit: noGit });
     expect(app.app.below).toBeUndefined();
     // nothing below either: where to run it
     const empty = tempDir();
-    expect((await printed(async () => expect(await status({ cwd: empty })).toBe(0))).replace(/\s+/g, " ")).toContain("Run npx genclass inside your web app's folder, or name it: npx genclass --cwd <folder>");
+    expect((await printed(async () => expect(await status({ cwd: empty })).toBe(0))).replace(/\s+/g, " ")).toContain("Run npx genclass setup --yes inside your web app's folder, or name it: npx genclass setup --yes --cwd <folder>");
   });
 });
 
@@ -317,7 +318,7 @@ describe("genclass: an app on Vite 7 with GenClass in it (src/state.mjs, src/vit
     const rt = s.steps.find((x) => x.id === "runtime")!;
     // signed out, signing in comes first; the step itself is still to do
     expect(rt).toMatchObject({ state: "todo", doing: "Add two Vite settings", detail: "added · Vite 7 needs two build settings", run: "npx genclass setup", vite: true });
-    expect(rt.why).toContain('"vite build" fails on Vite 7');
+    expect(rt.why).toContain("your build fails on Vite 7");
     // with the setting there (by this command or by hand) the step is done
     write(dir, { "vite.config.js": 'export default { worker: { format: "es" } };\n' });
     expect((await readState({ cwd: dir }, { runGit: noGit })).steps.find((x) => x.id === "runtime")).toMatchObject({ state: "done" });

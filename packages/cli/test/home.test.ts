@@ -190,9 +190,9 @@ describe("genclass: the home (src/home.mjs)", () => {
     // a verb in front of a command is that command; on Free the numbers are the short list's
     expect(read("show problems")).toEqual({ command: ["problems"] });
     expect(read("open dashboard")).toEqual({ command: ["dashboard"] });
-    expect(read("1", undefined, FREE_MENU)).toEqual({ command: ["upgrade"] });
+    expect(read("1", undefined, FREE_MENU)).toEqual({ command: ["setup"] });
     // the setup works on Free (the owner's call, 2026-11-24), so it is on the short list
-    expect(read("2", undefined, FREE_MENU)).toEqual({ command: ["setup"] });
+    expect(read("2", undefined, FREE_MENU)).toEqual({ command: ["upgrade"] });
     expect(read("npx genclass")).toEqual({ help: true });
     // every command the command line has, including the runtime's own, is a command here and never a question
     for (const cmd of ["connect", "init", "audit"]) expect(read(`${cmd} --name shop now`)).toEqual({ command: [cmd, "--name", "shop", "now"] });
@@ -242,10 +242,10 @@ describe("genclass: the home (src/home.mjs)", () => {
     const plain = await at58(async () => expect(await home({}, { runCommand: async (a: string[]) => (ran.push(a), 0), nearest })).toBe(0));
     expect(ran).toHaveLength(1);
     expect(plainLines(plain).join(" ")).toContain('There is no command "y"');
-    // Free: the short list is the commands that work without Pro, and 1 is upgrade
+    // Free: the short list is the commands that work without Pro, and 1 is setup, 2 upgrade
     type("1", "q");
     const free = await at58(async () => expect(await home({ free: true }, { runCommand: async (a: string[]) => (ran.push(a), 0), nearest })).toBe(0));
-    expect(ran[1]).toEqual(["upgrade"]);
+    expect(ran[1]).toEqual(["setup"]);
     const freeFlat = plainLines(free).join(" ").replace(/\s+/g, " ");
     expect(freeFlat).toContain("You are on Free: the other commands come with Solo Dev.");
     expect(freeFlat).not.toContain("what GenClass found on your live site");

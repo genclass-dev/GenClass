@@ -376,7 +376,7 @@ describe("genclass at a terminal: the paywall's question, the plan page's wait, 
     expect(await sameApp({ ...state, projects: [{ id: "p2", name: "blog", token: TOKEN }] } as never, { yes: true })).toBeNull();
     // at a terminal it asks; no makes a new app
     type("n");
-    expect(await printed(async () => expect(await sameApp(state as never, {})).toBeNull())).toContain("Use your existing shop?");
+    expect(await printed(async () => expect(await sameApp(state as never, {})).toBeNull())).toContain("Your account already has an app named shop. Is this it?");
     // --yes: that app's key is written, and nothing is sent
     const again = await sameApp(state as never, { yes: true, noInstall: true });
     expect(again).toBeTypeOf("function");
@@ -389,6 +389,20 @@ describe("genclass at a terminal: the paywall's question, the plan page's wait, 
     }
     expect(readFileSync(join(dir, "src/genclass.config.js"), "utf8")).toContain(TOKEN);
     expect(calls.filter((u) => /projects/.test(u))).toEqual([]);
+  });
+
+  it("two projects with the name a starter gave both are not one app: --yes never joins them, a terminal asks with No first", async () => {
+    const dir = join(tempDir(), "workspace");
+    viteApp(dir);
+    write(dir, { "package.json": JSON.stringify({ name: "rest-express", devDependencies: { vite: "^8.0.0" } }) });
+    signIn();
+    const state = { signedIn: true, cwd: dir, projects: [{ id: "p1", name: "rest-express", token: TOKEN }], steps: [{ id: "runtime", run: "npx genclass init" }] };
+    const said = await printed(async () => expect(await sameApp(state as never, { yes: true })).toBeNull());
+    expect(flat(said)).toContain("Your account has another app named rest-express. This one gets its own dashboard.");
+    type("");
+    expect(await printed(async () => expect(await sameApp(state as never, {})).toBeNull())).toContain("Is this it?");
+    // one that still waits for its install is this one: nothing is in it yet
+    await printed(async () => expect(await sameApp({ ...state, projects: [{ ...state.projects[0], installed: false }] } as never, { yes: true })).toBeTypeOf("function"));
   });
 });
 

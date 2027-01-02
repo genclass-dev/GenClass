@@ -34,10 +34,29 @@
 - **Text under a dialog is checked once the dialog is gone**, removed or closed, about a second later. It used to wait
   for the next full pass, or was never checked. A repair also stays in place while a dialog or a sticky header is on
   top of it.
-The command line:
 
+The command line (`genclass-runtime`, and the setup of `genclass`):
+
+- **`init` finds the entry in more projects**: Vite with its root in another folder or with several pages, Laravel's Vite plugin, webpack,
+  Rsbuild, Parcel and esbuild with an entry of their own, Angular in Nx, Gatsby, SolidStart, Nuxt with `srcDir`, Next.js 14 with `[locale]`
+  or a root layout per route group, versions from a pnpm, Yarn or Bun catalog, every Astro file that writes its own `<head>`, and
+  the templates of Django, Flask, Rails, Laravel, Phoenix, PHP, Hugo, Jekyll and Eleventy.
+- **`init` and `remove` keep a file as it is written**: UTF-16, older encodings, a byte order mark, line endings, and the
+  order and indentation of `package.json`. A page in an older encoding used to lose its accented letters.
+- A file that cannot be written is found before anything is installed, sent or removed; when a write fails halfway (a full disk), every
+  file gets its own bytes back, and one that could not is named with a copy.
+- A file you save between the preview and your yes, or during the install, is not written over: nothing is written, and it says which file.
+- `init`, `login` and `connect` send the repository's or the folder's name for a new app when a starter chose the one in `package.json` or it only names a part (`web`).
+- `init` edits only what `remove` finds again: nothing outside the folder, behind a link that leads out of it or in a package. Where the line has no safe
+  place (a first statement that goes on in the next line), it prints the tag to add instead.
+- `init` says why it leaves a project alone (React Native, a library, WordPress, a `package.json` that is not valid JSON), and prints the script
+  tag with the app's key where a framework takes it in its own config.
+- The advice about a Content-Security-Policy names only what the default engine needs (`script-src` for a script tag, `connect-src`),
+  and says nothing when the policy allows it.
+- `init --no-telemetry` (and `--model-url`, `--sink`) on an app that imports GenClass by hand, as the starter templates do, writes the option
+  next to that import. It used to say "off" and change nothing. Where it cannot, it says so.
+- `remove` names lines that were added by hand, with their place, instead of saying GenClass is gone.
 - `init` puts the script tag after a `<head>` tag that is wrapped over several lines, not above the doctype.
-- `init` does not edit an entry file outside the project, or behind a link that leads out of it. It asks you to add the line.
 - `remove` keeps the package while another GenClass package, such as `@genclass/playwright`, needs it.
 
 ## 1.0.0 (2026-12-27)

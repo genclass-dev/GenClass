@@ -19,13 +19,14 @@
 //   questions. A server that still sells the command (cli.paid false: an older or self-hosted one) keeps its step:
 //   the setup first, its plan after it (the owner's call, 2026-11-24), and only the suggestions wait for it.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readCredentialsFor } from "../../runtime/bin/lib/account.mjs";
 import { planAgentLink } from "../../runtime/bin/lib/agent-link.mjs";
 import { detectProject } from "../../runtime/bin/lib/detect.mjs";
 import { hostConfig } from "../../runtime/bin/lib/host.mjs";
 import { accountLabel, inspectProject } from "../../runtime/bin/lib/init.mjs";
+import { readText as read } from "../../runtime/bin/lib/text.mjs";
 import { fetchOverview, fetchRepoStatus } from "./api.mjs";
 import { gitInfo, renamedRepo } from "./git.mjs";
 import { mayKeep, repoCommand } from "./repo.mjs";
@@ -49,14 +50,6 @@ export const WORKFLOW_PATH = ".github/workflows/genclass.yml";
  * @property {string | null} run    the command that does it, or null when a person has to do something else
  * @property {string | null} human  what a person has to do that no command can (approve in a browser, deploy)
  */
-
-const read = (file) => {
-  try {
-    return readFileSync(file, "utf8");
-  } catch {
-    return null;
-  }
-};
 
 /** The workflow files of the repository that run GenClass on the tests (the one-file path, or the fixture). */
 export function genclassWorkflows(root) {
@@ -159,6 +152,10 @@ export async function readState(o = {}, deps = {}) {
   const host = hostConfig();
   const { creds, otherHost } = readCredentialsFor();
   const git = gitInfo(cwd, deps.runGit);
+  // a folder of pages and nothing else (no package.json, no repository, no coding agent): its person uploads it to a
+  // host, so the steps about pull requests, tests and coding agents are not theirs (a first-time user, 2026-12-29:
+  // "none of this is about a bakery website")
+  const pagesOnly = project.framework === "html" && !project.pkg && !git.repo && !agentConfigs(cwd).length;
   const now = deps.now ?? Date.now();
 
   // ---- the server's side (two GETs at most)
@@ -248,9 +245,12 @@ export async function readState(o = {}, deps = {}) {
   steps.push({
     id: "runtime",
     title: "Runtime",
-    doing: st.fresh ? "Add GenClass to this app" : vite ? "Add two Vite settings" : "Put this app in your account",
+    doing: st.fresh ? "Add GenClass to this app" : vite ? (vite.change ? "Add two Vite settings" : "Add two Vite settings by hand") : "Put this app in your account",
     state: !isApp ? "blocked" : st.fresh ? "todo" : vite ? "todo" : linked ? "done" : "todo",
-    ...(vite ? { vite: true } : {}),
+    // GenClass goes in by hand here: init prints the line with the app's key in it and where it goes
+    ...(isApp && st.fresh && project.framework === "by-hand" ? { manual: true } : {}),
+    // `byHand`: a config this command does not edit; the lines go in by hand, and every screen says so until they are there
+    ...(vite ? { vite: true, ...(vite.change ? {} : { byHand: { major: vite.major, file: vite.file, lines: vite.lines, why: vite.why } }) } : {}),
     detail: !isApp
       ? (project.refused ?? "no web app in this folder")
       : st.fresh
@@ -262,16 +262,20 @@ export async function readState(o = {}, deps = {}) {
             : vite
               ? `added · Vite ${vite.major} needs two build settings`
               : `${st.handWritten ? "added by hand" : "added"}${app ? ` · app "${app.name}"` : ""}`,
-    why: st.fresh
+    why: st.fresh && project.framework === "by-hand"
+      ? `This command does not edit ${project.label} projects. It gives you the one line to add, with your app's key in it.`
+      : st.fresh && project.framework === "html"
+      ? `One line in ${project.details?.pages?.length === 1 ? "your page" : project.details?.pages?.length ? `your ${project.details.pages.length} pages` : "your pages"}. ${does ? `${does} ` : ""}You see the change first.`
+      : st.fresh
       ? `${keeps ? "One import, the package and the genclass command." : "One import and the package."} ${does ? `${does} You see the change first.` : `You see the ${keeps ? "code " : ""}change first. Nothing is drawn on your pages.`}`
       : vite
-        ? `Without them "vite build" fails on Vite ${vite.major}. You see the change first.`
+        ? `Without them your build fails on Vite ${vite.major}.${vite.change ? " You see the change first." : ""}`
         : "Gives the app its place in your account, so what it finds shows on your dashboard.",
     more: `The runtime watches the page in your users' browsers for lost edits, double submits and old data shown over new. It only reports, to the browser console and your dashboard: it never holds, delays or changes anything your app does, and it puts nothing on the page.${st.fresh && keeps ? " The genclass command goes into package.json as a dev dependency, with a script of its name, so everyone who installs the project has it." : ""}${st.fresh && !o.noAnalytics ? " Visitor analytics are on too: page views, time on a page, clicks per element (never its text) and where visits come from, with no cookies. Without them: npx genclass setup --no-analytics. Where the law asks for a visitor's consent to analytics (the EU, EEA and UK), set up without them and start them once the visitor agrees." : ""}${st.fresh && !o.noWatch ? " Live Watch is on too: you can watch and replay each visit to your live site on your dashboard. It sends the page's layout and text, clicks and scrolling; what people type is dots, and passwords and card fields are never read. Visits from the EU, the EEA, the UK, Switzerland and Quebec are not recorded. Say in your privacy page that visits are recorded. Without it: npx genclass setup --no-watch." : ""}`,
     // the command that does what the sentence above says: init turns visitor analytics on only when asked to, and Live
     // Watch unless told not to
     run: st.fresh ? `npx genclass init${o.noAnalytics ? "" : " --analytics"}${o.noWatch ? " --no-watch" : ""}` : vite ? "npx genclass setup" : "npx genclass connect",
-    human: null,
+    human: vite && !vite.change ? `add the two settings to ${vite.file}` : null,
   });
 
   // 2b. this app's plan page (genclass.dev/account/billing?project=<id>): an app past the apps its plan covers waits
@@ -337,7 +341,7 @@ export async function readState(o = {}, deps = {}) {
   // 4. the test workflow
   const wf = { state: /** @type {StepState} */ ("todo"), detail: "" };
   if (!isApp) wf.state = "optional";
-  else if (!git.repo) Object.assign(wf, { state: "optional", detail: "not a git repository yet" });
+  else if (!git.repo) Object.assign(wf, { state: "optional", detail: pagesOnly ? "" : "not a git repository yet" });
   else if (!git.github) Object.assign(wf, { state: "optional", detail: "the repository is not on GitHub" });
   else if (workflows.length) Object.assign(wf, { state: "done", detail: workflows[0] });
   else if (!playwright) Object.assign(wf, { state: "optional", detail: "no Playwright tests yet" });
@@ -355,7 +359,7 @@ export async function readState(o = {}, deps = {}) {
 
   // 5. the GitHub App
   const gh = { state: /** @type {StepState} */ ("todo"), detail: "", run: /** @type {string | null} */ ("npx genclass setup"), human: /** @type {string | null} */ (null) };
-  if (!isApp || !git.github) Object.assign(gh, { state: "optional", detail: !isApp ? "" : git.repo ? "the repository is not on GitHub" : "not a git repository yet" });
+  if (!isApp || !git.github) Object.assign(gh, { state: "optional", detail: !isApp || pagesOnly ? "" : git.repo ? "the repository is not on GitHub" : "not a git repository yet" });
   // a genclass.dev with no GitHub App (a collector someone hosts themselves): nothing to connect
   else if (me?.github && me.github.app === false) Object.assign(gh, { state: "optional", detail: "this genclass.dev has no GitHub App" });
   else if (!me) Object.assign(gh, { detail: "sign in to check" });
@@ -393,10 +397,10 @@ export async function readState(o = {}, deps = {}) {
     id: "agent",
     title: "Coding agent",
     doing: agents.length && unlinked ? "Connect your running app to the agent" : "Connect your coding agent",
-    state: !isApp ? "optional" : agents.length && !unlinked ? "done" : "todo",
+    state: !isApp || pagesOnly ? "optional" : agents.length && !unlinked ? "done" : "todo",
     detail: agents.length ? `${agents.join(", ")}${unlinked ? " · your app is not connected yet" : ""}` : "",
     why: agents.length && unlinked
-      ? `Adds three dev-only lines to ${link.changes[0].rel}, so the agent sees your running app. You see them first.`
+      ? `Adds three dev-only lines to ${link.changes[0].rel}, so the agent sees your running app.`
       : `Adds GenClass's tools and its skill to Claude Code, Cursor and other agents in this project${unlinked ? ", and the dev-only lines that connect your running app" : ""}.`,
     more: `It adds GenClass's MCP server to the project's agent configuration (.mcp.json) and the skill that tells the agent how to use it (.claude/skills/genclass/SKILL.md). The server runs on your machine and lets an agent ask what went wrong on a page, replay it and check its fix.${link ? " It also adds three lines to your app's entry that only development builds run: they connect your dev pages to that server. A production build drops them, and npx genclass remove takes them out." : ""}`,
     run: "npx genclass setup",
@@ -447,7 +451,7 @@ export async function readState(o = {}, deps = {}) {
     title: "Suggestions",
     doing: "See what your app is missing",
     // run once, it is done only when nothing is left on the list; until then it waits on the person, not on a command
-    state: !s ? "todo" : s.failed ? "waiting" : "done",
+    state: !s ? (pagesOnly ? "optional" : "todo") : s.failed ? "waiting" : "done",
     detail: !s ? "" : s.failed ? `${s.failed} to do${s.urgent ? `, ${s.urgent} urgent` : ""} · checked ${ago(s.at, now)}` : `nothing to do · checked ${ago(s.at, now)}`,
     why: "Checks your repository and your live site, and tells you what to do first.",
     more: "It measures what a launched app needs (search engines and AI assistants can read it, payments are live, secrets are safe, people can see the price) and explains each thing in plain words, with a prompt for your coding agent.",

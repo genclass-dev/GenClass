@@ -111,7 +111,7 @@ an app with only a private link, write to the contact in [PRIVACY.md](../../PRIV
 | `--open` | dashboard | also open the link in your browser |
 | `--no-connect` | login | do not offer to connect the app in this folder |
 | `--app <id\|name>` | login, connect | use this app of your account |
-| `--name <name>` | login, connect | create a new app with this name (default: `package.json`'s name) |
+| `--name <name>` | login, connect | create a new app with this name (default: `package.json`'s name, or the repository's or the folder's when a starter chose that one or it only names a part, like `web`) |
 | `--dry-run` | connect | show what would change; it reads your app list, and creates and writes nothing |
 | `--no-install` | login, connect | do not run the package manager (when connect sets GenClass up) |
 | `--no-watch` | login, connect | leave Live Watch out (it comes on with the app's first key) |
@@ -122,7 +122,7 @@ an app with only a private link, write to the contact in [PRIVACY.md](../../PRIV
 ## What does the CLI send to genclass.dev?
 
 Nothing until you run one of these commands (or approve `init`'s changes). `init` creates a dashboard only after you
-approve its diff (it sends the `name` from `package.json`), and once its changes are written it tells genclass.dev that
+approve its diff (it sends the app's name (`package.json`'s, or the repository's or the folder's when a starter chose that one or it only names a part, like `web`)), and once its changes are written it tells genclass.dev that
 the app is installed: the token, the framework, its version and the mode (`--no-network` leaves this out). `login` asks
 genclass.dev for a sign-in code with `client_name: "genclass-runtime <version>"` (the approval page shows that name and
 your account page lists the session under it), and polls until you approve it, then reads your account's apps.

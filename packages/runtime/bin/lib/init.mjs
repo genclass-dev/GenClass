@@ -10,16 +10,20 @@
 // (POST /api/account/projects) instead of getting a private dashboard link (POST /api/projects); without saved
 // credentials it behaves exactly as before. `connect` (login.mjs) runs this same flow with an app of the account.
 
-import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, readJson, readText, walkSkipped, walkSources } from "./detect.mjs";
+import { detectCsp, detectProject, detectState, htmlFiles, littleToWatch, isDir, isFile, isRepoRoot, readJson, readText, walkSkipped, walkSources, versionOf, workspaceFlag } from "./detect.mjs";
+import { keepFormat } from "./json-text.mjs";
+import { keepBytes, writeText } from "./text.mjs";
 import { MARK, hasMarker, isEmptyConfig, planRemoval, removeMarked, sinkBase, sinkNoEvidence, switchMetaConfig, switchMode, switchTagConfig, updateConfigText, writtenConfig } from "./edit.mjs";
-import { AUTO, configFileChange, configFileFor, planInit, plannedFiles, scriptTag } from "./plan.mjs";
+import { AUTO, configFileChange, configFileFor, planInit, plannedFiles, scriptTag, tagSnippet } from "./plan.mjs";
 import { CONFIG_FILE_RE, keepChange, keepNote, unkeepChange } from "./side-effects.mjs";
 import { agentLinkLines, devCondition, planAgentLink, withAgentLink } from "./agent-link.mjs";
 import { createAccountProject, readCredentials } from "./account.mjs";
 import { apiHost, hostConfig, hostUrl } from "./host.mjs";
 import { LOCAL_FILE, PENDING_TOKEN, START_URL, TOKEN_RE, createProject, readLocal, saveLocal, tellInstalled, tokenInFiles } from "./token.mjs";
+import { SURE_KINDS, isPageFile, serverKind } from "./pages.mjs";
 import { runProgram } from "./run.mjs";
 import { banner, c, confirm, err, interactive, more, out, printChange, row, sym } from "./ui.mjs";
 import { CMD, HOST_CLI, PKG, PKG_DIR, VERSION, compareVersions, distTags, installedVersion, versionInSpec, versionStatus } from "./version.mjs";
@@ -67,8 +71,10 @@ remove   takes out exactly what init added (the lines and blocks marked "${MARK}
   --mode <m>       observe (default: reports, never changes anything), guard or heal
   --token <gc_...> use this app token (no new app is made). By default, on a new setup and only once you
                    approve the changes (or pass --yes), init creates one at genclass.dev (sending
-                   package.json's name), writes it into what it adds, and saves the token and your
-                   private dashboard link in ${LOCAL_FILE} (the dashboard is free, and \`dashboard\`
+                   the app's name: package.json's, or the repository's or folder's when a starter
+                   chose that one or it only names a part, like "web"), writes it into what it adds,
+                   and saves the token and your private dashboard link in ${LOCAL_FILE} (the
+                   dashboard is free, and \`dashboard\`
                    prints the link again; what each plan shows: ${PRICING_URL}). Signed in
                    (\`login\`), init first asks whether the new app goes into your GenClass account
                    instead (--yes or --in-account: it does)
@@ -214,34 +220,50 @@ export function parse(argv, spec = { bool: BOOL, value: VALUE }) {
 
 const runCmd = (pm, script) => (pm === "npm" ? `npm run ${script}` : pm === "yarn" ? `yarn ${script}` : `${pm} run ${script}`);
 
-function installArgs(pm, spec) {
-  if (pm === "pnpm") return ["pnpm", ["add", spec]];
-  if (pm === "yarn") return ["yarn", ["add", spec]];
+/** The package manager's command that adds the package to the project in `cwd` (a workspace's root needs a flag for it). */
+function installArgs(pm, spec, cwd) {
+  const flag = cwd ? workspaceFlag(pm, cwd) : null;
+  const extra = flag ? [flag] : [];
+  if (pm === "pnpm") return ["pnpm", ["add", ...extra, spec]];
+  if (pm === "yarn") return ["yarn", ["add", ...extra, spec]];
   if (pm === "bun") return ["bun", ["add", spec]];
   return ["npm", ["install", spec, "--no-audit", "--no-fund"]];
 }
 
-function uninstallArgs(pm) {
+function uninstallArgs(pm, cwd) {
   if (pm === "pnpm") return ["pnpm", ["remove", PKG]];
-  if (pm === "yarn") return ["yarn", ["remove", PKG]];
+  if (pm === "yarn") return ["yarn", ["remove", ...(cwd && workspaceFlag(pm, cwd) ? ["-W"] : []), PKG]];
   if (pm === "bun") return ["bun", ["remove", PKG]];
   return ["npm", ["uninstall", PKG, "--no-audit", "--no-fund"]];
 }
 
+/** The lowest majors the runtime's optional helpers work with (package.json's peerDependencies). */
+export const PEERS = { react: 18, redux: 4, zustand: 4 };
+/** "React 17" when npm would refuse the package for it: npm stops at an optional peer that is there and too old. */
+function oldPeer(project, cwd) {
+  if (project.pm !== "npm") return null;
+  for (const [name, min] of Object.entries(PEERS)) {
+    const v = project.has(name) ? versionOf(cwd, name, project.deps[name]) : null;
+    if (v && v.major < min) return `${name[0].toUpperCase()}${name.slice(1)} ${v.major}`;
+  }
+  return null;
+}
+
 function spawn(cmd, args, cwd) {
   out(`  ${c.gray(sym.arrow)} ${c.gray([cmd, ...args].join(" "))}`);
-  // Package managers rewrite package.json; keep one detail they change, a missing final newline, so remove can
-  // give back the exact file.
+  // Package managers write package.json afresh (sorted, reindented); what they changed goes into the file as it was, so
+  // the app's own diff is the dependency alone and remove gives back the exact file.
   const pj = join(cwd, "package.json");
   const before = readText(pj);
   const r = runProgram(cmd, args, cwd);
   if (r.error) err(`  ${c.red(sym.cross)} ${r.error.message}`);
   const after = readText(pj);
-  if (before !== null && after !== null && !before.endsWith("\n") && /\r?\n$/.test(after)) {
+  if (before !== null && after !== null && before !== after) {
     try {
-      writeFileSync(pj, after.replace(/(\r?\n)+$/, ""));
+      const kept = keepFormat(before, after);
+      if (kept !== after) writeText(pj, kept);
     } catch {
-      /* leave it */
+      /* the package manager's own text stays */
     }
   }
   return r.status === 0;
@@ -260,7 +282,7 @@ const presentVersion = (cwd) => (namesPackage(cwd) ? installedVersion(cwd) : nul
 function pnpmRoot(cwd) {
   for (let d = resolve(cwd); ; d = dirname(d)) {
     if (isFile(join(d, "pnpm-workspace.yaml")) || isFile(join(d, "pnpm-lock.yaml"))) return d;
-    if (isDir(join(d, ".git")) || dirname(d) === d) return cwd;
+    if (isRepoRoot(d) || dirname(d) === d) return cwd;
   }
 }
 
@@ -296,7 +318,7 @@ function installPackage(project, spec, cwd) {
   const had = presentVersion(cwd);
   const root = pnpmRoot(cwd);
   const files = [join(cwd, "package.json"), ...(project.pm === "pnpm" ? [join(root, "pnpm-lock.yaml"), join(root, "pnpm-workspace.yaml")] : [])].map((f) => ({ file: f, there: isFile(f), before: readText(f) }));
-  if (spawn(...installArgs(project.pm, spec), cwd)) return true;
+  if (spawn(...installArgs(project.pm, spec, cwd), cwd)) return true;
   const has = presentVersion(cwd);
   if (has !== null && has !== had) {
     explainError(project.pm, cwd);
@@ -305,7 +327,7 @@ function installPackage(project, spec, cwd) {
   for (const { file, there, before } of files) {
     try {
       if (!there) rmSync(file, { force: true });
-      else if (before !== null && readText(file) !== before) writeFileSync(file, before);
+      else if (before !== null && readText(file) !== before) writeText(file, before);
     } catch {
       /* the package manager's own message says what went wrong */
     }
@@ -315,7 +337,7 @@ function installPackage(project, spec, cwd) {
 
 /** Uninstalls the package. True when it is gone afterwards, whatever the exit code (as installPackage). */
 function uninstallPackage(project, cwd) {
-  if (spawn(...uninstallArgs(project.pm), cwd)) return true;
+  if (spawn(...uninstallArgs(project.pm, cwd), cwd)) return true;
   if (namesPackage(cwd) || isDir(join(cwd, "node_modules", PKG))) return false;
   explainError(project.pm, cwd);
   return true;
@@ -335,10 +357,14 @@ function installSpec(o) {
 /** The project directory: --cwd, else the current directory, else the nearest parent with a package.json. */
 export function projectDir(o) {
   const start = resolve(o.cwd ?? process.cwd());
-  if (o.cwd || isFile(join(start, "package.json")) || htmlFiles(start).length || isDir(join(start, ".git"))) return start;
-  for (let d = dirname(start); d !== dirname(d); d = dirname(d)) {
-    if (isFile(join(d, "package.json"))) return d;
-    if (isDir(join(d, ".git"))) break;
+  if (o.cwd || isFile(join(start, "package.json")) || htmlFiles(start).length || isRepoRoot(start) || serverKind(start)) return start;
+  // never the home folder itself: a package.json left there by accident is no project
+  for (let d = dirname(start); d !== dirname(d) && d !== resolve(homedir()); d = dirname(d)) {
+    const kind = isFile(join(d, "package.json")) ? null : serverKind(d);
+    if (!kind && isFile(join(d, "package.json"))) return d;
+    // a requirements.txt in a folder of projects does not make them one: only a repository's own, or a sure sign
+    if (kind && (SURE_KINDS.has(kind.id) || isRepoRoot(d))) return d;
+    if (isRepoRoot(d)) break;
   }
   return start;
 }
@@ -376,7 +402,7 @@ function runtimeNeeders(project) {
 }
 
 /** Files that use GenClass outside init's markers (a hand-written setup). */
-function manualRefs(files) {
+export function manualRefs(files) {
   const found = [];
   for (const f of files) {
     const t = readText(f);
@@ -395,7 +421,30 @@ function writeChange(ch) {
   const after = ch.edit ? ch.edit(readText(ch.file) ?? ch.before) : ch.after;
   if (after === null) return;
   mkdirSync(dirname(ch.file), { recursive: true });
-  writeFileSync(ch.file, after);
+  writeText(ch.file, after);
+}
+
+/**
+ * Writes `changes`, all of them or none. Null when it is done; else what a person is told: which file could not be
+ * written and why, and that every file is as it was, or which are not and where a copy of each is. A file somebody saved
+ * since the preview (while it asked, or during the install) is not written over: then nothing is.
+ */
+export function writeChanges(changes) {
+  let at = null;
+  const saved = changes.find((ch) => !ch.edit && (ch.kind === "create" ? isFile(ch.file) : typeof ch.before === "string" && readText(ch.file) !== ch.before));
+  if (saved) return `${saved.rel} was changed after the preview was made, so nothing was written`;
+  const putBack = [];
+  try {
+    for (at of changes) putBack.push(keepBytes([at.file]));
+    for (at of changes) writeChange(at);
+    return null;
+  } catch (e) {
+    const rel = (file) => changes.find((ch) => ch.file === file)?.rel ?? file;
+    const lost = putBack.flatMap((back) => back());
+    return `Could not write ${at.rel} (${e?.message ?? e}). ${
+      lost.length ? `These could not be put back as they were: ${lost.map((x) => `${rel(x.file)}${x.copy ? ` (a copy from before: ${x.copy})` : ""}`).join(", ")}` : "Your files are as they were"
+    }`;
+  }
 }
 
 /** Removes directories left empty by deleted files, up to (not including) root. */
@@ -412,12 +461,94 @@ function pruneEmptyDirs(file, root) {
   }
 }
 
+/**
+ * The changes as diffs. A site of many pages gets the same line in each: the first page's diff, then the others by
+ * name, so the change can be read whole (every file is named).
+ */
+function printChanges(changes) {
+  const added = (ch) => {
+    const was = new Set((ch.before ?? "").split(/\r?\n/));
+    return ch.kind === "modify" ? (ch.after ?? "").split(/\r?\n/).filter((l) => !was.has(l)).join("\n").trim() : null;
+  };
+  const first = changes.find((ch) => ch.kind === "modify");
+  const line = first ? added(first) : null;
+  const same = line ? changes.filter((ch) => ch !== first && added(ch) === line) : [];
+  const folded = new Set(same.length > 1 ? same : []);
+  for (const ch of changes) if (!folded.has(ch)) printChange({ ...ch, file: ch.rel });
+  if (folded.size) {
+    out(`  ${c.bold(`The same line in ${folded.size} more pages`)}`);
+    for (const ch of folded) out(`    ${ch.rel}`);
+    out();
+  }
+}
+
+/** The files a run changed, in a few words: all of them, or the first ones and how many more. */
+const changedFiles = (changes) => (changes.length > 4 ? `${changes.slice(0, 3).map((ch) => ch.rel).join(", ")} and ${changes.length - 3} more` : changes.map((ch) => ch.rel).join(", "));
+
+/**
+ * The first change that cannot be written, as `{ rel, why }`, or null: asked before anything is installed, sent or
+ * written, so a read-only file never leaves a project half set up.
+ */
+function unwritable(changes) {
+  for (const ch of changes) {
+    let at = ch.file;
+    while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
+    try {
+      accessSync(at, constants.W_OK);
+    } catch (e) {
+      return { rel: ch.rel, why: at === ch.file ? "it is read-only" : `its folder cannot be written to (${e?.code ?? "no access"})` };
+    }
+  }
+  return null;
+}
+
+/**
+ * Where init cannot make the change itself: the one line that adds GenClass, with the app's own key in it, where it
+ * goes (`place`, plan.mjs tagSnippet), and the command that sees it is there. In the person's account the app is made
+ * first, on their yes (`tk.pending`), so nothing in the line is left to fill in. Returns the exit code: 1, because
+ * GenClass is not in the app yet.
+ */
+async function byHand(o, project, cwd, { why, place, lead }, tk, cfg) {
+  out(`  ${c.yellow(sym.warn)} ${lead ?? `GenClass has to go in by hand here: ${why}`}.`);
+  out();
+  const mine = !!tk.account && !!tk.pending && !o.dryRun;
+  if (mine && !o.yes) {
+    briefLines(`The app goes into ${accountWhere(tk.account.account)} as "${String(tk.name ?? "").slice(0, 80) || "unnamed"}", and its key into the line to add.`);
+    const ok = await confirm("Make the app and show me the line?");
+    out();
+    if (ok === false) {
+      out("  Nothing changed.");
+      out();
+      return 0;
+    }
+    if (ok === null) tk = { why: "not a terminal" };
+  }
+  if (mine && tk.pending) tk = (await settleToken(tk, [], () => [])).tk;
+  const token = tk.token ?? null;
+  const { token: _t, ...options } = cfg;
+  const tag = scriptTag({ mode: o.mode, cdn: o.cdn, sri: false, config: token ? { ...options, token } : withoutToken(options) }, PKG_DIR, VERSION);
+  const { where, lines } = tagSnippet(place ?? "head", tag);
+  out(`  ${c.bold(`${where}:`)}`);
+  // printed whole, one line each: a wrapped line cannot be copied
+  for (const l of lines) out(`    ${c.cyan(l)}`);
+  out();
+  if (token) {
+    briefLines("The key in it is public: it ships in your page.");
+    briefWhatIsOn(options, { analytics: "leave out data-analytics", watch: "leave out data-watch", telemetry: 'add data-telemetry="off"' });
+  }
+  out();
+  out(`  Not connected yet. When the line is in: ${c.cyan(HOST_CLI ? `${CMD} status` : `${CMD} doctor`)}`);
+  out();
+  return 1;
+}
+
+/** The import a person adds to a project init leaves alone (refused, or not recognised). */
 function manualHelp(project) {
   out(`  Add GenClass by hand: one import as the ${c.bold("first")} line of your entry file`);
   out(`    ${c.cyan(`import "${AUTO()}";`)}`);
   out(`  or, without a bundler, one tag first in <head>`);
   out(`    ${c.cyan(scriptTag({}, PKG_DIR, VERSION).replace(/ integrity="[^"]*" crossorigin="anonymous"/, ""))}`);
-  if (project?.pkg) out(`  and install it: ${c.cyan(installArgs(project.pm ?? "npm", installSpec({})).flat().join(" "))}`);
+  if (project?.pkg) out(`  and install it: ${c.cyan(installArgs(project.pm ?? "npm", installSpec({}), project.dir).flat().join(" "))}`);
   out();
 }
 
@@ -566,22 +697,6 @@ function telemetryNotice(cfg, where) {
   more(`Privacy: ${PRIVACY_URL}`);
 }
 
-/**
- * The same disclosure in two lines, for --brief (the `genclass` command's walk): that it is on, what it holds, how to
- * turn it off, where the list of what is sent is. Nothing is left out that telemetryNotice says.
- */
-function briefTelemetry(cfg) {
-  if (cfg.telemetry === false) {
-    out(`  ${c.gray("Anonymous diagnostics are off (--no-telemetry).")}`);
-    return;
-  }
-  briefLines("Anonymous diagnostics are on: counts and decisions go to GenClass's maintainers, with no page text, cookies or IP addresses, and never from localhost.");
-  // the command and the address each stay whole on a line of their own, so they can be copied
-  out(`  ${c.gray(`Off: ${CMD} init --no-telemetry`)}`);
-  out(`  ${c.gray("What is sent:")}`);
-  out(`  ${c.gray(TELEMETRY_URL)}`);
-}
-
 /** What visitor analytics count and keep, in one sentence (TELEMETRY.md "Interaction analytics" is the full list). */
 const ANALYTICS_WHAT = "page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class go to this app's dashboard. No cookies; one localStorage entry holds the visit. Never from localhost.";
 /** The consent advice of TELEMETRY.md, said wherever init turns analytics on. */
@@ -603,14 +718,6 @@ function analyticsNotice(cfg, where) {
   // on a line of its own, so a narrow terminal never breaks the command in two
   more(`Off: ${c.cyan(ANALYTICS_OFF)}`);
   more(`What is sent: ${ANALYTICS_URL}`);
-}
-
-/** The same disclosure for --brief (the `genclass` command's walk). Nothing is left out that analyticsNotice says. */
-function briefAnalytics(cfg) {
-  if (cfg.analytics !== true) return;
-  briefLines(`Visitor analytics are on: ${ANALYTICS_WHAT}`);
-  briefLines(ANALYTICS_CONSENT);
-  out(`  ${c.gray(`Off: ${ANALYTICS_OFF}`)}`);
 }
 
 /** What Live Watch records and never reads, in a few words (TELEMETRY.md "Live Watch and recordings" is the full list). */
@@ -635,12 +742,33 @@ function watchNotice(cfg, where) {
   more(`What is sent: ${WATCH_URL}`);
 }
 
-/** The same disclosure for --brief (the `genclass` command's walk). Nothing is left out that watchNotice says. */
-function briefWatch(cfg) {
-  if (cfg.watch !== true) return;
-  briefLines(`Live Watch is on: ${WATCH_WHAT}`);
-  briefLines(WATCH_CONSENT);
-  out(`  ${c.gray(`Off: ${WATCH_OFF}`)}`);
+/**
+ * The three disclosures for --brief (the `genclass` command's walk), as one list: what is on, what it holds and how to
+ * turn it off, then what the person owes their visitors. Everything telemetryNotice, analyticsNotice and watchNotice
+ * say is here once ("a wall of text", two first-time users of 2026-12-29). `off`: how each goes off where the line is
+ * added by hand (an attribute, no command).
+ */
+function briefWhatIsOn(cfg, off = {}) {
+  const on = { analytics: cfg.analytics === true, watch: cfg.watch === true, telemetry: cfg.telemetry !== false };
+  if (!on.telemetry) briefLines("Anonymous diagnostics are off (--no-telemetry).");
+  if (!on.analytics && !on.watch && !on.telemetry) return;
+  out();
+  briefLines("On from your live site's first visit, never on localhost:", (l) => l);
+  // the switch stays whole on a line of its own, so it can be copied
+  const item = (text, how) => {
+    const cols = Math.max(40, Math.min(100, Number(process.stdout.columns) || Number(process.env.COLUMNS) || 100)) - 6;
+    fold(text, cols).forEach((l, i) => out(`  ${i ? " " : sym.dot} ${c.gray(l)}`));
+    out(`    ${c.gray("Off:")} ${c.cyan(how)}`);
+  };
+  if (on.analytics) item("Visitor analytics: page views, time on a page, scroll depth, clicks per element (never its text), where visits come from and the device class, on this app's dashboard. No cookies; one localStorage entry holds the visit.", off.analytics ?? ANALYTICS_OFF);
+  if (on.watch) item("Live Watch: records visits, to watch and replay on this app's dashboard. It sends the page's layout and text, clicks and scrolling. What people type is dots, and passwords and card fields are never read. Kept 30 days.", off.watch ?? WATCH_OFF);
+  if (on.telemetry) item("Anonymous diagnostics: counts and decisions go to GenClass's maintainers, with no page text, cookies or IP addresses.", off.telemetry ?? `${CMD} init --no-telemetry`);
+  out();
+  if (on.watch) briefLines("Say in your privacy page that visits are recorded. Visits from the EU, the EEA, the UK, Switzerland and Quebec are not.");
+  const start = [on.analytics && "runtime.analytics.start()", on.watch && "runtime.watch.start()"].filter(Boolean);
+  if (start.length) briefLines(`Where a visitor has to agree first (${on.analytics ? "for analytics the law asks it in the EU, EEA and UK" : "or where you ask them"}), turn ${start.length > 1 ? "those two" : "it"} off and call ${start.join(" and ")} once they do.`);
+  briefLines("What is sent:");
+  out(`  ${c.gray(TELEMETRY_URL)}`);
 }
 
 /**
@@ -667,46 +795,41 @@ function commandLine(label, cmd) {
 /** A grey sentence of the compact (--brief) output, folded to the window (40 to 100 columns), every line indented. */
 function briefLines(text, paint = c.gray) {
   const cols = Math.max(40, Math.min(100, Number(process.stdout.columns) || Number(process.env.COLUMNS) || 100)) - 4;
-  let line = "";
+  for (const line of fold(text, cols)) out(`  ${paint(line)}`);
+}
+
+/** `text` in lines of at most `cols` characters, broken between words. */
+function fold(text, cols) {
+  const lines = [];
   for (const word of String(text).split(/\s+/).filter(Boolean)) {
-    if (line && line.length + 1 + word.length > cols) {
-      out(`  ${paint(line)}`);
-      line = word;
-    } else line = line ? `${line} ${word}` : word;
+    if (lines.length && lines.at(-1).length + 1 + word.length <= cols) lines[lines.length - 1] += ` ${word}`;
+    else lines.push(word);
   }
-  if (line) out(`  ${paint(line)}`);
+  return lines;
 }
 
 /** Where to put the self-hosted model: the folder the framework serves as-is. */
 const publicDir = (project) => (project.framework === "sveltekit" ? "static" : project.framework === "angular" && isDir(join(project.dir, "src", "assets")) && !isDir(join(project.dir, "public")) ? "src/assets" : "public");
 
-/** A Content-Security-Policy that may block the default model download: say so and print the self-host steps. */
+/**
+ * A Content-Security-Policy: what GenClass needs in it, or the browser blocks it without a word on the page. The
+ * default engine is part of the script, so that is the script's own address (a script tag's; a bundler's import is
+ * served from the app's own) and, with a key, the address the dashboard's data goes to. Only the text model (its files
+ * on --model-url, or jsDelivr) needs more (README, "Content-Security-Policy").
+ */
 function cspAdvice(project, files, cfg) {
   const csp = detectCsp(project.dir, files, project.pkg);
   if (!csp) return;
+  const needs = [];
+  if (project.framework === "html" && !csp.cdnMentioned) needs.push(["script-src", "https://cdn.jsdelivr.net"]);
+  if (cfg.telemetry !== false && !csp.hostMentioned) needs.push(["connect-src", apiHost()]);
+  if (cfg.model && !csp.wasmEval) needs.push(["script-src", "'wasm-unsafe-eval'"]);
+  if (cfg.model) needs.push(["worker-src", "'self' blob:"]);
+  if (!needs.length) return;
   out();
-  out(`  ${c.yellow(sym.warn)} ${c.bold("Content-Security-Policy found")} ${c.gray(`(${csp.files.slice(0, 4).join(", ")}${csp.files.length > 4 ? ", ..." : ""})`)}`);
-  if (!cfg.model) {
-    out(`    By default GenClass downloads its model and ONNX Runtime's wasm from https://cdn.jsdelivr.net, at idle,`);
-    out(
-      csp.cdnMentioned
-        ? `    which your policy mentions: make sure its connect-src allows https://cdn.jsdelivr.net where it runs.`
-        : `    which your policy does not allow (connect-src). The model would then not load (GenClass only observes and`,
-    );
-    if (!csp.cdnMentioned) out(`    says so once in the console). Self-host it instead:`);
-    else out(`    Or self-host it (no third-party origin at all):`);
-    const pub = publicDir(project);
-    // fetch-model is the runtime package's own command (bin/genclass-runtime.mjs), not one of a host CLI's
-    out(`      1. ${c.cyan(`${HOST_CLI ? `npx ${PKG}@beta` : CMD} fetch-model ${pub}/genclass-model`)} ${c.gray("(model and ONNX Runtime files: about 64 MB; --variant q8 --ort wasm: about 24 MB)")}`);
-    out(`      2. ${c.cyan(`${CMD} init --model-url /genclass-model/`)} ${c.gray("(writes model.baseUrl and ortWasmPaths)")}`);
-    out(`    or add https://cdn.jsdelivr.net to connect-src.`);
-  } else {
-    out(`    The model loads from ${cfg.model.baseUrl} (same origin): connect-src 'self' is enough.`);
-  }
-  if (!csp.wasmEval) out(`    The model runs WebAssembly: script-src needs 'wasm-unsafe-eval'.`);
-  out(`    The model runs in a Web Worker: worker-src (else script-src, default-src) must allow 'self' (blob: for the`);
-  out(`    script tag). If the worker is blocked, GenClass runs the model on the main thread; set`);
-  out(`    model: { inlineFallback: false } to skip the model instead.`);
+  out(`  ${c.yellow(sym.warn)} ${c.bold("This app has a Content-Security-Policy")} ${c.gray(`(${csp.files.slice(0, 4).join(", ")}${csp.files.length > 4 ? ", ..." : ""})`)}`);
+  briefLines(`Add ${needs.length === 1 ? "this" : "these"} to it, or the browser blocks ${project.framework === "html" && !csp.cdnMentioned ? "GenClass" : cfg.model ? "its model" : "what GenClass sends to your dashboard"}:`, (l) => l);
+  for (const [name, value] of needs) out(`    ${c.cyan(`${name} ${value}`)}`);
 }
 
 /**
@@ -730,7 +853,7 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
   for (const f of marked) {
     const before = readText(f) ?? "";
     let after = before;
-    if (/\.html?$/.test(f)) after = switchTagConfig(before, cfg);
+    if (isPageFile(f)) after = switchTagConfig(before, cfg);
     else if (/\.astro$/.test(f)) after = switchMetaConfig(before, cfg);
     else if (!isEmptyConfig(writtenConfig(cfg))) {
       // the JS line init wrote: put the options import right before it
@@ -739,7 +862,7 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
       const at = lines.findIndex((l) => /^\s*import\b[^;]*["']@genclass\/runtime\/auto(?:\/\w+)?["']/.test(l));
       if (at < 0) continue;
       const file = configFileFor(project, f);
-      if (isFile(file)) continue;
+      if (isFile(file) || setsOwnConfig(cwd)) continue;
       const q = lines[at].includes("'") ? "'" : '"';
       const semi = /;\s*(?:\/\/.*)?\r?$/.test(lines[at]) ? ";" : "";
       let spec = posix(relative(dirname(f), file)).replace(/\.[cm]?[jt]sx?$/, "");
@@ -761,6 +884,12 @@ function planConfigSwitch(project, cwd, marked, cfg, readText) {
   }
   return { changes, where };
 }
+
+/**
+ * Whether the app sets window.GENCLASS_CONFIG in lines of its own. An options file next to its import would replace
+ * that whole object, with the person's token and mode in it: nothing is written then.
+ */
+const setsOwnConfig = (cwd) => walkSources(cwd).some((f) => /GENCLASS_CONFIG/.test(removeMarked(readText(f) ?? "")));
 
 /**
  * Whether a hand-written setup (`manual`: its files, manualRefs) can be given its key without touching the person's
@@ -792,7 +921,7 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
   out(`  ${c.bold("Changes")}`);
   out();
   for (const ch of changes) printChange({ ...ch, file: ch.rel });
-  if (install) commandLine("Install", installArgs(project.pm, spec).flat().join(" "));
+  if (install) commandLine("Install", installArgs(project.pm, spec, cwd).flat().join(" "));
   out();
   if (o.dryRun) {
     out(`  ${c.gray("Dry run: nothing was written.")}`);
@@ -827,7 +956,12 @@ async function switchModes(o, project, planned, install, spec, cwd, what, tk) {
       return { code: 1, applied: false, tk };
     }
   }
-  for (const ch of changes) writeChange(ch);
+  const failed = writeChanges(changes);
+  if (failed) {
+    err(`  ${c.red(sym.cross)} ${failed}.`);
+    out();
+    return { code: 1, applied: false, tk };
+  }
   const done = [what.mode ? `now starts in ${o.mode} mode` : null, what.options ? `options: ${what.options}` : null, what.kept && !what.mode && !what.options ? "keeps its options in production builds" : null].filter(Boolean).join("; ");
   out(`  ${c.green(sym.ok)} ${c.bold(`GenClass Runtime ${done}.`)} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
   out();
@@ -881,7 +1015,12 @@ async function addAgentLink(o, project, cwd, files) {
       return 0;
     }
   }
-  for (const ch of plan.changes) writeChange(ch);
+  const failed = writeChanges(plan.changes);
+  if (failed) {
+    err(`  ${c.red(sym.cross)} ${failed}.`);
+    out();
+    return 1;
+  }
   out(`  ${c.green(sym.ok)} ${c.bold("Agent link added.")} ${c.gray(`(${plan.changes.map((ch) => ch.rel).join(", ")}; ${CMD} remove takes it out)`)}`);
   out();
   return 0;
@@ -967,7 +1106,7 @@ function planToken(o, project, cwd, marked, fresh) {
   // as a side effect of another change (a mode switch, a re-run)
   if (!fresh) return { why: "none in your setup", hint: true };
   if (o.dryRun) return { why: "dry run", wouldCreate: true };
-  return { pending: true, name: project.pkg?.name || project.name };
+  return { pending: true, name: project.name };
 }
 
 /**
@@ -1203,8 +1342,9 @@ async function offerAccount(o, tk) {
 
 /**
  * `init`, and the second half of `connect` (ctx: { creds, app } to use an app of the account, or { creds, create:
- * name } to create one once the changes are approved; banner: false when the caller printed its own). Returns the
- * exit code.
+ * name } to create one once the changes are approved; banner: false when the caller printed its own; also: { changes:
+ * [{ rel, file, kind, before, after, why }], install: [command] }, what a command that sets up more writes with it:
+ * shown in the same preview, under the same question, and written with the rest). Returns the exit code.
  */
 /**
  * After a run that wrote GenClass into an app with a token: tell genclass.dev (token.mjs tellInstalled), so the app's
@@ -1305,7 +1445,7 @@ export async function init(o, ctx = {}) {
 
   if (marked.length || manual.length) {
     const where = (marked.length ? marked : manual).map((f) => posix(relative(cwd, f)));
-    row("Setup", marked.length ? `already added by init in ${where.join(", ")}` : `GenClass is already imported in ${where.join(", ")}; ${actor} ${keyed ? "adds this app's key next to it and leaves that import as it is" : "leaves your code alone"}`);
+    row("Setup", marked.length ? `already added by init in ${where.join(", ")}` : `GenClass is already imported in ${where.join(", ")}; ${actor} ${keyed ? "adds this app's key next to it and leaves that import as it is" : isEmptyConfig(writtenConfig(cfg)) ? "leaves your code alone" : "leaves that import as it is"}`);
     // `init --mode <m>` again: switch what init added to that mode, in place (GenClass.init() keeps the first
     // runtime's options, so a later GenClass.init({ mode }) in app code would not change it)
     const switches = o.mode
@@ -1317,9 +1457,13 @@ export async function init(o, ctx = {}) {
           .filter((ch) => ch.after !== ch.before)
       : [];
     // --no-telemetry / --telemetry / --model-url again: change (or add) the options init wrote, on top of a mode switch
-    if ((marked.length || keyed) && !isEmptyConfig(cfg)) {
+    // (on a hand-written setup too when they were asked for and fit next to its import, like its key)
+    const asked = handWritten && !keyed && !isEmptyConfig(writtenConfig(cfg));
+    let wrote = false;
+    if ((marked.length || keyed || asked) && !isEmptyConfig(cfg)) {
       const byFile = new Map(switches.map((ch) => [ch.file, ch]));
       const sw = planConfigSwitch(project, cwd, marked.length ? marked : manual, cfg, (f) => byFile.get(f)?.after ?? readText(f));
+      wrote = sw.changes.length > 0;
       for (const ch of sw.changes) {
         const prev = byFile.get(ch.file);
         byFile.set(ch.file, prev ? { ...ch, before: prev.before } : ch);
@@ -1329,6 +1473,10 @@ export async function init(o, ctx = {}) {
     // the options file, there already or added just now, in an app whose "sideEffects" drops it from production builds:
     // a setup made by 0.3.4 or earlier runs without its key there, and this repairs it
     const keeps = [...marked, ...switches.filter((ch) => ch.kind === "create").map((ch) => ch.file)].filter((f) => CONFIG_FILE_RE.test(f)).map((f) => [keepChange(f, cwd), posix(relative(cwd, f))]).filter(([ch]) => ch);
+    // init's import without an options file, in an app that sets the options in lines of its own (planConfigSwitch)
+    const theirs = !!marked.length && !isEmptyConfig(writtenConfig(cfg)) && marked.every((f) => /\.[cm]?[jt]sx?$/.test(f) && !CONFIG_FILE_RE.test(f)) && setsOwnConfig(cwd);
+    const unwritten = !wrote && (asked || theirs);
+    if (unwritten) cfg = {};
     const optionsChanged = switches.some((ch) => !o.mode || ch.kind === "create" || switchMode(ch.before, o.mode) !== ch.after);
     switches.push(...keeps.map(([ch]) => ch));
     out();
@@ -1336,6 +1484,7 @@ export async function init(o, ctx = {}) {
     analyticsNotice({ ...currentConfig(marked), ...cfg }, null);
     watchNotice({ ...currentConfig(marked), ...cfg }, null);
     tokenRow(tk);
+    if (unwritten) row("Options", `not written: ${theirs ? "your own code sets GenClass's options" : "GenClass is set up by hand here"}, so they go into your own GenClass.init(), GENCLASS_CONFIG or script tag (${o.noTelemetry ? 'telemetry: false, or data-telemetry="off"' : "docs/runtime/API.md"})`, c.yellow(sym.warn));
     const overlay = o.devtools && !HOST_CLI ? null : overlayHint(project, overlayFiles(marked).map((f) => posix(relative(cwd, f))));
     if (overlay) row("Overlay", overlay, c.yellow(sym.warn));
     if (tk.token && !tk.app && !ctx.creds && readCredentials()) more(c.gray(`Signed in: ${CMD} connect adds this app to your account if it is not there yet.`));
@@ -1343,20 +1492,20 @@ export async function init(o, ctx = {}) {
     cspAdvice(project, files, cfg);
     out();
     if (switches.length) {
-      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed, kept: keeps.length ? keepNote(...keeps[0]) : null }, tk);
+      const r = await switchModes(o, project, switches, install, spec, cwd, { mode: !!o.mode && switches.some((ch) => switchMode(ch.before, o.mode) !== ch.before), options: optionsChanged && !isEmptyConfig(cfg) ? describeConfig(cfg) : null, byHand: keyed || asked, kept: keeps.length ? keepNote(...keeps[0]) : null }, tk);
       dashboardNotice(r.tk ?? tk, cwd, r.applied);
-      return r.code;
+      return r.code || (unwritten ? 1 : 0);
     }
     if (!install) {
-      if (older) out(`  ${c.yellow(sym.warn)} --no-install: upgrade it yourself: ${c.cyan(installArgs(project.pm, spec).flat().join(" "))}`);
-      out(`  ${c.green("Nothing to do.")}${marked.length ? ` To take it out: ${c.cyan(`${CMD} remove`)}` : ""}`);
+      if (older) out(`  ${c.yellow(sym.warn)} --no-install: upgrade it yourself: ${c.cyan(installArgs(project.pm, spec, cwd).flat().join(" "))}`);
+      if (!unwritten) out(`  ${c.green("Nothing to do.")}${marked.length ? ` To take it out: ${c.cyan(`${CMD} remove`)}` : ""}`);
       out();
       dashboardNotice(tk, cwd, false, true);
-      return 0;
+      return unwritten ? 1 : 0;
     }
     out();
-    out(`  ${older ? `${PKG} ${older} is older than this init.` : `${PKG} is not in package.json yet.`} Will run: ${c.cyan(installArgs(project.pm, spec).flat().join(" "))}`);
-    if (o.dryRun) return 0;
+    out(`  ${older ? `${PKG} ${older} is older than this init.` : `${PKG} is not in package.json yet.`} Will run: ${c.cyan(installArgs(project.pm, spec, cwd).flat().join(" "))}`);
+    if (o.dryRun) return unwritten ? 1 : 0;
     if (!o.yes) {
       const ok = await confirm(older ? "Upgrade it?" : "Install it?");
       if (ok === null) {
@@ -1365,7 +1514,7 @@ export async function init(o, ctx = {}) {
       }
       if (!ok) return 0;
     }
-    return installPackage(project, spec, cwd) ? 0 : 1;
+    return installPackage(project, spec, cwd) && !unwritten ? 0 : 1;
   }
 
   // nothing init sets up is drawn on a page unless asked for (--devtools; never through a host CLI such as genclass):
@@ -1380,9 +1529,16 @@ export async function init(o, ctx = {}) {
   };
   const plan = planFor(cfg);
   if (plan.manual || !plan.changes.length) {
-    out(`  ${c.yellow(sym.warn)} Could not add GenClass automatically: ${plan.manual ?? "nothing to change"}.`);
+    // the account is known before the line is printed: the app's key goes into it
+    if (!ctx.creds) tk = await offerAccount(o, tk);
+    return byHand(o, project, cwd, { why: plan.manual ?? "nothing to change", place: plan.place }, tk, cfg);
+  }
+  const also = ctx.also?.changes ?? [];
+  const stuck = o.dryRun ? null : unwritable([...plan.changes, ...also]);
+  if (stuck) {
+    out(`  ${c.red(sym.cross)} ${c.bold(stuck.rel)} cannot be changed: ${stuck.why}. Nothing was written.`);
+    out(`  Make it writable, then run this again.`);
     out();
-    manualHelp(project);
     return 1;
   }
   if (!brief) {
@@ -1395,9 +1551,8 @@ export async function init(o, ctx = {}) {
     out();
     out(`  ${c.bold(project.name)} ${c.gray(`${sym.dot} ${project.label}${project.pm ? ` ${sym.dot} ${project.pm}` : ""} ${sym.dot} ${posix(relative(cwd, plan.entry))}`)}`);
     briefLines(`Adds ${PKG} ${VERSION} in ${o.mode ?? "observe"} mode${o.mode ? "" : ": it reports and never changes anything"}.`, (l) => l);
-    briefTelemetry(cfg);
-    briefAnalytics(cfg);
-    briefWatch(cfg);
+    briefWhatIsOn(cfg);
+    out();
   } else {
     telemetryNotice(cfg, cfgAt);
     analyticsNotice(cfg, cfgAt);
@@ -1411,10 +1566,15 @@ export async function init(o, ctx = {}) {
   out();
   out(`  ${c.bold("Changes")}`);
   out();
-  for (const ch of plan.changes) printChange({ ...ch, file: ch.rel });
-  if (install) commandLine("Install", installArgs(project.pm, spec).flat().join(" "));
-  else if (needsPackage) out(`  ${c.yellow(sym.warn)} --no-install: ${older ? `upgrade ${PKG} yourself (${installArgs(project.pm, spec).flat().join(" ")})` : `add ${PKG} to your dependencies yourself`}.`);
-  for (const n of plan.notes ?? []) out(`  ${c.yellow(sym.warn)} ${n}`);
+  printChanges(plan.changes);
+  for (const ch of also) {
+    if (ch.why) briefLines(ch.why, (l) => l);
+    printChange({ ...ch, file: ch.rel });
+  }
+  if (install) commandLine("Install", installArgs(project.pm, spec, cwd).flat().join(" "));
+  else if (needsPackage) out(`  ${c.yellow(sym.warn)} --no-install: ${older ? `upgrade ${PKG} yourself (${installArgs(project.pm, spec, cwd).flat().join(" ")})` : `add ${PKG} to your dependencies yourself`}.`);
+  for (const cmd of (install && ctx.also?.install) || []) commandLine("And", cmd);
+  for (const n of [...(plan.notes ?? []), ...(ctx.also?.notes ?? [])]) out(`  ${c.yellow(sym.warn)} ${n}`);
   out();
 
   const recs = recommendations(project, detectState(project, files));
@@ -1445,7 +1605,15 @@ export async function init(o, ctx = {}) {
   }
 
   if (install && !installPackage(project, spec, cwd)) {
-    err(`  ${c.red(sym.cross)} Installing ${PKG} failed, so no files were changed.`);
+    out();
+    err(`  ${c.red(sym.cross)} ${project.pm} could not install ${PKG}, so no files were changed.`);
+    const old = oldPeer(project, cwd);
+    if (old) {
+      // npm refuses it here in every later install too, also in the build that deploys the site: the tag needs no package
+      return byHand(o, project, cwd, { place: "page", lead: `npm refuses it because of ${old}: GenClass's helper for it wants ${old.split(" ")[0]} ${PEERS[old.split(" ")[0].toLowerCase()]}. GenClass itself does not need it, and as a line in the page there is nothing to install` }, tk, cfg);
+    }
+    err(`  Its own message is above. Once ${c.cyan(installArgs(project.pm, spec, cwd).flat().join(" "))} works, run this again.`);
+    out();
     return 1;
   }
   const settled = await settleToken(tk, plan.changes, () => {
@@ -1466,15 +1634,12 @@ export async function init(o, ctx = {}) {
   if (cfg.watch === true && !tk.token) out(`  ${c.yellow(sym.warn)} Live Watch was left off: it needs the app's token. It comes on when the app gets one: ${c.cyan(`${CMD} connect`)}`);
   // a project created just now: keep its private link before writing anything else (it is shown only once)
   const saved = tk.created ? persistCreated(tk, cwd) : null;
-  for (const ch of changes) {
-    try {
-      writeChange(ch);
-    } catch (e) {
-      err(`  ${c.red(sym.cross)} Could not write ${ch.rel} (${e?.message ?? e}). GenClass may be half set up: run ${c.cyan(`${CMD} remove`)}, then init again${tk.token ? ` with ${c.cyan(`--token ${tk.token}`)} to keep this app's token` : ""}.`);
-      out();
-      dashboardNotice(tk, cwd, true, false, saved);
-      return 1;
-    }
+  const failed = writeChanges([...changes, ...also]);
+  if (failed) {
+    err(`  ${c.red(sym.cross)} ${failed}${install ? `; ${PKG} is installed` : ""}. Once it can be written, run ${c.cyan(CMD)} again${tk.token && !tk.account ? ` with ${c.cyan(`init --token ${tk.token}`)} to keep this app's token` : ""}.`);
+    out();
+    dashboardNotice(tk, cwd, true, false, saved);
+    return 1;
   }
 
   out();
@@ -1482,10 +1647,18 @@ export async function init(o, ctx = {}) {
   const told = await reportInstalled(o, tk, project);
   // --brief, with the app in the person's account (no private link to show once): three lines, and the walk goes on
   if (brief && (tk.created?.account || tk.app)) {
-    out(`  ${c.green(sym.ok)} ${c.bold("GenClass is in your app.")} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
-    briefLines("What it finds shows in the browser console as [GenClass] lines, and on your dashboard once the site is deployed.");
+    const site = project.framework === "html";
+    out(`  ${c.green(sym.ok)} ${c.bold(site ? `GenClass is in your ${changes.length === 1 ? "page" : `${changes.length} pages`}.` : "GenClass is in your app.")}`);
+    briefLines(`Changed: ${changedFiles([...changes, ...also])}`);
+    // how to see it run, then what is left: with a key on localhost the runtime always says one line (src/index.ts)
+    const dev = project.pkg?.scripts?.dev ? "dev" : project.pkg?.scripts?.start ? "start" : null;
+    briefLines(`To see it: ${site || !dev ? "open your site on this computer" : `${runCmd(project.pm, dev)}, open the app`}, ${process.platform === "darwin" ? "press Option+Command+J (F12 on Windows)" : "press F12"} and look for the line that starts with [GenClass] in the console.`);
+    briefLines(`Your dashboard starts with your live site: ${site ? `upload or deploy the changed file${changes.length === 1 ? "" : "s"}` : "commit and deploy"}, then open the site once.`);
     if (analyticsOn && HOST_CLI) briefLines(`Visitors are counted from then on too: ${CMD} analytics`);
     if (watchOn && HOST_CLI) briefLines(`And you can watch them: ${CMD} live, ${CMD} recordings`);
+    // left out by the person's own choice: the answer they came for is that it is off
+    if (o.noWatch && !watchOn && tk.token) briefLines("Visits are not recorded.");
+    if (o.noAnalytics && !analyticsOn && tk.token) briefLines("Visitors are not counted.");
     printMoneyAdvice(money, cfgAt);
     // the address part and the command each stay whole on a line of their own
     out(`  ${c.gray("Off for one page: ?genclass=off")}`);
@@ -1493,7 +1666,7 @@ export async function init(o, ctx = {}) {
     out();
     return 0;
   }
-  out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is set up.")} ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
+  out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is set up.")} ${c.gray(`(${changedFiles(changes)})`)}`);
   if (told) out(`  ${c.green(sym.ok)} ${INSTALLED_LINE}`);
   out();
   dashboardNotice(tk, cwd, true, false, saved);
@@ -1518,8 +1691,26 @@ export async function init(o, ctx = {}) {
 
 // ---------------------------------------------------------------------------------------------- remove
 
-async function remove(o) {
+/** The lines that bring GenClass in outside init's markers: [{ rel, line, text }], what a person or an agent wrote. */
+function ownLines(users, cwd, after) {
+  const found = [];
+  for (const f of users) {
+    const lines = (after.has(f) ? after.get(f) : readText(f) ?? "").split(/\r?\n/);
+    lines.forEach((l, i) => {
+      if (REF_RE.test(l)) found.push({ rel: posix(relative(cwd, f)), line: i + 1, text: l.trim() });
+    });
+  }
+  return found;
+}
+
+/**
+ * `remove`. `ctx` is for a command that has set up more than init did (`genclass`): `also` ({ changes: [{ kind, file,
+ * what }], kept: [{ file, why }] }) is listed in the same preview and falls under the same yes, and `ctx.applied` is
+ * set when the person said it, so that command then takes its own part out.
+ */
+export async function remove(o, ctx = {}) {
   const cwd = projectDir(o);
+  const also = ctx.also ?? { changes: [], kept: [] };
   banner("remove");
   const project = detectProject(cwd);
   const files = walkSources(cwd);
@@ -1565,7 +1756,15 @@ async function remove(o) {
   const needers = hasPkg ? runtimeNeeders(project) : [];
   const stillUsed = users.length > 0 || needers.length > 0;
   const uninstall = hasPkg && !o.keepPackage && !stillUsed && !o.noInstall;
+  const own = ownLines(users, cwd, after);
 
+  // what a person (or their agent) wrote is theirs to delete: where it is, and the way to finish
+  const notAll = () => {
+    out(`  ${c.yellow(sym.warn)} ${c.bold("GenClass is still in your app:")} ${own.length === 1 ? "this line was" : "these lines were"} not added by this command, so ${own.length === 1 ? "it stays" : "they stay"}.`);
+    for (const x of own.slice(0, 10)) out(`    ${x.rel}:${x.line}  ${c.gray(x.text.slice(0, 100))}`);
+    if (own.length > 10) out(`    ${c.gray(`and ${own.length - 10} more`)}`);
+    out(`  Delete ${own.length === 1 ? "it" : "them"}, then run ${c.cyan(`${CMD} remove`)} again${hasPkg && !o.keepPackage ? `: that takes ${PKG} out of package.json too` : ""}.`);
+  };
   const keptBecause = () => {
     const why = [];
     if (users.length) why.push(`still imported in ${users.slice(0, 10).map((f) => posix(relative(cwd, f))).join(", ")}${users.length > 10 ? ` and ${users.length - 10} more` : ""}`);
@@ -1573,9 +1772,11 @@ async function remove(o) {
     out(`  ${c.gray(`${PKG} stays installed${why.length ? `: ${why.join("; ")}` : ""}.`)}`);
   };
 
-  if (!changes.length && !uninstall) {
-    out(`  Nothing to remove: no lines marked ${c.bold(MARK)} in ${c.bold(cwd)}.`);
+  if (!changes.length && !uninstall && !also.changes.length) {
+    if (own.length) notAll();
+    else out(`  Nothing to remove: no lines marked ${c.bold(MARK)} in ${c.bold(cwd)}.`);
     if (hasPkg && stillUsed) keptBecause();
+    for (const k of also.kept) out(`  ${c.gray(`${k.file} stays: ${k.why}.`)}`);
     out();
     return 0;
   }
@@ -1584,13 +1785,26 @@ async function remove(o) {
     out();
     for (const ch of changes) printChange({ ...ch, file: ch.rel });
   }
-  if (uninstall) out(`  ${c.bold("Uninstall")}  ${c.cyan(uninstallArgs(project.pm).flat().join(" "))}`);
+  if (uninstall) commandLine("Uninstall", uninstallArgs(project.pm, cwd).flat().join(" "));
   else if (hasPkg) keptBecause();
+  if (also.changes.length || also.kept.length) {
+    if (changes.length || uninstall) out();
+    out(`  ${c.bold("Also set up by this command")}`);
+    for (const ch of also.changes) out(`    ${ch.kind === "delete" ? c.red("delete") : c.yellow("edit  ")}  ${c.bold(ch.file)}  ${c.gray(ch.what)}`);
+    for (const k of also.kept) out(`    ${c.gray("keep  ")}  ${k.file}  ${c.gray(k.why)}`);
+  }
   out();
   if (o.dryRun) {
     out(`  ${c.gray("Dry run: nothing was written.")}`);
     out();
     return 0;
+  }
+  const stuck = unwritable([...changes, ...also.changes.map((ch) => ({ rel: ch.file, file: ch.path, kind: ch.kind }))]);
+  if (stuck) {
+    err(`  ${c.red(sym.cross)} ${c.bold(stuck.rel)} cannot be changed: ${stuck.why}. Nothing was removed.`);
+    err(`  Make it writable, then run this again.`);
+    out();
+    return 1;
   }
   if (!o.yes) {
     const ok = await confirm("Remove GenClass?");
@@ -1606,16 +1820,25 @@ async function remove(o) {
     }
     out();
   }
-  for (const ch of changes) {
-    writeChange(ch);
-    if (ch.kind === "delete") pruneEmptyDirs(ch.file, cwd);
+  const failed = writeChanges(changes);
+  if (failed) {
+    err(`  ${c.red(sym.cross)} ${failed}. GenClass is still in your app.`);
+    out();
+    return 1;
   }
+  ctx.applied = true;
+  for (const ch of changes) if (ch.kind === "delete") pruneEmptyDirs(ch.file, cwd);
   if (uninstall && !uninstallPackage(project, cwd)) {
-    err(`  ${c.red(sym.cross)} The files were restored, but uninstalling ${PKG} failed; run ${uninstallArgs(project.pm).flat().join(" ")} yourself.`);
+    err(`  ${c.red(sym.cross)} The files were restored, but uninstalling ${PKG} failed; run ${uninstallArgs(project.pm, cwd).flat().join(" ")} yourself.`);
     return 1;
   }
   out();
-  out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is removed.")}${changes.length ? ` ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}` : ""}`);
+  if (own.length) {
+    if (changes.length) out(`  ${c.green(sym.ok)} Took out what ${CMD} added ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}`);
+    notAll();
+  } else if (changes.length || uninstall) out(`  ${c.green(sym.ok)} ${c.bold("GenClass Runtime is removed.")}${changes.length ? ` ${c.gray(`(${changes.map((ch) => ch.rel).join(", ")})`)}` : ""}`);
+  // the files here are clean, the published ones are not yet: a person who uploaded them reads "removed" as gone
+  if (changes.length && !own.length) out(`  ${c.gray(`Your live site keeps GenClass until you ${project.framework === "html" && !project.pkg ? `upload the changed file${changes.length === 1 ? "" : "s"} again` : "deploy this"}.`)}`);
   if (isFile(join(cwd, LOCAL_FILE)))
     out(`  ${c.gray(`${LOCAL_FILE} stays (your token and private dashboard link), and so does its .gitignore line, so the link never ends up in git; delete both when you no longer need the dashboard.`)}`);
   out();
@@ -1627,8 +1850,8 @@ const SELF = HOST_CLI ? CMD : "genclass-runtime";
 /** The usage text, with the commands written the way they are typed here. */
 const usage = () => (HOST_CLI ? USAGE.replace(/^ {2}genclass-runtime /gm, `  ${CMD} `) : USAGE);
 
-/** Entry from bin/genclass-runtime.mjs. Returns the exit code. */
-export async function run(cmd, argv) {
+/** Entry from bin/genclass-runtime.mjs. Returns the exit code. `ctx`: init's or remove's, from a command that sets up more. */
+export async function run(cmd, argv, ctx = {}) {
   let o;
   try {
     o = parse(argv);
@@ -1648,5 +1871,5 @@ export async function run(cmd, argv) {
     err(`${SELF} ${cmd}: ${h.error}`);
     return 2;
   }
-  return cmd === "remove" ? remove(o) : init(o);
+  return cmd === "remove" ? remove(o, ctx) : init(o, ctx);
 }

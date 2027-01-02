@@ -146,7 +146,7 @@ describe.skipIf(process.platform === "win32")("init and remove when pnpm does th
       const dir = app();
       const r = run(dir, how, INIT);
       expect(r.code, r.out).toBe(1);
-      expect(r.out).toContain("Installing @genclass/runtime failed, so no files were changed.");
+      expect(r.out).toContain("pnpm could not install @genclass/runtime, so no files were changed.");
       expect(r.out).not.toContain("approve-builds");
       expect(text(dir, "package.json")).toBe(PACKAGE);
       expect(text(dir, "src/main.js")).toBe(APP);

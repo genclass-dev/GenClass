@@ -8,6 +8,8 @@
 // to comes back byte for byte, and refuses (reports a problem, deletes nothing there) when a marked line or block is
 // not what init wrote. `switchMode` re-points the same marked code at another mode.
 
+import { blank } from "./js-config.mjs";
+
 export const MARK = "genclass:init";
 export const MARK_INLINE = "genclass:inline";
 
@@ -16,61 +18,72 @@ export const eolOf = (text) => (text.includes("\r\n") ? "\r\n" : "\n");
 /** Lines with their terminators: "a\nb" -> ["a\n", "b"]. */
 const partsOf = (text) => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 
-const PRAGMA = /@jsx|@flow|@ts-nocheck|@refresh|@vitest-environment|@jest-environment/;
+/** Thrown when a line cannot go into a file without touching what is there; the planner then goes by hand (plan.mjs planInit). */
+export class NoPlace extends Error {}
+
+/** A comment that means something only at the top of a file, above every statement. */
+const PRAGMA = /@jsx|@flow|@ts-nocheck|@ts-check|@refresh|@vitest-environment|@jest-environment|^\/\/\/\s*<(?:reference|amd-)/;
+const BOM = "\uFEFF";
 
 /**
- * Offset where code may be inserted at the top of a JS/TS file: after a shebang, the directive prologue
- * ("use client", "use strict") and leading comments that carry pragmas (@jsx, @ts-nocheck, ...).
+ * Offset where code may be inserted at the top of a JS/TS file: after a byte order mark, a shebang, the directive
+ * prologue ("use client", "use strict"), also under a comment, and comments that carry pragmas (@jsx, @ts-nocheck,
+ * `/// <reference`). Always the start of a line, or the end of the text. Throws NoPlace when what follows a directive or
+ * a pragma on its line goes on in the next one: a line put there would be inside it.
  */
 export function topOffset(text) {
-  const parts = partsOf(text);
-  let off = 0;
-  let i = 0;
-  while (i < parts.length) {
-    const line = parts[i];
-    const t = line.trim();
-    if (i === 0 && t.startsWith("#!")) {
-      off += line.length;
-      i++;
+  const lineEnd = (i) => {
+    const nl = text.indexOf("\n", i);
+    return nl < 0 ? text.length : nl + 1;
+  };
+  /** The start of the line after `i`, when nothing on this one goes on in the next: only comments, imports and directives that end here. */
+  const nextLine = (i) => {
+    const end = lineEnd(i);
+    let rest = text.slice(i, end).trimStart();
+    while (rest && !rest.startsWith("//")) {
+      const whole = rest.startsWith("/*") ? /^\/\*[\s\S]*?\*\// : /^(?:import\s*(?:[\w$*{}, \t]+?from\s*)?)?(?:"[^"\\]*"|'[^'\\]*')\s*;/;
+      const m = whole.exec(rest);
+      if (!m) throw new NoPlace("there is more code on the line of its first directive or comment");
+      rest = rest.slice(m[0].length).trimStart();
+    }
+    return end;
+  };
+  let i = text.startsWith(BOM) ? 1 : 0;
+  let off = i;
+  if (text.startsWith("#!", i)) off = i = lineEnd(i);
+  for (;;) {
+    i += /^\s*/.exec(text.slice(i))[0].length;
+    if (text.startsWith("//", i)) {
+      const end = lineEnd(i);
+      if (PRAGMA.test(text.slice(i, end))) off = end;
+      i = end;
       continue;
     }
-    if (/^(['"])use [\w -]+\1;?$/.test(t)) {
-      off += line.length;
-      i++;
+    if (text.startsWith("/*", i)) {
+      const close = text.indexOf("*/", i + 2);
+      if (close < 0) return off;
+      if (PRAGMA.test(text.slice(i, close))) off = nextLine(close + 2);
+      i = close + 2;
       continue;
     }
-    if (t.startsWith("//") && PRAGMA.test(t)) {
-      off += line.length;
-      i++;
-      continue;
-    }
-    if (t.startsWith("/*")) {
-      // a leading block comment: skip it only when it holds a pragma
-      let j = i;
-      let block = "";
-      while (j < parts.length) {
-        block += parts[j];
-        if (parts[j].includes("*/")) break;
-        j++;
-      }
-      if (PRAGMA.test(block) && j < parts.length) {
-        for (let x = i; x <= j; x++) off += parts[x].length;
-        i = j + 1;
-        continue;
-      }
-    }
-    break;
+    // a directive: a string that is a statement of its own ("use client"; or the same with no semicolon and a comment)
+    const m = /^(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')[ \t]*(;|(?=\r?\n|\/[/*]|$))/.exec(text.slice(i));
+    if (!m) return off;
+    i += m[0].length;
+    // no semicolon, and the next line goes on with it ("abc"\n  .split("")): an expression, not a directive
+    if (!m[1] && /^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*(?:[.([,?:+\-*%&|^=<>`]|\/(?![/*])|!=|(?:in|instanceof|as|satisfies)\b)/.test(text.slice(i))) return off;
+    off = nextLine(i);
   }
-  return off;
 }
 
 /** Inserts whole lines at the top of a JS/TS file (see topOffset). */
 export function insertTop(text, lines) {
   const eol = eolOf(text);
   const off = topOffset(text);
-  // a file whose header ends without a line break ("'use client'" alone): add one first
-  const sep = off > 0 && !text.slice(0, off).endsWith("\n") ? eol : "";
-  return text.slice(0, off) + sep + lines.map((l) => l + eol).join("") + text.slice(off);
+  const header = text.slice(0, off);
+  // a file whose header is all there is, without a final line break ("'use client'" alone): it keeps having none
+  if (off > 0 && !/^\uFEFF?$|\n$/.test(header)) return header + eol + lines.join(eol) + text.slice(off);
+  return header + lines.map((l) => l + eol).join("") + text.slice(off);
 }
 
 /** Appends whole lines at the end; a file without a final line break keeps having none. */
@@ -122,7 +135,7 @@ const DEVTOOLS_CALL = String.raw`import\("@genclass/runtime/devtools"\)\.then\(d
 const COND = String.raw`[^;{}]+?`;
 const IMPORT_AUTO = String.raw`import(?:genclassfrom)?${AUTO_SPEC};?`;
 // the options file init writes with --no-telemetry / --telemetry / --model-url, imported right before /auto
-const IMPORT_CONFIG = String.raw`import"(?:\.{1,2}/)+(?:[\w.-]+/)*genclass\.config(?:\.[cm]?[jt]s)?";?`;
+const IMPORT_CONFIG = String.raw`import"(?:\.{1,2}/)+(?:[^"/;{}<>]+/)*genclass\.config(?:\.[cm]?[jt]s)?";?`;
 const CONFIG_STATEMENT = String.raw`(?:\(globalThisas\{GENCLASS_CONFIG\?:\w+\}\)|globalThis)\.GENCLASS_CONFIG=\{[^;]*\};?`;
 const META_CONFIG = String.raw`<metaname="genclass"content="[^"]*"/?>`;
 const DEV_LINE = String.raw`if\(${COND}\)${DEVTOOLS_CALL};?`;
@@ -293,6 +306,11 @@ function markedRanges(parts) {
  * (marked lines it does not recognise stay); `problems` lists what it could not take out safely.
  */
 export function planRemoval(text) {
+  // a byte order mark is the file's, not the line's that comes after it
+  if (text.startsWith(BOM)) {
+    const r = planRemoval(text.slice(1));
+    return { ...r, text: BOM + r.text };
+  }
   const { lines: segs, problems } = stripInline(text);
   const parts = segs.map((s) => s.text);
   const marked = markedRanges(parts);
@@ -448,9 +466,10 @@ export function codeStyle(text) {
 
 /**
  * The offset just after the `>` that closes the first `<body ...>` opening tag (attributes may span lines and hold
- * JSX expressions), or -1.
+ * JSX expressions), or -1. One in a comment, a string or a template (an e-mail's HTML) is none.
  */
-export function bodyTagEnd(text) {
+export function bodyTagEnd(source) {
+  const text = blank(source);
   const re = /<body(?=[\s>/])/g;
   let m;
   while ((m = re.exec(text))) {

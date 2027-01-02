@@ -33,14 +33,15 @@ describe("genclass onboard <code> (setup.mjs onboard, telemetry-worker src/onboa
     const dir = tempDir();
     let exit = -1;
     const text = await printed(async () => (exit = await onboard(code, { cwd: dir }, { fetchFn: through(env) })));
-    expect(exit).toBe(0);
+    // nothing was set up, and the exit code says so
+    expect(exit).toBe(1);
     expect(text).toContain("Signed in as");
     expect(text).toContain("genclass.dev/account/get-started");
     expect(readCredentials()).toMatchObject({ account: { id: me.account.id } });
     const run = ((await (await call(env, "GET", "/api/account/onboard", { cookie: me.cookie })).json()) as any).run;
     expect(run).not.toBeNull();
     expect(run.finished).toBe(true);
-    expect(run.exit).toBe(0);
+    expect(run.exit).toBe(1);
     const state = Object.fromEntries(run.steps.map((s: any) => [s.id, s.state]));
     expect(state.account).toBe("done");
     expect(state.runtime).toBe("blocked");
@@ -91,5 +92,16 @@ describe("the setup's last lines: Day to day (src/setup.mjs closing)", () => {
     expect(text).toContain("Left out here: Test workflow (no Playwright tests yet), GitHub App (the repository is not on GitHub). npx genclass setup adds them once that changes.");
     // a step with no reason (nothing this folder lacks) is not named
     expect(text).not.toContain("App plan");
+  });
+
+  it("a run that did not finish says so last, with what to do, and no list of everyday commands", async () => {
+    const { closing } = await import("../src/setup.mjs");
+    const runtime = { id: "runtime", title: "Runtime", doing: "Add GenClass to this app", state: "todo", manual: true };
+    const base = { signedIn: true, complete: false, app: { token: null, name: "docs" }, account: { cli: { paid: true } } };
+    const flat = async (step: object) => (await printed(() => closing({ ...base, steps: [step] }, [step]))).replace(/\s+/g, " ").trim();
+    const byHand = await flat(runtime);
+    expect(byHand).toMatch(/Not finished: Add GenClass to this app\. Add the line above by hand, then npx genclass setup --yes again: .*$/);
+    expect(byHand).not.toContain("Day to day");
+    expect(await flat({ ...runtime, manual: false })).toContain("The reason is above. After that: npx genclass setup --yes goes on from here.");
   });
 });

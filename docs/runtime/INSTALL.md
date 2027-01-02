@@ -92,14 +92,20 @@ and `info` are under [Content-Security-Policy and self-hosting](../../packages/r
 
 ### What does `init` edit, and what does `remove` delete?
 
-- **What `init` edits.** It is for browser apps. In a project built with webpack, Rspack, Rsbuild, Parcel, esbuild or
-  Rollup it stops and says why for a Node server, a library (a UI framework as a peer dependency, or an `exports`,
-  `module`, `types` or `bin` field), or an entry file that imports Node-only modules. In a Vite project it does not check
-  this, so do not run it in a library or a server built with Vite.
+- **What `init` edits.** It only edits browser apps. It stops and says why for a Node server, a library (a UI
+  framework as a peer dependency, or an `exports`, `module`, `types` or `bin` field), React Native, WordPress, or an
+  entry file that imports Node-only modules. In a monorepo, run it in the app's folder (or pass `--cwd apps/web`).
+- **Where the line goes in by hand.** For frameworks that take a script in their own config (Docusaurus, VitePress,
+  Starlight, Nuxt 2, Ember, Qwik) `init` prints the script tag with the app's token in it and the file it goes in, writes
+  nothing, and ends with exit code 1.
+- **Pages without a bundler.** Every page with a `<head>` of its own gets the tag: plain HTML, PHP, and the base templates of
+  Django, Flask, Rails, Laravel, Phoenix, Hugo, Jekyll and Eleventy. Generated folders and e-mail templates are left out.
 - **What `remove` deletes.** Only what `init` wrote (the lines and blocks it marked), including lines a formatter
-  rewrapped. If you edited a marked line or block, it changes nothing and lists where. Options you add to the object in
-  `genclass.config.ts` are fine; an `import` you add there counts as an edit, so delete that file and the marked
-  lines by hand. A file of yours that still imports `@genclass/runtime` keeps the package installed; `remove` names it.
+  rewrapped. If you edited a marked line or block, it changes nothing and lists where. The files come back byte for
+  byte: line endings, the encoding, and the order and indentation of `package.json`. GenClass lines you wrote yourself
+  stay, and are named with their place; a file of yours that still imports `@genclass/runtime` keeps the package installed.
+  Options you add to the object in `genclass.config.ts` are fine; an `import` you add there counts as an edit, so delete that
+  file and the marked lines by hand.
 - **Read the diff.** Always read the diff `init` and `remove` show before you confirm.
 
 ### Options without editing code
@@ -130,7 +136,7 @@ running `init` again repairs an app that was set up before. By hand, the line is
 ## How does `init` create a token and a dashboard?
 
 New in `0.3.0`; `init` in `0.2.x` creates no token. On a new setup, once you approve the diff (or pass `--yes`),
-`init` also creates a project for your app at genclass.dev: it sends `package.json`'s `name` to
+`init` also creates a project for your app at genclass.dev: it sends the app's name (`package.json`'s, or the repository's or the folder's when a starter chose that one or it only names a part, like `web`) to
 `https://genclass.dev/api/projects`, writes the token it gets back into what it adds (the diff shows
 `gc_new-token-created-when-you-apply` in its place until then), and prints your private dashboard link:
 

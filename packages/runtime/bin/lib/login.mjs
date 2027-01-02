@@ -14,6 +14,7 @@
 // creating an app or writing a file is asked first. A private dashboard link is only ever sent to the host it belongs
 // to: with GENCLASS_HOST set to another host, a genclass.dev link in .genclass.local stays on this computer.
 
+import { saysNothing } from "./detect.mjs";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { relative } from "node:path";
@@ -67,7 +68,9 @@ dashboard
   --open           dashboard: also open the link in your browser
   --no-connect     login: do not offer to connect the app in this folder
   --app <id|name>  use this app of your account
-  --name <name>    create a new app with this name (default: package.json's name)
+  --name <name>    create a new app with this name (default: package.json's name, or
+                   the repository's or folder's when a starter chose that one
+                   or it only names a part, like "web")
   --dry-run        connect: show what would change; it reads your app list, and creates and writes nothing
   --no-install     do not run the package manager (when connect sets GenClass up)
   --no-watch       login, connect: leave Live Watch out (it comes on with the app's first key; init --help says what it
@@ -209,7 +212,7 @@ async function connectApp(o, creds, st, me) {
     return 1;
   }
   const apps = me.projects;
-  const pkgName = String(st.project.pkg?.name || st.project.name || "app").slice(0, 80);
+  const pkgName = String(st.project.name || "app").slice(0, 80);
   const inFiles = tokenInFiles(st.marked);
   const current = st.token ? apps.find((a) => a.token === st.token) : null;
 
@@ -303,7 +306,9 @@ async function connectApp(o, creds, st, me) {
     }
   } else if (o.name) pick = apps.length;
   else {
-    const same = apps.findIndex((a) => a.name === pkgName);
+    // a name a starter gives every project says nothing: another app of that name is not taken for this one, unless
+    // nothing has come from it yet (made on the website, or by a run that stopped)
+    const same = apps.findIndex((a) => a.name === pkgName && (!saysNothing(pkgName) || !a.last_event));
     const def = same >= 0 ? same : apps.length;
     pick = def;
     if (apps.length && !o.yes && interactive()) {
@@ -393,7 +398,7 @@ async function afterLogin(o, creds, me) {
     return 0;
   }
   const where = relative(process.cwd(), st.cwd) || ".";
-  const name = st.project.pkg?.name || st.project.name;
+  const name = st.project.name;
   // the folder is named only when it is not this one ("." says nothing)
   const ok = o.yes ? true : await confirm(`Connect ${name} (${where === "." ? "" : `${where}, `}${st.project.label}) to ${HOST_CLI?.into ?? "your account"}?`);
   if (ok === null) {
