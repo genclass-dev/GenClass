@@ -1,6 +1,6 @@
-# GenClass Runtime: questions and answers
+# GenClass: questions and answers
 
-Short answers to the questions developers ask about GenClass Runtime, for `@genclass/runtime` 1.0.0 (npm's
+Short answers to the questions developers ask about GenClass, for `@genclass/runtime` 1.0.0 (npm's
 `latest` since 2026-12-27). Each answer comes first and the link after it has the details. Every measured number
 is from
 [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md) (the compatibility
@@ -9,9 +9,9 @@ say how and on what each was measured; defaults and limits come from the code. F
 inside the package, decides (RESULTS.md section 31). The older text model, `@genclass/runtime-model@0.2.0`, decided
 everything up to 0.3.6 and now loads only when something needs words.
 
-## What is GenClass Runtime?
+## What is GenClass?
 
-GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
+GenClass (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
 in web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits,
 inconsistent state and failure storms. A small model runs on the user's device, in plain JavaScript inside the page,
 and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a
