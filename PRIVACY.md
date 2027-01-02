@@ -472,15 +472,16 @@ repository answers "not found" and is left as it is.
 
 **`genclass suggest`** measures the project and its live site against a list of checks. Two things leave the machine:
 
-- **Requests to the developer's own site:** its home page, `robots.txt`, `sitemap.xml`, `llms.txt`, one address that
-  should not exist, and DNS lookups for its mail records. They go to that site, not to us.
+- **Requests to the developer's own site:** its home page and the scripts that page loads from the same address
+  (read for secret keys), `robots.txt`, `sitemap.xml`, `llms.txt`, one address that should not exist, and DNS lookups
+  for its mail records. They go to that site, not to us.
 - **A digest sent to genclass.dev, to get a plan written for the app.** It holds the checks that failed (each with
   its title and at most three short evidence lines, such as a status code, a page title or a file name and line
   number), and six things about the app: its name, framework, address, what its site says it is about (the home
   page's title and description, at most 300 characters), payment provider and host. It holds no source
-  code, no file contents, no environment values and no secrets; where a check finds a key in a file, the evidence is
-  the kind of key, the file and the line, never the key. The command shows this before the first time it sends it
-  for a project, and `--no-model` sends nothing.
+  code, no file contents, no environment values and no secrets; where a check finds a key in a file or in the live
+  site's scripts, the evidence is the kind of key and the file and line, or the script, never the key. The command
+  shows this before the first time it sends it for a project, and `--no-model` sends nothing.
 
 We pass the digest to a language model (OpenAI's API) to order the failed checks and word the reasons, to suggest
 its own ideas for the app and website designs inspired by real sites (we check that each site it names answers), and

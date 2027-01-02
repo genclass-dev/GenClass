@@ -10,7 +10,7 @@
 //   control characters removed, and anything shaped like a secret replaced. A secret's value is never printed.
 // - runChecks never throws: a check that throws on odd facts is reported as "unknown".
 // - This module imports nothing, so the catalog can be loaded anywhere. The secret shapes used to clean evidence
-//   are a short copy of the ones in repo.mjs.
+//   are a short copy of the ones in keys.mjs.
 // - The words are for someone who builds with a coding agent and may not know the terms: each term is explained the
 //   first time it appears, in plain sentences.
 
@@ -54,6 +54,22 @@ const NO_REPO = "the project folder was not read";
 const quote = (text, max = 90) => {
   const s = String(text ?? "");
   return `"${s.length > max ? `${s.slice(0, max - 3)}...` : s}"`;
+};
+/** The kinds of key found in a live site's scripts (keys.mjs shippedKeys), in words. */
+const KEY_WORDS = {
+  "stripe-secret-live": "a live secret key (Stripe, Clerk or Paystack)",
+  "stripe-secret-test": "a test secret key (Stripe, Clerk or Paystack)",
+  "openai-key": "an OpenAI key",
+  "anthropic-key": "an Anthropic key",
+  "openrouter-key": "an OpenRouter key",
+  "groq-key": "a Groq key",
+  "supabase-service-role": "a Supabase service_role key",
+  "supabase-secret-key": "a Supabase secret key",
+  "aws-access-key": "an AWS access key with its secret",
+  "github-token": "a GitHub token",
+  "slack-token": "a Slack token",
+  "sendgrid-key": "a SendGrid key",
+  "private-key": "a private key",
 };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const baseOf = (path) => String(path).slice(String(path).lastIndexOf("/") + 1);
@@ -545,6 +561,36 @@ export const CHECKS = [
     },
   },
   {
+    id: "secrets-in-bundle",
+    area: "safety",
+    title: "Your live site sends a secret key to every visitor",
+    weight: 5,
+    why: "The JavaScript your site sends to each browser holds a secret key: the code that lets your app use a paid service or its database. Anyone can copy it, and bots look for such keys. With it they can spend your money or read your users' data.",
+    fix: "First make a new key at the service it belongs to and delete the old one. Then move the call that uses it to your server, and keep the new key in a setting the browser never gets.",
+    prompt:
+      "The live site's JavaScript holds a secret key (the report names its kind and the script, never the key). First tell me to make a new key at its provider and delete the old one: it has been public. Then find where the code reads it: a variable with a public prefix (NEXT_PUBLIC_, VITE_, PUBLIC_, NUXT_PUBLIC_, REACT_APP_, EXPO_PUBLIC_), which the build copies into browser code, often from a .env file git does not track, or a key written in client code. Move each call that needs it into server code (an API route, a server action, a serverless or edge function) that checks who is asking and reads the key from a variable without a public prefix, and have the browser call that. For a Supabase service_role or sb_secret_ key, use the anon or publishable key in the browser, with row level security on for every table. Do not print the key. Then build, and check that no file sent to the browser holds a key of that kind.",
+    needs: ["site"],
+    run({ site }) {
+      const { home, miss } = page(site);
+      if (!home) return miss;
+      const b = site.bundle || {};
+      const found = Array.isArray(b.found) ? b.found : [];
+      const line = (x) => `${Object.hasOwn(KEY_WORDS, x.kind) ? KEY_WORDS[x.kind] : "a secret key"} is in ${x.path || "the home page itself"}`;
+      if (found.length > MAX_EVIDENCE) return fail(...found.slice(0, 2).map(line), `and ${found.length - 2} more`);
+      if (found.length) return fail(...found.map(line));
+      if (!Number.isInteger(b.read)) return unknown("the scripts of the home page were not read");
+      // a script that was not read, or not to its end, can hold the key: that is no pass
+      const missed = [];
+      const cut = Array.isArray(b.cut) ? b.cut : [];
+      if (b.pageCut) missed.push("the home page itself could not be read to its end");
+      if (b.unread > 0) missed.push(`${plural(b.unread, "script of the site", "scripts of the site")} could not be read`);
+      if (cut.length) missed.push(cut.length === 1 ? `${cut[0]} is too large to read to its end` : `${cut.length} scripts are too large to read to their end`);
+      if (missed.length) return unknown(...missed);
+      if (!b.read && b.elsewhere > 0) return unknown("the home page loads its scripts from other sites, which are not read");
+      return pass(b.read ? `no secret key in the home page's own scripts (${b.read} read)` : "the home page loads no script, and there is no secret key in it");
+    },
+  },
+  {
     id: "env-example",
     area: "safety",
     title: "Your settings file has no example for the next person",
@@ -710,6 +756,8 @@ const SECRET_SHAPES = [
   /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}/g,
   /(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g,
   /(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /(?<![A-Za-z0-9_])sb_secret_[A-Za-z0-9_-]{8,}/g,
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*)?/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*/g,
   /\b(?:[A-Za-z_][A-Za-z0-9_]*)?(?:SECRET|TOKEN|PASSWORD|API_?KEY)=\S+/gi,
 ];

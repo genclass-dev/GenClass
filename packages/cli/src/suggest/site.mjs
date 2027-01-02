@@ -10,7 +10,13 @@
 //   request with GOV_MESSAGE; a home page whose redirects end on one is dropped with every fact; any other request to
 //   one is skipped and counted (`skipped.government`).
 // - Only GET, with the user agent "genclass-cli (+https://genclass.dev)". Redirects are followed by hand (at most 5
-//   hops) so each hop is a fact. Every request has a timeout (default 8 s) and at most 1 MB of a body is read.
+//   hops) so each hop is a fact. Every request has a timeout (default 8 s) and at most 1 MB of a body is read (of a
+//   script: SCRIPT_LIMITS).
+// - The home page's own scripts are read for secret keys last, once everything else is done, within SCRIPT_LIMITS and
+//   the run's own limits below. Own means at the page's own address (scheme, host and port): never a script from
+//   another host, never one the host puts there itself (HOST_SCRIPT), and a script's redirect to another address is
+//   not followed. Of a key only its kind and the script's path are kept, never a value or a part of one. A script that
+//   was not read, or not to its end, is counted, so that the check says "unknown" and never "pass".
 // - Within SITE_LIMITS: at most `maxRequests` requests a run, `concurrency` at once, `gapMs` between two starts on one
 //   host (`genclass suggest --max-requests --concurrency --gap-ms`, within SITE_BOUNDS). When the site shows strain
 //   (HTTP 429 or 503, Retry-After, two timeouts in a row, an answer much slower than the home page's, timed to its
@@ -25,6 +31,7 @@
 
 import { resolveMx as nodeResolveMx, resolveTxt as nodeResolveTxt } from "node:dns/promises";
 import { boundedInt, GOV_MESSAGE, isGovernmentHost, isPrivateHost, limiter, pacer, SKIPPED_GOV, STOP_MESSAGE, strainWatch } from "../../../runtime/bin/lib/safeguards.mjs";
+import { redactSecrets, shippedKeys } from "./keys.mjs";
 
 /**
  * @typedef {Object} HomeFacts
@@ -74,6 +81,13 @@ import { boundedInt, GOV_MESSAGE, isGovernmentHost, isPrivateHost, limiter, pace
  * @property {{ status: number | null }} notFound  the answer for a path that cannot exist; 200 is a "soft 404"
  * @property {{ mx: boolean | null, spf: boolean | null, dmarc: boolean | null }} dns
  *   on the host without a leading "www."; null when a lookup failed for a reason other than "no records"
+ * @property {{ read: number | null, unread: number, cut: string[], pageCut: boolean, elsewhere: number, found: { kind: string, path: string | null }[] }} bundle
+ *   the JavaScript the home page sends, read for secret keys. read: how many of its own scripts were read to their end
+ *   (null: none was looked at, because the page did not answer with 2xx or its address leads to another site);
+ *   unread: how many could not be read (no answer, an error, not a script, a body that broke off, one past the
+ *   limits, one on another host of the same site); cut: the paths of the ones too large to read whole; pageCut: the
+ *   page itself was not read to its end, so its list of scripts may be short; elsewhere: scripts from other sites,
+ *   which are not read; found: the kind of each key and the path of its script (null: in the page's own HTML)
  * @property {number} requests  the requests this run sent to the site (DNS lookups not counted)
  * @property {string | null} stopped  why the run asked nothing more, in plain words (the site's strain or the budget)
  * @property {{ government: number }} skipped  addresses not requested because they are on a government site
@@ -82,12 +96,18 @@ import { boundedInt, GOV_MESSAGE, isGovernmentHost, isPrivateHost, limiter, pace
 const USER_AGENT = "genclass-cli (+https://genclass.dev)";
 const DEFAULT_TIMEOUT_MS = 8000;
 /**
- * The run's own requests to the site (docs/runtime/SCANNING.md): at most `maxRequests` (a healthy site takes 10 to 16),
+ * The run's own requests to the site (docs/runtime/SCANNING.md): at most `maxRequests` (a healthy site takes 10 to 16,
+ * and one more for each of the home page's own scripts, at most SCRIPT_LIMITS.count),
  * `concurrency` at once, `gapMs` between two starts on one host. collectSiteFacts' `limits` option changes each.
  */
 export const SITE_LIMITS = { maxRequests: 30, concurrency: 4, gapMs: 100 };
 /** Each limit's flag and the bounds a value is kept within: [flag, least, most]. */
 export const SITE_BOUNDS = { maxRequests: ["--max-requests", 1, 200], concurrency: ["--concurrency", 1, 16], gapMs: ["--gap-ms", 0, 60_000] };
+/**
+ * What is read of the home page's own scripts: at most `count` requests (a script's redirects included), `bytes` of
+ * each and `total` of all together, and none is asked for once `ms` have passed since the first.
+ */
+export const SCRIPT_LIMITS = { count: 16, bytes: 3 * 1024 * 1024, total: 8 * 1024 * 1024, ms: 20_000 };
 /** What a request the run did not send says, as `error` and in `stopped`. */
 const budgetWords = (n) => `Stopped at the limit of ${n} requests to the site.`;
 const MAX_BODY = 1024 * 1024;
@@ -209,52 +229,61 @@ function headerReader(headers) {
   };
 }
 
-/** At most `max` bytes of a response's body, as text. */
-async function readBody(res, max) {
+/**
+ * Reads at most `max` bytes of a response's body into `part`, and takes them off `pool.left`.
+ * @returns {Promise<boolean | null>}  whether the body was read to its end; null when it broke off
+ */
+async function readBody(res, max, part, pool) {
+  const add = (bytes) => {
+    const room = Math.max(0, Math.min(max - part.bytes, pool.left));
+    const take = bytes.length > room ? bytes.subarray(0, room) : bytes;
+    part.chunks.push(take);
+    part.bytes += take.length;
+    pool.left -= take.length;
+    return take.length === bytes.length;
+  };
   try {
     const body = res.body;
     if (body && typeof body.getReader === "function") {
       const reader = body.getReader();
-      const chunks = [];
-      let n = 0;
-      while (n < max) {
+      let whole = false;
+      while (part.bytes < max) {
         const { done, value } = await reader.read();
-        if (done) break;
-        if (!value || !value.length) continue;
-        const take = value.length > max - n ? value.subarray(0, max - n) : value;
-        chunks.push(take);
-        n += take.length;
+        if (done) whole = true;
+        if (done || (value && value.length && !add(value))) break;
       }
       try {
         Promise.resolve(reader.cancel()).catch(() => {});
       } catch {
         /* the stream is already closed */
       }
-      const all = new Uint8Array(n);
-      let at = 0;
-      for (const chunk of chunks) {
-        all.set(chunk, at);
-        at += chunk.length;
-      }
-      return { text: new TextDecoder("utf-8").decode(all), bytes: n };
+      return whole;
     }
-    if (typeof res.text === "function") {
-      const bytes = new TextEncoder().encode(String(await res.text()));
-      const cut = bytes.length > max ? bytes.subarray(0, max) : bytes;
-      return { text: new TextDecoder("utf-8").decode(cut), bytes: cut.length };
-    }
+    return typeof res.text === "function" ? add(new TextEncoder().encode(String(await res.text()))) : true;
   } catch {
-    /* an unreadable body is an empty one */
+    return null;
   }
-  return { text: "", bytes: 0 };
+}
+
+/** The bytes read so far, as text. */
+function textOfBytes(part) {
+  const all = new Uint8Array(part.bytes);
+  let at = 0;
+  for (const chunk of part.chunks) {
+    all.set(chunk, at);
+    at += chunk.length;
+  }
+  return new TextDecoder("utf-8").decode(all);
 }
 
 /**
  * One GET, never followed, never rejecting.
- * @returns {Promise<{ ok: true, status: number, header: (name: string) => string | null, text: string, bytes: number, ms: number } | { ok: false, error: string }>}
- *   ms: the time to the answer's headers
+ * @param {{ bytes: number, left: number } | null} [script]  the read of a script: at most `bytes` of it and `left` of all
+ *   scripts together. What came of a script before it broke off or its time ran out is kept; a page's is not.
+ * @returns {Promise<{ ok: true, status: number, header: (name: string) => string | null, text: string, bytes: number, whole: boolean, ms: number } | { ok: false, error: string }>}
+ *   whole: the body was read to its end; ms: the time to the answer's headers
  */
-async function getOnce(fetchFn, url, timeoutMs) {
+async function getOnce(fetchFn, url, timeoutMs, script = null) {
   let u;
   try {
     u = new URL(url);
@@ -264,6 +293,8 @@ async function getOnce(fetchFn, url, timeoutMs) {
   if ((u.protocol !== "http:" && u.protocol !== "https:") || !isPublicHost(u.hostname)) return { ok: false, error: "not a public address" };
 
   const ctrl = new AbortController();
+  const part = { chunks: [], bytes: 0 };
+  let head = null;
   let timer = null;
   const timeout = new Promise((done) => {
     timer = setTimeout(() => {
@@ -272,7 +303,7 @@ async function getOnce(fetchFn, url, timeoutMs) {
       } catch {
         /* already gone */
       }
-      done({ ok: false, error: "timeout" });
+      done(script && head ? { ok: true, ...head, text: textOfBytes(part), bytes: part.bytes, whole: false } : { ok: false, error: "timeout" });
     }, timeoutMs);
   });
   const t0 = Date.now();
@@ -290,10 +321,13 @@ async function getOnce(fetchFn, url, timeoutMs) {
         } catch {
           /* nothing to cancel */
         }
-        return { ok: true, status, header, text: "", bytes: 0, ms };
+        return { ok: true, status, header, text: "", bytes: 0, whole: true, ms };
       }
-      const body = await readBody(res, MAX_BODY);
-      return { ok: true, status, header, text: body.text, bytes: body.bytes, ms };
+      head = { status, header, ms };
+      const whole = await readBody(res, script ? script.bytes : MAX_BODY, part, script ?? { left: Infinity });
+      // an unreadable page is an empty one
+      if (whole === null && !script) return { ok: true, ...head, text: "", bytes: 0, whole: false };
+      return { ok: true, ...head, text: textOfBytes(part), bytes: part.bytes, whole: whole === true };
     } catch (e) {
       return { ok: false, error: errorName(e) };
     }
@@ -331,6 +365,28 @@ const hostOf = (url) => {
     return new URL(url).hostname.toLowerCase();
   } catch {
     return "";
+  }
+};
+
+const originOf = (url) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+};
+/** Whether two hosts are one site's: the same name, with or without www, or one a subdomain of the other. */
+const sameSite = (a, b) => {
+  const [x, y] = [a, b].map((h) => h.replace(/^www\./, ""));
+  return Boolean(x && y) && (x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`));
+};
+/** A script's path for an evidence line: no query (it can carry a token), nothing shaped like a key, the end kept. */
+const scriptPath = (url) => {
+  try {
+    const path = redactSecrets(new URL(url).pathname);
+    return path.length > 80 ? `...${path.slice(-77)}` : path;
+  } catch {
+    return "/";
   }
 };
 
@@ -391,7 +447,7 @@ function absolute(href, base) {
  */
 export function parseHtml(html, baseUrl) {
   const source = String(html ?? "");
-  const doc = source.replace(/<!--[\s\S]*?-->/g, " ");
+  const doc = source.replace(/<!--[\s\S]*?(?:-->|$)/g, " ");
   const plain = dropElements(doc, "script|style|noscript|template");
   const base = typeof baseUrl === "string" ? baseUrl : "";
   const value = (v) => {
@@ -471,6 +527,87 @@ export function parseHtml(html, baseUrl) {
     generator: meta("generator"),
   };
 }
+
+// ---- the page's own scripts ----------------------------------------------------------------------------------------
+
+/** What a host puts on a site's own address by itself (Cloudflare's, Vercel's and Netlify's scripts): not the site's. */
+const HOST_SCRIPT = /^\/(?:cdn-cgi|_vercel|\.netlify)\//;
+/** Next.js's own runtime and manifests, by name: they hold none of the app's code. */
+const FRAMEWORK_SCRIPT = /\/_next\/static\/(?:chunks\/(?:webpack|framework|main|main-app|polyfills|turbopack|react-refresh)-[\w-]+\.js|[\w-]+\/_(?:buildManifest|ssgManifest|clientMiddlewareManifest)\.js)$/;
+/** A Next.js route's own code, by name (webpack builds). */
+const ROUTE_SCRIPT = /\/_next\/static\/chunks\/(?:app|pages)\//;
+/** A script named in a Next.js page's data (self.__next_f), where each client component names its files. */
+const NAMED_SCRIPT = /static\/chunks\/[^"'\\\s<>]+?\.js(?=["'\\])/g;
+/** A script written in the page that loads another: import "/a.js", import x from "/a.js", import("./a.js"). */
+const IMPORTED = /\bimport\s*(?:\(\s*|[\w*{}\s,$]{1,300}?\bfrom\s*)?["']((?:\.{0,2}\/|https?:\/\/)[^"'\s<>\\]+\.m?js(?:\?[^"'\s<>\\]*)?)["']/g;
+/** The types of a script a browser runs (no type is one); the others hold data, which imports nothing. */
+const RUNS = /^(?:|module|(?:text|application)\/(?:x-)?(?:java|ecma)script)$/i;
+const COMMENT_OR_SCRIPT = new RegExp(`<!--[\\s\\S]*?(?:-->|$)|<script\\b(${TAG_BODY})>([\\s\\S]*?)(?:<\\/script\\s*>|$)`, "gi");
+
+/** A page's script elements, in order, and the page without them and without its comments. */
+function scriptElements(html) {
+  const elements = [];
+  const rest = String(html ?? "").replace(COMMENT_OR_SCRIPT, (all, inside, body) => {
+    if (inside !== undefined) elements.push({ a: attrs(inside), body });
+    return " ";
+  });
+  return { elements, rest };
+}
+
+/**
+ * The scripts a page loads: script tags, what an inline script imports by address, script preloads and Astro's
+ * islands, each once. A `nomodule` script (old browsers load it instead) and the host's own (HOST_SCRIPT) are left out.
+ * @param {string} html
+ * @param {string} pageUrl  the page's address
+ * @returns {{ own: string[], related: number, elsewhere: number }}  own: the ones at the page's own address, the app's
+ *   own code first (on a Next.js page the route's files and the ones its data names) and the framework's last;
+ *   related: how many are on another host of the same site; elsewhere: how many are on other sites
+ */
+export function scriptSources(html, pageUrl) {
+  const out = { own: [], related: 0, elsewhere: 0 };
+  const origin = originOf(pageUrl);
+  if (!origin) return out;
+  const { elements, rest: doc } = scriptElements(html);
+  const baseTag = tagRe("base").exec(doc);
+  const base = absolute((baseTag && attrs(baseTag[1]).href) || pageUrl, pageUrl);
+  const seen = new Set();
+  const add = (src) => {
+    const address = src && src.trim() ? absolute(src.trim(), base).replace(/#.*$/, "") : "";
+    if (!/^https?:\/\//i.test(address) || seen.has(address)) return;
+    seen.add(address);
+    if (originOf(address) === origin) {
+      if (!HOST_SCRIPT.test(new URL(address).pathname)) out.own.push(address);
+    } else if (sameSite(hostOf(address), hostOf(pageUrl))) out.related++;
+    else out.elsewhere++;
+  };
+  const named = new Set();
+  for (const { a, body } of elements) {
+    if ("nomodule" in a) continue;
+    if (a.src || a["data-src"]) add(a.src || a["data-src"]);
+    else if (body.includes("__next_f")) for (const [file] of body.matchAll(NAMED_SCRIPT)) named.add(file);
+    else if (RUNS.test((a.type || "").trim())) for (const m of body.matchAll(IMPORTED)) add(m[1]);
+  }
+  for (const m of doc.matchAll(tagRe("link"))) {
+    const a = attrs(m[1]);
+    const rel = (a.rel || "").toLowerCase().split(/\s+/);
+    if (rel.includes("modulepreload") || (rel.includes("preload") && (a.as || "").toLowerCase() === "script")) add(a.href);
+  }
+  for (const m of doc.matchAll(tagRe("astro-island"))) {
+    const a = attrs(m[1]);
+    add(a["component-url"]);
+    add(a["renderer-url"]);
+  }
+  const rank = (address) => {
+    const path = new URL(address).pathname;
+    if (ROUTE_SCRIPT.test(path) || [...named].some((file) => path.endsWith(`/${file}`))) return 0;
+    return FRAMEWORK_SCRIPT.test(path) ? 2 : 1;
+  };
+  out.own = out.own.map((address) => ({ address, r: rank(address) })).sort((x, y) => x.r - y.r).map((x) => x.address);
+  return out;
+}
+
+/** The JavaScript written in a page's own HTML, and the data in its script tags. */
+const inlineScripts = (html) => scriptElements(html).elements.map((e) => e.body).join("\n");
 
 // ---- robots.txt ----------------------------------------------------------------------------------------------------
 
@@ -602,6 +739,7 @@ export function emptySiteFacts(url) {
     llms: { status: null, html: false },
     notFound: { status: null },
     dns: { mx: null, spf: null, dmarc: null },
+    bundle: { read: null, unread: 0, cut: [], pageCut: false, elsewhere: 0, found: [] },
     requests: 0,
     stopped: null,
     skipped: { government: 0 },
@@ -610,7 +748,7 @@ export function emptySiteFacts(url) {
 
 /**
  * Measure a live site: its home page, its https and www redirects, robots.txt, the sitemap, llms.txt, the answer for
- * a missing page, and the mail records of its domain. Never rejects.
+ * a missing page, the mail records of its domain, and the secret keys in the home page's own scripts. Never rejects.
  * @param {string} url  the production address (https://example.com); a bare host is read as https://
  * @param {{ fetchFn?: typeof fetch, dns?: { resolveMx(host: string): Promise<any[]>, resolveTxt(host: string): Promise<string[][]> }, timeoutMs?: number, now?: () => number, limits?: Partial<typeof SITE_LIMITS>, wait?: (ms: number) => Promise<unknown> }} [opts]
  *   limits: SITE_LIMITS, each changed; wait: the pause between two starts on one host (a timer; tests pass their own)
@@ -658,8 +796,11 @@ async function measure(facts, u, o) {
   let spent = false;
   // the home page's redirects ended on a government site: nothing more is asked and nothing read is kept
   let govHome = false;
-  /** One request within the limits: never to a government host, nothing after strain or past the budget. `doc`: the home page's. */
-  const paced = (address, doc) => {
+  /**
+   * One request within the limits: never to a government host, nothing after strain or past the budget. `doc`: the home
+   * page's. `script`: a script's (getOnce), which also keeps SCRIPT_LIMITS and does not say that the budget ran out.
+   */
+  const paced = (address, doc, script = null) => {
     const target = hostOf(address);
     if (isGovernmentHost(target)) {
       facts.skipped.government++;
@@ -667,13 +808,14 @@ async function measure(facts, u, o) {
     }
     return slot(async () => {
       if (strain.stopped || govHome) return { ok: false, error: STOP_MESSAGE };
+      if (script && (script.left <= 0 || Date.now() > script.until)) return { ok: false, error: "past the limits for scripts" };
       if (!pace.take()) {
-        spent = true;
+        if (!script) spent = true;
         return { ok: false, error: budgetWords(lim.maxRequests) };
       }
       await pace.turn(target);
       if (strain.stopped || govHome) return { ok: false, error: STOP_MESSAGE };
-      const r = await getOnce(fetchFn, address, timeoutMs);
+      const r = await getOnce(fetchFn, address, timeoutMs, script);
       facts.requests = pace.used;
       if (!local) strain.record(r.ok ? { status: r.status, retryAfter: r.header("retry-after"), ms: r.ms, doc } : { timedOut: r.error === "timeout" });
       return r;
@@ -806,10 +948,53 @@ async function measure(facts, u, o) {
     Object.assign(facts, emptySiteFacts(facts.url), { error: GOV_MESSAGE, requests: facts.requests, skipped: facts.skipped });
     return;
   }
+  if (first.ok && first.res && facts.home) await readScripts(facts, first, (address, script) => paced(address, false, script)).catch(() => {});
   if (!facts.reachable && !facts.error) facts.error = settled.some((s) => s.status === "rejected") ? "request failed" : "no answer";
   if (facts.reachable) facts.error = null;
   if (strain.stopped) facts.stopped = STOP_MESSAGE;
   else if (spent) facts.stopped = budgetWords(lim.maxRequests);
+}
+
+/**
+ * Reads the home page's own scripts for secret keys into `facts.bundle` (never a value: keys.mjs shippedKeys).
+ * @param {SiteFacts} facts
+ * @param {{ finalUrl: string, res: any }} page  the home page's answer
+ * @param {(address: string, script: object) => Promise<any>} ask  one request within the run's limits
+ */
+async function readScripts(facts, page, ask) {
+  const status = page.res.status;
+  // an address that leads to another site: its scripts are other people's
+  if (status < 200 || status > 299 || !sameSite(hostOf(page.finalUrl), facts.host)) return;
+  const origin = originOf(page.finalUrl);
+  const sources = scriptSources(page.res.text, page.finalUrl);
+  let requests = 0;
+  const limits = { bytes: SCRIPT_LIMITS.bytes, left: SCRIPT_LIMITS.total, until: Date.now() + SCRIPT_LIMITS.ms };
+  /** The script's answer, redirects followed on the page's own address only, or null when no script came. */
+  const read = async (address) => {
+    let at = address;
+    for (let hop = 0; hop <= MAX_HOPS; hop++) {
+      if (++requests > SCRIPT_LIMITS.count) return null;
+      const r = await ask(at, limits);
+      const location = r.ok && r.status >= 300 && r.status < 400 ? r.header("location") : null;
+      // a page in a script's place (an app that answers every address with its HTML) is no script
+      if (!location) return r.ok && r.status === 200 && !/^\s*</.test(r.text) ? r : null;
+      at = absolute(location, at);
+      if (originOf(at) !== origin) return null;
+    }
+    return null;
+  };
+  const answers = await Promise.all(sources.own.map(read));
+  const found = shippedKeys(inlineScripts(page.res.text)).map((kind) => ({ kind, path: null }));
+  const cut = [];
+  let whole = 0;
+  let unread = sources.related;
+  answers.forEach((r, i) => {
+    if (r) for (const kind of shippedKeys(r.text)) found.push({ kind, path: scriptPath(sources.own[i]) });
+    if (r && r.whole) whole++;
+    else if (r && r.bytes >= SCRIPT_LIMITS.bytes) cut.push(scriptPath(sources.own[i]));
+    else unread++;
+  });
+  facts.bundle = { read: whole, unread, cut, pageCut: !page.res.whole, elsewhere: sources.elsewhere, found };
 }
 
 /** SITE_LIMITS with the ones given, each kept within sane bounds. */

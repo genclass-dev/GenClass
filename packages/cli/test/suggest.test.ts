@@ -11,6 +11,7 @@ import { readNotes } from "../src/store.mjs";
 import { CHECKS, runChecks } from "../src/suggest/checks.mjs";
 import { buildDigest, describeDigest } from "../src/suggest/digest.mjs";
 import { FREE_SHOWN, layOut, siteAddress, suggest, suggestionsPrompt } from "../src/suggest/index.mjs";
+import { fakeKeys, pieceOf } from "./keys-fixture.js";
 import { HOST, isolate, printed, tempDir, viteApp, write } from "./helpers.js";
 import { tooWide } from "./stats.js";
 
@@ -192,6 +193,42 @@ describe("genclass suggest: end to end (src/suggest/index.mjs header)", () => {
     for (const blob of [JSON.stringify(sent), text]) expect(blob.includes("kq7Zr2mVx9Lp4Ws8Tn3Yb6Hd")).toBe(false);
     // no file's contents either
     expect(JSON.stringify(sent)).not.toMatch(/createRoot|react-dom\/client|<div id=/);
+  });
+
+  it("a key in the live site's JavaScript: what is printed, sent, kept and handed to an agent names its kind and its script, and holds no part of it", async () => {
+    const keys = fakeKeys();
+    const bundle = Object.values(keys).map((k) => `f(${JSON.stringify(k)});`).join("\n");
+    /** `world`, with every kind of key in the site's script, in the script's address and in the errors of other requests. */
+    const leaky = (env: Env) => {
+      const w = world(env);
+      const fetchFn = (async (input: string | URL, init?: RequestInit) => {
+        const u = new URL(String(input));
+        if (u.hostname === "shop.example" && u.pathname === "/") return new Response(SPA.replace("/assets/index.js", `/assets/index.js?key=${keys["openai-key"]}`), { status: 200, headers: { "content-type": "text/html" } });
+        if (u.hostname === "shop.example" && u.pathname === "/assets/index.js") return new Response(bundle, { status: 200, headers: { "content-type": "text/javascript" } });
+        if (u.hostname === "shop.example" && u.pathname === "/llms.txt") throw new Error(`request failed: ${Object.values(keys).join(" ")}`);
+        return w.fetchFn(input as never, init);
+      }) as unknown as typeof fetch;
+      return { ...w, fetchFn };
+    };
+    const { env } = setup();
+    await account(env);
+    const dir = project();
+    const w = leaky(env);
+    const json = await printed(async () => suggest({ cwd: dir, url: "https://shop.example", yes: true, json: true }, deps(w)));
+    const found = JSON.parse(json).failed.find((f: any) => f.id === "secrets-in-bundle");
+    expect(found).toMatchObject({ title: "Your live site sends a secret key to every visitor", weight: 5 });
+    expect(found.evidence).toEqual(["a live secret key (Stripe, Clerk or Paystack) is in /assets/index.js", "a test secret key (Stripe, Clerk or Paystack) is in /assets/index.js", `and ${Object.keys(keys).length - 2} more`]);
+    // what genclass.dev is sent: the same three lines
+    const sent = w.toGenclass();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body.checks.find((c: any) => c.id === "secrets-in-bundle").evidence).toEqual(found.evidence);
+    // what a person reads, what is kept on the machine and on the server, and what an agent is handed
+    const human = await printed(async () => suggest({ cwd: dir, url: "https://shop.example", noModel: true, all: true, shown: 99 }, deps(leaky(env))));
+    expect(human).toContain("Your live site sends a secret key to every visitor");
+    const prompt = suggestionsPrompt([{ ...found, n: 1, step: found.do, open: true }] as never, "https://shop.example");
+    expect(prompt).toContain("Your live site sends a secret key to every visitor");
+    const kept = JSON.stringify(readNotes(dir));
+    for (const [kind, value] of Object.entries(keys)) for (const [where, text] of Object.entries({ json, sent: JSON.stringify(sent), human: human.replace(/\s+/g, ""), prompt, kept })) expect(pieceOf(value, text), `${kind} in ${where}`).toBeNull();
   });
 
   it("the model's ideas and website designs: Free sees them (plans.json version 10) and a new plan each run; so does Solo Dev, each design with its site and a whole prompt", async () => {
