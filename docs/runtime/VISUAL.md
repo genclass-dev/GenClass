@@ -8,7 +8,7 @@ pixels. In `@genclass/runtime` 0.3.0-beta.0 they are on by default on developmen
 narrow runtime fixes run only when the app opts in and the mode is guard or heal, and the measurements are in
 RESULTS.md, [section 13](RESULTS.md#visual-checks) and [section 14](RESULTS.md#visual-bench).
 
-Status: v1 shipped in 0.3.0-beta.0 (npm `beta`). Design written 2026-10-13 and implemented the same day on branch
+Status: v1 shipped in 0.3.0-beta.0; the checks of a visit (sections 3a and 20) in 1.0.0. Design written 2026-10-13 and implemented the same day on branch
 `wave2/visual` (`packages/runtime/src/visual/`), with the differences listed in
 [section 19](#19-v1-implementation-notes); measured the same day by the bench of section 15, which tightened four
 checks; then a review of the checks (section 19, "Review of 2026-10-13") found correct pages that looked broken and

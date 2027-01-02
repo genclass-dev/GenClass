@@ -148,7 +148,7 @@ Say in the PR which of them you could not run.
    `docs/runtime/OPTIONS-SPEC.md`, `packages/runtime/TELEMETRY.md` and `packages/runtime/INTERCEPTION.md` (and any other
    page that opens with one), the CDN pins (and any `@beta` commands) in `README.md`, `docs/runtime/OVERVIEW.md` and
    `packages/runtime/README.md`, the status line in `docs/runtime/OVERVIEW.md`, the Versions line in
-   `packages/runtime/README.md`, and the script tags in `examples/`.
+   `packages/runtime/README.md`, the script tags in `examples/`, `CITATION.cff` and `FAQ.md`.
 2. The previous release is on npm as `latest` (`npm view @genclass/runtime dist-tags`) and
    `https://cdn.jsdelivr.net/npm/@genclass/runtime@<that version>` answers 200.
 3. Merge the release branch into `main` by pull request, with CI green: the READMEs link `TELEMETRY.md`,

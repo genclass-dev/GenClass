@@ -2,7 +2,7 @@
 
 How an app's diagnostics reach a dashboard at genclass.dev: the app token (project key), the private dashboard link,
 GenClass accounts, the CLI's `login`, `connect`, `whoami`, `logout` and `dashboard`, and the `.genclass.local` file. For
-`@genclass/runtime` 0.3.0 (from `0.3.0-beta.0`); `0.2.x` ignores a token and has none of these
+`@genclass/runtime` 1.0.0 (tokens work from `0.3.0-beta.0`); `0.2.x` ignores a token and has none of these
 commands. What is sent is in [TELEMETRY.md](../../packages/runtime/TELEMETRY.md); the privacy policy for the
 diagnostics and for accounts (what is collected and stored, how long it is kept, your rights) is
 [PRIVACY.md](../../PRIVACY.md).
@@ -165,6 +165,31 @@ Privacy Control are not counted.
 
 With a token, each telemetry batch carries it and decisions about `protect()`ed functions carry their `fn` name;
 nothing else changes about what is sent. Without a token neither is sent.
+
+## Does it work in a Capacitor, Tauri or Electron app?
+
+Yes, with one setting. Such an app is a web page inside an app, and the runtime works in that page. But the page comes
+from an address inside the app (`capacitor://localhost`, `https://localhost`, `tauri://localhost`, `tauri.localhost`,
+`file:`), which counts as a local host, so by default nothing is sent and the dashboard, visitor analytics and Live
+Watch stay empty. Say yes yourself:
+
+```ts
+import { GenClass } from "@genclass/runtime";
+
+GenClass.init({ token: "gc_...", telemetry: true });
+```
+
+or, before the `/auto` import or the script tag, `window.GENCLASS_CONFIG = { token: "gc_...", telemetry: true }`.
+`data-telemetry` on the script tag and `telemetry=` in the meta tag can only turn it off. If the app sets a
+Content-Security-Policy, its `connect-src` needs `https://genclass.dev`. With `telemetry: true` your own development
+builds send too, so set it for release builds only.
+
+What was tested: the runtime 1.0.0 in a macOS webview at `capacitor://localhost` and `tauri://localhost`: it found and, in
+`guard`, stopped a double order, and its diagnostics arrived at a collector
+([RESULTS.md section 36](RESULTS.md)). Not tested: a finished Capacitor, Tauri or Electron app, a phone, and Live Watch there.
+
+An app with no web page (a native mobile or desktop app, a server, a script) cannot run the runtime.
+GenClass's own SDKs for those apps are not released yet.
 
 ## Which version do I need?
 

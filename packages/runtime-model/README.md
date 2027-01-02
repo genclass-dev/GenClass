@@ -1,13 +1,16 @@
 # @genclass/runtime-model
 
-The on-device model of [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime), the open-source
+The text model of [`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime), the open-source
 browser library that reports race conditions in web apps while they happen: stale responses, duplicate requests,
-inconsistent state and failure storms. The runtime runs this model with onnxruntime-web in a Web Worker, on WebGPU
+inconsistent state and failure storms. Up to runtime 0.3.6 this model decided everything. From 1.0.0 the runtime decides
+with GenClass 1, a smaller network inside its own package, and loads this one only for an app's own questions
+(`rt.ask()`, `rt.decide()`), actions and labels, with `model: { engine: "text" }`, or when GenClass 1 cannot load. The
+runtime runs this model with onnxruntime-web in a Web Worker, on WebGPU
 or WASM. Inference happens on the user's device and the model itself sends nothing; the runtime's anonymous
 diagnostics are separate (see [Privacy](#privacy)).
 
 This page covers `@genclass/runtime-model@0.2.0` (model `genclass-runtime-r17` 2.0.0-rc4t, training run
-`r17-v2dT`), the default model of `@genclass/runtime` 0.1.0-beta.1 and later, including `0.2.3` and the 0.3 line (npm's
+`r17-v2dT`), the default model of `@genclass/runtime` 0.1.0-beta.1 to 0.3.6 and the text model of 1.0.0 (npm's
 `latest`). Training data, held-out results, thresholds and limits are in the
 [model card](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime-model/MODEL_CARD.md).
 
@@ -16,7 +19,7 @@ This page covers `@genclass/runtime-model@0.2.0` (model `genclass-runtime-r17` 2
 | | `@genclass/runtime-model@0.2.0` |
 |---|---|
 | what it does | reads what the runtime observed in your app (a *situation*) and answers typed questions about it: what is going on (`expected`, `stale`, `duplicate`, `failing`, ...) and which generic action fits |
-| used by | `@genclass/runtime` 0.1.0-beta.1 and later (its default model URL) |
+| used by | `@genclass/runtime` 0.1.0-beta.1 and later (its default model URL); from 1.0.0 only when words are needed |
 | size | 8.8M parameters: an ettin-encoder-17m backbone pruned to a 16,364-token vocabulary (8.1M encoder + 0.7M heads) |
 | download | about 13 MB on a first visit on WASM: the 10.2 MB q8 model file, ONNX Runtime's wasm (3.07 MB brotli) and the tokenizer. On WebGPU, a 5.5 MB brotli ONNX Runtime build instead, and with `shader-f16` the 13.6 MB fp16 file instead of the q8. Once, then cached |
 | memory | +190 to 280 MB renderer memory while the model is loaded, on one pilot app (runtime 0.1.0-beta.3, Playwright Chromium, 4× CPU throttling). From runtime `0.3.0` the model is not loaded on devices that report 2 GB of memory or less, nor on Save-Data connections |
@@ -32,7 +35,8 @@ and [RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime
 
 ## Do I need to install it?
 
-No. `@genclass/runtime` loads the model from jsDelivr when the browser is idle after page load, caches it in Cache
+No. When `@genclass/runtime` needs the model (up to 0.3.6 on every page, at idle; from 1.0.0 at the first question, action or
+label of your own) it loads it from jsDelivr, caches it in Cache
 Storage and checks every file's sha256. From `0.3.0` it skips the model on devices that report 2 GB of memory or
 less and on Save-Data connections. This is the default model URL:
 

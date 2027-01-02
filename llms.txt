@@ -1,8 +1,10 @@
-# GenClass Runtime
+# GenClass
 
-> GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits, inconsistent state and failure storms. A small model runs on the user's device, in a Web Worker on WebGPU or WASM, and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a request, a response or a state write. Turn on `guard` mode and it fixes what it is sure of live: it can drop a late response in Redux or a store you connect, merge a repeated request or slow a flood of them. `heal` adds recovery and is experimental.
+> GenClass (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions in web apps while they happen: stale responses that land over newer data, duplicate requests such as double submits, inconsistent state and failure storms. A small model runs on the user's device, in plain JavaScript inside the page, and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a request, a response or a state write. Turn on `guard` mode and it fixes what it is sure of live: it can drop a late response or keep an accidental second press from the page. `heal` adds recovery and is experimental.
 
-This file indexes the Markdown sources in the GenClass repository, for `@genclass/runtime` 0.3 (npm's `latest`), with the model `@genclass/runtime-model@0.2.0`, and the unreleased work on `main`. It holds no numbers on purpose: every measured number, each recall next to its false rate, is in docs/runtime/RESULTS.md, so quote numbers from there. On public hosts it sends anonymous diagnostics about its own decisions to its maintainers by default (with the page's hostname and id-normalised path, and no page text unless the app opts in); TELEMETRY.md lists every field and every opt-out. The website keeps its own index at https://genclass.dev/llms.txt.
+Where it runs: GenClass needs a web page. It works in web apps and sites in any framework or plain HTML, on computers and phones, and inside web apps packaged with Capacitor, Tauri or Electron (pass `telemetry: true` there to fill the dashboard, because those apps use a local address). An app with no web page (a native mobile or desktop app, a server, a script) cannot run it, and there is no released GenClass SDK yet for React Native, iOS, Android or a server language.
+
+This file indexes the Markdown sources in the GenClass repository, for `@genclass/runtime` 1.0.0 (npm's `latest` since 2026-12-27) and the unreleased work on `main`. From 1.0.0 the decisions come from GenClass 1, a small network inside the package (called Reflex in the code); the older text model, `@genclass/runtime-model@0.2.0`, loads only when something needs words. It holds no numbers on purpose: every measured number, each recall next to its false rate, is in docs/runtime/RESULTS.md, so quote numbers from there. On public hosts it sends anonymous diagnostics about its own decisions to its maintainers by default (with the page's hostname and id-normalised path, and no page text unless the app opts in); TELEMETRY.md lists every field and every opt-out. The website keeps its own index at https://genclass.dev/llms.txt.
 
 ## Start here
 
@@ -15,7 +17,7 @@ This file indexes the Markdown sources in the GenClass repository, for `@genclas
 ## Install and use
 
 - [INSTALL.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/INSTALL.md): every `init` and `remove` flag, the app token, the import, the script tag and the tested project setups
-- [DASHBOARD.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/DASHBOARD.md): app dashboards on genclass.dev and the `login`, `connect`, `whoami`, `logout` and `dashboard` commands
+- [DASHBOARD.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/DASHBOARD.md): app dashboards on genclass.dev, the `login`, `connect`, `whoami`, `logout` and `dashboard` commands, and packaged apps (Capacitor, Tauri, Electron)
 - [SINKS.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/SINKS.md): sending reports to your own logging or endpoint, and the record format
 - [API.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/API.md): every export, option, event, action and type
 - [OPTIONS-SPEC.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/OPTIONS-SPEC.md): why each configuration option exists and how the options combine
@@ -32,7 +34,7 @@ This file indexes the Markdown sources in the GenClass repository, for `@genclas
 
 - [RESULTS.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/RESULTS.md): every measured number (detection, false interventions, demos, compatibility, first-load size, browser cost, visual checks), each section naming its model, runtime version and setup
 - [compat/RESULTS.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/compat/RESULTS.md): the framework compatibility matrix, generated by a script from a recorded run
-- [Model card](https://raw.githubusercontent.com/genclass-dev/GenClass/main/packages/runtime-model/MODEL_CARD.md): the default model, its training data, gate profiles, accuracy and limits
+- [Model card](https://raw.githubusercontent.com/genclass-dev/GenClass/main/packages/runtime-model/MODEL_CARD.md): the text model (the default up to 0.3.6, loaded on demand from 1.0.0), its training data, gate profiles, accuracy and limits; GenClass 1's numbers are in RESULTS.md section 31
 
 ## Guides
 
@@ -43,9 +45,10 @@ This file indexes the Markdown sources in the GenClass repository, for `@genclas
 ## Optional
 
 - [ARCHITECTURE.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/ARCHITECTURE.md): how the parts fit together and why they are built this way
-- [VISUAL.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/VISUAL.md): design of the measured visual and CSS checks, which are deterministic checks, not the model
+- [VISUAL.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/VISUAL.md): design of the measured checks (visual and CSS bugs, and from 1.0.0 what a visitor did against what was sent and shown), which are deterministic checks, not the model
 - [EXPECTATIONS.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/EXPECTATIONS.md): design of the opt-in flow expectations, whose false-report rate is not measured yet
 - [ANALYTICS.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/ANALYTICS.md): design of the opt-in interaction analytics, in 0.3.0 and later
+- [LIVE-WATCH.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/LIVE-WATCH.md): design of Live Watch, recordings and the heatmap (beta), and what they send
 - [AGENT.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/AGENT.md): the coding-agent link (`@genclass/runtime/agent`, from 0.3.0-beta.1) and the `@genclass/mcp` server, which record a page's run, replay one delivery order, explore others to find races, and generate a Playwright test; both on npm
 - [QUERY-CACHE-ADAPTERS.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/QUERY-CACHE-ADAPTERS.md): a proposal for TanStack Query and SWR adapters, not built
 - [CONTRACT.md](https://raw.githubusercontent.com/genclass-dev/GenClass/main/docs/runtime/CONTRACT.md): the binding rules for people changing the runtime and its training pipeline

@@ -174,8 +174,8 @@ receive them.
 
 Recommended for production: keep the default `observe` mode until you have looked at what GenClass reports for your
 app; set `mode` explicitly (a URL parameter can then only lower it); keep payment, checkout and sign-in endpoints
-observe-only with `requests: { protect: protectPreset("payments", "auth") }`; self-host the model and onnxruntime-web
-behind a Content-Security-Policy (README, "Content-Security-Policy and self-hosting"); review `rt.audit()`.
+observe-only with `requests: { protect: protectPreset("payments", "auth") }`; if your app uses the text model, self-host it and
+onnxruntime-web behind a Content-Security-Policy (README, "Content-Security-Policy and self-hosting"); review `rt.audit()`.
 
 ## Verifying a published tarball
 

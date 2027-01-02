@@ -460,8 +460,8 @@ explore report (page loads compared, races found) and each clear, so the dashboa
 draws every issue's path (found, reproduced, fix proven, closed, or round again) and lists what the agent did; never a
 title, an evidence line, a snapshot or any page text, and nothing it sends feeds a decision.
 
-The lines above start the runtime in development builds only. On a local or private address it sends no diagnostics (it
-does fetch its on-device model from jsDelivr). Running it in production is a separate choice this server does not need:
+The lines above start the runtime in development builds only. On a local or private address it sends no diagnostics
+(before runtime 1.0.0 it does fetch its on-device model from jsDelivr). Running it in production is a separate choice this server does not need:
 outside the check `GenClass.init()` runs for every visitor and sends its disclosed anonymous diagnostics from public
 hosts by default ([PRIVACY.md](https://github.com/genclass-dev/GenClass/blob/main/PRIVACY.md)), which
 `GenClass.init({ telemetry: false })` turns off; the agent link is not part of them.

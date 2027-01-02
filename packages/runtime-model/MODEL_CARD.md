@@ -1,8 +1,10 @@
 # GenClass runtime model: model card
 
 This card describes `@genclass/runtime-model@0.2.0`, the on-device model that
-[`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime) 0.1.0-beta.1 and later load by default to
-diagnose stale responses, duplicate requests, inconsistent state and failure storms in web apps. **It ships
+[`@genclass/runtime`](https://www.npmjs.com/package/@genclass/runtime) 0.1.0-beta.1 to 0.3.6 load by default to
+diagnose stale responses, duplicate requests, inconsistent state and failure storms in web apps. From 1.0.0 the runtime
+decides with GenClass 1, which is not this model ([RESULTS.md section 31](https://github.com/genclass-dev/GenClass/blob/main/docs/runtime/RESULTS.md)),
+and loads this one only when words are needed. **It ships
 `genclass-runtime-r17` 2.0.0-rc4t (training run `r17-v2dT`), with a gain gate and three aggressiveness profiles in
 `meta.json`.** It reads the runtime's frozen situation format: it was trained on `situation-v2` data plus the
 `situation-v2.3` top-ups (simulated and real), and `@genclass/runtime` 0.1.0-beta.0 and later render

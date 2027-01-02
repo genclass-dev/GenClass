@@ -680,33 +680,38 @@ function briefLines(text, paint = c.gray) {
 /** Where to put the self-hosted model: the folder the framework serves as-is. */
 const publicDir = (project) => (project.framework === "sveltekit" ? "static" : project.framework === "angular" && isDir(join(project.dir, "src", "assets")) && !isDir(join(project.dir, "public")) ? "src/assets" : "public");
 
-/** A Content-Security-Policy that may block the default model download: say so and print the self-host steps. */
+/**
+ * A Content-Security-Policy: the default engine (1.0.0) needs nothing from it beyond the app's own scripts, and that is
+ * said first. The text model, which loads only when the app needs words, may be blocked: the self-host steps follow.
+ */
 function cspAdvice(project, files, cfg) {
   const csp = detectCsp(project.dir, files, project.pkg);
   if (!csp) return;
   out();
   out(`  ${c.yellow(sym.warn)} ${c.bold("Content-Security-Policy found")} ${c.gray(`(${csp.files.slice(0, 4).join(", ")}${csp.files.length > 4 ? ", ..." : ""})`)}`);
+  out(`    By default GenClass decides with scripts that come with it: finding and fixing need no change to your policy.`);
+  out(`    Only if your app asks its own questions (rt.ask) or adds its own actions or labels, the text model loads:`);
   if (!cfg.model) {
-    out(`    By default GenClass downloads its model and ONNX Runtime's wasm from https://cdn.jsdelivr.net, at idle,`);
+    out(`    it downloads its files and ONNX Runtime's wasm from https://cdn.jsdelivr.net,`);
     out(
       csp.cdnMentioned
         ? `    which your policy mentions: make sure its connect-src allows https://cdn.jsdelivr.net where it runs.`
-        : `    which your policy does not allow (connect-src). The model would then not load (GenClass only observes and`,
+        : `    which your policy does not allow (connect-src). The text model would then not load (your questions reject, and`,
     );
-    if (!csp.cdnMentioned) out(`    says so once in the console). Self-host it instead:`);
+    if (!csp.cdnMentioned) out(`    the console says so once). Self-host it instead:`);
     else out(`    Or self-host it (no third-party origin at all):`);
     const pub = publicDir(project);
     // fetch-model is the runtime package's own command (bin/genclass-runtime.mjs), not one of a host CLI's
-    out(`      1. ${c.cyan(`${HOST_CLI ? `npx ${PKG}@beta` : CMD} fetch-model ${pub}/genclass-model`)} ${c.gray("(model and ONNX Runtime files: about 64 MB; --variant q8 --ort wasm: about 24 MB)")}`);
+    out(`      1. ${c.cyan(`${HOST_CLI ? `npx ${PKG}` : CMD} fetch-model ${pub}/genclass-model`)} ${c.gray("(model and ONNX Runtime files: about 64 MB; --variant q8 --ort wasm: about 24 MB)")}`);
     out(`      2. ${c.cyan(`${CMD} init --model-url /genclass-model/`)} ${c.gray("(writes model.baseUrl and ortWasmPaths)")}`);
     out(`    or add https://cdn.jsdelivr.net to connect-src.`);
   } else {
-    out(`    The model loads from ${cfg.model.baseUrl} (same origin): connect-src 'self' is enough.`);
+    out(`    it loads from ${cfg.model.baseUrl} (same origin): connect-src 'self' is enough.`);
   }
-  if (!csp.wasmEval) out(`    The model runs WebAssembly: script-src needs 'wasm-unsafe-eval'.`);
-  out(`    The model runs in a Web Worker: worker-src (else script-src, default-src) must allow 'self' (blob: for the`);
-  out(`    script tag). If the worker is blocked, GenClass runs the model on the main thread; set`);
-  out(`    model: { inlineFallback: false } to skip the model instead.`);
+  if (!csp.wasmEval) out(`    The text model runs WebAssembly: script-src needs 'wasm-unsafe-eval'.`);
+  out(`    The text model runs in a Web Worker: worker-src (else script-src, default-src) must allow 'self' (blob: for the`);
+  out(`    script tag). If the worker is blocked, it runs on the main thread; set`);
+  out(`    model: { inlineFallback: false } to skip it instead.`);
 }
 
 /**

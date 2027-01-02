@@ -50,7 +50,7 @@ in your state need that state registered (`genclass.atom(...)` / `genclass.guard
 | mode | config | what it does |
 |---|---|---|
 | observe (default) | `genclass: {}` | reports what it finds; never holds, drops or changes anything |
-| guard | `genclass: { mode: "guard" }` | also prevents failures with small, reversible actions (drop a stale response, reuse a duplicate's result) when its model is confident |
+| guard | `genclass: { mode: "guard" }` | also prevents failures with small, reversible actions (drop a stale response, keep an accidental second press from the page) when its model is confident |
 
 Start in observe, watch the console for a while on real traffic, then switch to `guard`. Every action is logged with
 its evidence.

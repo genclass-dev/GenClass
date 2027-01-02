@@ -21,10 +21,8 @@ in web apps while they happen: stale responses that land over newer data, duplic
 inconsistent state and failure storms.** A small model runs on the user's device, in plain JavaScript, and answers at
 once, and each report comes with its evidence. By default it only reports (`observe`): it never holds, delays or changes a
 request, a response or a state write. The opt-in `guard` mode may act on a few of them
-([how often](#what-it-finds-measured)), and `heal` is experimental. It runs in React, Next.js, Vue, SvelteKit,
-Angular, Solid and plain-HTML apps (measured in Chromium with an unpublished 0.1.0-beta.4 build and model 0.2.0 on
-2026-10-10, not re-run on 0.2.2 or 0.3.0:
-[compatibility matrix](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md)).
+([how often](#what-it-finds-measured)), and `heal` is experimental. It runs in any web page
+([where it runs](#where-it-runs)).
 
 **Status: `@genclass/runtime@1.0.0`, the stable release (npm `latest`, 2026-12-27: `npm install @genclass/runtime`),
 with model `@genclass/runtime-model@0.2.0`.** The releases before it are `0.3.0` (2026-12-05) to `0.3.6`, after `0.3.0-beta.0` to
@@ -117,6 +115,23 @@ It uses Playwright's Chromium on your computer. If that is missing, a public add
 check instead; `--local` stops that.
 Coding agents get the same as `genclass_scan` in [`@genclass/mcp`](../../packages/mcp).
 
+## Where it runs
+
+GenClass needs a web page. What it does depends on whether your app has one:
+
+| your app | what you get |
+|---|---|
+| **A web app or website**, in any framework or plain HTML, on a computer or a phone | everything: findings, fixing once you turn it on, the dashboard, session replay and heatmaps |
+| **A web app packaged for phones or desktops** (Capacitor, Tauri, an Electron window) | the same library runs in the app's page. These apps serve it from a local address, where diagnostics are off by default, so also pass `telemetry: true` to fill the dashboard ([how](DASHBOARD.md#does-it-work-in-a-capacitor-tauri-or-electron-app)) |
+| **An app with no web page**: a native mobile or desktop app, a server, a script | not yet: the library needs a page to run in, and GenClass's own SDKs for these apps are not released |
+
+What was tested: `1.0.0` in seven apps (React, Next.js, Vue, SvelteKit, Angular, Solid and plain HTML) in Chromium
+([RESULTS.md §31](RESULTS.md)), after the larger
+[compatibility matrix](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md) of an unpublished
+0.1.0-beta.4 build; and `1.0.0` in a macOS webview at the addresses Capacitor and Tauri use
+([RESULTS.md §36](RESULTS.md)). Not tested yet: a finished Capacitor, Tauri or Electron app, Safari itself,
+and a real phone. During server rendering and in Node, `/auto` installs nothing.
+
 ## What it finds (measured)
 
 **GenClass 1**, the built-in decisions that are the default from `1.0.0`, on held-out moments from apps built with real
@@ -156,7 +171,10 @@ model `@genclass/runtime-model@0.2.0` at the default profile, `balanced`, on hel
 - **Acting (`guard`, opt-in).** It acts on 7.8% of clear simulated cases and 7.5% of real-app cases where acting
   would help. It fired on 0.13% of the simulated cases where doing nothing was best, and on 0.00% on held-out real
   apps. It reports far more than it fixes.
-- **Visual and CSS checks** (new in 0.3.0; measured checks with fixed thresholds, not the model): 35 of 35 planted
+- **Measured checks** (fixed thresholds, not the model). From `1.0.0`, 13 of them compare what a visitor did with what
+  was sent and shown: one press that created two things, a value sent that is not the one typed, typing undone by a late
+  answer. They run on the live site too unless `visual: false`; no false-report rate is measured for them yet
+  ([VISUAL.md](VISUAL.md), sections 3a and 20). The visual and CSS checks (new in 0.3.0): 35 of 35 planted
   faults found on fixture pages written by the checks' author. On the bench, recall 1.00 for 20 of 23 planted fault
   kinds (19 of 23 after the review; `click-blocked` and `scroll-lock-stuck` 0.67) with 0 false reports in 128 page
   views of unmodified demo, template and compatibility apps. On public sites the false-report rate after the review
@@ -191,7 +209,7 @@ The full tables, with every false-intervention rate next to its recall, are unde
   [self-hosting](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#content-security-policy-and-self-hosting)
   and [`loadIf`](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/README.md#costs).
 
-## New: your coding agent can see the race, replay it, and prove the fix
+## Your coding agent can see the race, replay it, and prove the fix
 
 `@genclass/mcp` (on npm since 2026-10-25) is an MCP server for Claude Code and other coding agents. Your
 app's development build (`@genclass/runtime` `0.3.0-beta.1` or later) connects to it with one line, and the agent
@@ -255,14 +273,14 @@ your coding agent can work from with `@genclass/mcp`, in your own CI or on your 
 flagged is "not flagged now", never "fixed": a replay proves a fix. The guide, every setting and what the app may read
 and keep: [docs/github-app/README.md](../github-app/README.md).
 
-## New in 0.3.0: app dashboards and `protect()`
+## App dashboards and `protect()`
 
-Since `0.3.0-beta.0` (the `beta` line on npm). `0.2.x` ignores `token`, has no `protect()` export (an import of it
+In `0.3.0` and later. `0.2.x` ignores `token`, has no `protect()` export (an import of it
 fails), and its `init` creates no token. Details:
 [CHANGELOG](https://github.com/genclass-dev/GenClass/blob/main/packages/runtime/CHANGELOG.md), 0.3.0-beta.0.
 
 ```ts
-import { GenClass, protect } from "@genclass/runtime"; // 0.3.0
+import { GenClass, protect } from "@genclass/runtime"; // 0.3.0 or later
 
 GenClass.init({ token: "gc_your_app_token", scope: "functions" }); // scope: decide only inside protect()ed functions
 // what GenClass finds here (a double submit, overlapping calls, a failure) is reported under "checkout submit"
@@ -356,11 +374,7 @@ very heavy page can cause a long task, which the runtime records as a `perf` eve
   situations inside the page, decides on the user's device and reports what it saw. It does not replace an error
   tracker: from `0.3.0` its reports can go to your own logging through `sinks` ([SINKS.md](SINKS.md)),
   and for apps in a genclass.dev account, on every plan, the collector can forward likely detections to
-  Sentry, PostHog, Datadog, Slack or a signed webhook. An app with no web page for the runtime to run in (a desktop
-  app, a server, a script) can list its errors on its GenClass dashboard instead: give its Sentry SDK the project's
-  DSN, `https://<project key>@genclass.dev/1`. Only each error's type, message, place and stack frames are kept, and
-  no traces, replays or attachments
-  ([how](../../telemetry-worker/README.md#errors-from-apps-with-no-web-page-sentry-sdks)). Side by side, with Sentry's
+  Sentry, PostHog, Datadog, Slack or a signed webhook. Side by side, with Sentry's
   documentation cited cell by cell: [GenClass and Sentry](https://genclass.dev/compare/sentry).
 - **Product analytics.** Analytics count what users do; GenClass reports what the app got wrong while they did it.
 - **Tests and linters.** These bugs depend on response order and user timing. A test on a fast, ordered network can
@@ -386,8 +400,7 @@ but the gate fired anyway. Source and history:
 (`@genclass/runtime-model@0.2.0`, run `r17-v2dT`, gain gate),
 10.2 MB q8, about 180 to 600 ms per model pass at 500 to 1,170 tokens on one WASM thread (estimated from runs in Node,
 not in a browser), loaded from jsDelivr (at idle up to `0.3.6`, on demand from `1.0.0`) and cached. The model and the
-situation text it reads (`situation-v2.3`) are the same in `0.2.2` and in every `0.3.0` release so far
-(`0.3.0-beta.0` to `0.3.0-beta.5`; each CHANGELOG entry says no model-visible text changed). On held-out data (§1):
+situation text it reads (`situation-v2.3`) are the same from `0.2.2` to `1.0.0`. On held-out data (§1):
 
 | profile | guard FIR | guard recall (clear / real) | heal FIR | heal recall (clear / real) | report threshold |
 |---|---|---|---|---|---|
@@ -403,7 +416,7 @@ is not yet measured for this model (r17-v2b: 0.021 to 0.023). See the
 
 | what | result |
 |---|---|
-| Compatibility matrix (7 apps: 6 frameworks and plain HTML; 15 data layers, 8 scenarios, 10 seeds; an unpublished 0.1.0-beta.4 build, commit `d04eff3`, which does not contain 0.2.0's audit trail, protect presets, hold-budget ceilings and invariant fixes (committed on another branch) and predates 0.2.1's first-request hold and telemetry defaults; model 0.2.0, `balanced`, 2026-10-10; not re-run on 0.2.2 or 0.3.0) | 0 bugs introduced in 3,510 runs; 0 actions on correct apps in 1,760 guard and heal runs; observe: 49 false findings in 880 correct-app runs; of 250 runs where the app's own bug showed, guard left 249 buggy and heal 240. 350 of 351 cells left the app at least as correct as without GenClass on every seed (observe: the same final page and server state); the other is observe on Next.js + SWR, scenario d, where on seed 7 GenClass's timing tipped the app's own race to the correct result without any action ([compat/RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md), §16). |
+| Compatibility matrix (7 apps: 6 frameworks and plain HTML; 15 data layers, 8 scenarios, 10 seeds; an unpublished 0.1.0-beta.4 build, commit `d04eff3`, which does not contain 0.2.0's audit trail, protect presets, hold-budget ceilings and invariant fixes (committed on another branch) and predates 0.2.1's first-request hold and telemetry defaults; model 0.2.0, `balanced`, 2026-10-10; the whole matrix has not been run since) | 0 bugs introduced in 3,510 runs; 0 actions on correct apps in 1,760 guard and heal runs; observe: 49 false findings in 880 correct-app runs; of 250 runs where the app's own bug showed, guard left 249 buggy and heal 240. 350 of 351 cells left the app at least as correct as without GenClass on every seed (observe: the same final page and server state); the other is observe on Next.js + SWR, scenario d, where on seed 7 GenClass's timing tipped the app's own race to the correct result without any action ([compat/RESULTS.md](https://github.com/genclass-dev/GenClass/blob/main/compat/RESULTS.md), §16). |
 | Never make a correct app worse (always-passive model, heal vs observe, 66 real apps × 6 seeds; runtime as of 0.1.0-alpha.1, not re-run) | 0 of 396 clean runs changed (final page text, inputs and alerts excluded, and server state). Request timing and store contents are not compared, nor is observe against no runtime. With chaos: 3 of 198. In the demos (guard, same runtime and model), a clean typeahead made 0 model calls and held for 0 ms (§4). |
 | Six demo apps under network chaos (model 0.2.0, `balanced`, runtime 0.1.0-beta.4, an unpublished build of 2026-10-09; 10 chaos + 5 clean seeds per demo and mode) | Bug rate 72% off, 70% observe, 72% guard, 73% heal (differences under 5 points are noise): nothing is healed at the shipped gates, because candidate gains rarely clear the margins; 0 false interventions on clean runs (§5). |
 
@@ -531,10 +544,10 @@ NODE_OPTIONS=--expose-gc npx vitest run test/review-perf.test.ts --retry=2   # t
 CI ([.github/workflows/ci.yml](../../.github/workflows/ci.yml), Node 22) runs on pushes to `main`, `runtime`, `mvp` and
 `mvp-v2`, on pull requests, and on manual dispatch, in three jobs:
 
-- `runtime`: the typecheck, build and unit tests above (14 tests skip: the model-parity tests, which need
-  `GENCLASS_MODEL_DIR`), then the perf budgets in their own step, reported but not blocking, because they time a
+- `runtime`: the typecheck, build and unit tests above (some skip: the model-parity tests, which need
+  `GENCLASS_MODEL_DIR`, and a few for another platform or setup), then the perf budgets in their own step, reported but not blocking, because they time a
   5,000-item store and can fail under parallel load;
-- `visual-browser`: the first-load size against the release line, and the measured visual checks in Chromium with
+- `visual-browser`: the first-load size against `main` (it fails at 0.6 KB of growth), and the measured visual checks in Chromium with
   Playwright;
 - `telemetry-worker`: the collector's unit tests.
 

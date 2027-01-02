@@ -2,7 +2,7 @@
 
 How to send GenClass's detections, interventions and other records to your own side: the `console-json` and
 `webhook` adapters, sinks by name in the zero-code setups, a sink of your own, what a record holds and what the webhook
-sends. For `@genclass/runtime` 0.3.0 (from `0.3.0-beta.0`). The option reference is in
+sends. For `@genclass/runtime` 1.0.0 (the adapters work from `0.3.0-beta.0`). The option reference is in
 [API.md](API.md#see-it-where-you-already-look) and [OPTIONS-SPEC.md](OPTIONS-SPEC.md) (§4.11).
 
 ## Which versions have sinks?
@@ -11,7 +11,7 @@ The `sinks` option, with a function or a `{ send }` object of your own, exists s
 `console-json` and `webhook` adapters, sinks by name (`data-sink`, `sink=`, `init --sink`, names in
 `GENCLASS_CONFIG.sinks`), the `possible` option and `check` records are `0.3.0` and later. `0.2.x` ignores `data-sink`
 and `sink=`, stops at `init --sink` with "unknown option", has no `@genclass/runtime/sinks` exports, and prints "a sink
-failed" for a sink name in `GENCLASS_CONFIG.sinks`. Pin `0.3.0-beta.0` or later in the script tag to use the adapters.
+failed" for a sink name in `GENCLASS_CONFIG.sinks`. The adapters need `0.3.0` or later.
 
 ## Why use a sink?
 

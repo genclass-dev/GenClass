@@ -6,7 +6,7 @@ that usually sends a request and this time sent nothing. They only report, use n
 `learn: { expectations: true }` in `@genclass/runtime` 0.3.0-beta.0 and later; their false-report rate is not measured
 yet.
 
-Status: in 0.3.0-beta.0 (npm `beta`) as a deterministic, reporting-only layer, **opt-in**
+Status: in `@genclass/runtime` since 0.3.0-beta.0 as a deterministic, reporting-only layer, **opt-in**
 (`GenClass.init({ learn: { expectations: true } })`, default false) until its false-report rate on correct apps is
 measured (the acceptance gate in [RESULTS.md section 5](RESULTS.md#5-demos), "Flow expectations"). Off, nothing is
 learned, stored or reported and `src/learn/flows.ts` is never loaded; on, the runtime imports it with a dynamic import

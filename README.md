@@ -59,6 +59,9 @@ It works with React, Next.js, Vue, SvelteKit, Angular, Solid and plain HTML
 ([tested in Chromium](docs/runtime/RESULTS.md#framework-apps-compat-react-nextjs-vue-sveltekit-angular-solid-and-plain-html-5-seeds-never-used-for-training)).
 Every other way to install it is in the [install guide](docs/runtime/INSTALL.md).
 
+<a id="where-it-runs"></a>**It needs a web page to run in.** That includes web apps packaged with Capacitor, Tauri or Electron. Native
+mobile and desktop apps, servers and scripts don't work yet ([details](docs/runtime/OVERVIEW.md#where-it-runs)).
+
 <a id="measured-results"></a><a id="what-it-finds-measured"></a>
 
 ## What it catches, and how well

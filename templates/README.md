@@ -15,6 +15,9 @@ search box and a mock API that answers out of order, so you can see GenClass wor
 | [react-router](react-router/) (framework mode, SSR) | `app/entry.client.tsx` | `npm install && npm run dev` |
 | [angular](angular/) (SSR) | `src/main.ts` | `npm install && npm run dev` |
 
+The astro and nuxt starters use `@genclass/astro` and `@genclass/nuxt`, which are not on npm yet, so their `npm install`
+works only once those are published. Until then, add the runtime to an Astro or Nuxt app with `npx genclass`.
+
 Copy one without the rest of the repository:
 
 ```bash

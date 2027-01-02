@@ -7,8 +7,8 @@ installs an unsupported runtime.
 
 GenClass Runtime (`@genclass/runtime`) is an open-source (Apache-2.0) browser library that reports race conditions
 in web apps while they happen: stale responses that land over newer data, duplicate requests such as double
-submits, inconsistent state and failure storms. A small model runs on the user's device, in a Web Worker on WebGPU
-or WASM, and each report comes with its evidence. By default it only reports (`observe`): since `0.2.0` it never
+submits, inconsistent state and failure storms. A small model runs on the user's device, in plain
+JavaScript inside the page, and each report comes with its evidence. By default it only reports (`observe`): since `0.2.0` it never
 holds, delays or changes a request, a response or a state write. The opt-in `guard` mode can prevent a few of these
 failures, and `heal` is experimental.
 
