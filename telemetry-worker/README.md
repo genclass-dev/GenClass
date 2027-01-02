@@ -1863,6 +1863,8 @@ what they always did; the order, the grouping and the evidence changed.
 - **The status and the hourly email:** cosmetic checks alone make an app Minor issues, never Needs attention, however
   often they are seen, and an hour in which only they were seen sends no hourly report. Problems only the recordings
   show make an app Minor issues too: they are in no total. So do 5 rage clicks or more with nothing else found.
+  Serious and Critical need 100 page loads in the period. Under that, one problem is a large share of the loads, so a
+  new store would read Critical after its first visits; it reads Needs attention at most.
 - **Where:** To fix (on the overview, next to Going well), Problems and the fix-all prompt
   (`src/pages.ts`), and the email report. The private link
   and the Shopify dashboard have the order and no evidence. `/account/apps/<id>?rec=<id>&at=<ms>#recordings` opens a
